@@ -6,6 +6,24 @@ ONIQPILOT is for **research and simulation only** and is derived from openpilot 
 
 The release source is maintained in the release branch of [oniqpilot/openpilot](https://github.com/oniqpilot/openpilot).
 
+## Disclaimer / 면책 고지
+
+### English
+
+ONIQPILOT is provided solely for research, offline log analysis, and simulation. The software lacks safety certification, vehicle type approval (homologation), and approval for use on public roads or for commercial deployment.
+
+The software is provided **"AS IS"**, without warranty of any kind, express or implied, under the [MIT License](LICENSE). Users are solely responsible for complying with local vehicle modification and road traffic laws.
+
+ONIQPILOT is an independent open-source project. It has no affiliation with, endorsement from, or sponsorship by Hyundai Motor Company, IONIQ, comma.ai, or CarrotPilot.
+
+### 한국어
+
+오닉파일럿은 연구, 오프라인 로그 분석 및 시뮬레이션 목적으로만 제공합니다. 이 소프트웨어는 안전 인증이나 차량 형식승인을 받지 않았으며, 공도에서의 사용이나 상업적 배포에 대한 승인도 받지 않았습니다.
+
+이 소프트웨어는 [MIT 라이선스](LICENSE)에 따라 명시적이거나 묵시적인 어떠한 보증도 없이 **있는 그대로(AS IS)** 제공됩니다. 차량 개조 및 도로교통에 관한 현지 법규를 준수할 책임은 전적으로 사용자에게 있습니다.
+
+오닉파일럿은 독립적인 오픈소스 프로젝트입니다. 현대자동차(Hyundai Motor Company), IONIQ, comma.ai 및 CarrotPilot과 제휴 관계가 없으며, 이들로부터 공식 지지나 후원을 받지 않습니다.
+
 ## Development
 
 Use the repository's Python, Node, replay, and simulation tests to evaluate changes locally. Recorded telemetry and synthetic inputs support reproducible experiments. Test results describe the tested inputs and environment.
