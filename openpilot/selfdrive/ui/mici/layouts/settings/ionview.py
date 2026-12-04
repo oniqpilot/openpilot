@@ -1,0 +1,146 @@
+"""「아이온뷰 연결」: the QR, address and token to pair the ionview phone app, the bridge's status, and 「토큰 새로 만들기」."""
+from collections.abc import Callable
+
+import pyray as rl
+
+from openpilot.selfdrive.ionview_setup.setupd import set_bridge_without_setup
+from openpilot.selfdrive.ui.carrot_web import fit_single_line_font_size
+from openpilot.selfdrive.ui.ionview_pairing import PairingState, ws_address
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
+from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.system.ui.widgets.slider import LargerSlider
+
+WHITE = rl.Color(255, 255, 255, int(255 * 0.9))
+GREY = rl.Color(0xAA, 0xAA, 0xAA, 255)
+CAPTION_GREY = rl.Color(135, 135, 135, 255)
+PLACEHOLDER_BG = rl.Color(38, 38, 38, 255)
+
+
+class _PairingCard(Widget):
+  """QR on the left; status, address and token on the right."""
+
+  QR_SIZE = 224
+  GAP = 20
+
+  def __init__(self, state: PairingState):
+    super().__init__()
+    self.set_rect(rl.Rectangle(0, 0, gui_app.width - 40, gui_app.height))
+    self._state = state
+    self._qr = QRCodeTexture()
+    self._status = UnifiedLabel("", font_size=28, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.05)
+    self._no_qr = UnifiedLabel("", font_size=28, font_weight=FontWeight.SEMI_BOLD, text_color=GREY,
+                               alignment=TextAlignment.CENTER, alignment_vertical=TextAlignmentVertical.MIDDLE)
+
+  def _update_state(self):
+    self._state.refresh(rl.get_time())
+    view = self._state.view
+    self._qr.set_data(view.url)
+    self._status.set_text(view.status)
+    self._no_qr.set_text(tr("Connect to Wi-Fi to show the QR code") if view.enabled else
+                         tr("Turn on the ionview bridge to show the QR code"))
+
+  def _render(self, rect: rl.Rectangle):
+    view = self._state.view
+    qr_rect = rl.Rectangle(rect.x, rect.y + (rect.height - self.QR_SIZE) / 2, self.QR_SIZE, self.QR_SIZE)
+    if not self._qr.render(qr_rect):
+      rl.draw_rectangle_rounded(qr_rect, 0.08, 8, PLACEHOLDER_BG)
+      self._no_qr.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
+
+    x = qr_rect.x + qr_rect.width + self.GAP
+    width = rect.x + rect.width - x
+    self._status.render(rl.Rectangle(x, rect.y + 8, width, 112))  # up to 3 lines
+    self._field(x, rect.y + 124, width, tr("address"), ws_address(view.addr) if view.addr else "-")
+    self._field(x, rect.y + 180, width, tr("token"), view.token or "-")
+
+  @staticmethod
+  def _field(x: float, y: float, width: float, caption: str, value: str):
+    gui_label(rl.Rectangle(x, y, width, 22), caption, 20, CAPTION_GREY, alignment=TextAlignment.LEFT,
+              alignment_vertical=TextAlignmentVertical.TOP)
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    size = fit_single_line_font_size(28, measure_text_cached(font, value, 28).x, width)
+    while size > 1 and measure_text_cached(font, value, size).x > width:
+      size -= 1
+    gui_label(rl.Rectangle(x, y + 24, width, 30), value, size, WHITE, font_weight=FontWeight.SEMI_BOLD,
+              alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP, elide_right=False)
+
+  def __del__(self):
+    self._qr.destroy()
+
+
+class _NewTokenDialog(BigDialogBase):
+  """The confirm step: what a new token means, then a slider."""
+
+  def __init__(self, confirm_callback: Callable[[], None]):
+    super().__init__()
+    self._confirm_callback = confirm_callback
+    self._warning = UnifiedLabel(tr("Phones connected now will have to connect again with the new token."), font_size=32,
+                                 font_weight=FontWeight.BOLD, text_color=WHITE, alignment=TextAlignment.CENTER,
+                                 alignment_vertical=TextAlignmentVertical.MIDDLE, line_height=1.1)
+    self._slider = self._child(LargerSlider(tr("slide to make"), confirm_callback=self._on_confirm, green=False))
+    self._slider.set_enabled(lambda: self.enabled and not self.is_dismissing)
+
+  def _on_confirm(self):
+    self.dismiss(self._confirm_callback)
+
+  def _update_state(self):
+    super()._update_state()
+    if self.is_dismissing and not self._slider.confirmed:
+      self._slider.reset()
+
+  def _render(self, rect: rl.Rectangle):
+    slider = self._slider.rect
+    slider_y = rect.y + rect.height - slider.height - 8
+    self._warning.render(rl.Rectangle(rect.x + 24, rect.y + 8, rect.width - 48, slider_y - rect.y - 12))
+    self._slider.render(rl.Rectangle(rect.x + (rect.width - slider.width) / 2, slider_y, slider.width, slider.height))
+
+
+# Both labels wrap to two lines in Korean, and two lines of Hangul overlap at the buttons' default line height (0.9).
+HANGUL_LINE_HEIGHT = 1.15
+
+
+class HangulParamControl(BigParamControl):
+  def __init__(self, text: str, param: str, toggle_callback: Callable[[bool], None] | None = None):
+    super().__init__(text, param, toggle_callback=toggle_callback)
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+
+
+class IonviewBridgeToggle(BigToggle):
+  def __init__(self, toggle_callback: Callable[[bool], None]):
+    super().__init__(tr("ionview bridge"), initial_state=ui_state.params.get_bool("IonviewBridgeEnabled"),
+                     toggle_callback=lambda enabled: self._apply(enabled, toggle_callback))
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+
+  def _apply(self, enabled: bool, toggle_callback: Callable[[bool], None]):
+    params = ui_state.params
+    set_bridge_without_setup(params, enabled)
+    actual = params.get_bool("IonviewBridgeEnabled")
+    self.set_checked(actual)
+    toggle_callback(actual)
+
+
+class _NewTokenButton(BigButton):
+  def __init__(self):
+    super().__init__(tr("make a new token"))
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+
+
+class IonviewConnectLayout(NavScroller):
+  def __init__(self):
+    super().__init__()
+    self._state = PairingState(ui_state.params, started=lambda: ui_state.started)
+    self._new_token_btn = _NewTokenButton()
+    self._new_token_btn.set_click_callback(
+      lambda: gui_app.push_widget(_NewTokenDialog(lambda: self._state.rotate(rl.get_time()))))
+    self._scroller.add_widgets([_PairingCard(self._state), self._new_token_btn])
+
+  def show_event(self):
+    super().show_event()
+    self._state.refresh(rl.get_time(), force=True)

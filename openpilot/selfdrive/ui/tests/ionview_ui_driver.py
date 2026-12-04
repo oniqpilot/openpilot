@@ -1,0 +1,1202 @@
+"""Drives the real ionview widgets in a hidden window and prints what happened as one JSON line.
+
+Run by test_ionview_ui_flows.py in its own process (a raylib window is per process), with that test's OPENPILOT_PREFIX:
+  python ionview_ui_driver.py <scenario>
+"""
+import json
+import os
+import sys
+import time
+
+import pyray as rl
+
+os.environ.setdefault("SCALE", "1")
+
+from openpilot.common.params import Params
+
+TOKEN = "Qm3x-T9pL_aZ2kVw"
+
+
+def main(scenario: str) -> dict:
+  params = Params()
+  params.put("LanguageSetting", os.environ.get("IONPILOT_UI_LANGUAGE", "main_ko"))
+  rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+  from openpilot.system.ui.lib.application import MousePos, gui_app
+  if scenario == "update_settings_note_displacement":
+    # Keep the device width for elision and make the third note fully visible.
+    gui_app._height = gui_app._scaled_height = 260
+  gui_app.init_window("ionview ui driver")
+  frames = gui_app.render()
+
+  def run(seconds: float = 0.0, count: int = 3) -> None:
+    end = time.monotonic() + seconds
+    for _ in range(count):
+      next(frames)
+    while time.monotonic() < end:
+      next(frames)
+
+  def top() -> str:
+    return type(gui_app._nav_stack[-1]).__name__
+
+  tap = MousePos(0, 0)
+  out: dict = {}
+
+  if scenario == "big_toggles":
+    from openpilot.selfdrive.ionview_setup.setupd import may_run
+    from openpilot.selfdrive.ui.layouts.settings.developer import DeveloperLayout
+
+    params.put_bool("IonviewBridgeEnabled", False)
+    params.put_bool("IonviewSetupOpen", True)
+    dev = DeveloperLayout()
+    gui_app.push_widget(dev)
+    run()
+    for name, item, key in (("bridge", dev._ionview_toggle, "IonviewBridgeEnabled"),
+                            ("terminal", dev._web_terminal_toggle, "IonpilotWebTerminalAllowed")):
+      item.action_item.toggle._handle_mouse_release(tap)
+      out[f"{name}_on"] = (params.get_bool(key), bool(params.get("IonviewBridgeToken")))
+      if name == "bridge":
+        out["settings_no_setup"] = (params.get_bool("IonviewSetupOpen"), may_run(params, running=False))
+      item.action_item.toggle._handle_mouse_release(tap)
+      out[f"{name}_off"] = params.get_bool(key)
+    return out
+
+  if scenario == "mici_home":
+    return drive_home(params, run)
+
+  if scenario == "language_picker":
+    return drive_language(params, run, top)
+
+  if scenario == "phone_setup":
+    return drive_phone_setup(params, run, top)
+
+  if scenario == "software_card":
+    return drive_software_card(params, run, os.environ["CARD_BRANCH"])
+
+  if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
+                  "update_stays_open", "update_prompt", "update_settings_visibility", "update_settings_long_version", "update_settings_elided",
+                  "update_settings_note_displacement"):
+    return drive_update(scenario, params, run, top, tap)
+
+  from openpilot.selfdrive.ui.ionview_pairing import connect_url
+
+  if scenario == "mici_panel":
+    from openpilot.selfdrive.ionview_setup.setupd import may_run
+    from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup
+    from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
+
+    class FailingSetupParams:
+      def __getattr__(self, key):
+        return getattr(params, key)
+
+      def put_bool(self, key, value):
+        if (key, value) not in (("IonviewBridgeEnabled", True), ("IonviewSetupOpen", False)):
+          params.put_bool(key, value)
+
+    dev = DeveloperLayoutMici()
+    gui_app.push_widget(dev)
+    run()
+    out["start"] = (dev._ionview_toggle._checked, dev._ionview_connect_btn.is_visible, params.get("IonviewBridgeToken"))
+    setup = PhoneSetup(FailingSetupParams(), lambda: True, lambda: False)
+    out["stale_after_failure"] = (setup.open(), params.get_bool("IonviewSetupOpen"), may_run(params, running=False))
+    dev._ionview_toggle._handle_mouse_release(tap)
+    run()
+    out["tapped_on"] = (params.get_bool("IonviewBridgeEnabled"), bool(params.get("IonviewBridgeToken")),
+                        dev._ionview_connect_btn.is_visible)
+    out["settings_no_setup"] = (params.get_bool("IonviewSetupOpen"), may_run(params, running=False))
+    params.put_bool("IonviewBridgeEnabled", False)  # carrot web, while the panel stays open
+    run(1.5)
+    out["web_off"] = (dev._ionview_toggle._checked, dev._ionview_connect_btn.is_visible)
+    params.put_bool("IonviewBridgeEnabled", True)
+    run(1.5)
+    out["web_on"] = (dev._ionview_toggle._checked, dev._ionview_connect_btn.is_visible)
+    dev._web_terminal_toggle._handle_mouse_release(tap)
+    out["terminal_tapped"] = params.get_bool("IonpilotWebTerminalAllowed")
+    dev._ionview_connect_btn._click_callback()
+    run(0.5)
+    out["opened"] = top()
+    return out
+
+  from openpilot.selfdrive.ui.mici.layouts.settings.ionview import IonviewConnectLayout
+  params.put_bool("IonviewBridgeEnabled", True)
+  params.put("IonviewBridgeToken", TOKEN)
+  layout = IonviewConnectLayout()
+  addr = ["10.0.0.5"]
+  layout._state._lookup = lambda iface: addr[0]
+  gui_app.push_widget(layout)
+  run(0.3)
+  card = layout._scroller.items[0]
+  out["qr"] = (card._qr._data, card._qr.available)
+  out["expected"] = connect_url("10.0.0.5", TOKEN)
+
+  # Spy on the draw call the card's QR uses: what reaches the screen, not only what was allocated.
+  drawn: list = []
+  real_draw = rl.draw_texture_pro
+
+  def spy_draw(texture, source, dest, origin, rotation, tint):
+    drawn.append((texture.id, int(dest.width), int(dest.height)))
+    return real_draw(texture, source, dest, origin, rotation, tint)
+  rl.draw_texture_pro = spy_draw
+
+  def qr_draws() -> int:
+    """QR-sized draws of the card's own texture in the next frames."""
+    drawn.clear()
+    run(count=3)
+    texture = card._qr._texture
+    return sum(1 for tid, w, h in drawn if texture is not None and tid == texture.id and (w, h) == (card.QR_SIZE, card.QR_SIZE))
+  out["qr_draws"] = qr_draws()
+
+  if scenario == "qr_updates":
+    addr[0] = "10.0.0.6"
+    run(1.5)
+    out["moved"] = (card._qr._data, card._qr.available)
+    params.put("IonviewBridgeToken", "other-token-0001")
+    run(1.5)
+    out["retokened"] = (card._qr._data, card._qr.available)
+    addr[0] = None
+    run(1.5)
+    out["no_wifi"] = (card._qr._data, card._qr.available)
+    out["no_wifi_draws"] = qr_draws()
+    return out
+
+  if scenario == "bridge_off":
+    params.put_bool("IonviewBridgeEnabled", False)
+    run(1.5)
+    out["off"] = (card._qr._data, card._qr.available, card._status.text)
+    out["off_draws"] = qr_draws()
+    return out
+
+  if scenario in ("rotate_confirm", "rotate_cancel"):
+    layout._new_token_btn._click_callback()
+    run(0.5)
+    out["dialog"] = top()
+    out["token_while_open"] = params.get("IonviewBridgeToken")
+    dialog = gui_app._nav_stack[-1]
+    if scenario == "rotate_confirm":
+      dialog._slider._confirmed_time = rl.get_time()  # the slider swiped all the way: what a completed drag sets
+    else:
+      dialog.dismiss()  # swiped down: the back gesture
+    run(1.5)
+    out["after"] = (top(), params.get("IonviewBridgeToken"), card._qr._data)
+    return out
+
+  raise SystemExit(f"unknown scenario {scenario}")
+
+
+def drive_phone_setup(params, run, top) -> dict:
+  from pathlib import Path
+  from tempfile import TemporaryDirectory
+
+  from pytest import MonkeyPatch
+
+  from openpilot.selfdrive.ionview_setup.intro import IntroRecord
+  from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup
+  from openpilot.selfdrive.ui.mici.layouts import ionpilot_firstrun as screen
+  from openpilot.selfdrive.ui.mici.layouts import main as main_module
+  from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
+  from openpilot.system.ui.widgets import Widget
+
+  class CameraPlaceholder(Widget):
+    def __init__(self, bookmark_callback):
+      super().__init__()
+
+    def _render(self, rect):
+      pass
+
+    def is_swiping_left(self):
+      return False
+
+    def set_cluster_hud_connected(self, *args):
+      pass
+
+  def tap(widget):
+    hit = widget._hit_rect
+    assert hit.width > 0 and hit.height > 0
+    pos = MousePos(hit.x + hit.width / 2, hit.y + hit.height / 2)
+    now = time.monotonic()
+    with gui_app._mouse._lock:
+      gui_app._mouse._events.extend((
+        MouseEvent(pos, 0, True, False, True, now),
+        MouseEvent(pos, 0, False, True, False, now + 0.001),
+      ))
+    run(count=1)
+
+  def shot(name):
+    if folder := os.environ.get("IONPILOT_FIRSTRUN_SHOTS"):
+      rl.rl_draw_render_batch_active()
+      image = rl.load_image_from_screen()
+      try:
+        assert rl.export_image(image, str(Path(folder) / f"{name}.png"))
+      finally:
+        rl.unload_image(image)
+
+  with TemporaryDirectory() as folder, MonkeyPatch.context() as patch:
+    record = IntroRecord(str(Path(folder) / "intro.json"))
+    params.put("CarSelected3", "MOCK")
+    params.put("IonviewBridgeToken", TOKEN)  # synthetic pairing token, including in captures
+    params.remove("HasAcceptedTerms")
+    params.remove("CompletedTrainingVersion")
+    ip = [None]
+    setup = PhoneSetup(params, ui_state.is_offroad, record.done, lookup=lambda _: ip[0])
+    patch.setattr(screen, "phone_setup", lambda: setup)
+    patch.setattr(main_module, "AugmentedRoadView", CameraPlaceholder)
+
+    home = main_module.MiciMainLayout()
+    run(0.5)
+    out = {"before_training": top()}
+    home._onboarding_window._on_terms_accepted()
+    run(0.5)
+    out["during_training"] = top()
+    home._onboarding_window._on_completed_training()
+    run(1.5)
+    guide = gui_app.get_active_widget()
+    assert isinstance(guide, screen.PhoneSetupGuide), f"first-run guide missing after onboarding: {top()}"
+    out.update(offered=top(), before_tap=(setup.active(), params.get_bool("IonviewBridgeEnabled")),
+               title=guide._title.text, action=guide._open_button._label._text)
+    shot("phone-setup")
+    tap(guide._close_button)
+    run(1.0)
+    out["not_now"] = (top(), params.get_bool("IonviewSetupOpen"), params.get_bool("IonviewBridgeEnabled"))
+
+    settings = DeviceLayoutMici()
+    gui_app.push_widget(settings)
+    run(0.5)
+    entry = next(item for item in settings._scroller.items if isinstance(item, screen.PhoneSetupButton))
+    settings._scroller.scroll_to(entry.rect.x - 20)
+    run(0.5)
+    tap(entry)
+    run(0.6)
+    out["opened_from_settings"] = top()
+    guide = gui_app.get_active_widget()
+    tap(guide._open_button)
+    run(0.5)
+    window_path = Path(params.get_param_path("IonviewSetupOpen"))
+    window = window_path.stat().st_ino
+    out["waiting_for_wifi"] = not guide._qr.available and setup.active()
+    ip[0] = "192.168.1.7"
+    run(1.2)
+    out["qr"] = (guide._qr.available, guide._qr._data, guide._title.text)
+    out["window_unchanged_after_render"] = window_path.stat().st_ino == window
+    shot("phone-setup-qr")
+
+    record.mark()
+    params.put_bool("IonviewSetupOpen", False)
+    run(1.5)
+    out["closed"] = top()
+    out["completed_hidden"] = not entry.is_visible
+    Path(record.path).unlink()
+    run(0.75)
+    out["reset_visible"] = entry.is_visible
+    out["language_still_available"] = any(type(item).__name__ == "IonpilotLanguageBigButton" and item.is_visible
+                                           for item in settings._scroller.items)
+
+    settings._scroller.scroll_to(entry.rect.x - 20)
+    run(0.5)
+    tap(entry)
+    run(0.6)
+    guide = gui_app.get_active_widget()
+    tap(guide._open_button)
+    run(0.5)
+    assert guide._qr.available and setup.active()
+    standstill_handoff = os.environ.get("IONPILOT_FIRSTRUN_ONROAD") == "standstill"
+    camera_scrolls = []
+    scroll_to = home._scroll_to
+
+    def observe_scroll(layout):
+      if layout is home._onroad_layout:
+        camera_scrolls.append(top())
+      scroll_to(layout)
+
+    patch.setattr(home, "_scroll_to", observe_scroll)
+    if standstill_handoff:
+      ui_state.started = True
+      home._prev_standstill = True
+      assert not ui_state.sm["carState"].standstill
+    else:
+      assert not ui_state.started
+    params.put_bool("IsOnroad", True)
+    run(count=1)
+    out["onroad_first_frame"] = (top(), guide._qr.available, gui_app.widget_in_stack(guide))
+    out["camera_scrolls"] = camera_scrolls
+    out["ui_started"] = ui_state.started
+    return out
+
+
+def drive_language(params, run, top) -> dict:
+  """The device panel's 언어 entry: the picker, what a tap writes, and that onroad it does nothing."""
+  from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_language as screen
+  from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
+  from openpilot.system.ui.lib.application import gui_app
+  out: dict = {}
+  panel = DeviceLayoutMici()
+  gui_app.push_widget(panel)
+  run(0.3)
+  items = panel._scroller.items
+  entry = next(w for w in items if isinstance(w, screen.IonpilotLanguageBigButton))
+  names = [type(w).__name__ for w in items]
+  out["order"] = [n for n in names if n in ("IonpilotUpdateBigButton", "SoftwareInfoLayoutMici", "IonpilotLanguageBigButton")]
+  out["entry"] = (entry.text, entry.value)
+  entry._click_callback()
+  run(0.5)
+  out["opened"] = top()
+  picker = gui_app._nav_stack[-1]
+  out["choices"] = [(b.text, b.value) for b in picker._buttons.values()]
+
+  real_offroad = screen.offroad
+  screen.offroad = lambda: False  # driving
+  picker._pick("main_en")
+  out["onroad"] = (params.get("LanguageSetting"), gui_app._window_close_requested, top())
+  screen.offroad = real_offroad
+
+  picker._buttons["main_ko"]._click_callback()  # the language already shown: stored, no restart
+  out["same"] = (params.get("LanguageSetting"), gui_app._window_close_requested, top())
+  entry._click_callback()
+  run(0.3)
+  gui_app._nav_stack[-1]._buttons["main_en"]._click_callback()
+  out["english"] = (params.get("LanguageSetting"), gui_app._window_close_requested, top())
+  return out
+
+
+def drive_update(scenario: str, params, run, top, tap) -> dict:
+  """The 「이온파일럿 업데이트」 screen: card states, the buttons' requests, the three settings.
+
+  The params and the staged record are written the way system/updated writes them: one pass record per finished pass
+  (IonpilotUpdaterPass, done = the request it took), one release record (IonpilotNewRelease), the staged record after
+  finalize. The manager's adoption (adopt_target) runs where the manager loop would.
+  """
+  import tempfile
+  from pathlib import Path
+  staging = Path(tempfile.mkdtemp())  # updated's staging root, read when updated is first imported
+  os.environ["UPDATER_STAGING_ROOT"] = str(staging)
+  finalized = staging / "finalized"
+  finalized.mkdir()
+  marker = finalized / ".overlay_consistent"
+  os.sync = lambda: None  # set_consistent_flag syncs the whole disk, which can take minutes on a dev machine
+  from openpilot.selfdrive.ionview import staged_record
+  from openpilot.selfdrive.ionview.update_policy import adopt_target, resolve_pick
+  from openpilot.selfdrive.ui import ionpilot_update as upd
+  from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as screen
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
+  installed, remote_c, remote_d = "a" * 40, "c" * 40, "d" * 40
+  staged = {"commit": remote_c}
+  installed_tree = staging / "installed"
+  (installed_tree / ".git").mkdir(parents=True)
+  git_ref = installed_tree / ".git" / "HEAD"
+  git_ref.touch()
+  overlay_init = installed_tree / ".overlay_init"
+  overlay_init.touch()
+  screen.staged_check = upd.StagedCheck(str(finalized), head=lambda: staged["commit"], install_dir=str(installed_tree))
+  signals: list[str] = []
+
+  def wake():  # the real one runs pkill against system.updated.updated; record which request it woke updated for
+    request = params.get("IonpilotUpdateRequest")
+    signals.append(request["kind"] if request else "none")
+  screen.signal_updater = wake
+  out: dict = {}
+  params.put("GitBranch", "ionpilot")
+  params.put("GitCommit", installed)
+
+  def publish(pick, ok=True, remote=remote_c):
+    request = params.get("IonpilotUpdateRequest")
+    params.put("IonpilotUpdaterPass", {"done": request["id"] if request else 0, "pick": pick, "ok": ok,
+                                       "remote": remote if ok else None})
+
+  def release(branch, version, notes, commit=remote_c):
+    params.put("IonpilotNewRelease", {"branch": branch, "commit": commit, "version": version, "notes": notes})
+
+  def stage(branch, commit, version="2026.12.1", notes=("준비된 빌드의 변경 사항",)):
+    staged["commit"] = commit
+    marker.touch()
+    staged_record.write_record(str(finalized), branch, commit, version, notes)
+
+  def tap_update(button):
+    button._handle_mouse_press(tap)
+    button._handle_mouse_release(tap)
+
+  def scroll_to_update_button(layout, button):
+    layout._scroller.scroll_to(button.rect.x - 24)
+    run(0.4)
+
+  def queue_update_tap(button):
+    from pytest import MonkeyPatch
+
+    hit = button._hit_rect
+    assert hit.width > 0 and hit.height > 0
+    pos = MousePos(hit.x + hit.width / 2, hit.y + hit.height / 2)
+    now = time.monotonic()
+    events = (MouseEvent(pos, 0, True, False, True, now),
+              MouseEvent(pos, 0, False, True, False, now + 0.001))
+    releases = 0
+    handle_release = button._handle_mouse_release
+
+    def count_release(pos):
+      nonlocal releases
+      releases += 1
+      handle_release(pos)
+
+    with MonkeyPatch.context() as patch:
+      patch.setattr(button, "_handle_mouse_release", count_release)
+      with gui_app._mouse._lock:
+        gui_app._mouse._events.extend(events)
+      run(count=1)
+    assert releases == 1, f"queued touch did not reach {button.text}: {hit}"
+
+  if scenario in ("update_settings_elided", "update_settings_note_displacement"):
+    from pytest import MonkeyPatch
+
+    branch = "ionpilot"
+    prefix = "W" * 39
+    params.put("UpdaterState", "idle")
+    displace_note = scenario == "update_settings_note_displacement"
+    notes = ("첫 번째 변경 사항", "두 번째 변경 사항", "세 번째 변경 사항") if displace_note else ("준비된 빌드의 변경 사항",)
+    stage(branch, remote_c, prefix + "A", notes=notes)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    card, button = layout._card, layout._reboot_btn
+    original_draw = rl.draw_text_ex
+
+    def draw_card_version():
+      visible_versions = []
+
+      def capture(font, text, pos, size, spacing, color):
+        if text.startswith("0.0.0-dev") and "WWW" in text:
+          visible_versions.append(text)
+        original_draw(font, text, pos, size, spacing, color)
+
+      with MonkeyPatch.context() as patch:
+        patch.setattr(rl, "draw_text_ex", capture)
+        run(0.5)
+      assert visible_versions
+      return visible_versions[-1]
+
+    out["card_text_a"] = draw_card_version()
+    if displace_note:
+      out["initial_rendered_notes"] = card._rendered_notes
+      out["all_initial_notes_visible"] = card._rendered_notes_complete
+    scroll_to_update_button(layout, button)
+    out["button_text_a"] = button._sub_label.rendered_lines
+
+    stage(branch, remote_d, prefix + "B", notes=notes)
+    if displace_note:
+      params.put("UpdateFailedCount", 1)
+    layout._scroller.scroll_panel.set_offset(0)
+    layout._poll._next = 0
+    out["card_text_b"] = draw_card_version()
+    out["card_after_replacement"] = card.rendered_build
+    if displace_note:
+      out["replacement_card_notes"] = card._view.notes
+    scroll_to_update_button(layout, button)
+    out["button_text_b"] = button._sub_label.rendered_lines
+    queue_update_tap(button)
+    out["indistinguishable_rejected"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists())
+    if displace_note:
+      return out
+
+    params.put("UpdateFailedCount", 1)
+    layout._scroller.scroll_panel.set_offset(0)
+    layout._poll._next = 0
+    run(0.5)
+    out["warning_notes"] = layout._card._view.notes
+    out["card_after_warning"] = card.rendered_build
+    scroll_to_update_button(layout, button)
+    queue_update_tap(button)
+    out["indistinguishable_with_warning_rejected"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists())
+
+    stage(branch, remote_d, prefix + "B", notes=("이제 화면에 보이는 다른 변경 사항",))
+    layout._scroller.scroll_panel.set_offset(0)
+    layout._poll._next = 0
+    run(0.5)
+    out["card_after_note_change"] = card.rendered_build
+    scroll_to_update_button(layout, button)
+    queue_update_tap(button)
+    out["visible_note_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_d))
+    return out
+
+  if scenario == "update_settings_long_version":
+    from openpilot.system.ui.lib.application import FontWeight
+    from openpilot.system.ui.lib.text_measure import measure_text_cached
+
+    branch = "ionpilot"
+    version = "2026.12.4-rc.1234"
+    params.put("UpdaterState", "idle")
+    stage(branch, remote_d, version)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.5)
+    card = layout._card
+    out["card_widths"] = (measure_text_cached(gui_app.font(FontWeight.SEMI_BOLD), card._view.versions, 26).x, card.rect.width - 16)
+    out["rendered_card"] = card.rendered_build
+
+    button = layout._reboot_btn
+    scroll_to_update_button(layout, button)
+    label = button._sub_label
+    out["button_widths"] = (measure_text_cached(label._font, button.value, label.font_size, label._spacing_pixels).x, label.rect.width)
+    out["card_offscreen"] = not rl.check_collision_recs(card.rect, layout._scroller.rect)
+    queue_update_tap(button)
+    out["approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_d))
+    return out
+
+  if scenario == "update_settings_visibility":
+    branch = "ionpilot"
+    params.put("UpdaterState", "idle")
+    publish(branch, remote="e" * 40)
+    stage(branch, remote_c)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.5)
+    button = layout._reboot_btn
+
+    def show_clipped_button():
+      layout._scroller.scroll_to(button.rect.x - (gui_app.width - 245))
+      run(0.5)
+
+    show_clipped_button()
+    label = button._sub_label.rect
+    visible = rl.get_collision_rec(label, button._hit_rect)
+    out["trailing_space_clipped"] = 0 < visible.width < label.width and visible.x == label.x
+    out["card_offscreen"] = not rl.check_collision_recs(layout._card.rect, layout._scroller.rect)
+    queue_update_tap(button)
+    out["clipped_label_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_c))
+
+    params.put_bool("DoReboot", False)
+    screen.apply_controller = screen.ApplyController()
+    replacement = "f" * 40
+    layout._scroller.scroll_to(button.rect.x - (gui_app.width - button.LABEL_HORIZONTAL_PADDING - 4))
+    stage(branch, replacement, "2026.12.2")
+    layout._poll._next = 0
+    run(0.5)
+    label = button._sub_label.rect
+    out["version_sliver_width"] = rl.get_collision_rec(label, button._hit_rect).width
+    queue_update_tap(button)
+    out["version_sliver_rejected"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(), button._rendered_key)
+    show_clipped_button()
+    queue_update_tap(button)
+    out["full_version_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, replacement))
+    params.put_bool("DoReboot", False)
+    screen.apply_controller = screen.ApplyController()
+
+    stage(branch, remote_c)
+    layout._poll._next = 0
+    run()
+    stage(branch, remote_d, notes=("같은 버전의 다른 빌드",))
+    layout._poll._next = 0
+    run()
+    queue_update_tap(button)
+    out["same_version_rejected"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
+                                     button._rendered_key, button.value)
+
+    release(branch, "2026.12.3", ["받는 중인 빌드의 변경 사항"], commit="e" * 40)
+    params.put("UpdaterState", "downloading...")
+    layout._scroller.scroll_panel.set_offset(0)
+    layout._poll._next = 0
+    run(0.5)
+    out["downloading_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._card.rendered_build)
+    params.put("UpdaterState", "idle")
+    layout._poll._next = 0
+    layout._scroller.scroll_panel.set_offset(0)
+    run(0.5)
+    out["card_after_return"] = layout._card.rendered_build
+    show_clipped_button()
+    queue_update_tap(button)
+    out["after_card_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_d))
+    return out
+
+  if scenario == "update_entry":
+    from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
+    publish("ionpilot")
+    device_panel = DeviceLayoutMici()
+    gui_app.push_widget(device_panel)
+    run(0.3)
+    names = [type(w).__name__ for w in device_panel._scroller.items]
+    out["items"] = names
+    entry = next(w for w in device_panel._scroller.items if isinstance(w, screen.IonpilotUpdateBigButton))
+    out["entry"] = (entry.text, entry.value)
+    entry._click_callback()
+    run(0.5)
+    out["opened"] = top()
+    return out
+
+  if scenario == "update_offer":
+    # gate r4 item 4: 받기 asks for the branch of the offer on screen, even if another pick was adopted since
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    params.put("UpdaterTargetBranch", "ionpilot")
+    params.put("IonpilotTargetBranch", "ionpilot")
+    publish("ionpilot")
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(1.0)
+    out["offer"] = (layout._card._view.status.split(" · ")[0], layout._fetch_btn.is_visible)
+    params.put("UpdaterTargetBranch", "ionpilot-beta")  # the stock selector or carrot web
+    adopt_target(params)  # the manager loop, before the screen's next refresh
+    layout._fetch_btn._click_callback()
+    out["request"] = params.get("IonpilotUpdateRequest")
+    out["signals"] = list(signals)
+    return out
+
+  if scenario == "update_reopen":
+    # gate r6/r7: 받기 (request 2) is taken, updated is killed mid-download and restarted while the screen is closed;
+    # only request 1 was ever published. The screen really leaves and re-enters the stack (show_event), and the card is
+    # read right after the reopen, before any frame.
+    from openpilot.system.ui.widgets import Widget
+
+    class Parent(Widget):  # the device panel the update screen opens from
+      def _render(self, rect):
+        pass
+    upd.UPDATER_TIMEOUT = 1.0
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    params.put("IonpilotUpdateRequest", {"id": 1, "kind": "check", "pick": "ionpilot"})
+    publish("ionpilot")  # done 1
+    gui_app.push_widget(Parent())
+    layout = screen.IonpilotUpdateLayout()
+    shows = []
+    real_show = layout.show_event
+
+    def counted_show():
+      shows.append(1)
+      real_show()
+    layout.show_event = counted_show
+    gui_app.push_widget(layout)
+    run(0.3)
+    layout._fetch_btn._click_callback()  # request 2
+    out["tapped"] = (params.get("IonpilotUpdateRequest")["id"], layout._card._view.status, len(shows))
+    gui_app.pop_widget()  # away while updated takes it, downloads, is killed and restarts
+    out["closed"] = [type(w).__name__ for w in gui_app._nav_stack]
+    params.put("IonpilotUpdateTaken", 2)
+    params.put("UpdaterState", "idle")
+    gui_app.push_widget(layout)
+    v = layout._card._view  # no frame yet: only the reopen ran
+    out["reopened"] = (top(), len(shows), v.status.split(" · ")[0], v.can_fetch, layout._pending is None)
+    return out
+
+  if scenario == "update_stays_open":
+    # gate r8: the same interrupted download, but the screen stays open the whole time: only its periodic poll can
+    # end the tap (no show_event runs)
+    from openpilot.system.ui.widgets import Widget
+
+    class Parent(Widget):  # the device panel the update screen opens from
+      def _render(self, rect):
+        pass
+    upd.UPDATER_TIMEOUT = 1.0
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    params.put("IonpilotUpdateRequest", {"id": 1, "kind": "check", "pick": "ionpilot"})
+    publish("ionpilot")  # done 1
+    gui_app.push_widget(Parent())
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    shows = []
+    real_show = layout.show_event
+    layout.show_event = lambda: (shows.append(1), real_show())
+    run(0.3)
+    layout._fetch_btn._click_callback()  # request 2
+    out["tapped"] = (params.get("IonpilotUpdateRequest")["id"], layout._card._view.status)
+    params.put("IonpilotUpdateTaken", 2)  # taken, killed, restarted: idle, only request 1 published
+    params.put("UpdaterState", "idle")
+    run(1.5)  # past the timeout, on screen all along
+    v = layout._card._view
+    out["polled"] = (top(), len(shows), v.status.split(" · ")[0], layout._fetch_btn.is_visible, layout._pending is None)
+    return out
+
+  if scenario == "update_prompt":
+    # Item 7: the main layout (home and alerts pages) is on top, offroad; updated stages builds as it does
+    from openpilot.system.ui.widgets import Widget
+    from openpilot.selfdrive.ui.mici.layouts import update_prompt
+    from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
+
+    class Main(Widget):  # MiciMainLayout: the prompt waits until nothing else is open on top of it
+      def _render(self, rect):
+        pass
+
+    class Settings(Widget):
+      def _render(self, rect):
+        pass
+    main = Main()
+    gui_app.push_widget(main)
+    gui_app.add_nav_stack_tick(update_prompt.PromptTick(main))
+    alerts = MiciOffroadAlerts()
+    params.put("UpdaterState", "idle")
+    params.put_bool("UpdateAvailable", False)  # stock's flag is not what the notice follows
+
+    def notice() -> tuple:
+      alerts.refresh()
+      item = alerts.alert_items[0]  # the top slot, stock's UpdateAvailable alert
+      return (item.alert_data.key, item.alert_data.visible, item._title_text, item._body_text)
+
+    def prompt():
+      widget = gui_app._nav_stack[-1]
+      return widget if isinstance(widget, update_prompt.UpdatePrompt) else None
+
+    def tap_prompt(button: str) -> None:  # a missing prompt shows up in the asserted screens, not as a crash here
+      if prompt() is not None:
+        tap_update(getattr(prompt(), button))
+
+    run(1.5)
+    out["before"] = (top(), notice())
+    stage("ionpilot", remote_c)
+    run(1.5)
+    out["notice"] = notice()
+    out["prompted"] = top()
+    out["question"] = prompt().question if prompt() else None
+    out["buttons"] = (prompt()._now_btn.text, prompt()._later_btn.text) if prompt() else None
+
+    ui_state.started = True  # driving off with the question open: it closes, and that is not 「나중에」
+    run(1.5)
+    out["onroad"] = top()
+    ui_state.started = False
+    run(1.5)
+    out["parked_again"] = top()
+
+    tap_prompt("_later_btn")
+    run(1.5)
+    out["after_later"] = (top(), notice(), screen.current_view().can_reboot)
+    out["later_approved"] = (finalized / staged_record.APPROVAL).exists()
+    run(2.5)
+    out["later_stays"] = top()
+
+    alerts.alert_items[0]._click_callback()  # the notice opens the question again, on request
+    run(1.0)
+    out["notice_tap"] = top()
+    tap_prompt("_later_btn")
+    run(1.5)
+
+    staged_record.clear_record(str(finalized))  # updated restarts at the next park and stages the same build again
+    run(1.5)
+    out["build_gone"] = (top(), notice()[1])
+    stage("ionpilot", remote_c)
+    run(1.5)
+    out["same_build_again"] = top()
+
+    gui_app.push_widget(Settings())  # the user is in settings when a newer build is staged
+    stage("ionpilot", remote_d)
+    run(1.5)
+    out["in_settings"] = top()
+    gui_app.pop_widget()
+    run(1.5)
+    out["new_build"] = top()
+
+    staged_record.clear_record(str(finalized))  # gone between the last poll and the tap
+    tap_prompt("_now_btn")
+    out["stale_tap"] = params.get_bool("DoReboot")
+    run(1.5)
+    out["stale_closed"] = top()
+
+    # Replace the staged build immediately before each tap, without rendering.
+    stage("ionpilot", remote_d)
+    run(1.5)
+    stage("ionpilot", remote_c)
+    tap_prompt("_now_btn")
+    out["replaced_now"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists())
+    stage("ionpilot", remote_d)
+    tap_prompt("_later_btn")
+    out["replaced_later"] = (top(), screen.apply_controller.state.later)
+
+    now_btn = prompt()._now_btn
+    now_btn._handle_mouse_press(tap)
+    stage("ionpilot", remote_c)
+    run(1.5)
+    refreshed_now = prompt()._rendered_key
+    now_btn._handle_mouse_release(tap)
+    out["replaced_during_now_press"] = (refreshed_now, params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists())
+
+    later_btn = prompt()._later_btn
+    later_btn._handle_mouse_press(tap)
+    stage("ionpilot", remote_d)
+    run(1.5)
+    refreshed_later = prompt()._rendered_key
+    later_btn._handle_mouse_release(tap)
+    out["replaced_during_later_press"] = (refreshed_later, top(), screen.apply_controller.state.later)
+
+    # Queue both events for the same frame that polls the replacement.
+    stage("ionpilot", remote_c)
+    prompt()._next_poll = 0
+    queue_update_tap(prompt()._now_btn)
+    out["now_before_draw"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
+                              prompt()._rendered_key)
+
+    scroll_to_update_button(prompt(), prompt()._later_btn)
+    stage("ionpilot", remote_d)
+    prompt()._next_poll = 0
+    queue_update_tap(prompt()._later_btn)
+    out["later_before_draw"] = (top(), screen.apply_controller.state.later, prompt()._card.polled_key)
+    prompt()._scroller.scroll_panel.set_offset(0)
+    run(0.4)
+
+    # Change the installed repository after the UI offered the staged build.
+    newer = overlay_init.stat().st_mtime_ns + 1_000_000_000
+    os.utime(git_ref, ns=(newer, newer))
+    tap_prompt("_now_btn")
+    out["dirty_installed_git"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(), notice()[1],
+                                  screen.current_view().can_reboot)
+    os.utime(overlay_init, ns=(newer, newer))
+    run(1.5)
+    ui_state.started = True  # the button is offroad only, even if the prompt is still on screen
+    tap_prompt("_now_btn")
+    out["onroad_tap"] = params.get_bool("DoReboot")
+    ui_state.started = False
+    run(1.5)
+    tap_prompt("_now_btn")
+    out["confirmed"] = params.get_bool("DoReboot")
+    out["approval_for_confirmed_build"] = staged_record.consume_approval(str(finalized), "ionpilot", remote_d)
+    run(1.5)
+    out["applying"] = (top(), notice()[1])
+    return out
+
+  if scenario == "update_one_sample":
+    # the manager adopts beta right after the screen sampled the pick for a render: the card and 받기 stay on that sample
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    params.put("IonpilotTargetBranch", "ionpilot")
+    publish("ionpilot")
+    real_pick = upd.effective_pick
+    sampled: list[str] = []
+
+    def adopt_after_the_sample(*args, **kwargs):
+      pick = real_pick(*args, **kwargs)
+      sampled.append(pick)
+      if len(sampled) == 1:
+        params.put("UpdaterTargetBranch", "ionpilot-beta")
+        adopt_target(params)
+      return pick
+    upd.effective_pick = adopt_after_the_sample
+    screen.effective_pick = adopt_after_the_sample
+    view = screen.current_view()
+    upd.effective_pick = screen.effective_pick = real_pick
+    out["view"] = (view.status.split(" · ")[0], view.can_fetch, view.pick)
+    return out
+
+  if scenario == "update_feedback":
+    upd.UPDATER_TIMEOUT = 1.0  # 10 s on the device
+    params.put("UpdaterState", "idle")
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.3)
+    out["before_check"] = (layout._card._view.status, layout._card._view.summary)
+
+    def dialog() -> str | None:
+      if top() != "BigDialog":
+        return None
+      text = gui_app._nav_stack[-1]._card.value
+      gui_app.pop_widget()
+      return text
+
+    def tap_check() -> tuple:
+      layout._check_btn._click_callback()
+      run(0.3)
+      shown = top()
+      return shown, dialog(), list(signals)
+
+    params.put_bool("DisableUpdates", True)
+    out["disabled"] = tap_check()
+    params.put_bool("DisableUpdates", False)
+    real_time_valid = screen.system_time_valid
+    screen.system_time_valid = lambda: False
+    out["no_clock"] = tap_check()
+    screen.system_time_valid = real_time_valid
+
+    out["tapped"] = tap_check()
+    out["request"] = params.get("IonpilotUpdateRequest")
+    out["waiting"] = (layout._card._view.status, layout._check_btn.is_visible)
+    run(1.5)  # updated never leaves idle: invalid clock loop, crashed, not running
+    out["no_answer"] = (layout._card._view.status, layout._check_btn.is_visible)
+
+    signals.clear()
+    layout._check_btn._click_callback()
+    params.put("UpdaterState", "checking...")
+    run(0.6)
+    out["answered"] = layout._card._view.status
+    params.put("UpdaterState", "idle")
+    publish("ionpilot", remote=installed)
+    run(0.6)
+    out["checked"] = layout._card._view.status
+
+    # updated takes the request and finishes the whole pass while the wake signal is still being dispatched
+    def wake_and_finish_at_once():
+      wake()
+      publish("ionpilot", remote=installed)
+    screen.signal_updater = wake_and_finish_at_once
+    layout._check_btn._click_callback()
+    run(1.5)
+    out["acknowledged"] = layout._card._view.status
+    screen.signal_updater = wake
+
+    params.put("UpdateFailedCount", 1)
+    params.put("LastUpdateException", "command failed: ['git', 'ls-remote', '--heads']\nfatal: unable to access")
+    publish("ionpilot", ok=False)
+    run(0.6)
+    out["failed"] = (layout._card._view.status, list(layout._card._view.notes))
+    release("ionpilot", "2026.12.2", [])  # a version found earlier; the latest check, offline, knows no remote
+    run(0.6)
+    out["failed_with_new"] = (layout._card._view.status, layout._fetch_btn.is_visible)
+    params.put("UpdateFailedCount", 0)
+
+    # a pick: the same blocker text, and the same timeout when updated never answers
+    def pick(branch) -> tuple:
+      signals.clear()
+      layout._channel_btn._click_callback()
+      run(0.5)
+      gui_app._nav_stack[-1]._buttons[branch]._click_callback()
+      run(0.8)  # the picker's dismiss animation, then the dialog
+      return params.get("UpdaterTargetBranch"), dialog(), list(signals)
+    params.put_bool("DisableUpdates", True)
+    rid = params.get("IonpilotUpdateRequest")["id"]
+    out["pick_blocked"] = (*pick("ionpilot-beta"), params.get("IonpilotUpdateRequest")["id"] == rid)
+    params.put_bool("DisableUpdates", False)
+    adopt_target(params)
+    out["pick_sent"] = pick("ionpilot")
+    out["pick_pending"] = (layout._card._view.status, layout._check_btn.is_visible)
+    run(1.5)  # the manager never adopts and updated never answers
+    out["pick_no_answer"] = (layout._card._view.status, layout._fetch_btn.is_visible, layout._reboot_btn.is_visible)
+    return out
+
+  params.put("UpdaterState", "idle")
+  params.put("UpdaterTargetBranch", "ionpilot-staging")  # picked in the stock selector, and adopted
+  params.put("IonpilotTargetBranch", "ionpilot-staging")
+  publish("ionpilot-staging")
+  release("ionpilot-staging", "2026.12.1", ["후방 차량을 더 빨리 보여줘요", "핫스팟에서는 자동으로 받지 않아요"])
+  layout = screen.IonpilotUpdateLayout()
+  gui_app.push_widget(layout)
+  run(0.3)
+
+  def shown() -> dict:
+    return {"status": layout._card._view.status, "check": layout._check_btn.is_visible, "fetch": layout._fetch_btn.is_visible,
+            "reboot": layout._reboot_btn.is_visible}
+
+  out["new"] = shown()
+  out["versions"] = layout._card._view.versions
+  layout._check_btn._click_callback()
+  layout._fetch_btn._click_callback()
+  out["signals"] = list(signals)
+  out["fetch_request"] = params.get("IonpilotUpdateRequest")
+
+  params.put("UpdaterState", "downloading...")
+  run(1.5)
+  out["downloading"] = shown()
+
+  params.put("UpdaterState", "idle")
+  stage("ionpilot-staging", remote_c)
+  publish("ionpilot-staging")
+  run(1.5)
+  out["ready"] = shown()
+  out["ready_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value)
+
+  publish("ionpilot-staging", remote=remote_d)  # the remote moved on to D while C is staged
+  release("ionpilot-staging", "2026.12.2", ["D 의 변경 사항"], commit=remote_d)
+  run(1.5)
+  out["ready_and_newer"] = shown()
+  out["ready_and_newer_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value,
+                                 layout._fetch_btn.value)
+  # Keep the download button visible for both staged builds so the touch still hits the reboot button.
+  publish("ionpilot-staging", remote="e" * 40)
+  run(1.0)
+  scroll_to_update_button(layout, layout._reboot_btn)
+  out["settings_card_offscreen"] = not rl.check_collision_recs(layout._card.rect, layout._scroller.rect)
+  stage("ionpilot-staging", remote_d, "2026.12.2")
+  tap_update(layout._reboot_btn)
+  out["reboot_replaced"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
+                            layout._card._view.staged_key)
+
+  stage("ionpilot-staging", remote_c)
+  run(1.0)
+  stage("ionpilot-staging", remote_d, "2026.12.2")
+  layout._poll._next = 0
+  queue_update_tap(layout._reboot_btn)
+  out["reboot_before_draw"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
+                               layout._reboot_btn._rendered_key, layout._reboot_btn.value)
+  queue_update_tap(layout._reboot_btn)
+  out["reboot_after_draw"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), "ionpilot-staging", remote_d))
+  params.put_bool("DoReboot", False)
+  screen.apply_controller = screen.ApplyController()
+
+  layout._reboot_btn._handle_mouse_press(tap)
+  stage("ionpilot-staging", remote_c)
+  run(1.5)
+  refreshed = layout._card._view.staged_key
+  layout._reboot_btn._handle_mouse_release(tap)
+  out["reboot_replaced_during_press"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(), refreshed)
+
+  tap_update(layout._reboot_btn)
+  out["reboot_param"] = params.get_bool("DoReboot")
+
+  # the staged build goes (updated restarted) between the last refresh and the tap: no reboot, the card refreshes
+  params.put_bool("DoReboot", False)
+  screen.apply_controller = screen.ApplyController()  # as after a boot: the confirmed reboot above never happened
+  staged_record.clear_record(str(finalized))
+  tap_update(layout._reboot_btn)
+  out["reboot_stale_tap"] = (params.get_bool("DoReboot"), layout._card._view.can_reboot, layout._card._view.can_fetch)
+
+  # update method: the tap writes 1, carrot web writes 0 back while the screen is open
+  out["mode_start"] = (layout._mode_toggle.value, params.get("IonpilotUpdateMode", return_default=True))
+  layout._mode_toggle._handle_mouse_release(tap)
+  out["mode_tapped"] = (layout._mode_toggle.value, params.get("IonpilotUpdateMode"))
+  params.put("IonpilotUpdateMode", 0)
+  run(1.5)
+  out["mode_web"] = layout._mode_toggle.value
+  params.put("IonpilotUpdateMode", 7)  # nothing the catalogue allows, but nothing crashes either
+  run(1.5)
+  out["mode_odd"] = layout._mode_toggle.value
+
+  layout._metered_toggle._handle_mouse_release(tap)
+  out["metered_tapped"] = params.get_bool("IonpilotNoAutoOnMetered")
+
+  # channel: a branch outside the list is shown as is and kept until the user picks
+  out["channel_start"] = layout._channel_btn.value
+  stage("ionpilot", "b" * 40)  # an LTS build is staged from here on
+
+  def launcher_installs() -> bool:
+    pick = resolve_pick(params.get("IonpilotTargetBranch"), "ionpilot")
+    return staged_record.installable(str(finalized), pick, head=lambda: staged["commit"])
+  layout._channel_btn._click_callback()
+  run(0.5)
+  out["picker"] = top()
+  out["picker_kept"] = (params.get("UpdaterTargetBranch"), params.get("IonpilotTargetBranch"))
+  picker = gui_app._nav_stack[-1]
+  signals.clear()
+  picker._buttons["ionpilot-beta"]._click_callback()
+  run(0.3)
+  out["picked"] = (params.get("UpdaterTargetBranch"), list(signals), top(), layout._channel_btn.value,
+                   params.get("IonpilotUpdateRequest"))
+  out["picked_pending"] = (layout._card._view.status, layout._reboot_btn.is_visible)
+  adopt_target(params)  # the manager loop
+  run(1.5)
+  out["staged_after_pick"] = (marker.exists(), layout._card._view.can_reboot, launcher_installs())
+  layout._channel_btn._click_callback()
+  run(0.5)
+  gui_app._nav_stack[-1]._buttons["ionpilot"]._click_callback()  # back to LTS without downloading beta
+  adopt_target(params)
+  run(1.5)
+  out["staged_after_pick_back"] = (marker.exists(), params.get("IonpilotTargetBranch"), launcher_installs())
+
+  ui_state.started = True  # onroad: everything but the metered toggle is locked
+  run(0.5)
+  out["onroad_enabled"] = {name: getattr(layout, name).enabled for name in
+                           ("_check_btn", "_reboot_btn", "_mode_toggle", "_channel_btn", "_metered_toggle")}
+  return out
+
+
+def drive_home(params, run) -> dict:
+  from openpilot.system.ui.lib.application import MousePos, gui_app
+  from openpilot.system.ui.widgets.label import UnifiedLabel
+  for key, value in (("Version", "1.4.5"), ("GitBranch", "ionpilot"), ("GitCommit", "14e868f0"),
+                     ("GitCommitDate", "'1764331200 2025-11-28'")):
+    params.put(key, value)
+  textures: list[str] = []
+  brand_ids: set[int] = set()
+  real_texture = gui_app.texture
+
+  def spy_texture(asset_path, *args, **kwargs):
+    textures.append(asset_path)
+    texture = real_texture(asset_path, *args, **kwargs)
+    if asset_path.startswith("ionpilot/"):
+      brand_ids.add(texture.id)
+    return texture
+  gui_app.texture = spy_texture
+
+  brand_draws: list[tuple[float, float, float, float]] = []
+  real_ex, real_pro, real_v = rl.draw_texture_ex, rl.draw_texture_pro, rl.draw_texture_v
+
+  def spy_ex(texture, position, rotation, scale, tint):
+    if texture.id in brand_ids:
+      brand_draws.append((position.x, position.y, texture.width * scale, texture.height * scale))
+    return real_ex(texture, position, rotation, scale, tint)
+
+  def spy_pro(texture, source, dest, origin, rotation, tint):
+    if texture.id in brand_ids:
+      brand_draws.append((dest.x - origin.x, dest.y - origin.y, dest.width, dest.height))
+    return real_pro(texture, source, dest, origin, rotation, tint)
+
+  def spy_v(texture, position, tint):
+    if texture.id in brand_ids:
+      brand_draws.append((position.x, position.y, texture.width, texture.height))
+    return real_v(texture, position, tint)
+  rl.draw_texture_ex, rl.draw_texture_pro, rl.draw_texture_v = spy_ex, spy_pro, spy_v
+
+  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  home = MiciHomeLayout()
+  calls: list[str] = []
+  home.set_callbacks(on_settings=lambda: calls.append("settings"), on_carrot_web=lambda: calls.append("web"))
+  gui_app.push_widget(home)
+  home.show_event()
+  run()
+  brand_draws.clear()
+  run(count=1)
+  labels = [v for v in vars(home).values() if isinstance(v, UnifiedLabel)]
+  texts = [label._text for label in labels if isinstance(label._text, str) and label._text]
+
+  def tap(x, y):
+    home._handle_mouse_press(MousePos(x, y))
+    home._handle_mouse_release(MousePos(x, y))
+    return calls.pop() if calls else None
+  web = home._web_entry_rect
+  symbol = brand_draws[0] if brand_draws else None
+  title = home._openpilot_label
+  return {"texts": texts, "title": title._text, "version": home._version_label._text, "ip_font": home._ip_label.font_size,
+          "version_font": home._version_label.font_size, "textures": textures, "brand_draws": brand_draws,
+          "web_rect": (web.x, web.y, web.width, web.height), "symbol": symbol,
+          "tap_symbol": tap(web.x + web.width / 2, web.y + web.height / 2),
+          "tap_symbol_edge": tap(web.x + 2, web.y + web.height - 2),
+          "tap_title": tap(title.rect.x + 20, title.rect.y + 20),
+          "tap_below_symbol": tap(web.x + web.width / 2, web.y + web.height + 6)}
+
+
+def drive_software_card(params, run, branch: str) -> dict:
+  """The Software card inside the real device settings scroller: each drawn row, whether it lies inside the card's rect,
+  and whether it was fully on screen at some scroll offset (the scroller places the card; nothing hands it a rect)."""
+  from openpilot.system.ui.lib.application import FONT_SCALE, gui_app
+  from openpilot.system.ui.lib.text_measure import measure_text_cached
+  for key, value in (("Version", "1.4.5"), ("GitBranch", branch), ("GitCommit", "14e868f0"), ("GitCommitDate", "'1764331200 x'")):
+    params.put(key, value)
+  from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici, SoftwareInfoLayoutMici
+  layout = DeviceLayoutMici()
+  gui_app.push_widget(layout)
+  run()
+  scroller = layout._scroller
+  card = next(item for item in scroller._items if isinstance(item, SoftwareInfoLayoutMici))
+
+  frame_rows: list[tuple[str, float, float, float, float]] = []
+  drawing = [False]
+  real_card_render, real_draw = card._render, rl.draw_text_ex
+
+  def card_render(rect):
+    drawing[0] = True
+    try:
+      return real_card_render(rect)
+    finally:
+      drawing[0] = False
+
+  def spy_draw(font, text, position, font_size, spacing, tint):
+    if drawing[0]:
+      frame_rows.append((text, position.x, position.y, measure_text_cached(font, text, font_size).x, font_size * FONT_SCALE))
+    return real_draw(font, text, position, font_size, spacing, tint)
+  card._render, rl.draw_text_ex = card_render, spy_draw
+
+  screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+  rows: list[str] = []
+  inside_card: list[bool] = []
+  seen_fully: list[bool] = []
+  span = max(0.0, scroller._content_size - scroller.rect.width)
+  for offset in [-span * i / 40 for i in range(41)]:
+    scroller.scroll_panel.set_offset(offset)
+    run(count=6)
+    frame_rows.clear()
+    run(count=1)
+    if not frame_rows:
+      continue
+    c = card.rect
+    if not rows:
+      rows = [text for text, *_ in frame_rows]
+      inside_card = [True] * len(rows)
+      seen_fully = [False] * len(rows)
+    for i, (_, x, y, w, h) in enumerate(frame_rows):
+      inside_card[i] &= c.x <= x and x + w <= c.x + c.width + 0.5 and c.y <= y and y + h <= c.y + c.height + 0.5
+      seen_fully[i] |= screen.x <= x and x + w <= screen.x + screen.width and screen.y <= y and y + h <= screen.y + screen.height
+  rl.draw_text_ex = real_draw
+  return {"rows": rows, "inside_card": inside_card, "seen_fully": seen_fully, "card_height": card.rect.height,
+          "screen_height": gui_app.height}
+
+if __name__ == "__main__":
+  result = main(sys.argv[1])
+  print("RESULT " + json.dumps(result))

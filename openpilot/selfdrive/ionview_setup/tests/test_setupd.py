@@ -1,0 +1,298 @@
+import asyncio
+import itertools
+import multiprocessing
+import re
+import socket
+from pathlib import Path
+
+import aiohttp
+import pytest
+
+from openpilot.cereal import car
+from openpilot.common.params import ParamKeyFlag, Params
+from openpilot.selfdrive.ionview_setup import setupd
+from openpilot.selfdrive.ionview_setup.cars import cached
+from openpilot.selfdrive.ionview_setup.stub import MemoryParams, MemoryRecord, seeded_params
+from openpilot.selfdrive.ionview_setup.tests.rig import AUTH, GOOD, HKG, SMALL_LIST, TOKEN, WRITTEN, Clock
+from openpilot.system.manager.process import PythonProcess, ensure_running
+from openpilot.system.manager.process_config import managed_processes
+
+CP = car.CarParams.new_message()
+KEYS_HEADER = Path(__file__).resolve().parents[3] / "common" / "params_keys.h"
+
+
+def device(enabled: bool = True, open_: bool = True) -> Params:
+  """Real Params under the test's prefix (root conftest): the window id is the IonviewSetupOpen file itself."""
+  params = Params()
+  params.put_bool("IonviewBridgeEnabled", enabled)
+  if open_:
+    params.put_bool("IonviewSetupOpen", True)  # the device guide's tap
+  return params
+
+
+def gate(started: bool, enabled: bool, open_: bool) -> bool:
+  return managed_processes["ionview_setupd"].should_run(started, device(enabled, open_), CP)
+
+
+def test_setupd_is_a_managed_python_process_that_is_not_restarted_on_crash():
+  proc = managed_processes["ionview_setupd"]
+  assert isinstance(proc, PythonProcess)
+  assert proc.module == "openpilot.selfdrive.ionview_setup.setupd"
+  assert not proc.restart_if_crash
+
+
+@pytest.mark.parametrize("started,enabled,open_", list(itertools.product([False, True], repeat=3)))
+def test_setupd_runs_only_offroad_with_the_bridge_enabled_and_the_window_open(started, enabled, open_):
+  assert gate(started, enabled, open_) == (not started and enabled and open_)
+
+
+def test_the_gate_never_raises_when_params_fail():
+  class Broken:
+    def get_bool(self, key):
+      raise OSError("params gone")
+  assert setupd.may_run(Broken(), running=False) is False
+  assert setupd.may_run(Broken(), running=True) is True
+
+
+def test_a_window_whose_file_cannot_be_read_leaves_things_as_they_are(monkeypatch):
+  params = device()
+  monkeypatch.setattr(setupd.os, "stat", lambda path: (_ for _ in ()).throw(OSError("gone")))
+  assert setupd.may_run(params, running=False) is False
+  assert setupd.may_run(params, running=True) is True
+
+
+def test_one_window_gets_three_launches_then_closes():
+  params = device()
+  assert [setupd.may_run(params, running=False) for _ in range(4)] == [True, True, True, False]
+  assert params.get_bool("IonviewSetupOpen") is False
+
+
+def test_a_window_cleared_by_a_drive_does_not_use_up_the_next_windows_launches():
+  # Open, launch, and start driving before any offroad manager pass sees the window cleared; three times over.
+  params = device(open_=False)
+  for _ in range(3):
+    params.put_bool("IonviewSetupOpen", True)
+    assert setupd.may_run(params, running=False) is True
+    params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
+  params.put_bool("IonviewSetupOpen", True)
+  assert [setupd.may_run(params, running=False) for _ in range(4)] == [True, True, True, False]
+
+
+def test_a_window_closed_and_reopened_between_two_passes_is_a_new_window():
+  params = device()
+  assert [setupd.may_run(params, running=False) for _ in range(3)] == [True, True, True]
+  params.put_bool("IonviewSetupOpen", False)  # an apply closes it ...
+  params.put_bool("IonviewSetupOpen", True)  # ... and a tap opens the next one before the manager looks
+  assert [setupd.may_run(params, running=False) for _ in range(3)] == [True, True, True]
+
+
+def test_a_cap_whose_close_does_not_land_keeps_that_window_capped():
+  class CloseIsLost(Params):
+    def put_bool(self, key, val):
+      if key != "IonviewSetupOpen" or val:
+        super().put_bool(key, val)
+  params = CloseIsLost()
+  params.put_bool("IonviewBridgeEnabled", True)
+  params.put_bool("IonviewSetupOpen", True)
+  assert [setupd.may_run(params, running=False) for _ in range(8)] == [True, True, True] + [False] * 5
+  assert params.get_bool("IonviewSetupOpen") is True
+
+
+def test_a_running_daemon_is_never_cut_off_by_the_launch_cap():
+  params = device()
+  assert [setupd.may_run(params, running=False) for _ in range(3)] == [True, True, True]
+  assert setupd.may_run(params, running=True) is True
+  assert params.get_bool("IonviewSetupOpen") is True
+
+
+def test_a_daemon_that_keeps_crashing_is_launched_three_times_then_the_window_closes(monkeypatch, tmp_path):
+  proc = managed_processes["ionview_setupd"]
+  log = tmp_path / "launches"
+
+  def counting_crash(module: str, name: str) -> None:
+    with log.open("a") as f:
+      f.write("x")
+    raise RuntimeError("crashes before serve")
+  monkeypatch.setattr(proc, "launcher", counting_crash)
+  monkeypatch.setattr(proc, "process_factory", multiprocessing.get_context("fork").Process)
+  params = device()
+
+  def passes(n: int) -> None:
+    for _ in range(n):
+      ensure_running([proc], False, params=params, CP=CP)
+      if proc.proc is not None:
+        proc.proc.join(5)
+        assert proc.proc.exitcode is not None
+  try:
+    passes(6)
+    assert len(log.read_text()) == 3
+    assert params.get_bool("IonviewSetupOpen") is False
+    params.put_bool("IonviewSetupOpen", True)  # the next tap: a new window with its own three launches
+    passes(6)
+    assert len(log.read_text()) == 6
+  finally:
+    proc.stop()
+  assert params.get_bool("IonviewSetupOpen") is False
+  assert proc.proc is None
+
+
+def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
+  params = MemoryParams({"IonviewBridgeEnabled": True, "IonviewSetupOpen": True})
+  monkeypatch.setattr("openpilot.common.params.Params", lambda: params)
+
+  async def boom(*args, **kwargs):
+    raise RuntimeError("serve died")
+  monkeypatch.setattr(setupd, "serve", boom)
+  monkeypatch.setattr(setupd, "ensure_token", lambda p: TOKEN)
+  monkeypatch.setattr("openpilot.selfdrive.ionview_setup.cars.cached", lambda p: dict)
+  with pytest.raises(RuntimeError, match="serve died"):
+    setupd.main()
+  assert params.values["IonviewSetupOpen"] is False
+
+
+def test_the_window_key_is_declared_not_persistent_and_cleared_on_manager_start():
+  declaration = re.search(r'\{"IonviewSetupOpen", \{([^}]*)\}\}', KEYS_HEADER.read_text())
+  assert declaration, "IonviewSetupOpen is declared in params_keys.h"
+  flags = declaration.group(1)
+  assert "BOOL" in flags and "CLEAR_ON_MANAGER_START" in flags and "PERSISTENT" not in flags
+
+
+def free_port() -> int:
+  with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    return sock.getsockname()[1]
+
+
+async def until(predicate, wait_s=5.0):
+  deadline = asyncio.get_running_loop().time() + wait_s
+  while not predicate():
+    assert asyncio.get_running_loop().time() < deadline, "timed out"
+    await asyncio.sleep(0.01)
+
+
+def serving(params, **kwargs):
+  return asyncio.create_task(setupd.serve(params, TOKEN, cached(params, lambda name: True), MemoryRecord(), tick_s=0.01,
+                                          check_s=0.01, **kwargs))
+
+
+async def post(port, body=GOOD):
+  async with aiohttp.ClientSession() as session, session.post(f"http://127.0.0.1:{port}/setup/apply", json=body, headers=AUTH) as response:
+    return response.status, await response.json()
+
+
+def test_an_apply_over_the_wire_closes_the_window_and_the_server_returns():
+  params = seeded_params(SMALL_LIST)
+  port = free_port()
+
+  async def scenario():
+    task = serving(params, lookup=lambda iface: "127.0.0.1", port=port)
+    async with aiohttp.ClientSession() as session:
+      async def ready():
+        try:
+          async with session.get(f"http://127.0.0.1:{port}/setup/state", headers=AUTH) as response:
+            return response.status == 200
+        except aiohttp.ClientConnectionError:
+          return False
+      for _ in range(500):
+        if await ready():
+          break
+        await asyncio.sleep(0.01)
+    assert await post(port) == (200, {"ok": True, "written": WRITTEN})
+    assert await asyncio.wait_for(task, 5) == "applied"
+    assert params.values["IonviewSetupOpen"] is False
+    assert params.values["CarSelected3"] == HKG
+    with pytest.raises(aiohttp.ClientConnectionError):
+      await post(port)
+  asyncio.run(scenario())
+
+
+def test_without_a_wlan0_address_nothing_listens_and_the_idle_timer_still_runs():
+  params = seeded_params(SMALL_LIST)
+  clock = Clock()
+  addresses = [None]
+
+  async def scenario():
+    port = free_port()
+    task = serving(params, lookup=lambda iface: addresses[0], port=port, clock=clock)
+    await asyncio.sleep(0.1)
+    with pytest.raises(aiohttp.ClientConnectionError):
+      await post(port)
+    assert not task.done()
+    addresses[0] = "127.0.0.1"
+    clock.now += 1
+    await until(lambda: _listening(port))
+    assert (await post(port, {**GOOD, "language": "bad"}))[0] == 400
+    clock.now += 15 * 60
+    assert await asyncio.wait_for(task, 5) == "idle"
+    assert params.values["IonviewSetupOpen"] is False
+  asyncio.run(scenario())
+
+
+def _listening(port: int) -> bool:
+  with socket.socket() as sock:
+    return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def test_a_wildcard_address_is_never_bound():
+  params = seeded_params(SMALL_LIST)
+
+  async def scenario():
+    port = free_port()
+    task = serving(params, lookup=lambda iface: "0.0.0.0", port=port)
+    await asyncio.sleep(0.1)
+    assert not _listening(port)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+      await task
+  asyncio.run(scenario())
+
+
+def test_the_manager_stopping_it_ends_the_server_and_leaves_the_window_open():
+  params = seeded_params(SMALL_LIST)
+
+  async def scenario():
+    port = free_port()
+    event = asyncio.Event()
+    task = serving(params, lookup=lambda iface: "127.0.0.1", port=port, stop=event)
+    await until(lambda: _listening(port))
+    event.set()
+    assert await asyncio.wait_for(task, 5) == "stopped"
+    assert not _listening(port)
+    assert params.values["IonviewSetupOpen"] is True
+  asyncio.run(scenario())
+
+
+def test_the_server_follows_wlan0_losing_and_regaining_its_address():
+  params = seeded_params(SMALL_LIST)
+  addresses = ["127.0.0.1"]
+
+  async def scenario():
+    port = free_port()
+    stop = asyncio.Event()
+    task = serving(params, lookup=lambda iface: addresses[0], port=port, stop=stop)
+    await until(lambda: _listening(port))
+    addresses[0] = None
+    await until(lambda: not _listening(port))
+    addresses[0] = "127.0.0.1"
+    await until(lambda: _listening(port))
+    assert await post(port) == (200, {"ok": True, "written": WRITTEN})
+    assert await asyncio.wait_for(task, 5) == "applied"
+  asyncio.run(scenario())
+
+
+def test_a_port_that_is_taken_is_retried_quietly_until_it_frees_up():
+  params = seeded_params(SMALL_LIST)
+
+  async def scenario():
+    with socket.socket() as blocker:
+      blocker.bind(("127.0.0.1", 0))
+      blocker.listen()
+      port = blocker.getsockname()[1]
+      stop = asyncio.Event()
+      task = serving(params, lookup=lambda iface: "127.0.0.1", port=port, stop=stop)
+      await asyncio.sleep(0.15)
+      assert not task.done()
+    await until(lambda: _listening(port))
+    stop.set()
+    assert await asyncio.wait_for(task, 5) == "stopped"
+  asyncio.run(scenario())

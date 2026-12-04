@@ -1,0 +1,550 @@
+import asyncio
+import json
+
+import pytest
+from aiohttp import web
+
+from openpilot.selfdrive.ionview_setup.cars import load_cars
+from openpilot.selfdrive.ionview_setup.cars import cached
+from openpilot.selfdrive.ionview_setup.intro import I18N_JS
+from openpilot.selfdrive.ionview_setup.stub import MemoryParams, MemoryRecord, seeded_params
+from openpilot.selfdrive.ionview_setup.tests.rig import (AUTH, FIXTURE_NAMES, GOOD, HKG, MODEL_X, OTHER, PRESET_KEYS, SMALL_LIST,
+                                                          TOKEN, WRITTEN, Rig)
+
+# The web's presets.py table, written out here so a test fails if either side changes it.
+PRESETS = {
+  "radar_long": [1, 0, 0, 0, 1, 1, 2],
+  "camera_long": [1, 0, 0, 0, 0, 1, 2],
+  "stock": [0, 2, 0, 0, 0, 0, 2],
+}
+
+
+def with_(**changes):
+  body = dict(GOOD)
+  body.update(changes)
+  return body
+
+
+def without(name):
+  return {k: v for k, v in GOOD.items() if k != name}
+
+
+def test_a_valid_hkg_apply_writes_exactly_the_setting_keys_and_the_preset():
+  rig = Rig()
+  status, body = rig.apply()
+  assert (status, body) == (200, {"ok": True, "written": WRITTEN})
+  assert rig.params.values["LanguageSetting"] == "main_ko"
+  assert rig.params.values["CarSelected3"] == HKG
+  assert rig.params.values["CanfdHDA2"] == 1
+  fresh = Rig().params.values
+  changed = {k for k, v in rig.params.values.items() if k not in fresh or fresh[k] != v}
+  assert changed == set(WRITTEN) | {"IonviewSetupOpen"}
+  assert rig.record.done()
+
+
+@pytest.mark.parametrize("preset", list(PRESETS))
+def test_each_preset_writes_the_web_values_as_ints(preset):
+  rig = Rig()
+  assert rig.apply(with_(preset=preset)) == (200, {"ok": True, "written": WRITTEN})
+  assert [rig.params.values[k] for k in PRESET_KEYS] == PRESETS[preset]
+  assert all(type(rig.params.values[k]) is int for k in PRESET_KEYS)
+
+
+@pytest.mark.parametrize("preset", ["", "Radar_Long", "custom", None, 1, ["stock"], {"stock": 1}])
+def test_an_unknown_preset_is_a_400_and_nothing_is_written(preset):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(preset=preset))
+  assert status == 400 and body["field"] == "preset"
+  assert rig.snapshot() == before and not rig.record.done()
+
+
+def test_a_car_of_another_maker_takes_a_null_hda_and_leaves_it_alone():
+  rig = Rig()
+  rig.params.values["CanfdHDA2"] = 1
+  status, body = rig.apply(with_(language="main_en", car=OTHER, hda=None, preset="stock"))
+  assert (status, body) == (200, {"ok": True, "written": ["LanguageSetting", "CarSelected3", *PRESET_KEYS]})
+  assert rig.params.values["CanfdHDA2"] == 1
+
+
+@pytest.mark.parametrize("language", ["ko", "", "MAIN_KO", None, 1, True, ["main_ko"], {"a": 1}])
+def test_language_outside_the_two_values_is_refused_and_nothing_is_written(language):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(language=language))
+  assert status == 400 and body["field"] == "language"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("car", ["Hyundai Nonexistent 1999", MODEL_X, "hyundai sonata 2020", "", None, 5, [HKG]])
+def test_a_car_missing_from_the_list_is_refused(car):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(car=car, hda=None))
+  assert status == 400 and body["field"] == "car"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("car", [HKG, "Kia EV6 2022", "Genesis G80 2018"])
+@pytest.mark.parametrize("hda", [None, 2, -1, True, False, "1", 1.0, [1]])
+def test_hyundai_kia_and_genesis_need_a_zero_or_one(car, hda):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(car=car, hda=hda))
+  assert status == 400 and body["field"] == "hda"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("hda", [0, 1, 2, "0", False])
+def test_any_other_maker_must_send_null_hda(hda):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(car=OTHER, hda=hda))
+  assert status == 400 and body["field"] == "hda"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("hda", [0, 1])
+def test_both_hda_values_are_accepted_for_hkg(hda):
+  rig = Rig()
+  assert rig.apply(with_(hda=hda))[0] == 200
+  assert rig.params.values["CanfdHDA2"] == hda
+
+
+def test_an_extra_field_is_refused_by_name_and_nothing_is_written():
+  rig = Rig()
+  before = rig.snapshot()
+  for extra in ("Preset", "HyundaiCameraSCC", "LanguageSetting", "IsOnroad"):
+    status, body = rig.apply(with_(**{extra: "radar_long"}))
+    assert status == 400 and body["field"] == extra
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("name", ["language", "car", "hda", "preset"])
+def test_a_missing_field_is_refused_by_name(name):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(without(name))
+  assert status == 400 and body["field"] == name
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("body", [[], "main_ko", 3, None, [GOOD]])
+def test_a_body_that_is_not_an_object_is_refused(body):
+  rig = Rig()
+  before = rig.snapshot()
+  status, answer = rig.apply(body)
+  assert status == 400 and answer["field"] == "body"
+  assert rig.snapshot() == before
+
+
+def test_malformed_json_is_refused():
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.request("POST", "/setup/apply", data=b"{not json")
+  assert status == 400 and body["field"] == "body"
+  status, body = rig.request("POST", "/setup/apply", data=b"\xff\xfe")
+  assert status == 400 and body["field"] == "body"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("path", ["/setup/state", "/setup/cars", "/setup/apply"])
+@pytest.mark.parametrize("onroad", [False, True])
+def test_a_device_set_up_once_answers_every_request_410_and_changes_nothing(path, onroad):
+  rig = Rig(onroad=onroad, record=MemoryRecord(done=True))
+  before = rig.snapshot()
+  method = "POST" if path == "/setup/apply" else "GET"
+  assert rig.request(method, path, json=GOOD) == (410, {"error": "done"})
+  assert rig.snapshot() == before and rig.closed == []
+  assert rig.request(method, path, headers=None) == (401, {"error": "token"})
+
+
+def test_setup_is_once_a_second_window_gets_410_and_a_cleared_record_serves_again():
+  rig = Rig()
+  assert rig.apply()[0] == 200
+  once = rig.snapshot()
+  rig.window.closed = False  # the device guide opened the window again
+  assert rig.apply(with_(language="main_en", car=OTHER, hda=None)) == (410, {"error": "done"})
+  assert rig.snapshot() == once
+  rig.record.is_done = False  # the device was wiped
+  assert rig.apply(with_(language="main_en", car=OTHER, hda=None))[0] == 200
+  assert rig.params.values["CarSelected3"] == OTHER
+
+
+def test_a_done_record_that_does_not_land_is_a_500_with_setup_still_open_and_a_retry_finishes():
+  rig = Rig()
+  rig.record.mark = lambda: None
+  assert rig.apply() == (500, {"error": "write", "written": WRITTEN, "bad": ["setup_done"]})
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True and not rig.record.done()
+
+  def raises():
+    raise OSError("disk full")
+  rig.record.mark = raises
+  assert rig.apply()[1]["bad"] == ["setup_done"] and rig.closed == []
+  rig.record.mark = lambda: MemoryRecord.mark(rig.record)
+  assert rig.apply()[0] == 200 and rig.record.done() and rig.closed == ["applied"]
+
+
+def test_the_car_starting_after_the_read_back_is_a_409_and_setup_is_not_recorded():
+  rig = Rig()
+  real_get = rig.params.get
+
+  def get(key):
+    if key == "AutoEngage":  # the last read-back
+      rig.params.values["IsOnroad"] = True
+    return real_get(key)
+  rig.params.get = get
+  assert rig.apply() == (409, {"error": "onroad", "written": WRITTEN})
+  assert not rig.record.done() and rig.closed == []
+
+
+def test_a_failed_write_answers_500_with_the_keys_so_far_and_a_retry_finishes():
+  rig = Rig()
+  real_put_int = rig.params.put_int
+
+  def broken(key, value):
+    raise OSError("disk full")
+  rig.params.put_int = broken
+  status, body = rig.apply()
+  assert (status, body) == (500, {"error": "write", "written": ["LanguageSetting", "CarSelected3"], "bad": ["CanfdHDA2"]})
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True, "the window stays open for the retry"
+  rig.params.put_int = real_put_int
+  assert rig.apply()[0] == 200
+  assert rig.params.values["CanfdHDA2"] == 1
+  assert rig.closed == ["applied"]
+
+
+@pytest.mark.parametrize("onroad_path", [("GET", "/setup/state"), ("GET", "/setup/cars"), ("POST", "/setup/apply"), ("GET", "/nothing")])
+def test_onroad_every_request_is_a_409_and_the_params_do_not_change(onroad_path):
+  method, path = onroad_path
+  rig = Rig(onroad=True)
+  before = rig.snapshot()
+  kwargs = {"json": GOOD} if method == "POST" else {}
+  assert rig.request(method, path, **kwargs) == (409, {"error": "onroad"})
+  assert rig.snapshot() == before
+  assert rig.closed == []
+
+
+def test_onroad_is_answered_before_the_body_is_read_or_checked():
+  rig = Rig(onroad=True)
+  before = rig.snapshot()
+  assert rig.request("POST", "/setup/apply", data=b"{not json") == (409, {"error": "onroad"})
+  assert rig.request("POST", "/setup/apply", data=b"x" * 10_000) == (409, {"error": "onroad"})
+  assert rig.snapshot() == before
+
+
+def test_the_car_going_onroad_between_requests_stops_the_next_one():
+  rig = Rig()
+  assert rig.request("GET", "/setup/state")[0] == 200
+  rig.params.values["IsOnroad"] = True
+  before = rig.snapshot()
+  assert rig.apply() == (409, {"error": "onroad"})
+  assert rig.snapshot() == before
+
+
+def test_the_car_going_onroad_while_the_body_is_checked_writes_nothing():
+  rig = Rig()
+  before = rig.snapshot()
+  provider = cached(rig.params, lambda name: name != MODEL_X)
+
+  def cars_then_onroad() -> dict[str, list[str]]:
+    rig.params.values["IsOnroad"] = True
+    return provider()
+
+  from openpilot.selfdrive.ionview_setup.app import make_app
+  rig.app = make_app(rig.params, cars_then_onroad, rig.clock, rig.closed.append, TOKEN, rig.record)
+  assert rig.apply() == (409, {"error": "onroad", "written": []})
+  assert {k: v for k, v in rig.snapshot().items() if k != "IsOnroad"} == {k: v for k, v in before.items() if k != "IsOnroad"}
+  assert rig.closed == []
+
+
+@pytest.mark.parametrize("headers", [
+  None, {}, {"Authorization": "Bearer wrong"}, {"Authorization": "Bearer "}, {"Authorization": "Bearer"},
+  {"Authorization": TOKEN}, {"Authorization": f"Basic {TOKEN}"}, {"Authorization": f"bearer {TOKEN}"},
+  {"Authorization": f"Bearer {TOKEN}x"}, {"Authorization": f"Bearer {TOKEN[:-1]}"}, {"Authorization": f"Bearer {TOKEN} extra"},
+  {"X-Token": TOKEN},
+])
+def test_without_the_exact_bearer_token_every_endpoint_is_a_401(headers):
+  rig = Rig()
+  before = rig.snapshot()
+  for method, path in (("GET", "/setup/state"), ("GET", "/setup/cars"), ("POST", "/setup/apply"), ("GET", "/nothing")):
+    kwargs = {"json": GOOD} if method == "POST" else {}
+    assert rig.request(method, path, headers=headers, **kwargs) == (401, {"error": "token"})
+  assert rig.snapshot() == before
+
+
+def test_a_token_in_the_query_string_is_ignored():
+  rig = Rig()
+  before = rig.snapshot()
+  assert rig.request("GET", f"/setup/state?token={TOKEN}", headers=None)[0] == 401
+  assert rig.request("POST", f"/setup/apply?token={TOKEN}", headers=None, json=GOOD)[0] == 401
+  assert rig.request("GET", f"/setup/state?token={TOKEN}", headers={"Authorization": "Bearer wrong"})[0] == 401
+  assert rig.snapshot() == before
+
+
+def test_the_token_is_checked_before_the_onroad_answer():
+  rig = Rig(onroad=True)
+  assert rig.request("GET", "/setup/state", headers=None) == (401, {"error": "token"})
+
+
+def test_an_empty_token_cannot_build_the_app():
+  from openpilot.selfdrive.ionview_setup.app import make_app
+  rig = Rig()
+  with pytest.raises(ValueError):
+    make_app(rig.params, dict, rig.clock, lambda reason: None, "", rig.record)
+
+
+def test_other_paths_and_verbs_are_refused():
+  rig = Rig()
+  before = rig.snapshot()
+  assert rig.request("GET", "/")[0] == 404
+  assert rig.request("GET", "/setup")[0] == 404
+  assert rig.request("GET", "/setup/apply")[0] == 405
+  assert rig.request("PUT", "/setup/apply", json=GOOD)[0] == 405
+  assert rig.request("DELETE", "/setup/apply")[0] == 405
+  assert rig.request("POST", "/setup/state", json={})[0] == 405
+  assert rig.request("POST", "/setup/cars", json={})[0] == 405
+  assert rig.snapshot() == before
+
+
+def test_a_body_over_4_kb_is_a_413_and_nothing_is_written():
+  rig = Rig()
+  before = rig.snapshot()
+  assert rig.request("POST", "/setup/apply", json=with_(car="x" * 5000))[0] == 413
+  assert rig.request("POST", "/setup/apply", data=b" " * 4097)[0] == 413
+  assert rig.snapshot() == before
+  assert rig.apply()[0] == 200
+
+
+def test_state_on_a_fresh_device_reports_no_car():
+  rig = Rig()
+  assert rig.request("GET", "/setup/state") == (200, {"offroad": True, "language": "en", "car": None, "hda": None})
+  rig.params.values["CarSelected3"] = ""
+  assert rig.request("GET", "/setup/state")[1]["car"] is None
+
+
+def test_state_reports_the_stored_values_and_hda_only_for_hkg():
+  rig = Rig()
+  rig.params.values.update(LanguageSetting="main_ko", CarSelected3=HKG, CanfdHDA2=1)
+  assert rig.request("GET", "/setup/state") == (200, {"offroad": True, "language": "main_ko", "car": HKG, "hda": 1})
+  rig.params.values.update(LanguageSetting="main_en", CarSelected3=OTHER)
+  assert rig.request("GET", "/setup/state") == (200, {"offroad": True, "language": "main_en", "car": OTHER, "hda": None})
+
+
+def test_cars_are_grouped_by_first_word_and_a_car_without_a_platform_is_dropped():
+  rig = Rig()
+  status, body = rig.request("GET", "/setup/cars")
+  assert status == 200
+  assert body["makers"] == {"Genesis": ["Genesis G80 2018"], "Hyundai": [HKG], "Kia": ["Kia EV6 2022"], "Toyota": [OTHER]}
+
+
+def test_cars_carry_the_web_intros_legal_notice_verbatim_in_korean_and_english():
+  legal = Rig().request("GET", "/setup/cars")[1]["legal"]
+  source = I18N_JS.read_text(encoding="utf-8")
+  assert set(legal) == {"ko", "en"}
+  assert legal["ko"]["title"] == "법적 고지" and legal["ko"]["ack"] == "확인했습니다"
+  assert legal["en"]["title"] == "Legal notice" and legal["en"]["ack"] == "I understand"
+  assert legal["ko"]["body"][0].startswith("대한민국 자동차관리법 개정안에 따라")
+  for lang in ("ko", "en"):
+    assert len(legal[lang]["body"]) == 3
+    assert all(json.dumps(p, ensure_ascii=False) in source for p in legal[lang]["body"])
+
+
+def test_the_real_car_list_keeps_every_name_but_model_x_unchanged():
+  assert len(FIXTURE_NAMES) == 341
+  rig = Rig(names=FIXTURE_NAMES)
+  from openpilot.selfdrive.ionview_setup.cars import resolves
+  makers = load_cars(rig.params, resolves)
+  served = sorted(name for names in makers.values() for name in names)
+  assert served == sorted(set(FIXTURE_NAMES) - {MODEL_X})
+  assert "Tesla" in makers and MODEL_X not in makers["Tesla"]
+  assert {"Hyundai", "Kia", "Genesis", "Toyota"} <= set(makers)
+  assert all(name.split(" ", 1)[0] == maker for maker, names in makers.items() for name in names)
+  assert json.dumps(makers, ensure_ascii=False)
+
+
+def test_the_list_reads_every_supported_cars_param_and_ignores_blank_lines():
+  rig = Rig(names=[])
+  rig.params.values["SupportedCars_gm"] = "\nBuick Regal Essence 2018\n\n  \nLonely\n"
+  rig.params.values["SupportedCars_tesla"] = f"{MODEL_X}\n"
+  assert load_cars(rig.params, lambda name: name != MODEL_X) == {"Buick": ["Buick Regal Essence 2018"]}
+
+
+def test_every_apply_that_validates_closes_the_window_and_clears_its_param():
+  rig = Rig()
+  assert rig.params.values["IonviewSetupOpen"] is True
+  assert rig.apply(with_(language="x"))[0] == 400
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True
+  assert rig.apply()[0] == 200
+  assert rig.closed == ["applied"]
+  assert rig.params.values["IonviewSetupOpen"] is False
+
+
+def test_the_window_closes_after_15_minutes_without_an_authenticated_request():
+  rig = Rig()
+  rig.clock.now += 15 * 60 - 1
+  rig.window.tick()
+  assert rig.closed == []
+  rig.clock.now += 1
+  rig.window.tick()
+  assert rig.closed == ["idle"]
+  assert rig.params.values["IonviewSetupOpen"] is False
+  rig.window.tick()
+  assert rig.closed == ["idle"], "closing twice reports once"
+
+
+def test_an_authenticated_request_restarts_the_idle_timer_and_a_refused_one_does_not():
+  rig = Rig()
+  rig.clock.now += 10 * 60
+  assert rig.request("GET", "/setup/state", headers={"Authorization": "Bearer wrong"})[0] == 401
+  rig.clock.now += 5 * 60
+  rig.window.tick()
+  assert rig.closed == ["idle"]
+
+  rig = Rig()
+  rig.clock.now += 10 * 60
+  assert rig.request("GET", "/setup/state")[0] == 200
+  rig.clock.now += 14 * 60
+  rig.window.tick()
+  assert rig.closed == []
+  rig.clock.now += 60
+  rig.window.tick()
+  assert rig.closed == ["idle"]
+
+
+def test_a_failing_param_write_still_closes_the_window_for_the_process():
+  rig = Rig()
+
+  def broken(key, value):
+    raise OSError("disk full")
+  rig.params.put_bool = broken
+  rig.clock.now += 15 * 60
+  with pytest.raises(OSError):
+    rig.window.tick()
+  assert rig.closed == ["idle"], "the server is told to stop even when clearing the param failed"
+
+
+def test_bytes_that_are_not_utf8_in_the_authorization_header_are_a_401():
+  rig = Rig()
+  before = rig.snapshot()
+
+  async def scenario(client):
+    reader, writer = await asyncio.open_connection(client.server.host, client.server.port)
+    writer.write(b"GET /setup/state HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer caf\xc3\xa9\xff\r\n\r\n")
+    await writer.drain()
+    status = (await reader.readline()).split()[1]
+    writer.close()
+    return status
+  assert rig.run(scenario) == b"401"
+  assert rig.snapshot() == before
+
+
+def test_an_apply_that_waited_out_another_apply_gets_a_410_and_the_first_values_stand():
+  rig = Rig()
+  gate = None
+  first_body = json.dumps(GOOD).encode()
+  second = {"language": "main_en", "car": OTHER, "hda": None, "preset": "stock"}
+
+  async def scenario(client):
+    nonlocal gate
+    gate = asyncio.Event()
+
+    async def slow_body():
+      yield first_body[:10]
+      await gate.wait()
+      yield first_body[10:]
+
+    pending = asyncio.ensure_future(client.post("/setup/apply", data=slow_body(), headers=AUTH))
+    await asyncio.sleep(0.05)
+    async with client.post("/setup/apply", json=second, headers=AUTH) as response:
+      assert response.status == 200
+    gate.set()
+    async with await pending as response:
+      return response.status, await response.json()
+
+  assert rig.run(scenario) == (410, {"error": "closed"})
+  assert rig.params.values["CarSelected3"] == OTHER
+  assert rig.params.values["LanguageSetting"] == "main_en"
+  assert rig.closed == ["applied"]
+
+
+def test_the_car_starting_during_the_first_write_stops_the_rest():
+  class StartsDuringFirstWrite(MemoryParams):
+    def put(self, key, value):
+      super().put(key, value)
+      if key == "LanguageSetting":
+        self.values["IsOnroad"] = True
+
+  rig = Rig(params=seeded_params(SMALL_LIST, False))
+  rig.params.__class__ = StartsDuringFirstWrite
+  before = rig.snapshot()
+  assert rig.apply() == (409, {"error": "onroad", "written": ["LanguageSetting"]})
+  assert rig.params.values["CarSelected3"] == before["CarSelected3"]
+  assert rig.params.values["CanfdHDA2"] == before["CanfdHDA2"]
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True
+
+
+def test_the_car_starting_during_the_last_write_is_a_409_not_a_200():
+  class StartsDuringLastWrite(MemoryParams):
+    def put_int(self, key, value):
+      super().put_int(key, value)
+      if key == "AutoEngage":
+        self.values["IsOnroad"] = True
+
+  rig = Rig(params=seeded_params(SMALL_LIST, False))
+  rig.params.__class__ = StartsDuringLastWrite
+  assert rig.apply() == (409, {"error": "onroad", "written": WRITTEN, "reason": "onroad during apply"})
+  assert not rig.record.done()
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True
+
+
+@pytest.mark.parametrize("car,hda", [(HKG, 0), ("Kia EV6 2022", 0), ("Genesis G80 2018", 0), (OTHER, None)])
+def test_state_reads_a_missing_hda_as_its_default_for_hyundai_kia_genesis_only(car, hda):
+  rig = Rig()
+  rig.params.values["CarSelected3"] = car
+  del rig.params.values["CanfdHDA2"]
+  assert rig.request("GET", "/setup/state")[1]["hda"] == hda
+
+
+def test_a_write_that_does_not_stick_is_a_500_with_the_window_open_and_a_re_apply_finishes():
+  rig = Rig()
+  real_put_int = rig.params.put_int
+  rig.params.put_int = lambda key, value: None if key == "CanfdHDA2" else real_put_int(key, value)
+  assert rig.apply() == (500, {"error": "write", "written": WRITTEN, "bad": ["CanfdHDA2"]})
+  assert rig.closed == [] and rig.params.values["IonviewSetupOpen"] is True
+  rig.params.put_int = real_put_int
+  assert rig.apply()[0] == 200
+  assert rig.params.values["CanfdHDA2"] == 1 and rig.closed == ["applied"]
+
+
+def test_a_read_back_that_raises_counts_as_a_bad_write():
+  rig = Rig()
+
+  real_get = rig.params.get
+
+  def broken(key):
+    if key == "CanfdHDA2":
+      raise OSError("unreadable")
+    return real_get(key)
+  rig.params.get = broken
+  status, body = rig.apply()
+  assert status == 500 and body["bad"] == ["CanfdHDA2"]
+  assert rig.closed == []
+
+
+def test_a_transport_error_while_sending_the_200_still_closes_the_window(monkeypatch):
+  rig = Rig()
+  real_prepare = web.StreamResponse.prepare
+
+  async def reset(self, request):
+    if self.status == 200 and request.path == "/setup/apply":
+      raise ConnectionResetError("peer went away")
+    return await real_prepare(self, request)
+  monkeypatch.setattr(web.StreamResponse, "prepare", reset)
+  try:
+    rig.apply()
+  except Exception:
+    pass
+  assert rig.params.values["CarSelected3"] == HKG and rig.params.values["CanfdHDA2"] == 1
+  assert rig.params.values["IonviewSetupOpen"] is False
+  assert rig.closed == ["applied"]

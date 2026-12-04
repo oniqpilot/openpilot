@@ -1,0 +1,427 @@
+"""The device screens through their real callbacks, in a hidden window (ionview_ui_driver.py, one process per case)."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from openpilot.common.prefix import OpenpilotPrefix
+
+DRIVER = Path(__file__).with_name("ionview_ui_driver.py")
+REPO = Path(__file__).resolve().parents[4]  # the driver must import this checkout, not whatever the venv points at
+TOKEN = "Qm3x-T9pL_aZ2kVw"
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("DISPLAY"),
+                                reason="needs a display for a hidden raylib window")
+
+
+def drive(scenario: str, **env) -> dict:
+  proc = subprocess.run([sys.executable, str(DRIVER), scenario], capture_output=True, text=True, timeout=120,
+                        env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(REPO), os.environ.get("PYTHONPATH")))),
+                             **env})
+  lines = [line for line in proc.stdout.splitlines() if line.startswith("RESULT ")]
+  assert proc.returncode == 0 and lines, proc.stdout[-2000:] + proc.stderr[-4000:]
+  return json.loads(lines[-1][len("RESULT "):])
+
+
+def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
+  r = drive("mici_panel")
+  assert r["start"] == [False, False, None]
+  assert r["stale_after_failure"] == [False, True, False]
+  assert r["tapped_on"] == [True, True, True], "the tap writes the param, makes a token and shows the button"
+  assert r["settings_no_setup"] == [False, False]
+  assert r["web_off"] == [False, False], "turned off in carrot web while the panel stays open"
+  assert r["web_on"] == [True, True]
+  assert r["terminal_tapped"] is True
+  assert r["opened"] == "IonviewConnectLayout"
+
+
+def test_big_ui_toggles_write_their_params_and_make_the_token():
+  r = drive("big_toggles", BIG="1", SCALE="0.5")
+  assert r["bridge_on"] == [True, True]
+  assert r["settings_no_setup"] == [False, False]
+  assert r["bridge_off"] is False
+  assert r["terminal_on"][0] is True and r["terminal_off"] is False
+
+
+def test_the_qr_card_shows_the_payload_and_follows_address_and_token():
+  r = drive("qr_updates")
+  assert r["qr"] == [r["expected"], True]
+  assert r["qr_draws"] >= 3, "the card draws its QR texture at full size every frame"
+  assert r["moved"] == [r["expected"].replace("10.0.0.5", "10.0.0.6"), True]
+  assert r["retokened"][0].endswith("&t=other-token-0001") and "10.0.0.6" in r["retokened"][0] and r["retokened"][1]
+  assert r["no_wifi"] == ["", False]
+  assert r["no_wifi_draws"] == 0
+
+
+def test_a_bridge_turned_off_on_the_web_takes_the_qr_away():
+  r = drive("bridge_off")
+  assert r["qr"][1] is True
+  assert r["off"] == ["", False, "아이온뷰 브리지가 꺼져 있어요"]
+  assert r["off_draws"] == 0
+  assert r["qr_draws"] >= 3
+
+
+def test_confirming_the_dialog_rotates_the_token_and_the_qr():
+  r = drive("rotate_confirm")
+  assert r["dialog"] == "_NewTokenDialog"
+  assert r["token_while_open"] == TOKEN, "opening the dialog does not rotate"
+  screen, token, qr = r["after"]
+  assert screen == "IonviewConnectLayout" and token != TOKEN and qr.endswith("&t=" + token)
+
+
+def test_cancelling_the_dialog_keeps_the_token():
+  r = drive("rotate_cancel")
+  assert r["dialog"] == "_NewTokenDialog"
+  assert r["after"] == ["IonviewConnectLayout", TOKEN, r["expected"]]
+
+
+def test_the_update_screen_follows_updated_and_sends_its_signals():
+  r = drive("update_screen")
+  assert r["new"] == {"status": "새 버전 있음 · 2026.12.1 · 후방 차량을 더 빨리 보여줘요", "check": True, "fetch": True, "reboot": False}
+  assert r["versions"] == "0.0.0-dev → 2026.12.1"
+  assert r["downloading"] == {"status": "받는 중…", "check": False, "fetch": False, "reboot": False}
+  assert r["ready"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": False, "reboot": True}
+  assert r["ready_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항"], "2026.12.1"], "the finalized build's own RELEASE.json"
+  assert r["ready_and_newer"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": True, "reboot": True}
+  assert r["ready_and_newer_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항", "더 새 버전 있음 · 2026.12.2"],
+                                       "2026.12.1", "2026.12.2"]
+  assert r["reboot_param"] is True
+
+
+def test_taps_write_request_then_signal():
+  r = drive("update_screen")
+  assert r["signals"] == ["check", "fetch"], "each wake finds its request already written"
+  assert r["fetch_request"] == {"id": 2, "kind": "fetch", "pick": "ionpilot-staging"}, "받기 names the pick it was shown for"
+
+
+def test_reboot_tap_rechecks_and_refreshes():
+  r = drive("update_screen")
+  assert r["reboot_stale_tap"] == [False, False, True], "no reboot into nothing; the card offers 받기 again"
+
+
+def test_settings_reboot_rejects_a_replacement_before_tap_or_during_press():
+  r = drive("update_screen")
+  assert r["reboot_replaced"] == [False, False, ["ionpilot-staging", "d" * 40]]
+  assert r["settings_card_offscreen"] is True
+  assert r["reboot_before_draw"] == [False, False, ["ionpilot-staging", "d" * 40], "2026.12.2"]
+  assert r["reboot_after_draw"] == [True, True]
+  assert r["reboot_replaced_during_press"] == [False, False, ["ionpilot-staging", "c" * 40]]
+
+
+def test_settings_reboot_accepts_a_clipped_label_but_requires_the_card_for_the_same_version():
+  r = drive("update_settings_visibility")
+  assert r["card_offscreen"] and r["trailing_space_clipped"]
+  assert r["clipped_label_approved"] == [True, True]
+  assert r["same_version_rejected"] == [False, False, ["ionpilot", "c" * 40], "2026.12.1"]
+  assert r["card_after_return"] == [["ionpilot", "d" * 40], "2026.12.1"]
+  assert r["after_card_approved"] == [True, True]
+
+
+def test_settings_reboot_rejects_a_clipped_version_until_the_full_text_is_visible():
+  r = drive("update_settings_visibility")
+  assert 0 < r["version_sliver_width"] <= 4.1
+  assert r["version_sliver_rejected"] == [False, False, ["ionpilot", "c" * 40]]
+  assert r["full_version_approved"] == [True, True]
+
+
+def test_settings_card_does_not_record_the_staged_build_when_showing_a_download():
+  r = drive("update_settings_visibility")
+  assert r["downloading_card"] == ["0.0.0-dev → 2026.12.3", ["받는 중인 빌드의 변경 사항"],
+                                   [["ionpilot", "c" * 40], "2026.12.1"]]
+  assert r["card_after_return"] == [["ionpilot", "d" * 40], "2026.12.1"]
+
+
+def test_settings_reboot_accepts_a_long_version_already_shown_on_the_card():
+  r = drive("update_settings_long_version")
+  card_text, card_box = r["card_widths"]
+  button_text, button_box = r["button_widths"]
+  assert 0 < card_text <= card_box
+  assert button_text > 248 >= button_box > 0
+  assert r["rendered_card"] == [["ionpilot", "d" * 40], "2026.12.4-rc.1234"]
+  assert r["card_offscreen"]
+  assert r["approved"] == [True, True]
+
+
+def test_settings_rejects_indistinguishable_elided_versions_until_a_visible_note_changes():
+  r = drive("update_settings_elided")
+  assert r["card_text_a"] == r["card_text_b"] and r["card_text_a"].endswith("...")
+  assert r["button_text_a"] and r["button_text_a"] == r["button_text_b"]
+  assert r["card_after_replacement"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["indistinguishable_rejected"] == [False, False]
+  assert r["card_after_note_change"] == [["ionpilot", "d" * 40], "W" * 39 + "B"]
+  assert r["visible_note_approved"] == [True, True]
+
+
+def test_settings_check_warning_does_not_identify_an_indistinguishable_replacement():
+  r = drive("update_settings_elided")
+  assert r["warning_notes"] == ["준비된 빌드의 변경 사항", "업데이트를 확인하지 못했어요"]
+  assert r["card_after_warning"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["indistinguishable_with_warning_rejected"] == [False, False]
+  assert r["visible_note_approved"] == [True, True]
+
+
+def test_settings_rejects_indistinguishable_replacement_when_warning_displaces_third_note():
+  r = drive("update_settings_note_displacement")
+  assert r["card_text_a"] == r["card_text_b"] and r["card_text_a"].endswith("...")
+  assert r["all_initial_notes_visible"]
+  assert r["initial_rendered_notes"] == ["· 첫 번째 변경 사항", "· 두 번째 변경 사항", "· 세 번째 변경 사항"]
+  assert r["replacement_card_notes"] == ["첫 번째 변경 사항", "두 번째 변경 사항", "업데이트를 확인하지 못했어요"]
+  assert r["card_after_replacement"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["indistinguishable_rejected"] == [False, False]
+
+
+def test_the_update_settings_write_their_params_and_follow_the_web():
+  r = drive("update_screen")
+  assert r["mode_start"] == ["자동으로 받아 두기", 0]
+  assert r["mode_tapped"] == ["확인 후 받기", 1]
+  assert r["mode_web"] == "자동으로 받아 두기"
+  assert r["mode_odd"] == "자동으로 받아 두기"
+  assert r["metered_tapped"] is False, "on by default, the tap turns it off"
+
+
+def test_the_channel_keeps_an_unlisted_branch_until_the_user_picks():
+  r = drive("update_screen")
+  assert r["channel_start"] == "Test"  # the channel-name table names it; it is still not pickable
+  assert r["picker"] == "_ChannelPicker"
+  assert r["picker_kept"] == ["ionpilot-staging", "ionpilot-staging"], "opening the picker writes nothing"
+
+
+def test_picker_writes_slot_request_then_wakes():
+  r = drive("update_screen")
+  assert r["picked"] == ["ionpilot-beta", ["check"], "IonpilotUpdateLayout", "Beta",
+                         {"id": 3, "kind": "check", "pick": "ionpilot-beta"}], "the stock slot, a check request, then the wake"
+  assert r["picked_pending"] == ["확인하는 중…", False], "until the pick is adopted, no button acts on the old one"
+  assert r["staged_after_pick"] == [True, False, False], "kept, not ready, and the launcher refuses it while beta is picked"
+  assert r["staged_after_pick_back"] == [True, "ionpilot", True], "back on Release the staged build installs again"
+
+
+def test_onroad_only_the_metered_toggle_stays_enabled():
+  r = drive("update_screen")
+  assert r["onroad_enabled"] == {"_check_btn": False, "_reboot_btn": False, "_mode_toggle": False, "_channel_btn": False,
+                                 "_metered_toggle": True}
+
+
+def test_the_device_panel_opens_the_update_screen():
+  r = drive("update_entry")
+  assert "IonpilotUpdateBigButton" in r["items"] and "UpdateOpenpilotBigButton" not in r["items"]
+  assert r["items"].index("IonpilotUpdateBigButton") == 1, "where the stock update button was"
+  assert r["entry"] == ["오닉파일럿\n업데이트", "새 버전 있음"]
+  assert r["opened"] == "IonpilotUpdateLayout"
+
+
+def test_check_now_says_why_it_cannot_run_and_when_updated_does_not_answer():
+  r = drive("update_feedback")
+  assert r["before_check"] == ["확인 전", "확인 전"]
+  assert r["disabled"] == ["BigDialog", "이 기기에서는 업데이트가 꺼져 있어요", []]
+  assert r["no_clock"] == ["BigDialog", "인터넷에 연결하면 업데이트를 확인할 수 있어요", []]
+  assert r["tapped"] == ["IonpilotUpdateLayout", None, ["check"]]
+  assert r["request"] == {"id": 1, "kind": "check", "pick": "ionpilot"}
+  assert r["waiting"] == ["확인하는 중…", False]
+  assert r["no_answer"] == ["업데이트 프로그램이 응답하지 않아요", True]
+  assert r["answered"] == "확인하는 중…"
+  assert r["checked"] == "최신 버전이에요"
+  assert r["acknowledged"] == "최신 버전이에요", "the pass that took the request acknowledges it, even during the dispatch"
+  assert r["failed"] == ["업데이트를 확인하지 못했어요", ["command failed: ['git', 'ls-remote', '--heads']"]]
+  assert r["failed_with_new"] == ["업데이트를 확인하지 못했어요", False], "a failed check knows no remote: 지금 확인 again"
+
+
+def test_pending_pick_times_out_with_blocker_text():
+  r = drive("update_feedback")
+  assert r["pick_blocked"] == ["ionpilot-beta", "이 기기에서는 업데이트가 꺼져 있어요", [], True], \
+    "the choice is kept, no request is sent, and the screen says why"
+  assert r["pick_sent"] == ["ionpilot", None, ["check"]]
+  assert r["pick_pending"] == ["확인하는 중…", False]
+  assert r["pick_no_answer"] == ["업데이트 프로그램이 응답하지 않아요", False, False]
+
+
+def test_download_asks_for_the_branch_of_the_offer_on_screen():
+  """Gate r4 item 4: the LTS offer is on screen, beta is picked elsewhere and adopted before the next refresh, then 받기
+  is tapped. The request names LTS, so updated (whose pick is now beta) only checks: no beta download unseen."""
+  r = drive("update_offer")
+  assert r["offer"] == ["새 버전 있음", True]
+  assert r["request"] == {"id": 1, "kind": "fetch", "pick": "ionpilot"}
+  assert r["signals"] == ["fetch"]
+
+
+def test_one_pick_sample_per_render():
+  """Gate r4 open item a: the manager adopts beta between the screen's pick sample and the rest of the render. The card
+  is LTS's offer and 받기 names LTS: one sample, never a card for one branch and a 받기 for another."""
+  r = drive("update_one_sample")
+  assert r["view"] == ["새 버전 있음", True, "ionpilot"]
+
+
+def test_reopened_after_an_interrupted_download_it_never_saw_offers_download_again():
+  """Gate r6, through the screen's real poll: 받기 (request 2) was taken by a pass that was killed before publishing
+  (only request 1 is published) and updated is idle again; the screen never saw it busy. Reopened, the tap is over and
+  the card offers 받기 again: not 「받는 중…」, not the timeout message."""
+  r = drive("update_reopen")
+  assert r["tapped"] == [2, "받는 중…", 1]
+  assert r["closed"] == ["Parent"], "the screen really left the stack"
+  assert r["reopened"] == ["IonpilotUpdateLayout", 2, "새 버전 있음", True, True], "re-entered: show_event ran, before any frame"
+
+
+def test_left_open_through_an_interrupted_download_the_poll_offers_download_again():
+  """Gate r8: the same interrupted download (request 2 taken, only request 1 published, updated idle) while the screen
+  stays open: no show_event runs, and the periodic poll ends the tap: 「새 버전 있음」 + 받기, not the timeout."""
+  r = drive("update_stays_open")
+  assert r["tapped"] == [2, "받는 중…"]
+  assert r["polled"] == ["IonpilotUpdateLayout", 0, "새 버전 있음", True, True]
+
+
+def test_mici_home_shows_the_name_once_beside_the_symbol_with_channel_and_version():
+  r = drive("mici_home")
+  assert r["title"] == "오닉파일럿"
+  assert r["version"] == "Release v1.4.5"
+  assert [t for t in r["texts"] if "오닉파일럿" in t] == ["오닉파일럿"], "the name appears once"
+  assert len(r["brand_draws"]) == 1, "one symbol on the screen: the footer copy is gone"
+  assert r["ip_font"] < r["version_font"], "the IP line stays small"
+  assert not [t for t in r["textures"] if "carrot" in t]
+  assert not any("2025/11/28" in t or "14e868f" in t for t in r["texts"]), "date and commit moved to device info"
+
+
+def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
+  r = drive("mici_home")
+  x, y, w, h = r["web_rect"]
+  sx, sy, sw, sh = r["symbol"]
+  assert x <= sx and y <= sy and sx + sw <= x + w and sy + sh <= y + h, "the tap target covers the whole mark"
+  assert x + w < 200, "the target stays on the left; the title and version keep tap-for-settings"
+  assert r["tap_symbol"] == "web" and r["tap_symbol_edge"] == "web"
+  assert r["tap_title"] == "settings" and r["tap_below_symbol"] == "settings"
+
+
+@pytest.mark.parametrize("branch", ["ionpilot", "feature/ionpilot-onboarding", "feature/ionpilot-onboarding-wizard-and-car-picker-r2",
+                                    "feature/" + "W" * 180])
+def test_device_info_shows_the_whole_branch_for_any_length(branch):
+  r = drive("software_card", CARD_BRANCH=branch)
+  rows = r["rows"]
+  assert not [t for t in rows if "..." in t or "…" in t], "support needs the exact branch: never elided"
+  assert branch in "".join(rows), "the branch is drawn in full, wrapped onto more lines if needed"
+  assert rows[-1].endswith("(14e868f)"), "the build line still comes last"
+  # Row 0 is the 「소프트웨어」 title, placed like the device ID card's title beside it; the rows below carry the data.
+  assert all(r["inside_card"][1:]), "every data row lies inside the card the scroller lays out"
+  assert all(r["seen_fully"]), "every row, the build line included, is fully on screen at some scroll offset"
+  assert r["card_height"] <= r["screen_height"], "the horizontal scroller cannot scroll a taller card"
+
+
+# --- Item 7: 「업데이트 준비됐어요」 and 「지금 업데이트할까요?」 when parked
+
+
+@pytest.fixture(scope="module")
+def prompt_run():
+  # The per-test sandbox has not started when this module fixture runs.
+  with OpenpilotPrefix():
+    return drive("update_prompt")
+
+
+def test_the_notice_follows_the_staged_build_not_stock_flags(prompt_run):
+  r = prompt_run
+  assert r["before"] == ["Main", ["UpdateAvailable", False, "", ""]], "nothing staged: no notice, no question"
+  assert r["notice"] == ["UpdateAvailable", True, "업데이트 준비됐어요", "0.0.0-dev → 2026.12.1\n눌러서 업데이트"], \
+    "stock's alert slot, once, from the launcher's check (UpdateAvailable is still off)"
+
+
+def test_parked_with_a_ready_build_the_device_asks(prompt_run):
+  r = prompt_run
+  assert r["prompted"] == "UpdatePrompt"
+  assert r["question"].startswith("지금 업데이트할까요?\n약 ") and r["question"].endswith("분 걸려요\n(재부팅 후 빌드 포함)"), \
+    "the staged tree has no prebuilt file: the build after the reboot is in the estimate"
+  assert r["buttons"] == ["지금 업데이트", "나중에"]
+
+
+def test_driving_off_closes_the_question_without_postponing_it(prompt_run):
+  r = prompt_run
+  assert r["onroad"] == "Main"
+  assert r["parked_again"] == "UpdatePrompt"
+
+
+def test_later_keeps_the_notice_and_the_settings_card(prompt_run):
+  r = prompt_run
+  assert r["after_later"] == ["Main", ["UpdateAvailable", True, "업데이트 준비됐어요", "0.0.0-dev → 2026.12.1\n눌러서 업데이트"], True]
+  assert r["later_approved"] is False
+  assert r["later_stays"] == "Main", "not asked again for the same staged build"
+  assert r["notice_tap"] == "UpdatePrompt", "the notice opens the question on request"
+
+
+def test_later_holds_across_restaging_and_a_new_build_asks_again(prompt_run):
+  r = prompt_run
+  assert r["build_gone"] == ["Main", False]
+  assert r["same_build_again"] == "Main"
+  assert r["in_settings"] == "Settings", "never on top of another screen"
+  assert r["new_build"] == "UpdatePrompt"
+
+
+def test_prompt_buttons_do_not_act_on_a_replacement_build(prompt_run):
+  assert prompt_run["replaced_now"] == [False, False]
+  assert prompt_run["replaced_later"] == ["UpdatePrompt", ["ionpilot", "c" * 40]]
+
+
+def test_prompt_buttons_reject_replacement_when_poll_refreshes_during_press(prompt_run):
+  assert prompt_run["replaced_during_now_press"] == [["ionpilot", "c" * 40], False, False]
+  assert prompt_run["replaced_during_later_press"] == [["ionpilot", "d" * 40], "UpdatePrompt", ["ionpilot", "c" * 40]]
+
+
+def test_prompt_buttons_reject_a_polled_build_before_it_is_drawn(prompt_run):
+  assert prompt_run["now_before_draw"] == [False, False, ["ionpilot", "c" * 40]]
+  assert prompt_run["later_before_draw"] == ["UpdatePrompt", ["ionpilot", "c" * 40], ["ionpilot", "d" * 40]]
+
+
+def test_modified_installed_git_blocks_update_offer_and_confirmation(prompt_run):
+  assert prompt_run["dirty_installed_git"] == [False, False, False, False]
+
+
+def test_update_now_rechecks_the_build_and_is_offroad_only(prompt_run):
+  r = prompt_run
+  assert r["stale_tap"] is False, "the launcher's check failed on the tap: no reboot into nothing"
+  assert r["stale_closed"] == "Main"
+  assert r["onroad_tap"] is False
+  assert r["confirmed"] is True, "DoReboot: the manager reboots and the launcher installs"
+  assert r["approval_for_confirmed_build"] is True
+  assert r["applying"] == ["UpdatePrompt", True]
+
+
+def test_the_main_layout_runs_the_prompt():
+  import ast
+  source = (REPO / "openpilot/selfdrive/ui/mici/layouts/main.py").read_text()
+  calls = [ast.unparse(node) for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+  assert "gui_app.add_nav_stack_tick(PromptTick(self))" in calls
+
+
+def test_the_language_picker_writes_the_choice_and_restarts_the_screen_only_when_it_changes():
+  r = drive("language_picker")
+  assert r["order"] == ["IonpilotUpdateBigButton", "SoftwareInfoLayoutMici", "IonpilotLanguageBigButton"], "update, software, then language"
+  assert r["entry"] == ["언어", "한국어"]
+  assert r["opened"] == "_LanguagePicker"
+  assert r["choices"] == [["한국어", "지금 언어"], ["English", ""]], "each in its own words; the one in use says so"
+  assert r["onroad"] == ["main_ko", False, "_LanguagePicker"], "driving: nothing is written and the picker stays"
+  assert r["same"][:2] == ["main_ko", False], "the language already shown is stored without a restart"
+  assert r["english"][:2] == ["main_en", True], "English is written and the UI is asked to close for the manager to restart"
+
+@pytest.mark.parametrize(("language", "title", "action", "qr_title", "onroad_signal"), [
+  ("main_ko", "휴대폰으로 첫 설정", "휴대폰으로 설정", "아이온뷰로 스캔", "standstill"),
+  ("main_en", "Phone setup", "Set up on phone", "Scan QR code", "manager-only"),
+])
+def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title, action, qr_title, onroad_signal):
+  from openpilot.selfdrive.ui.ionview_pairing import connect_url
+
+  r = drive("phone_setup", IONPILOT_UI_LANGUAGE=language, IONPILOT_FIRSTRUN_ONROAD=onroad_signal)
+  assert r["before_training"] == "OnboardingWindow"
+  assert r["during_training"] == "TrainingGuide"
+  assert r["offered"] == "PhoneSetupGuide"
+  assert r["before_tap"] == [False, False]
+  assert (r["title"], r["action"]) == (title, action)
+  assert r["not_now"] == ["MiciMainLayout", False, False]
+  assert r["opened_from_settings"] == "PhoneSetupGuide"
+  assert r["waiting_for_wifi"] is True
+  assert r["qr"] == [True, connect_url("192.168.1.7", TOKEN), qr_title]
+  assert r["window_unchanged_after_render"] is True
+  assert r["closed"] == "DeviceLayoutMici"
+  if onroad_signal == "standstill":
+    assert r["ui_started"] and r["onroad_first_frame"] == ["MiciMainLayout", False, False]
+    assert r["camera_scrolls"] == ["MiciMainLayout"]
+  else:
+    assert not r["ui_started"] and r["onroad_first_frame"] == ["DeviceLayoutMici", False, False]
+    assert r["camera_scrolls"] == []
+  assert r["completed_hidden"] and r["reset_visible"] and r["language_still_available"]

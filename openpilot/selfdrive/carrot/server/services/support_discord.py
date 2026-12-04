@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import time
+from typing import Any
+
+from aiohttp import ClientSession, ClientTimeout
+
+from openpilot.selfdrive.carrot import optional_endpoints
+
+from .params import get_param_values
+
+try:
+  from openpilot.system.hardware import HARDWARE
+except Exception:
+  HARDWARE = None
+
+def support_discord_webhook_url() -> str:
+  return optional_endpoints.webhook_url()
+
+
+def _repo_dir() -> str:
+  return os.environ.get("CARROT_REPO_DIR", "/data/openpilot")
+
+
+def _git_text(args: list[str], default: str = "unknown") -> str:
+  try:
+    result = subprocess.run(
+      ["git", *args],
+      cwd=_repo_dir(),
+      capture_output=True,
+      text=True,
+      timeout=4,
+    )
+    if result.returncode == 0:
+      return (result.stdout or "").strip() or default
+  except Exception:
+    pass
+  return default
+
+
+def _device_serial(params: dict[str, Any]) -> str:
+  for key in ("HardwareSerial", "DeviceSerial", "Serial", "CarrotSerial"):
+    value = str(params.get(key) or "").strip()
+    if value:
+      return value
+  for key in ("CARROT_DEVICE_SERIAL", "DEVICE_SERIAL", "SERIAL"):
+    value = os.environ.get(key, "").strip()
+    if value:
+      return value
+  try:
+    getter = getattr(HARDWARE, "get_serial", None) if HARDWARE is not None else None
+    if callable(getter):
+      value = str(getter() or "").strip()
+      if value:
+        return value
+  except Exception:
+    pass
+  return "unknown"
+
+
+def support_metadata() -> dict[str, str]:
+  params = get_param_values(
+    ["CarName", "DongleId", "HardwareSerial", "DeviceSerial", "Serial", "CarrotSerial"],
+    {
+      "CarName": "none",
+      "DongleId": "unknown",
+      "HardwareSerial": "",
+      "DeviceSerial": "",
+      "Serial": "",
+      "CarrotSerial": "",
+    },
+  )
+  return {
+    "carName": str(params.get("CarName") or "none").strip() or "none",
+    "dongleId": str(params.get("DongleId") or "unknown").strip() or "unknown",
+    "serial": _device_serial(params),
+    "branch": _git_text(["branch", "--show-current"]),
+    "commit": _git_text(["rev-parse", "--short", "HEAD"]),
+    "commitDate": _git_text(["show", "-s", "--date=format:%Y-%m-%d %H:%M:%S", "--format=%cd", "HEAD"]),
+    "host": socket.gethostname(),
+  }
+
+
+def _support_message(payload: dict[str, Any]) -> str:
+  meta = payload.get("meta") or {}
+  note = str(payload.get("note") or "").strip()
+  commit = str(meta.get("commit") or "").strip()
+  commit_date = meta.get("commitDate") or "unknown"
+  commit_text = (
+    f"[{commit}](https://github.com/oniqpilot/openpilot/commit/{commit})"
+    if commit and commit != "unknown"
+    else "unknown"
+  )
+  permission_mode = str(payload.get("permissionMode") or "approve_each")
+  permission_text = {
+    "approve_each": "항상 확인",
+    "allow_all": "전체 허용",
+  }.get(permission_mode, permission_mode)
+  expires_text = payload.get("ttl_minutes") or 30
+  if expires_text == "unlimited":
+    expires_text = "unlimited"
+  else:
+    expires_text = f"{expires_text} min"
+  lines = [
+    "# Carrot Remote Terminal",
+    "### Session",
+    f"- Time: {payload.get('createdAt') or time.strftime('%Y-%m-%d %H:%M:%S')}",
+    f"- Session ID: {payload.get('sessionId') or 'unknown'}",
+    "### Access",
+    f"- Link: {payload.get('url') or ''}",
+    f"- PIN: **__{payload.get('pin') or ''}__**",
+    f"- Expires: {expires_text}",
+    f"- Permission: {permission_text}",
+  ]
+  if permission_mode == "approve_each":
+    lines.append(f"- Approval timeout: {payload.get('commandTimeoutSeconds') or 30} sec")
+  if note:
+    lines.extend([
+      "### Issue",
+      f"- Note: {note[:500]}",
+    ])
+  lines.extend([
+    "### Device",
+    f"- Car name: {meta.get('carName') or 'none'}",
+    f"- DongleId: {meta.get('dongleId') or 'unknown'}",
+    f"- Serial: {meta.get('serial') or 'unknown'}",
+    f"- Branch: {meta.get('branch') or 'unknown'}",
+    f"- Commit: {commit_text} ({commit_date})",
+  ])
+  return "\n".join(lines)[:1900]
+
+
+async def send_support_webhook(session: ClientSession | None, payload: dict[str, Any]) -> dict[str, Any]:
+  url = support_discord_webhook_url()
+  if not url:
+    return {"configured": False, "ok": False, "skipped": True, "error": optional_endpoints.WEBHOOK_NOT_CONFIGURED}
+
+  body = {
+    "username": "Carrot Support",
+    "content": _support_message(payload),
+    "allowed_mentions": {"parse": []},
+    "flags": 4,
+  }
+  owns_session = session is None
+  if session is None:
+    session = ClientSession(timeout=ClientTimeout(total=12))
+  try:
+    async with session.post(url, json=body) as resp:
+      text = await resp.text()
+      if 200 <= resp.status < 300:
+        return {"configured": True, "ok": True, "status": resp.status}
+      return {"configured": True, "ok": False, "status": resp.status, "error": text[:500]}
+  except Exception as exc:
+    return {"configured": True, "ok": False, "error": str(exc)}
+  finally:
+    if owns_session:
+      await session.close()

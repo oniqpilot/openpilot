@@ -1,0 +1,339 @@
+"""What the 「오닉파일럿 업데이트」 screen shows, from updated's params and the staged record on disk. No drawing here, so
+it is testable without a window.
+
+updated writes UpdaterState (idle / checking... / downloading... / finalizing update...), UpdateFailedCount and, per
+finished pass, one IonpilotUpdaterPass record {done, pick, ok, remote}; release_info writes one IonpilotNewRelease
+record. The pick is the adopted IonpilotTargetBranch (else the checked-out branch), resolved as updated and the launcher
+resolve it. What 재부팅해서 적용 installs is finalized/.ionpilot_staged.json, only when the launcher's own check
+(staged_record.installable) passes. A tap writes IonpilotUpdateRequest {id, kind, pick}, then wakes updated (SIGUSR1);
+the pass that took it publishes its id as done. The current version comes from the local RELEASE.json.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+# English msgids stay ASCII: a device left in English draws them with the Latin atlas, which has no ·, → or …
+# (assets/fonts/process.py puts app_ko.po's characters only into the Korean atlas). The Korean msgstrs use them.
+
+from openpilot.selfdrive.ionview.staged_record import MARKER, RECORD, approve, installable_record, overlay_fresh
+from openpilot.selfdrive.ionview.channels import channel_name
+from openpilot.selfdrive.ionview.update_apply import Staged, estimate
+from openpilot.selfdrive.ionview.update_policy import request_id, resolve_pick
+from openpilot.system.ui.lib import ionpilot_lang
+from openpilot.system.ui.lib.multilang import tr as _tr, tr_noop
+
+PREBUILT = "prebuilt"  # launch_chffrplus.sh skips build.py when the installed tree has it
+MAX_NOTES = 3
+ERROR_CHARS = 80
+UPDATER_TIMEOUT = 10.0  # seconds for updated to leave idle after a tap, as the stock update button waited
+BUSY_STATES = ("checking...", "downloading...", "finalizing update...")
+WAKE_SIGNAL = "SIGUSR1"  # only wakes updated (a stock CHECK); what to do is in IonpilotUpdateRequest
+UPDATER_MATCH = "system.updated.updated"  # pkill -f pattern for the managed updated process, as the stock button used
+
+MODE_LABELS = (tr_noop("download automatically"), tr_noop("check, then download"))  # IonpilotUpdateMode 0, 1
+
+
+@dataclass(frozen=True)
+class UpdateSnapshot:
+  updater_state: str
+  fetch_available: bool  # this pick's remote commit is not what runs, and not what is staged
+  update_ready: bool     # the launcher would install the staged build at the next boot, and it is not what runs
+  failed: bool
+  checked: bool          # this pick's last pass reached the remote (IonpilotUpdaterPass.ok)
+  new_version: str | None  # the release of this pick's remote commit (release_info)
+  new_notes: tuple[str, ...]
+  ready_version: str | None  # the staged build's own RELEASE.json, only while it installs
+  ready_notes: tuple[str, ...]
+  error: str  # the first line of LastUpdateException
+  channel_missing: bool = False  # this pick's last successful check found no such branch on the remote
+  done: int = 0  # the last request updated took (IonpilotUpdaterPass.done)
+  pending_pick: bool = False  # a pick written and not adopted yet: no button acts on the old one
+
+
+@dataclass(frozen=True)
+class PendingRequest:
+  """A tap the updater has not finished: shown at once, and a timeout if updated never takes it."""
+  kind: str  # "check" | "fetch"
+  since: float
+  responded: bool = False
+  id: int = 0  # IonpilotUpdateRequest.id; the pass that publishes it as done acknowledges the tap
+
+
+@dataclass(frozen=True)
+class UpdateView:
+  status: str      # the card's headline
+  summary: str     # the device panel button's value
+  versions: str    # current → the build this card is about
+  notes: tuple[str, ...]
+  can_check: bool  # [지금 확인]
+  can_fetch: bool  # [받기]: the remote commit is not downloaded yet
+  can_reboot: bool  # [재부팅해서 적용]: a finalized build is staged
+  fetch_version: str = ""   # what 받기 downloads
+  reboot_version: str = ""  # what 재부팅해서 적용 installs
+  pick: str | None = None   # the branch this view is about: 받기 asks for this one, whatever was picked since
+  staged_key: tuple[str, str] | None = None
+  shows_staged_build: bool = False
+  staged_note_count: int = 0
+  shown_staged_note_count: int = 0
+
+
+def _notes(raw) -> tuple[str, ...]:
+  return tuple(raw) if isinstance(raw, (list, tuple)) and all(isinstance(n, str) for n in raw) else ()
+
+
+def effective_pick(params, device_type: str | None = None) -> str | None:
+  """The branch updates follow: the same resolver, over the same params, as system/updated and the launcher."""
+  return resolve_pick(params.get("IonpilotTargetBranch"), params.get("GitBranch"), device_type)
+
+
+def pending_pick(params) -> str | None:
+  """A branch written into the slot (any chooser) that is not adopted yet: at most one manager loop, or until updated's
+  next pass start."""
+  slot = params.get("UpdaterTargetBranch")
+  return slot if isinstance(slot, str) and slot and slot != params.get("IonpilotTargetBranch") else None
+
+
+def shown_pick(params, device_type: str | None = None) -> str | None:
+  """The channel row: the user's choice at once, before it is adopted."""
+  return pending_pick(params) or effective_pick(params, device_type)
+
+
+def _pass_record(params) -> dict | None:
+  record = params.get("IonpilotUpdaterPass")
+  if not isinstance(record, dict) or not isinstance(record.get("pick"), str) or not isinstance(record.get("ok"), bool):
+    return None
+  done, remote = record.get("done"), record.get("remote")
+  if not isinstance(done, int) or isinstance(done, bool) or not (remote is None or isinstance(remote, str)):
+    return None
+  return record
+
+
+_SAMPLE = object()
+
+
+def read_snapshot(params, staged: dict | None, device_type: str | None = None, pick=_SAMPLE) -> UpdateSnapshot:
+  """staged: the staged record, only if the launcher would install it for this pick (StagedCheck). Every per-branch fact
+  comes from a record tagged with its branch and counts only for the current pick; the untagged stock flags are not read.
+  S = staged and not what runs; R = this pick's remote commit. 받기 when R is not what runs and not what is staged.
+  pick: the screen's one sample for this render (the card and 받기 share it); read here only when not given."""
+  if pick is _SAMPLE:
+    pick = effective_pick(params, device_type)
+  last = _pass_record(params)
+  record = last if last is not None and last["pick"] == pick else None
+  ok = bool(record and record["ok"])
+  remote = record["remote"] if ok else None
+  installed_commit, installed_branch = params.get("GitCommit"), params.get("GitBranch")
+  staged = staged if ready_build(params, staged, pick) is not None else None
+  differs = remote is not None and (remote != installed_commit or pick != installed_branch)
+  release = params.get("IonpilotNewRelease")
+  release = release if isinstance(release, dict) and remote is not None and release.get("branch") == pick and \
+    release.get("commit") == remote else None
+  notes_key = "notes_en" if ionpilot_lang.read(params) == ionpilot_lang.EN else "notes"
+  return UpdateSnapshot(
+    updater_state=params.get("UpdaterState") or "",
+    fetch_available=differs and not (staged is not None and staged.get("commit") == remote),
+    update_ready=staged is not None,
+    failed=(params.get("UpdateFailedCount") or 0) > 0,
+    checked=ok,
+    new_version=(release.get("version") or None) if release and isinstance(release.get("version"), str) else None,
+    new_notes=_notes(release.get(notes_key)) if release else (),
+    ready_version=staged.get("version") if staged else None,
+    ready_notes=_notes(staged.get(notes_key)) if staged else (),
+    error=(params.get("LastUpdateException") or "").strip().split("\n", 1)[0][:ERROR_CHARS],
+    channel_missing=ok and remote is None,  # this pick's successful pass only
+    done=last["done"] if last is not None else 0,  # any pass acknowledges a request, whatever its pick
+    pending_pick=pending_pick(params) is not None,
+  )
+
+
+def ready_build(params, staged: dict | None, pick: str | None) -> Staged | None:
+  """S, the build 재부팅해서 적용 installs: the staged record the launcher would install for this pick (StagedCheck),
+  unless it is what runs. The card, the notice and the 「지금 업데이트할까요?」 prompt all mean this one."""
+  if staged is None or staged.get("branch") != pick or \
+     (staged.get("commit") == params.get("GitCommit") and pick == params.get("GitBranch")):
+    return None
+  version = staged.get("version")
+  return Staged(staged["branch"], staged["commit"], version if isinstance(version, str) and version else None,
+                needs_build=not staged.get("prebuilt", False))
+
+
+def notice_text(staged: Staged, current_version: str | None, tr: Callable[[str], str] = _tr) -> tuple[str, str]:
+  """The notice (the offroad alert's title and body)."""
+  body = tr("Tap to update")
+  if staged.version:
+    body = tr("{} -> {}").format(current_version or "-", staged.version) + "\n" + body
+  return tr("Your update is ready"), body
+
+
+def prompt_text(staged: Staged, tr: Callable[[str], str] = _tr) -> str:
+  """The question, with the estimate (update_apply.APPLY_MINUTES); says so when a build follows the reboot."""
+  lo, hi = estimate(staged)
+  if staged.needs_build:
+    return tr("Update now?\nIt takes about {}-{} min\n(with the build after the reboot)").format(lo, hi)
+  return tr("Update now?\nIt takes about {}-{} min").format(lo, hi)
+
+
+class StagedCheck:
+  """The launcher's install check (staged_record.installable) on the staged build, for the screen. Cached by the marker's
+  and the record's stat, so git runs only when they change: updated removes the record before touching the build and
+  writes a new one after. fresh() skips the cache (the reboot tap)."""
+
+  def __init__(self, finalized: str, head: Callable[[], str | None] | None = None, *, install_dir: str | None = None):
+    self._finalized = finalized
+    self._head = head
+    self._install_dir = install_dir
+    self._overlay_fresh = False
+    self._next_overlay_check = 0.0
+    self._key: tuple | None = None
+    self._value: dict | None = None
+
+  def _signature(self, pick: str | None) -> tuple:
+    stats = []
+    for name in (MARKER, RECORD):
+      try:
+        st = os.stat(Path(self._finalized, name))
+        stats.append((st.st_ino, st.st_mtime_ns, st.st_size))
+      except OSError:
+        stats.append(None)
+    return (pick, *stats)
+
+  def approve(self, staged: Staged) -> None:
+    approve(self._finalized, staged.branch, staged.commit)
+
+  def _can_swap(self, *, fresh: bool = False) -> bool:
+    if self._install_dir is None:
+      return True
+    now = time.monotonic()
+    if fresh or now >= self._next_overlay_check:
+      self._overlay_fresh = overlay_fresh(self._install_dir)
+      self._next_overlay_check = now + 1.0
+    return self._overlay_fresh
+
+  def _record(self, pick: str | None) -> dict | None:
+    """The record, plus whether the staged tree is prebuilt (the launcher builds after the swap unless it is)."""
+    record = installable_record(self._finalized, pick, head=self._head)
+    return {**record, "prebuilt": Path(self._finalized, PREBUILT).is_file()} if record is not None else None
+
+  def fresh(self, pick: str | None) -> dict | None:
+    record = self._record(pick)
+    return record if record is not None and self._can_swap(fresh=True) else None
+
+  def __call__(self, pick: str | None) -> dict | None:
+    key = self._signature(pick)
+    if key != self._key:
+      self._key, self._value = key, self._record(pick)
+    return self._value if self._value is not None and self._can_swap() else None
+
+
+def write_request(params, kind: str, pick: str | None) -> int:
+  """The tap, for updated to take at its next pass; written before the wake signal. Returns its id."""
+  rid = request_id(params.get("IonpilotUpdateRequest")) + 1
+  params.put("IonpilotUpdateRequest", {"id": rid, "kind": kind, "pick": pick or ""})
+  return rid
+
+
+def check_blocker(disable_updates: bool, time_valid: bool, tr: Callable[[str], str] = _tr) -> str | None:
+  """Why a tap cannot reach updated: it exits at start with DisableUpdates, and waits while the clock is invalid."""
+  if disable_updates:
+    return tr("Updates are turned off on this device")
+  if not time_valid:
+    return tr("Connect to the internet to check for updates")
+  return None
+
+
+def follow_request(pending: PendingRequest | None, updater_state: str, done: int | None = None,
+                   taken: int | None = None) -> PendingRequest | None:
+  """done: the last request a finished pass took; the pass that took this one acknowledges it, even if this screen never
+  saw the busy state (it was away, or the pass ran between two polls). taken: the request a pass took
+  (IonpilotUpdateTaken): from then on it ends when updated is idle, even if that pass was killed and never published."""
+  if pending is None:
+    return None
+  if done is not None and done >= pending.id > 0:
+    return None
+  if isinstance(taken, int) and taken >= pending.id > 0 and not pending.responded:
+    pending = replace(pending, responded=True)
+  if updater_state in BUSY_STATES:
+    return pending if pending.responded else replace(pending, responded=True)
+  return None if pending.responded else pending  # back to idle after working: done
+
+
+def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[str], str] = _tr,
+                pending: PendingRequest | None = None, now: float = 0.0) -> UpdateView:
+  current = current_version or "-"
+
+  def arrow(version: str | None) -> str:
+    return tr("{} -> {}").format(current, version) if version else current
+
+  # What a reboot installs: the finalized build. The remote info describes it only when the remote is that build.
+  if s.ready_version:
+    ready_version, ready_notes = s.ready_version, s.ready_notes
+  elif not s.fetch_available:
+    ready_version, ready_notes = s.new_version, s.new_notes
+  else:
+    ready_version, ready_notes = None, ()
+
+  if s.update_ready:  # what is staged still installs, whatever the last check did
+    extra = []
+    if s.fetch_available:
+      extra.append(tr("Newer version available - {}").format(s.new_version) if s.new_version else tr("Newer version available"))
+    if s.failed:
+      extra.append(tr("Couldn't check for updates"))
+    release_notes = ready_notes[:MAX_NOTES - len(extra)]
+    notes = (*release_notes, *extra)
+    staged_notes = bool(s.ready_version)
+    status, summary = tr("Update ready - reboot to apply"), tr("Update ready")
+    view = UpdateView(status, summary, arrow(ready_version), notes, True, s.fetch_available, True,
+                      (s.new_version or "") if s.fetch_available else "", ready_version or "", shows_staged_build=True,
+                      staged_note_count=min(MAX_NOTES, len(ready_notes)) if staged_notes else 0,
+                      shown_staged_note_count=len(release_notes) if staged_notes else 0)
+  elif s.channel_missing:  # nothing to download on this channel: no 받기
+    text = tr("No version on this channel yet")
+    view = UpdateView(text, text, current, (), True, False, False)
+  elif s.failed:  # before 「새 버전 있음」: updated keeps the last branches it saw, so a failed check leaves that flag on
+    text = tr("Couldn't check for updates")
+    view = UpdateView(text, text, current, (s.error,) if s.error else (), True, s.fetch_available, False,
+                      (s.new_version or "") if s.fetch_available else "")
+  elif s.fetch_available:
+    status = tr("New version available")
+    for detail in (s.new_version, s.new_notes[0] if s.new_notes else None):
+      if detail:
+        status = tr("{} - {}").format(status, detail)
+    view = UpdateView(status, tr("New version available"), arrow(s.new_version), s.new_notes[:MAX_NOTES], True, True, False,
+                      s.new_version or "")
+  elif not s.checked:
+    text = tr("Not checked yet")
+    view = UpdateView(text, text, current, (), True, False, False)
+  else:
+    text = tr("Up to date")
+    view = UpdateView(text, text, current, (), True, False, False)
+
+  busy = s.updater_state in BUSY_STATES
+  waiting = pending is not None and not pending.responded and not busy
+  if waiting and now - pending.since >= UPDATER_TIMEOUT:
+    text = tr("The updater did not respond")
+    if s.pending_pick:  # nothing for the old pick, nothing known for the new one
+      return replace(view, status=text, summary=text, can_fetch=False, can_reboot=False)
+    return replace(view, status=text, summary=text)
+  if busy or waiting or s.pending_pick:
+    checking = s.updater_state == "checking..." if busy else pending is None or pending.kind == "check"
+    text = tr("Checking...") if checking else tr("Downloading...")
+    if busy and not checking and s.new_version:  # downloading the remote commit
+      return replace(view, status=text, summary=text, versions=arrow(s.new_version), notes=s.new_notes[:MAX_NOTES],
+                     can_check=False, can_fetch=False, can_reboot=False, shows_staged_build=False)
+    return replace(view, status=text, summary=text, can_check=False, can_fetch=False, can_reboot=False)
+  return view
+
+
+def channel_value(pick: str | None) -> str:
+  """The channel row's value: the channel's name, or any other branch as is (shown, never rewritten)."""
+  return channel_name(pick) or "-"
+
+
+def signal_updater() -> None:
+  """Wake system/updated after writing a request, the way the stock update button signals it."""
+  threading.Thread(target=os.system, args=(f"pkill -{WAKE_SIGNAL} -f {UPDATER_MATCH}",), daemon=True).start()

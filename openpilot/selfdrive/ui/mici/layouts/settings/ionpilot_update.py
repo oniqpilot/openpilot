@@ -1,0 +1,460 @@
+"""「오닉파일럿 업데이트」: the update card (current → new version, notes, state) with 지금 확인 / 받기 / 재부팅해서 적용,
+then 업데이트 방식, the mobile-data toggle and 업데이트 채널. Opened from the device panel.
+
+A tap writes IonpilotUpdateRequest, then wakes system/updated (SIGUSR1); a pick writes the stock slot
+UpdaterTargetBranch and a check request. 재부팅해서 적용 shows only while the launcher's own check passes on the staged
+build, re-checked on the tap; DoReboot reboots into it. The same apply path (apply_controller) serves the parked
+prompt 「지금 업데이트할까요?」 (mici/layouts/update_prompt.py).
+"""
+from __future__ import annotations
+
+
+import time
+from collections.abc import Callable
+from dataclasses import replace
+
+import pyray as rl
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.common.time_helpers import system_time_valid
+from openpilot.selfdrive.ionview.release_info import local_release
+from openpilot.selfdrive.ionview.channels import channel_name
+from openpilot.selfdrive.ionview import update_apply
+from openpilot.selfdrive.ionview.update_apply import ApplyState, Phase, Staged
+from openpilot.selfdrive.ionview.update_policy import AUTO, CHANNEL_BRANCHES, MANUAL, channel_branch
+from openpilot.selfdrive.ui.ionpilot_update import (MODE_LABELS, PendingRequest, StagedCheck, UpdateView, channel_value,
+                                                    check_blocker, effective_pick, follow_request, read_snapshot, ready_build,
+                                                    shown_pick, signal_updater, update_view, write_request)
+from openpilot.system.hardware import HARDWARE
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
+from openpilot.system.updated import updated as updater
+from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HANGUL_LINE_HEIGHT, HangulParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
+from openpilot.system.ui.widgets.scroller import NavScroller
+
+REFRESH_S = 0.5  # updated and carrot web change these while the screen is open
+
+WHITE = rl.Color(255, 255, 255, int(255 * 0.9))
+GREY = rl.Color(0xAA, 0xAA, 0xAA, 255)
+NOTE_GREY = rl.Color(200, 200, 200, 255)
+
+
+def offroad() -> bool:
+  return ui_state.is_offroad()
+
+
+staged_check = StagedCheck(updater.FINALIZED, install_dir=updater.BASEDIR)  # the launcher's install check on the staged build
+DEVICE_TYPE = HARDWARE.get_device_type()
+
+
+def pick_now() -> str | None:
+  return effective_pick(ui_state.params, DEVICE_TYPE)
+
+
+def ready_now(fresh: bool = False) -> Staged | None:
+  """The staged build 재부팅해서 적용 installs (the card's S), from one sample of the pick. fresh: the launcher's check
+  run again, never the cache (a tap that reboots)."""
+  pick = pick_now()
+  return ready_build(ui_state.params, staged_check.fresh(pick) if fresh else staged_check(pick), pick)
+
+
+class ApplyController:
+  """The one apply path: the settings card's 재부팅해서 적용, the prompt's 지금 업데이트 and its 나중에
+  (update_apply's state machine). 「나중에」 lives as long as this UI process."""
+
+  def __init__(self):
+    self.state = ApplyState()
+
+  def phase(self) -> Phase:
+    return update_apply.phase(self.state, ready_now(), offroad())
+
+  def later(self, expected: tuple[str, str] | None) -> bool:
+    staged = ready_now(fresh=True)
+    if staged is None or staged.key != expected or not offroad():
+      return False
+    self.state = update_apply.choose_later(self.state, staged)
+    return True
+
+  def confirm(self, expected: tuple[str, str] | None) -> bool:
+    """Offroad, and the launcher's check passes once more: DoReboot. False when nothing was applied."""
+    if self.state.applying:
+      return True
+    staged = ready_now(fresh=True)
+    if staged is None or staged.key != expected or not offroad():
+      return False
+    try:
+      staged_check.approve(staged)
+    except OSError:
+      cloudlog.exception("Failed to record ONIQPILOT update approval")
+      return False
+    ui_state.params.put_bool("DoReboot", True)
+    self.state = update_apply.confirm(self.state, staged, offroad=True)
+    return True
+
+
+apply_controller = ApplyController()
+
+
+def current_view(pending: PendingRequest | None = None) -> UpdateView:
+  release = local_release()
+  pick = pick_now()
+  # the staged build's own record, only while the launcher would install it: what 재부팅해서 적용 installs
+  # one sample of the pick for the whole render: the card, the staged check and 받기's branch all use it
+  record = staged_check(pick)
+  staged = ready_build(ui_state.params, record, pick)
+  view = update_view(read_snapshot(ui_state.params, record, DEVICE_TYPE, pick=pick),
+                     release.version if release else None, pending=pending, now=time.monotonic())
+  return replace(view, pick=pick, staged_key=staged.key if staged is not None else None)
+
+
+def done_now() -> int:
+  return read_snapshot(ui_state.params, None, DEVICE_TYPE).done
+
+
+class _Poll:
+  def __init__(self, period: float = REFRESH_S):
+    self._period = period
+    self._next = 0.0
+
+  def due(self) -> bool:
+    now = time.monotonic()
+    if now < self._next:
+      return False
+    self._next = now + self._period
+    return True
+
+
+class _UpdateCard(Widget):
+  """The headline (state), current → new version, and up to three note lines."""
+
+  def __init__(self):
+    super().__init__()
+    self.set_rect(rl.Rectangle(0, 0, gui_app.width - 40, gui_app.height))
+    self._view = current_view()
+    self.rendered_build: tuple[tuple[str, str] | None, str] = (None, "")
+    self._rendered_version = ""
+    self._rendered_notes: tuple[str, ...] = ()
+    self._rendered_notes_complete = False
+    self._status = UnifiedLabel("", font_size=32, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.1)
+
+  def refresh(self, view: UpdateView):
+    self._view = view
+
+  def _update_state(self):
+    self._status.set_text(self._view.status)
+
+  def _render(self, rect: rl.Rectangle):
+    x, width = rect.x + 8, rect.width - 16
+    self._status.render(rl.Rectangle(x, rect.y + 12, width, 80))  # up to two lines
+    version_rect = rl.Rectangle(x, rect.y + 98, width, 30)
+    version = gui_label(version_rect, self._view.versions, 26, GREY, font_weight=FontWeight.SEMI_BOLD,
+                        alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP)
+    viewport = self._hit_rect
+    rendered_notes = []
+    for i, note in enumerate(self._view.notes):
+      note_rect = rl.Rectangle(x, rect.y + 138 + i * 32, width, 30)
+      displayed = gui_label(note_rect, tr("- {}").format(note), 24, NOTE_GREY, font_weight=FontWeight.MEDIUM,
+                            alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP, elide_right=True)
+      if i < self._view.shown_staged_note_count:
+        size = measure_text_cached(gui_app.font(FontWeight.MEDIUM), displayed, 24)
+        if note_rect.y >= viewport.y and note_rect.y + size.y <= viewport.y + viewport.height:
+          rendered_notes.append(displayed)
+
+    visible = rl.get_collision_rec(version_rect, viewport)
+    if not (self._view.shows_staged_build and self.enabled and self._touch_valid()
+            and visible.width >= version_rect.width and visible.height >= version_rect.height):
+      return
+    key, reboot_version = self._view.staged_key, self._view.reboot_version
+    previous_key, _ = self.rendered_build
+    notes = tuple(rendered_notes)
+    notes_complete = len(notes) == self._view.staged_note_count
+    shared = min(len(notes), len(self._rendered_notes))
+    # A warning can take a release-note row. Losing sight of that row is not a change to the build.
+    notes_changed = (notes[:shared] != self._rendered_notes[:shared]
+                     or (len(notes) > shared and self._rendered_notes_complete)
+                     or (len(self._rendered_notes) > shared and notes_complete))
+    version_fits = bool(reboot_version) and version == self._view.versions
+    if previous_key is None or key == previous_key or version_fits or version != self._rendered_version or notes_changed:
+      self.rendered_build = (key, reboot_version)
+      self._rendered_version, self._rendered_notes, self._rendered_notes_complete = version, notes, notes_complete
+
+  def show_event(self):
+    super().show_event()
+    self.rendered_build = (None, "")
+    self._rendered_version, self._rendered_notes, self._rendered_notes_complete = "", (), False
+
+
+class _HangulButton(BigButton):
+  def __init__(self, text: str, value: str = "", icon=None, font_size: int | None = None):
+    self._font_size = font_size
+    super().__init__(text, value, icon)
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+
+  def _get_label_font_size(self):
+    return self._font_size or super()._get_label_font_size()
+
+  def _width_hint(self) -> int:
+    # keep the label clear of the top-right icon: with a value under it, the label moves up beside the icon
+    icon = self._txt_icon.width + 10 if self._txt_icon else 0
+    return int(self._rect.width - self.LABEL_HORIZONTAL_PADDING * 2 - icon)
+
+
+class StagedUpdateButton(_HangulButton):
+  def __init__(self, text: str, displayed_key: Callable[[], tuple[str, str] | None],
+               action: Callable[[tuple[str, str] | None], None], icon=None, font_size: int | None = None):
+    super().__init__(text, icon=icon, font_size=font_size)
+    self._displayed_key = displayed_key
+    self._pressed_key: tuple[str, str] | None = None
+    self.set_click_callback(lambda: action(self._pressed_key if self._pressed_key == self._displayed_key() else None))
+
+  def _handle_mouse_press(self, mouse_pos: MousePos) -> None:
+    super()._handle_mouse_press(mouse_pos)
+    self._pressed_key = self._displayed_key()
+
+  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
+    try:
+      super()._handle_mouse_release(mouse_pos)
+    finally:
+      self._pressed_key = None
+
+
+class _RebootUpdateButton(StagedUpdateButton):
+  def __init__(self, card: _UpdateCard, action: Callable[[tuple[str, str] | None], None]):
+    self._card = card
+    self._rendered_key: tuple[str, str] | None = None
+    self._rendered_text: tuple[str, ...] = ()
+    self._input_key: tuple[str, str] | None = None
+    super().__init__(tr("reboot to apply"), self._actionable_key, action, font_size=40,
+                     icon=gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
+
+  def _actionable_key(self) -> tuple[str, str] | None:
+    return self._input_key if self._input_key == self._card._view.staged_key else None
+
+  def render(self, rect: rl.Rectangle | None = None) -> bool | int | None:
+    # Widget.render draws before consuming queued touches. Use the previous frame's key until it returns.
+    try:
+      return super().render(rect)
+    finally:
+      self._input_key = self._rendered_key
+
+  def _render(self, rect: rl.Rectangle):
+    super()._render(rect)
+    text_label = self._sub_label if self.value else self._label
+    label_rect, viewport = text_label.rect, self._hit_rect
+    if not (self.enabled and self._touch_valid() and rl.check_collision_recs(label_rect, viewport)):
+      return
+    key = self._card._view.staged_key
+    card_key, card_version = self._card.rendered_build
+    text = text_label.rendered_lines
+    if key != self._rendered_key and key != card_key:
+      if self.value:
+        # Version text is left-aligned with no padding. The rest of the label box can be offscreen.
+        width = measure_text_cached(text_label._font, self.value, text_label.font_size, text_label._spacing_pixels).x
+        if width > label_rect.width or label_rect.x < viewport.x or label_rect.x + width > viewport.x + viewport.width:
+          return
+      # The button alone cannot distinguish two different builds labeled with the same version.
+      if (self._rendered_key is not None and text == self._rendered_text) or (card_key is not None and self.value == card_version):
+        return
+    self._rendered_key, self._rendered_text = key, text
+
+  def show_event(self):
+    super().show_event()
+    self._input_key = self._rendered_key = None
+    self._rendered_text = ()
+
+
+class UpdateModeToggle(BigMultiToggle):
+  """Auto/manual as IonpilotUpdateMode 0/1. Any other stored value reads as the default (auto)."""
+
+  def __init__(self):
+    super().__init__(tr("update method"), [tr(label) for label in MODE_LABELS])
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+    self._sub_label.set_font_size(26)  # 「자동으로 받아 두기」 in one line next to the pills
+    self.refresh()
+
+  def _get_label_font_size(self):
+    return 32  # 「업데이트 방식」 in one line beside the pills
+
+  def refresh(self):
+    self.set_value(self._options[MANUAL if ui_state.params.get("IonpilotUpdateMode") == MANUAL else AUTO])
+
+  def _handle_mouse_release(self, mouse_pos: MousePos):
+    super()._handle_mouse_release(mouse_pos)
+    ui_state.params.put("IonpilotUpdateMode", self._options.index(self.value))
+
+
+class NoAutoOnMeteredToggle(HangulParamControl):
+  def __init__(self):
+    super().__init__(tr("don't download automatically on mobile data (hotspot)"), "IonpilotNoAutoOnMetered")
+    self.refresh()
+
+  def _get_label_font_size(self):
+    return 32  # the longest label here; the Korean text breaks into three lines at word boundaries
+
+  def refresh(self):
+    # unset until the manager writes the default: on
+    self.set_checked(bool(self.params.get(self.param, return_default=True)))
+
+
+class _ChannelPicker(NavScroller):
+  """Two choices; a tap writes UpdaterTargetBranch (allow-list only), asks updated to check, and goes back."""
+
+  def __init__(self, current: str, on_pick):
+    super().__init__()
+    self._on_pick = on_pick
+    self._buttons = {}
+    for branch in CHANNEL_BRANCHES:
+      button = _HangulButton(channel_name(branch), tr("current channel") if branch == current else "")
+      button.set_click_callback(lambda branch=branch: self._pick(branch))
+      self._buttons[branch] = button
+    self._scroller.add_widgets(list(self._buttons.values()))
+
+  def _pick(self, choice: str):
+    branch = channel_branch(choice)
+    if branch is None or not offroad():
+      return
+    blocker = self._on_pick(branch)  # written now; why updated cannot check it opens once the picker is gone
+    self.dismiss(lambda: blocker is not None and gui_app.push_widget(BigDialog("", blocker)))
+
+
+class IonpilotUpdateLayout(NavScroller):
+  def __init__(self):
+    super().__init__()
+    self._card = _UpdateCard()
+
+    self._check_btn = _HangulButton(tr("check now"), icon=gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
+    self._check_btn.set_click_callback(lambda: self._request("check"))
+    self._check_btn.set_visible(lambda: self._card._view.can_check)
+
+    self._fetch_btn = _HangulButton(tr("download"), icon=gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
+    self._fetch_btn.set_click_callback(lambda: self._request("fetch"))
+    self._fetch_btn.set_visible(lambda: self._card._view.can_fetch)
+
+    self._reboot_btn = _RebootUpdateButton(self._card, self._reboot)
+    self._reboot_btn.set_visible(lambda: self._card._view.can_reboot)
+
+    self._mode_toggle = UpdateModeToggle()
+    self._metered_toggle = NoAutoOnMeteredToggle()
+    self._channel_btn = _HangulButton(tr("update channel"))
+    self._channel_btn._sub_label.set_font_size(28)  # a branch name such as ionpilot-staging in one line
+    self._channel_btn.set_click_callback(self._open_channels)
+
+    for item in (self._check_btn, self._fetch_btn, self._reboot_btn, self._mode_toggle, self._channel_btn):
+      item.set_enabled(offroad)
+
+    self._pending: PendingRequest | None = None
+    self._poll = _Poll()
+    self._refresh_settings()
+    self._scroller.add_widgets([self._card, self._check_btn, self._fetch_btn, self._reboot_btn,
+                                self._mode_toggle, self._metered_toggle, self._channel_btn])
+
+  @staticmethod
+  def _blocker() -> str | None:
+    return check_blocker(ui_state.params.get_bool("DisableUpdates"), system_time_valid())
+
+  def _send(self, kind: str, pick: str | None):
+    # the request first, then the wake: updated reads what to do from the request, whenever the signal lands
+    rid = write_request(ui_state.params, kind, pick)
+    signal_updater()
+    self._pending = PendingRequest(kind, time.monotonic(), id=rid)
+    self._show(current_view(self._pending))
+
+  def _request(self, kind: str):
+    if not offroad():
+      return
+    blocker = self._blocker()
+    if blocker is not None:
+      gui_app.push_widget(BigDialog("", blocker))
+      return
+    # the branch of the card on screen: a 받기 for it after another pick was adopted is only a check in updated
+    self._send(kind, self._card._view.pick)
+
+  def _show(self, view: UpdateView):
+    self._card.refresh(view)
+    for button, version in ((self._fetch_btn, view.fetch_version), (self._reboot_btn, view.reboot_version)):
+      if button.value != version:
+        button.set_value(version)  # which build each button means: 받기 the remote one, 재부팅 the staged one
+
+  def _set_channel(self, branch: str) -> str | None:
+    """Returns why updated cannot check the new pick now; the pick stands either way."""
+    # the stock slot, as the stock selector and carrot web write it; the manager and updated adopt it
+    ui_state.params.put("UpdaterTargetBranch", branch)
+    self._refresh_settings()  # the row shows the choice at once, not at the next poll
+    blocker = self._blocker()
+    if blocker is None:
+      self._send("check", branch)  # so the card shows the new channel's version, then offers 받기
+    else:
+      self._show(current_view(self._pending))
+    return blocker
+
+  def _reboot(self, expected: tuple[str, str] | None):
+    if not apply_controller.confirm(expected):
+      self._show(current_view(self._pending))
+
+  def _open_channels(self):
+    gui_app.push_widget(_ChannelPicker(self._current_branch(), self._set_channel))
+
+  @staticmethod
+  def _current_branch() -> str:
+    return shown_pick(ui_state.params, DEVICE_TYPE) or ""
+
+  def _refresh_settings(self):
+    self._mode_toggle.refresh()
+    self._metered_toggle.refresh()
+    self._channel_btn.set_value(channel_value(shown_pick(ui_state.params, DEVICE_TYPE)))
+
+  def _update_state(self):
+    super()._update_state()
+    if self._pending is not None and not self._pending.responded:
+      # every frame until updated picks it up: a quick check could start and finish between two polls
+      self._pending = follow_request(self._pending, ui_state.params.get("UpdaterState") or "")
+    if self._poll.due():  # here, not in the card: the buttons' visibility follows the card even when it is scrolled away
+      self._follow_pending()
+      self._show(current_view(self._pending))
+      self._refresh_settings()
+
+  def _follow_pending(self):
+    params = ui_state.params
+    self._pending = follow_request(self._pending, params.get("UpdaterState") or "", done_now(), params.get("IonpilotUpdateTaken"))
+
+  def show_event(self):
+    super().show_event()
+    self._follow_pending()  # a pass may have finished while the screen was away
+    self._show(current_view(self._pending))
+    self._refresh_settings()
+
+
+class IonpilotUpdateBigButton(BigButton):
+  """The device panel's entry, in the stock update button's place: the state in one line, a tap opens the screen."""
+
+  def __init__(self):
+    super().__init__(tr("ionpilot update"), "", gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+    self._poll = _Poll(1.0)
+    self._screen: IonpilotUpdateLayout | None = None
+    self.set_click_callback(self._open)
+    self._refresh()
+
+  def _get_label_font_size(self):
+    return 36  # two lines of Hangul above the state line
+
+  def _refresh(self):
+    summary = current_view().summary
+    if summary != self.value:
+      self.set_value(summary)
+
+  def _update_state(self):
+    super()._update_state()
+    if self._poll.due():
+      self._refresh()
+
+  def _open(self):
+    if self._screen is None:
+      self._screen = IonpilotUpdateLayout()
+    gui_app.push_widget(self._screen)

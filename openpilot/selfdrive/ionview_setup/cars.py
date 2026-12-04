@@ -1,0 +1,44 @@
+"""The selectable cars, read the way the carrot web reads them (selfdrive/carrot/server/features/cars.py): the
+SupportedCars* params the manager writes each boot from this fork's opendbc, grouped by the name's first word.
+
+Names are never reshaped: CarSelected3 must equal the doc name exactly, so the phone writes back what it was given.
+A name the car code cannot resolve to a platform is dropped, since selecting it would leave card without a car.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+SUPPORTED_CARS_KEYS = (
+  "SupportedCars", "SupportedCars_gm", "SupportedCars_toyota", "SupportedCars_mazda",
+  "SupportedCars_ford", "SupportedCars_vw", "SupportedCars_tesla",
+)
+
+
+def resolves(name: str) -> bool:
+  from opendbc.car.selected_car import get_selected_car_platform
+  return get_selected_car_platform(name) is not None
+
+
+def load_cars(params: Any, can_select: Callable[[str], bool] = resolves) -> dict[str, list[str]]:
+  names: set[str] = set()
+  for key in SUPPORTED_CARS_KEYS:
+    for line in (params.get(key) or "").splitlines():
+      line = line.strip()
+      if " " in line:
+        names.add(line)
+  makers: dict[str, list[str]] = {}
+  for name in sorted(n for n in names if can_select(n)):
+    makers.setdefault(name.split(" ", 1)[0], []).append(name)
+  return dict(sorted(makers.items()))
+
+
+def cached(params: Any, can_select: Callable[[str], bool] = resolves) -> Callable[[], dict[str, list[str]]]:
+  """The list is fixed for a boot, so it is read once, at the first request that needs it."""
+  box: list[dict[str, list[str]]] = []
+
+  def provider() -> dict[str, list[str]]:
+    if not box:
+      box.append(load_cars(params, can_select))
+    return box[0]
+  return provider

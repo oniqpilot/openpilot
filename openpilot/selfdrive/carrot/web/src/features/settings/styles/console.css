@@ -1,0 +1,230 @@
+/* ONIQPILOT settings use the same hierarchy on the rail and the phone drill-in. */
+.page.page--setting {
+  --setting-menu-item-min-height: 52px;
+  --setting-card-radius: 0;
+  --setting-card-shadow: none;
+  --setting-card-surface: transparent;
+  --setting-card-outline: transparent;
+  --setting-fab-accent: var(--md-primary);
+  --setting-on-fab-accent: #fff;
+}
+
+.page.page--setting :is(#groupList, #deviceGroupList) .groupBtn {
+  min-height: 52px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--md-on-surface-var);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.page.page--setting :is(#groupList, #deviceGroupList) .groupBtn.active {
+  background: var(--md-surface-cont-h);
+  color: var(--md-on-surface);
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting {
+  margin: 0;
+  padding: 26px 0;
+  border: 0;
+  border-bottom: 1px solid var(--md-outline-var);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .settingTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px 24px;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .name {
+  display: none;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .descr {
+  max-width: 66ch;
+  margin-top: 8px;
+  color: var(--md-on-surface-var);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl {
+  --setting-control-side: 48px;
+  --setting-control-value: 88px;
+  gap: 0;
+  justify-content: start;
+  max-width: 100%;
+}
+
+/* The switch's 51px track sits in a 48px touch target to the left of the name. */
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .settingTop:has(.ctrl--toggle) {
+  grid-template-columns: 51px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .settingTop:has(.ctrl--toggle) > .setting-copy {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl--toggle {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  width: 51px;
+  min-height: 48px;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting:has(.ctrl--toggle) > .descr {
+  margin-left: 67px;
+}
+
+/* Short choices remain attached to their label and wrap as whole buttons. */
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .settingTop:has(.ctrl--segmented) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl--segmented {
+  justify-self: start;
+  width: 100%;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--md-surface-cont-h);
+  overflow: visible;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-segment {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--md-on-surface-var);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-segment.is-active {
+  background: var(--md-surface-cont-hh);
+  color: var(--md-on-surface);
+  font-weight: 700;
+  box-shadow: 0 2px 5px rgb(0 0 0 / 20%);
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-select {
+  min-height: 48px;
+  padding: 12px 16px;
+  max-width: min(320px, 100%);
+  border: 1px solid var(--md-outline);
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl--value {
+  grid-template-columns: 48px minmax(72px, auto) 48px;
+  min-height: 48px;
+  border-color: var(--md-outline);
+  border-radius: 10px;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl--value :is(.val, .setting-value-arrow),
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) :is(.setting-step, .setting-unit-cycle, .setting-default-reset) {
+  min-height: 48px;
+  min-width: 48px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-actions {
+  margin-top: 12px;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-default-reset {
+  border-color: transparent;
+  background: transparent;
+  color: var(--md-on-surface-var);
+  font-weight: 500;
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-default-reset:hover {
+  color: var(--md-on-surface);
+  background: var(--md-surface-cont-h);
+}
+
+@media (min-width: 769px) {
+  .page.page--setting.setting-layout-split {
+    --setting-landscape-left-width: clamp(220px, 23vw, 280px);
+  }
+
+  .page.page--setting.setting-layout-split :is(#settingScreenItems, #settingInlineSearchResults) {
+    padding-inline: clamp(24px, 4vw, 64px);
+  }
+}
+
+@media (max-width: 768px) {
+  .page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting {
+    padding-block: 22px;
+  }
+
+  .page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .settingTop {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl {
+    justify-self: start;
+  }
+
+  .page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .ctrl--select {
+    width: min(100%, 320px);
+  }
+
+  .page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-select {
+    width: 100%;
+  }
+}
+
+.page.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-slider__input {
+  min-height: 48px;
+}

@@ -1,0 +1,23 @@
+"""The one table of update-channel names, shown on the home screen and in the update-channel picker.
+
+The names are the same English words in every language (user, 2026-12-04). Any other branch (a developer build)
+is shown as is.
+"""
+
+CHANNEL_NAMES = {
+  "ionpilot": "Release",
+  "ionpilot-beta": "Beta",
+  "ionpilot-staging": "Test",
+}
+
+
+def channel_name(branch: str | None) -> str:
+  return CHANNEL_NAMES.get(branch or "", branch or "")
+
+
+def version_line(branch: str | None, version: str | None) -> str:
+  """'Release v1.4.5': the channel, then the version with one leading v."""
+  version = version or ""
+  if version and not version.startswith("v"):
+    version = f"v{version}"
+  return " ".join(part for part in (channel_name(branch), version) if part)
