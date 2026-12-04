@@ -205,7 +205,10 @@ public final class RecoveryInstrumentation extends Instrumentation {
       android.content.ClipData clip = manager.getPrimaryClip();
       check(clip != null && clip.getItemCount() == 1);
       String prompt = clip.getItemAt(0).getText().toString();
-      check(prompt.contains("CarrotAssist") && prompt.contains(korean ? "왼쪽으로 차로 변경해" : "change lanes left"));
+      check(prompt.contains(korean ? "오닉파일럿" : "ONIQPILOT"));
+      check(prompt.contains("CarrotAssist"));
+      check(prompt.contains(korean ? "왼쪽으로 차로 변경해" : "change lanes left"));
+      check("ONIQPILOT".contentEquals(clip.getDescription().getLabel()));
       android.widget.TextView message = (android.widget.TextView)windowText(korean ? "‘성격’" : "Personality",
         android.view.View.FIND_VIEWS_WITH_TEXT);
       check(message.getText().toString().contains(prompt));

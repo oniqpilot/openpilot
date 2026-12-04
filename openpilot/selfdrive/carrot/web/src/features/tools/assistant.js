@@ -148,7 +148,7 @@ export function openAssistantDialog() {
     if (el('AccountFeedback')) el('AccountFeedback').textContent = copied ? text('copied', 'Copied') : text('copy_manual', 'Select the address and copy it manually.');
   };
   const reconnect = document.createElement('p'), codeWarning = document.createElement('strong');
-  reconnect.textContent = text('setup_reconnect', 'Already installed: ChatGPT > Plugins > Installed > ONIQPILOT Companion > Reconnect. Open the authorization page first, then return here for a fresh code.');
+  reconnect.textContent = text('setup_reconnect', 'Already installed: ChatGPT > Plugins > Installed > CarrotAssist > Reconnect. Open the authorization page first, then return here for a fresh code.');
   codeWarning.textContent = text('setup_code_warning', 'Paste codes only into the device authorization page, never a voice conversation. Google Play is only for installation.');
   const firstSetup = document.createElement('details'), firstSummary = document.createElement('summary');
   firstSummary.textContent = text('setup_first', 'First registration only: show instructions');
@@ -159,13 +159,13 @@ export function openAssistantDialog() {
   const approvalSummary = document.createElement('summary');
   approvalSummary.textContent = text('approval_title', 'After connecting: repeated ChatGPT approvals');
   const approvalHelp = document.createElement('p');
-  approvalHelp.textContent = text('approval_help', 'ONIQPILOT device access and ChatGPT action approvals are separate. To stop repeated prompts, choose ONIQPILOT Companion > Permissions > Allow all actions in ChatGPT plugin settings. This applies to all actions allowed for this plugin, not just one setting. Each user chooses this in their own account; ONIQPILOT Companion cannot enable it automatically or check the selection. It does not grant new device permissions.');
+  approvalHelp.textContent = text('approval_help', 'ONIQPILOT device access and ChatGPT action approvals are separate. To stop repeated prompts, choose CarrotAssist > Permissions > Allow all actions in ChatGPT plugin settings. This applies to all actions allowed for this plugin, not just one setting. Each user chooses this in their own account; CarrotAssist cannot enable it automatically or check the selection. It does not grant new device permissions.');
   const approvalLink = document.createElement('a');
   approvalLink.className = 'btn'; approvalLink.href = 'https://chatgpt.com/settings/plugins-settings';
   approvalLink.target = '_blank'; approvalLink.rel = 'noopener noreferrer';
   approvalLink.textContent = text('approval_open', 'Open ChatGPT plugin permissions');
   const approvalRefresh = document.createElement('p');
-  approvalRefresh.textContent = text('approval_refresh', 'If old confirmation instructions remain, refresh tools in ONIQPILOT Companion plugin settings and start a new conversation. Do not create another connection code for an action approval.');
+  approvalRefresh.textContent = text('approval_refresh', 'If old confirmation instructions remain, refresh tools in CarrotAssist plugin settings and start a new conversation. Do not create another connection code for an action approval.');
   approval.append(approvalSummary, approvalHelp, approvalLink, approvalRefresh);
   account.after(approval);
   if (!ASSISTANT_RELAY) {
@@ -175,7 +175,7 @@ export function openAssistantDialog() {
   mountSettingAccess(el('Panel'));
   mountDriveAccess(el('Panel'));
   mountToolsAccess(el('Panel'));
-  label('AccountHelp', 'account_help', 'In ChatGPT, select + > Add custom MCP server. Name it ONIQPILOT Companion, paste the copied address into Server URL and choose OAuth under Authentication. Create and connect it, then enter the code below on the ONIQPILOT approval page. The five-minute limit is only for this code; your connection stays available. Do not send the code in chat.');
+  label('AccountHelp', 'account_help', 'In ChatGPT, select + > Add custom MCP server. Name it CarrotAssist, paste the copied address into Server URL and choose OAuth under Authentication. Create and connect it, then enter the code below on the ONIQPILOT approval page. The five-minute limit is only for this code; your connection stays available. Do not send the code in chat.');
   label('AccountPair', 'account_pair', 'Create mini-mode connection code');
   label('AccountCodeLabel', 'account_code', 'Device authorization code · expires in 5 minutes');
   el('AccountCodeLabel').style.cssText = 'display:block;margin-top:8px';

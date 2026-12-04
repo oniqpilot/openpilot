@@ -171,12 +171,13 @@ function toolsQrDateStamp(date = new Date()) {
 }
 
 async function toolsQrBackupFileName() {
+  let branch;
   try {
-    const values = await bulkGet(["GitBranch"]);
-    return `${toolsQrSafeFilePart(values.GitBranch)}-${toolsQrDateStamp()}.png`;
-  } catch (e) {
-    return `carrot-${toolsQrDateStamp()}.png`;
+    branch = (await bulkGet(["GitBranch"]))?.GitBranch;
+  } catch {
+    // The branch is optional when saving a backup.
   }
+  return `${toolsQrSafeFilePart(branch)}-${toolsQrDateStamp()}.png`;
 }
 
 async function toolsQrEnsureDependency() {
