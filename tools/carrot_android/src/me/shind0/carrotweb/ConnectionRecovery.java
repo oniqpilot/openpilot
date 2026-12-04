@@ -80,7 +80,7 @@ final class ConnectionRecovery {
           message = recover(origin, new ArrayList<>(candidates));
         }
         catch (InterruptedException e) { return; }
-        catch (Exception e) { message = UiText.get("ChatGPT 연결 복구를 마치지 못했어요. 인터넷과 당근 기기를 확인한 뒤 다시 검색해 주세요.", "Could not restore the ChatGPT connection. Check the Internet connection and Carrot device, then search again."); }
+        catch (Exception e) { message = UiText.get("ChatGPT 연결 복구를 마치지 못했어요. 인터넷과 오닉파일럿 기기를 확인한 뒤 다시 검색해 주세요.", "Could not restore the ChatGPT connection. Check the Internet connection and ONIQPILOT device, then search again."); }
         final String result = message;
         ui.post(() -> { if (!cancelled) onDone.accept(result); });
       }, "carrot-connection-recovery");
@@ -113,7 +113,7 @@ final class ConnectionRecovery {
         else {
           JSONObject state = post(RELAY + "/bridge/inspect", origin, token, new JSONObject());
           if (!state.optBoolean("connected") || !state.optBoolean("account_linked")) message = voiceUnlinked();
-          else if (!state.optBoolean("browser_online")) message = UiText.get("당근웹이 아직 응답하지 않아요. 웹이 열린 뒤 다시 눌러 주세요.", "Carrot Web is not responding yet. Wait for the web page to open and try again.");
+          else if (!state.optBoolean("browser_online")) message = UiText.get("웹 콘솔이 아직 응답하지 않아요. 웹이 열린 뒤 다시 눌러 주세요.", "Web Console is not responding yet. Wait for the web page to open and try again.");
           else message = "";
         }
       } catch (InterruptedException stopped) { return; }
@@ -126,10 +126,10 @@ final class ConnectionRecovery {
   }
   static boolean temporaryVoiceFailure(String message) { return !message.isEmpty() && !voiceUnlinked().equals(message); }
   private static String voiceUnlinked() {
-    return UiText.get("이 당근웹의 ChatGPT 계정 연결을 확인하지 못했어요. 도구의 ChatGPT 설정 도우미를 확인해 주세요.", "No ChatGPT account link was verified for this Carrot Web. Check the ChatGPT assistant in Tools.");
+    return UiText.get("이 웹 콘솔의 ChatGPT 계정 연결을 확인하지 못했어요. 도구의 ChatGPT 설정 도우미를 확인해 주세요.", "No ChatGPT account link was verified for this Web Console. Check the ChatGPT assistant in Tools.");
   }
   static String voiceUnavailable() {
-    return UiText.get("당근웹과 ChatGPT 연결을 확인하지 못했어요. 잠시 후 다시 확인해 주세요.", "Could not verify the Carrot Web connection to ChatGPT. Try again in a moment.");
+    return UiText.get("웹 콘솔과 ChatGPT 연결을 확인하지 못했어요. 잠시 후 다시 확인해 주세요.", "Could not verify the Web Console connection to ChatGPT. Try again in a moment.");
   }
   private static final class Candidate {
     final String origin, token; final JSONObject saved, state;
@@ -182,7 +182,7 @@ final class ConnectionRecovery {
     Candidate chosen = candidates.get(0);
     if (chosen.origin.equals(next)) return "";
     check();
-    // The selected Carrot Web is always the account's target, regardless of device identity.
+    // The selected Web Console is always the account's target, regardless of device identity.
     // Same session ID and OAuth grants survive; pending commands are discarded by the relay.
     post(RELAY + "/bridge/relocate", next, chosen.token, new JSONObject().put("previous_origin",chosen.origin));
     check();

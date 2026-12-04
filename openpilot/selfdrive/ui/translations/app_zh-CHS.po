@@ -1229,7 +1229,7 @@ msgstr "车辆转向时间限制"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "WARNING: This branch is not tested"
-msgstr "提醒：需配合CarrotAmap或CP搭子 App才能实现高德地图的NOO"
+msgstr "警告：此分支未经测试"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "Waiting to start"

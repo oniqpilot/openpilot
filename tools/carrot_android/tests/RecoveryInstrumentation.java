@@ -173,7 +173,7 @@ public final class RecoveryInstrumentation extends Instrumentation {
       runOnMainSync(this::checkFloatingButton);
       runOnMainSync(() -> {
         String visible=visibleText(screen.findViewById(android.R.id.content));
-        check(visible.contains("Looking for Carrot")); check(visible.contains("Search again"));
+        check(visible.contains("Looking for ONIQPILOT")); check(visible.contains("Search again"));
         check(visible.contains("Enter IP address")); check(!visible.matches("(?s).*[가-힣].*"));
       });
       checkInstructionsCopy(screen, java.util.Locale.KOREAN);

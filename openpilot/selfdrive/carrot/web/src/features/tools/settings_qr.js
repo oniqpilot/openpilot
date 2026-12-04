@@ -154,13 +154,13 @@ function toolsQrMakePngDataUrl(payload) {
 }
 
 function toolsQrSafeFilePart(value) {
-  const text = String(value || "").trim() || "carrot";
+  const text = String(value || "").trim() || "oniqpilot";
   return text
     .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
-    .slice(0, 64) || "carrot";
+    .slice(0, 64) || "oniqpilot";
 }
 
 function toolsQrDateStamp(date = new Date()) {

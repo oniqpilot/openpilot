@@ -24,6 +24,20 @@ ONIQPILOT is an independent open-source project. It has no affiliation with, end
 
 오닉파일럿은 독립적인 오픈소스 프로젝트입니다. 현대자동차(Hyundai Motor Company), IONIQ, comma.ai 및 CarrotPilot과 제휴 관계가 없으며, 이들로부터 공식 지지나 후원을 받지 않습니다.
 
+## UI & Brand Preview / 화면 미리보기
+
+The web console previews use sample settings in a local research session.
+
+웹 콘솔 화면은 로컬 연구 환경에서 예시 설정으로 촬영했습니다.
+
+| Desktop / 데스크톱 | Mobile / 모바일 |
+| --- | --- |
+| <img src="docs/assets/oniqpilot/web-console-desktop.png" alt="ONIQPILOT Web Console settings on a desktop display" width="720"> | <img src="docs/assets/oniqpilot/web-console-mobile.png" alt="휴대폰의 오닉파일럿 웹 콘솔 도구 화면" width="220"> |
+
+| Pixel Horizon | Startup spinner / 시작 화면 |
+| --- | --- |
+| <img src="docs/assets/oniqpilot/pixel-horizon.png" alt="Pixel Horizon symbol with Korean and English ONIQPILOT wordmarks" width="600"> | <img src="docs/assets/oniqpilot/pixel-horizon-spinner.gif" alt="Pixel Horizon startup animation with cobalt lights sweeping outward" width="180"> |
+
 ## Development
 
 Use the repository's Python, Node, replay, and simulation tests to evaluate changes locally. Recorded telemetry and synthetic inputs support reproducible experiments. Test results describe the tested inputs and environment.

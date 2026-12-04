@@ -43,7 +43,7 @@ export function mountToolsAccess(container) {
     try {
       if (credential) await revokeToolsAccess();
       else remember((await local('enable', { confirmed: true }, null)).token);
-      result.textContent = credential ? t('tools_enabled', 'Allowed here. In ChatGPT, select Installed > CarrotAssist > Reconnect and select Tools access.') : t('tools_disabled', 'Tools access revoked');
+      result.textContent = credential ? t('tools_enabled', 'Allowed here. In ChatGPT, select Installed > ONIQPILOT Companion > Reconnect and select Tools access.') : t('tools_disabled', 'Tools access revoked');
     } catch (error) { result.textContent = error.message; }
     finally { button.disabled = false; render(); }
   };
@@ -55,7 +55,7 @@ export function validToolsCommand(command, now = Date.now()) {
     Number.isFinite(command.expires_at) && command.expires_at > now && command.expires_at - now <= 30000;
 }
 async function openNaverMap(id, expiresAt) {
-  if (!/CarrotAssistPhone\/1\b/.test(navigator.userAgent)) throw new Error(t('phone_app_required', 'Open CarrotAssist 0.2.5 or later on Android.'));
+  if (!/CarrotAssistPhone\/1\b/.test(navigator.userAgent)) throw new Error(t('phone_app_required', 'Open ONIQPILOT Companion 0.2.5 or later on Android.'));
   if (document.hidden || expiresAt <= Date.now()) throw new Error(t('phone_app_expired', 'Phone request expired.'));
   return new Promise((resolve, reject) => {
     const stop = () => { clearTimeout(timer); window.removeEventListener('carrot-phone-result', receive); };
@@ -71,7 +71,7 @@ async function openNaverMap(id, expiresAt) {
   });
 }
 export async function openToolPanel(action) {
-  if (document.hidden) throw new Error('Keep Carrot Web visible');
+  if (document.hidden) throw new Error('Keep Web Console visible');
   if (document.querySelector('.app-dialog:not([hidden]), dialog[open]')) throw new Error('Close the current dialog first');
   if (action !== 'tools' && action !== 'egpu' && !Object.hasOwn(toolPanelButtons, action)) throw new Error('Unknown Tools panel');
   globalThis.showPage('tools', true);
@@ -97,7 +97,7 @@ export async function executeToolsCommand(command) {
   if (completed?.id === command.id) return completed;
   let result;
   try {
-    if (!credential) throw new Error(t('tools_required', 'Allow Tools access in Carrot Web > Tools > ChatGPT assistant first.'));
+    if (!credential) throw new Error(t('tools_required', 'Allow Tools access in Web Console > Tools > ChatGPT assistant first.'));
     const { ok, ...value } = await local('execute', { command });
     result = value;
     if (result.status === 'open_requested') result = { ...result, status: result.action === 'naver_map' ? await openNaverMap(command.id, command.expires_at) : await openToolPanel(result.action) };

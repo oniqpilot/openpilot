@@ -42,10 +42,10 @@ public final class AppUpdater {
     return Build.VERSION.SDK_INT >= 28 ? (info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners()) : info.signatures;
   }
   public void info() {
-    String label = "CarrotAssist";
+    String label = UiText.get("오닉파일럿 컴패니언", "ONIQPILOT Companion");
     try { label += " "+installed().versionName; } catch (Exception ignored) {}
     android.widget.CheckBox autoVoice = new android.widget.CheckBox(activity);
-    autoVoice.setText(UiText.get("당근웹 연결 시 음성조수 자동 실행", "Start the voice assistant when Carrot Web connects"));
+    autoVoice.setText(UiText.get("웹 콘솔 연결 시 음성조수 자동 실행", "Start the voice assistant when Web Console connects"));
     autoVoice.setChecked(preferences.getBoolean("voice_auto_start",preferences.getBoolean("voice_local_first", true)));
     autoVoice.setOnCheckedChangeListener((v,on) -> preferences.edit().putBoolean("voice_auto_start",on).apply());
     android.widget.CheckBox direct = new android.widget.CheckBox(activity);
@@ -63,13 +63,13 @@ public final class AppUpdater {
   }
   private void copyChatGPTInstructions() {
     String prompt = UiText.get(
-      "운전이나 차량 설정에 관한 대화에서 내가 말하는 ‘당근’은 당근파일럿(CarrotAssist)을 뜻해. 당근파일럿 설정을 찾거나 바꿔 달라고 하거나, ‘왼쪽으로 차로 변경해’처럼 지금 실행할 운전 명령을 내리면 연결된 CarrotAssist 도구를 사용해 줘. 도구가 알려준 결과를 짧게 말해 줘.",
-      "When we talk about driving or vehicle settings, Carrot means CarrotPilot (CarrotAssist). When I ask you to find or change a CarrotPilot setting, or give a driving command such as “change lanes left”, use the connected CarrotAssist tool. Briefly report the result returned by the tool.");
+      "운전이나 차량 설정에 관한 대화에서 내가 말하는 ‘오닉파일럿’은 CarrotAssist 도구로 연결된 프로젝트를 뜻해. 오닉파일럿 설정을 찾거나 바꿔 달라고 하거나, ‘왼쪽으로 차로 변경해’처럼 지금 실행할 운전 명령을 내리면 연결된 CarrotAssist 도구를 사용해 줘. 도구가 알려준 결과를 짧게 말해 줘.",
+      "When we talk about driving or vehicle settings, ONIQPILOT refers to the project connected through CarrotAssist. When I ask you to find or change an ONIQPILOT setting, or give a driving command such as “change lanes left”, use the connected CarrotAssist tool. Briefly report the result returned by the tool.");
     boolean copied = false;
     try {
       ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
       if (clipboard != null) {
-        clipboard.setPrimaryClip(ClipData.newPlainText("CarrotAssist", prompt));
+        clipboard.setPrimaryClip(ClipData.newPlainText("ONIQPILOT", prompt));
         copied = true;
       }
     } catch (SecurityException ignored) {
@@ -107,14 +107,14 @@ public final class AppUpdater {
       activity.runOnUiThread(()->{
         busy=false; if (destroyed) return; available=result;
         if (message!=null) { if (manual) toast(message); }
-        else if (available!=null) { if (manual) offer(); else toast(UiText.get("CarrotAssist 새 버전이 있어요. 상단 기기 이름을 눌러 업데이트하세요.", "A CarrotAssist update is available. Tap the device name at the top to update.")); }
+        else if (available!=null) { if (manual) offer(); else toast(UiText.get("오닉파일럿 컴패니언 새 버전이 있어요. 상단 기기 이름을 눌러 업데이트하세요.", "An ONIQPILOT Companion update is available. Tap the device name at the top to update.")); }
         else if (manual) toast(UiText.get("현재 최신 버전입니다.", "You are up to date."));
       });
     });
   }
   private void offer() {
     if (available==null || busy || destroyed) return;
-    new AlertDialog.Builder(activity).setTitle("CarrotAssist "+available.optString("version"))
+    new AlertDialog.Builder(activity).setTitle(UiText.get("오닉파일럿 컴패니언", "ONIQPILOT Companion")+" "+available.optString("version"))
       .setMessage(UiText.get("새 버전을 다운로드하고 안드로이드 설치 화면을 열까요? 설치 중 앱이 종료될 수 있으니 주차 후 진행하세요.", "Download the update and open the Android installer? The app may close during installation. Please park first."))
       .setPositiveButton(UiText.get("다운로드", "Download"),(d,w)->download()).setNegativeButton(UiText.get("나중에", "Later"),null).show();
   }

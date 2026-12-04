@@ -1,18 +1,18 @@
-# CarrotAssist Android public beta
+# ONIQPILOT Companion Android
 
 In 0.2.10, tap the top device name and **Copy ChatGPT instructions** to copy the localized prompt and see how to append it to your existing ChatGPT custom instructions.
 
 Version 0.2.9 sends balanced lane phrase hints to Android 13+ recognizers and explains rejected final transcripts. If speech-start timing is available, the freshness check excludes the wait before speech. Phone voice uses a device recognizer and command grammar. Mini voice uses the default assistant, which selects its own tools.
 
-CarrotAssist 0.2.8 supports ordinal follow-ups in the same phone voice session. After “Find acceleration settings”, say “Set the first one to 240”. The selected row sets the target, and the spoken response names the setting that was saved.
+Version 0.2.8 supports ordinal follow-ups in the same phone voice session. After “Find acceleration settings”, say “Set the first one to 240”. The selected row sets the target, and the spoken response names the setting that was saved.
 
-Version 0.2.7 adds direct setting search and absolute integer writes. Say “Find acceleration settings” or “가속도 설정을 찾아줘”. For writes, enable setting access in Carrot Web Tools and say “가속도 설정 0을 240으로 바꿔줘”. The app requires one exact catalog match and consistent final recognition. The device validates the value and verifies storage. No ChatGPT subscription or MCP registration is required.
+Version 0.2.7 adds direct setting search and absolute integer writes. Say “Find acceleration settings” or “가속도 설정을 찾아줘”. For writes, enable setting access in Web Console Tools and say “가속도 설정 0을 240으로 바꿔줘”. The app requires one exact catalog match and consistent final recognition. The device validates the value and verifies storage. No ChatGPT subscription or MCP registration is required.
 
-The app uses Android 12+ on-device speech recognition for direct Korean and English left/right lane requests and opening Automatic turn signals. The phone checks the visible Carrot Web page, greets and listens. No MCP connection is needed for this route. Motion uses only whole final imperatives, consistent alternatives, a high reported score or a fresh direction-specific confirmation when scores are absent, and the existing device drive grant and controller. Questions hand off to the default assistant, where the user repeats the question. Disable direct listening in device settings to use the default assistant first.
+The app uses Android 12+ on-device speech recognition for direct Korean and English left/right lane requests and opening Automatic turn signals. The phone checks the visible Web Console page, greets and listens. No MCP connection is needed for this route. Motion uses only whole final imperatives, consistent alternatives, a high reported score or a fresh direction-specific confirmation when scores are absent, and the existing device drive grant and controller. Questions hand off to the default assistant, where the user repeats the question. Disable direct listening in device settings to use the default assistant first.
 
-당근파일럿 AI 조수. Display name: CarrotAssist.
+오닉파일럿 음성 조수. Display name: ONIQPILOT Companion.
 
-The launcher uses the approved Carrot mascot with CARROT above and ASSIST below.
+The launcher uses the Pixel Horizon mark on the Night Navy background.
 WebView text zoom is 100% so Android's font scale does not additionally enlarge
 the existing web page's CSS typography. Native controls retain system scaling.
 
@@ -24,9 +24,9 @@ permissions. The assistant controls the shape and behavior of its own UI.
 
 On launch, discover private IPv4 addresses on connected Wi-Fi and local Wi-Fi/AP
 interfaces. Probe port 4561 with at most 32 workers. Confirm both the Carrot Navi
-capability response and Carrot Web document markers before opening a device.
+capability response and Web Console document markers before opening a device.
 These markers identify the software; they are not cryptographic authentication.
-Use a trusted LAN, as with Carrot Web itself.
+Use a trusted LAN, as with Web Console itself.
 
 - Wait through the initial five-second discovery window. One device opens
   automatically; two or more require selection. No result continues to 60 seconds.
@@ -36,10 +36,10 @@ Use a trusted LAN, as with Carrot Web itself.
   that subnet. Larger/IPv6-only networks may require manual IPv4 entry.
 - Repeat finite sweeps while waiting for a device to boot. Stop and cancel
   connections at the deadline, user cancellation, selection or backgrounding.
-- Manual entry also verifies Carrot Web. HTTP redirects are rejected by probes.
+- Manual entry also verifies Web Console. HTTP redirects are rejected by probes.
 - App WebView storage is separate from Samsung Internet/Chrome. Approve ChatGPT
   once from this app. In 0.2.2, discovery/selection transfers the most recently
-  used saved ChatGPT connection to the selected Carrot Web, even a different
+  used saved ChatGPT connection to the selected Web Console, even a different
   device. IP changes do not require another code. No device-identity condition
   gates this connection. After backgrounding, an unreachable address triggers
   discovery on return. No outside browser storage is imported.
@@ -52,7 +52,7 @@ Use a trusted LAN, as with Carrot Web itself.
   settings/drive/Tools access still uses the existing explicit permission flow.
 - External links open the user's browser. The WebView has no native JavaScript
   bridge, no file/content access and no microphone permission. Voice invocation
-  uses a 68dp draggable native microphone inside CarrotAssist. Dragging stores a
+  uses a 68dp draggable native microphone inside ONIQPILOT Companion. Dragging stores a
   relative position and tapping checks the selected WebView session through the
   authenticated relay inspect endpoint before opening Android’s default assistant.
   Transient errors get at most three checks, each limited to four seconds; leaving
@@ -81,7 +81,7 @@ creates a local debug signing key if missing, aligns, signs and verifies the APK
 The debug key's standard password is not a production signing secret. Keep the
 key outside the repository; use a protected release key for public distribution.
 Physical Android 17/Samsung testing confirms discovery and automatic opening of
-the actual Carrot device, and the native microphone opens ChatGPT's small voice
+the actual ONIQPILOT device, and the native microphone opens ChatGPT's small voice
 overlay while keeping the WebView visible. Native insets are consumed after the
 host reserves them, avoiding duplicated bottom space in WebView. OAuth was
 reauthorized for the app's separate web session; a fresh ChatGPT conversation
@@ -114,12 +114,12 @@ Future discovery does not depend on legacy-file hints. The owner's physical phon
 recovered its previous hotspot connection to the office IP and completed an MCP
 screen-open request without reauthorization or a device update. No live driving
 command or setting write was performed. Native UI follows the phone language
-(Korean or English fallback); the Carrot Web language remains independent. Run `test-recovery.ps1` on a disposable emulator
+(Korean or English fallback); the Web Console language remains independent. Run `test-recovery.ps1` on a disposable emulator
 with `-Serial emulator-N -Apk ... -DebugKeystore ...`; it overwrites only test
 WebView storage and rejects physical-device serials. No live vehicle commands
 are executed by this harness.
 
-The app checks the CarrotAssist-specific update manifest on launch, at most once
+The app checks its companion-specific update manifest on launch, at most once
 per six hours after a successful check. Tap the top device name for app information
 and a manual check. A new version is announced without interrupting the page.
 Downloading and installation are user initiated; Android may require allowing
@@ -147,7 +147,7 @@ repository's general latest release, which also contains unrelated tools.
 The Android invocation is provider-neutral. Actual assistant availability and
 overlay behavior need per-device testing. Tool integration is separate:
 
-- ChatGPT: existing Carrot OAuth MCP connection; fresh-chat navigation verified.
+- ChatGPT: existing CarrotAssist OAuth MCP connection; fresh-chat navigation verified.
 - Gemini: consumer custom MCP apps are documented, currently US/English/personal
   accounts with Keep Activity enabled. Mobile availability does not by itself
   establish Gemini Live tool support. Our OAuth callback allowlist currently

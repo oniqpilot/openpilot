@@ -133,8 +133,8 @@ async function openQuickLink() {
   if (!QUICK_LINK_FIXED_URL) return;
   QUICK_LINK_URL = QUICK_LINK_FIXED_URL;
   renderQuickLinkUI();
-  const msg = `${getUIText("open_carrotman_confirm", "Open {name}?", { name: "CarrotMan" })}\n\n${QUICK_LINK_FIXED_URL}`;
-  const ok = await appConfirm(msg, { title: "CarrotMan" });
+  const msg = `${getUIText("open_carrotman_confirm", "Open {name}?", { name: "ONIQPILOT" })}\n\n${QUICK_LINK_FIXED_URL}`;
+  const ok = await appConfirm(msg, { title: "ONIQPILOT" });
   if (!ok) return;
   window.open(QUICK_LINK_FIXED_URL, "_blank", "noopener");
 }

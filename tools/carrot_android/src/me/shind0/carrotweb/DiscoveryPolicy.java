@@ -44,7 +44,7 @@ public final class DiscoveryPolicy {
   public static boolean carrot(String capabilities, String html) {
     return capabilities.matches("(?s).*\\\"feature\\\"\\s*:\\s*\\\"carrotNavi\\\".*")
       && capabilities.matches("(?s).*\\\"ok\\\"\\s*:\\s*true(?:\\s*[,}]).*")
-      && html.matches("(?s).*<title>CarrotPilot</title>.*") && html.contains("carrotAssetManifest");
+      && html.matches("(?s).*<title>(?:ONIQPILOT|오닉파일럿|CarrotPilot)</title>.*") && html.contains("carrotAssetManifest");
   }
   private DiscoveryPolicy() {}
 }

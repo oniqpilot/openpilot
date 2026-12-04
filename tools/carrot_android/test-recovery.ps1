@@ -17,7 +17,7 @@ function Check([string]$step) { if ($LASTEXITCODE -ne 0) { throw "$step failed" 
 $manifest=@'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="me.shind0.carrotweb.recoverytest">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
-<application android:label="CarrotAssist recovery test" />
+<application android:label="ONIQPILOT recovery test" />
 <instrumentation android:name="me.shind0.carrotweb.RecoveryInstrumentation" android:targetPackage="me.shind0.carrotweb" />
 </manifest>
 '@

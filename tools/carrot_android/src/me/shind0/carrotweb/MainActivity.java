@@ -126,9 +126,9 @@ public final class MainActivity extends Activity {
       v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom()); return insets.consumeSystemWindowInsets();
     });
     LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
-    Button search = button("⌕", v -> startSearch()); search.setContentDescription(UiText.get("당근 기기 찾기", "Find Carrot"));
+    Button search = button("⌕", v -> startSearch()); search.setContentDescription(UiText.get("오닉파일럿 기기 찾기", "Find ONIQPILOT"));
     bar.addView(search,new LinearLayout.LayoutParams(dp(52),dp(48)));
-    title = text("CarrotAssist",18); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    title = text(UiText.get("오닉파일럿 컴패니언", "ONIQPILOT Companion"),18); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     title.setOnClickListener(v -> updater.info()); title.setContentDescription(UiText.get("기기 이름 · 앱 정보와 업데이트 확인", "Device name · App information and updates"));
     bar.addView(title,new LinearLayout.LayoutParams(0,dp(48),1)); title.setGravity(Gravity.CENTER_VERTICAL);
     root.addView(bar);
@@ -173,9 +173,9 @@ public final class MainActivity extends Activity {
     recovering = false;
     stopSearch(); choosing = false; found.clear(); currentAddress = null;
     if (web != null) { web.stopLoading(); web.loadUrl("about:blank"); }
-    content.removeAllViews(); title.setText(UiText.get("당근 기기 찾기", "Find Carrot"));
+    content.removeAllViews(); title.setText(UiText.get("오닉파일럿 기기 찾기", "Find ONIQPILOT"));
     LinearLayout panel = column(); panel.setPadding(dp(22),dp(28),dp(22),dp(16));
-    panel.addView(text(UiText.get("당근을 찾고 있어요", "Looking for Carrot"),26));
+    panel.addView(text(UiText.get("오닉파일럿을 찾고 있어요", "Looking for ONIQPILOT"),26));
     TextView help = text(UiText.get("같은 Wi-Fi 또는 휴대폰 핫스팟에 연결해 주세요.\n5초 동안 한 대만 찾으면 자동으로 열립니다.", "Connect to the same Wi-Fi or phone hotspot.\nOne device found within five seconds opens automatically."),16); help.setPadding(0,dp(14),0,dp(16)); panel.addView(help);
     status = text(UiText.get("검색 준비 중…", "Preparing search…"),16); panel.addView(status);
     progress = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); progress.setIndeterminate(true); panel.addView(progress);
@@ -195,7 +195,7 @@ public final class MainActivity extends Activity {
         if (index >= targets.size()) break;
         Target target = targets.get(index);
         if (target.probe.verify(target.address)) {
-          String name = UiText.get("당근파일럿", "CarrotPilot");
+          String name = UiText.get("오닉파일럿", "ONIQPILOT");
           try { JSONObject response = new JSONObject(target.probe.get(target.address,"/api/params_bulk?names=CarName",8192));
             String car = response.optJSONObject("values") == null ? "" : response.getJSONObject("values").optString("CarName","");
             if (!car.trim().isEmpty() && !car.equals("0")) name = car.trim().substring(0,Math.min(car.trim().length(),80));
@@ -217,7 +217,7 @@ public final class MainActivity extends Activity {
           if (found.containsKey(target.address)) continue;
           workers.execute(() -> {
             if (token != generation || SystemClock.elapsedRealtime()-started >= DiscoveryPolicy.LIMIT_MS) return;
-            if (target.probe.verify(target.address)) ui.post(() -> { if (token == generation && scanning) addDevice(new Device(target.address,UiText.get("당근파일럿", "CarrotPilot"))); });
+            if (target.probe.verify(target.address)) ui.post(() -> { if (token == generation && scanning) addDevice(new Device(target.address,UiText.get("오닉파일럿", "ONIQPILOT"))); });
           });
         }
       }
@@ -272,14 +272,14 @@ public final class MainActivity extends Activity {
   private void manualAddress() {
     stopSearch(); EditText input = new EditText(this); input.setSingleLine(true); input.setHint("192.168.0.178"); input.setText(preferences.getString("last_address",""));
     input.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-    new AlertDialog.Builder(this).setTitle(UiText.get("당근 기기 IP 주소", "Carrot device IP address")).setView(input).setNegativeButton(UiText.get("취소", "Cancel"),null).setPositiveButton(UiText.get("확인", "OK"),(dialog,which) -> {
+    new AlertDialog.Builder(this).setTitle(UiText.get("오닉파일럿 기기 IP 주소", "ONIQPILOT device IP address")).setView(input).setNegativeButton(UiText.get("취소", "Cancel"),null).setPositiveButton(UiText.get("확인", "OK"),(dialog,which) -> {
       String address = input.getText().toString().trim();
-      if (!DiscoveryPolicy.local(address)) { notice(UiText.get("같은 네트워크의 IP 주소만 입력해 주세요. 포트는 "+WebPort.PORT+"번을 사용합니다.", "Enter an IP address on your local network. Carrot Web uses port "+WebPort.PORT+".")); return; }
-      status.setText(UiText.get("당근웹인지 확인 중…", "Checking for Carrot Web…")); final int token = generation;
+      if (!DiscoveryPolicy.local(address)) { notice(UiText.get("같은 네트워크의 IP 주소만 입력해 주세요. 포트는 "+WebPort.PORT+"번을 사용합니다.", "Enter an IP address on your local network. Web Console uses port "+WebPort.PORT+".")); return; }
+      status.setText(UiText.get("웹 콘솔인지 확인 중…", "Checking for Web Console…")); final int token = generation;
       DeviceProbe probe = new DeviceProbe(url -> (HttpURLConnection)url.openConnection()); probes.add(probe);
       workers = Executors.newSingleThreadExecutor(); workers.execute(() -> {
         boolean valid = probe.verify(address);
-        ui.post(() -> { if (token != generation) return; if (valid) openDevice(new Device(address,UiText.get("당근파일럿", "CarrotPilot"))); else { stopSearch(); status.setText(UiText.get("해당 주소에서 당근웹을 확인하지 못했어요. IP와 Wi-Fi 연결을 확인해 주세요.", "Carrot Web was not found at that address. Check the IP address and Wi-Fi connection.")); } });
+        ui.post(() -> { if (token != generation) return; if (valid) openDevice(new Device(address,UiText.get("오닉파일럿", "ONIQPILOT"))); else { stopSearch(); status.setText(UiText.get("해당 주소에서 웹 콘솔을 확인하지 못했어요. IP와 Wi-Fi 연결을 확인해 주세요.", "Web Console was not found at that address. Check the IP address and Wi-Fi connection.")); } });
       });
     }).show();
   }
@@ -340,7 +340,7 @@ public final class MainActivity extends Activity {
     }
     if (web.getParent()!=null) ((ViewGroup)web.getParent()).removeView(web);
     web.stopLoading(); web.loadUrl("about:blank");
-    TextView connecting = text(UiText.get("당근 기기 연결 중…\n기존 ChatGPT 연결을 확인하고 있어요.", "Connecting to Carrot…\nChecking your saved ChatGPT connection."),18);
+    TextView connecting = text(UiText.get("오닉파일럿 기기 연결 중…\n기존 ChatGPT 연결을 확인하고 있어요.", "Connecting to ONIQPILOT…\nChecking your saved ChatGPT connection."),18);
     connecting.setPadding(dp(22),dp(28),dp(22),dp(16)); content.addView(connecting);
     if (autoVoiceEnabled()) welcome.prepare(device.address);
     recovering = true; final int token = generation;
@@ -379,7 +379,7 @@ public final class MainActivity extends Activity {
   private boolean isCurrent(Uri uri) { return currentAddress!=null && "http".equals(uri.getScheme()) && currentAddress.equals(uri.getHost()) && uri.getPort()==WebPort.PORT && uri.getUserInfo()==null; }
   private void invokeAssistant() {
     if (!foregroundActivity) return;
-    if (recovering) { notice(UiText.get("당근웹 연결 중이에요. 웹이 열리면 음성을 시작할 수 있어요.", "Connecting to Carrot Web. Voice is available when the page opens.")); return; }
+    if (recovering) { notice(UiText.get("웹 콘솔 연결 중이에요. 웹이 열리면 음성을 시작할 수 있어요.", "Connecting to Web Console. Voice is available when the page opens.")); return; }
     if (phoneSession) { stopPhoneVoice(); title.setText(currentAddress); return; }
     if (welcome.isGreeting()) { welcome.cancel(); launchVerifiedVoice(); return; }
     startVoice(false);
@@ -408,14 +408,14 @@ public final class MainActivity extends Activity {
     voiceVerifiedUntil = 0;
     if (currentAddress == null) {
       if (!automatic) {
-        if (phoneMode()) notice(UiText.get("당근웹에 먼저 연결해 주세요.", "Connect to Carrot Web first."));
+        if (phoneMode()) notice(UiText.get("웹 콘솔에 먼저 연결해 주세요.", "Connect to Web Console first."));
         else openAssistant();
       }
       return;
     }
     String page = web == null ? null : web.getUrl();
     if (page == null || !isCurrent(Uri.parse(page))) {
-      if (!automatic) voiceProblem(UiText.get("당근웹이 아직 열리지 않았어요.", "Carrot Web has not opened yet."));
+      if (!automatic) voiceProblem(UiText.get("웹 콘솔이 아직 열리지 않았어요.", "Web Console has not opened yet."));
       return;
     }
     if (phoneMode()) { startPhoneVoice(automatic); return; }
@@ -453,8 +453,8 @@ public final class MainActivity extends Activity {
       if (!currentSession(token)) return;
       if (!"true".equals(value)) {
         stopPhoneVoice();
-        notice(UiText.get("정차 후 당근 기기를 GitPull하고 재시작해 주세요. 휴대폰 직접 음성 명령에는 새 당근웹이 필요해요.",
-                          "Update and restart the parked Carrot device. Direct voice commands need the updated Carrot Web."));
+        notice(UiText.get("정차 후 오닉파일럿 기기를 GitPull하고 재시작해 주세요. 휴대폰 직접 음성 명령에는 새 웹 콘솔이 필요해요.",
+                          "Update and restart the parked ONIQPILOT device. Direct voice commands need the updated Web Console."));
         return;
       }
       if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -510,7 +510,7 @@ public final class MainActivity extends Activity {
     web.evaluateJavascript(onDevicePage(expression), raw -> {
       if (!currentSession(token)) return;
       if ("\"update\"".equals(raw)) {
-        replyAndListen(token, UiText.get("정차 후 당근 기기를 깃풀하고 재시작해 주세요.", "Update and restart the parked Carrot device."));
+        replyAndListen(token, UiText.get("정차 후 오닉파일럿 기기를 깃풀하고 재시작해 주세요.", "Update and restart the parked ONIQPILOT device."));
       } else if ("true".equals(raw)) {
         checkPhoneResult(token, id, null, SystemClock.elapsedRealtime() + 12000);
       } else phoneResult(token, null, "unverified");
@@ -581,7 +581,7 @@ public final class MainActivity extends Activity {
               case "applied": replyAndListen(token, UiText.get(name + ", " + result.getInt("current") + "으로 설정했어요.", name + " set to " + result.getInt("current") + ".")); return;
               case "range": replyAndListen(token, UiText.get("허용 범위는 " + result.getInt("min") + "에서 " + result.getInt("max") + "까지예요.", "Allowed range is " + result.getInt("min") + " to " + result.getInt("max") + ".")); return;
               case "unchanged": replyAndListen(token, UiText.get(name + ", 이미 " + result.getInt("current") + "이에요.", name + " is already " + result.getInt("current") + ".")); return;
-              case "permission": replyAndListen(token, UiText.get("정차 후 당근웹 도구에서 설정값 조회·변경을 허용해 주세요.", "While parked, allow setting reads and changes in Carrot Web Tools.")); return;
+              case "permission": replyAndListen(token, UiText.get("정차 후 웹 콘솔 도구에서 설정값 조회·변경을 허용해 주세요.", "While parked, allow setting reads and changes in Web Console Tools.")); return;
               case "no_result": replyAndListen(token, UiText.get("지금 검색 목록에 그 항목이 없어요.", "That item is not in the current search results.")); return;
               case "unknown": replyAndListen(token, UiText.get("설정 하나를 찾을 수 없어요. 설정 이름을 다시 말해 주세요.", "Please say the name of one setting.")); return;
             }
@@ -600,7 +600,7 @@ public final class MainActivity extends Activity {
         : UiText.get("오른쪽 요청을 접수했어요.", "Right request received."); break;
       case "running": output = UiText.get("차로 변경 중이에요.", "Lane change in progress."); break;
       case "completed": output = UiText.get("차로 변경을 완료했어요.", "Lane change completed."); break;
-      case "permission": output = UiText.get("정차 후 당근웹 도구에서 운전 명령을 허용해 주세요.", "While parked, allow driving commands in Carrot Web Tools."); break;
+      case "permission": output = UiText.get("정차 후 웹 콘솔 도구에서 운전 명령을 허용해 주세요.", "While parked, allow driving commands in Web Console Tools."); break;
       case "duplicate": output = UiText.get("직전 요청이 있어 다시 보내지 않았어요.", "Recent request. No repeat sent."); break;
       case "rejected": case "expired": case "interrupted": case "cancelled":
         output = UiText.get("차로변경 요청이 종료됐어요.", "The lane change request ended."); break;
@@ -619,7 +619,7 @@ public final class MainActivity extends Activity {
     voiceAttempt++;
     ConnectionRecovery check = new ConnectionRecovery(this);
     voiceCheck = check;
-    title.setText(UiText.get("당근웹 연결 확인 중", "Checking Carrot Web") + " (" + voiceAttempt + "/3)");
+    title.setText(UiText.get("웹 콘솔 연결 확인 중", "Checking Web Console") + " (" + voiceAttempt + "/3)");
     ui.postDelayed(voiceTimeout, 4000);
     check.checkForVoice(web, "http://" + currentAddress + ":" + WebPort.PORT, message -> {
       if (voiceCheck == check) finishVoiceCheck(message);
@@ -663,7 +663,7 @@ public final class MainActivity extends Activity {
     if (SystemClock.elapsedRealtime() >= voiceVerifiedUntil) return;
     // Optional Android assistant context. Share neither credentials nor vehicle or account identifiers.
     content.setStructuredData("{\"@context\":\"https://schema.org\",\"@type\":\"WebPage\","
-      + "\"name\":\"CarrotAssist\",\"description\":\"Carrot Web was online and account-linked at voice startup.\"}");
+      + "\"name\":\"ONIQPILOT Companion\",\"description\":\"Web Console was online and account-linked at voice startup.\"}");
   }
   private void voiceProblem(String message) {
     new AlertDialog.Builder(this).setMessage(message)
@@ -674,7 +674,7 @@ public final class MainActivity extends Activity {
   private void openAssistant() {
     if (!foregroundActivity) return;
     try { if (showAssist(new Bundle())) return; } catch (RuntimeException ignored) {}
-    new AlertDialog.Builder(this).setTitle(UiText.get("기본 음성비서 설정", "Default voice assistant")).setMessage(UiText.get("Android 기본 디지털 어시스턴트를 선택해 주세요. ChatGPT 또는 Gemini 등 선택한 앱을 호출합니다. 당근 설정 검색·화면 열기는 현재 ChatGPT 연결로 시험했으며, 음성창의 모양은 선택한 앱에 따라 달라집니다.", "Choose your default Android digital assistant. The microphone opens your selected app, such as ChatGPT or Gemini. Carrot setting search and screen navigation have been tested with ChatGPT. The voice window depends on the assistant app."))
+    new AlertDialog.Builder(this).setTitle(UiText.get("기본 음성비서 설정", "Default voice assistant")).setMessage(UiText.get("Android 기본 디지털 어시스턴트를 선택해 주세요. ChatGPT 또는 Gemini 등 선택한 앱을 호출합니다. 오닉파일럿 설정 검색·화면 열기는 현재 ChatGPT 연결로 시험했으며, 음성창의 모양은 선택한 앱에 따라 달라집니다.", "Choose your default Android digital assistant. The microphone opens your selected app, such as ChatGPT or Gemini. ONIQPILOT setting search and screen navigation have been tested with ChatGPT. The voice window depends on the assistant app."))
       .setNegativeButton(UiText.get("닫기", "Close"),null).setPositiveButton(UiText.get("설정 열기", "Open settings"),(d,w) -> { try { startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); } catch (Exception e) { notice(UiText.get("휴대폰 설정에서 기본 디지털 어시스턴트를 선택해 주세요.", "Choose the default digital assistant in your phone settings.")); } }).show();
   }
   private void notice(String message) { new AlertDialog.Builder(this).setMessage(message).setPositiveButton(UiText.get("확인", "OK"),null).show(); }

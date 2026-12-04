@@ -308,7 +308,7 @@ export function createSettingsDerivedModel(options = {}) {
 
   function buildSearchEntries(sourceLabels = {}) {
     const resolvedLabels = {
-      carrot: sourceLabels.carrot || "CarrotPilot",
+      carrot: sourceLabels.carrot || "ONIQPILOT",
       profile: sourceLabels.profile || "Profile",
     };
     const entries = [];

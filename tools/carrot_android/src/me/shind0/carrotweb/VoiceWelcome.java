@@ -71,7 +71,7 @@ final class VoiceWelcome {
     if (pending == null) return;
     ui.removeCallbacks(speak);
     String message = UiText.get("안녕하세요. 안전 운전하세요.", "Hello. Drive safely.");
-    if (updateAvailable) message += UiText.get(" 당근 기기에 새 업데이트가 있어요.", " An update is available for your Carrot device.");
+    if (updateAvailable) message += UiText.get(" 오닉파일럿 기기에 새 업데이트가 있어요.", " An update is available for your ONIQPILOT device.");
     if (feedback != null) message = feedback;
     if (!ttsReady || tts == null) { Toast.makeText(context,message,Toast.LENGTH_SHORT).show(); finish(); return; }
     final String id = "welcome-" + ++utterance;

@@ -29,7 +29,7 @@ export function createRoadOverlayLeadModel(options = {}) {
 
     if (brakeHoldActive || softHoldActive || carrotCruise) {
       return {
-        text: brakeHoldActive ? "AUTOHOLD" : (softHoldActive ? "SOFTHOLD" : "CARROT"),
+        text: brakeHoldActive ? "AUTOHOLD" : (softHoldActive ? "SOFTHOLD" : "ONIQPILOT"),
         xState,
         showDistanceBadge: false,
       };
@@ -67,7 +67,7 @@ export function createRoadOverlayLeadModel(options = {}) {
     const carState = hudState?.carState || {};
     if (Boolean(carState?.brakeHoldActive)) return "AUTOHOLD";
     if (finiteNumber(carState?.softHoldActive, 0) > 0) return "SOFTHOLD";
-    if (finiteNumber(carState?.carrotCruise, 0) > 0) return "CARROT";
+    if (finiteNumber(carState?.carrotCruise, 0) > 0) return "ONIQPILOT";
     return "";
   }
 

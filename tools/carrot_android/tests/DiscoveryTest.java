@@ -27,9 +27,11 @@ public final class DiscoveryTest {
     List<String> wide = DiscoveryPolicy.targets("10.120.50.8",8,"");
     check(wide.size()==1024); check(wide.get(0).equals("10.120.50.0"));
     check(DiscoveryPolicy.targets("8.8.8.8",24,"").isEmpty());
-    String html = "<html><title>CarrotPilot</title><script id=\"carrotAssetManifest\"></script></html>";
+    String html = "<html><title>ONIQPILOT</title><script id=\"carrotAssetManifest\"></script></html>";
     String caps = "{\"ok\":true,\"feature\":\"carrotNavi\"}";
     check(DiscoveryPolicy.carrot(caps,html));
+    check(DiscoveryPolicy.carrot(caps,html.replace("ONIQPILOT","오닉파일럿")));
+    check(DiscoveryPolicy.carrot(caps,html.replace("ONIQPILOT","CarrotPilot")));
     check(!DiscoveryPolicy.carrot("{\"ok\":true,\"feature\":\"other\"}",html));
     check(!DiscoveryPolicy.carrot(caps,"<title>Other service</title>"));
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
