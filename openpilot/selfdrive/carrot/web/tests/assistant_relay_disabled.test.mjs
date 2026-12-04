@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { ASSISTANT_RELAY, ASSISTANT_SESSION_KEY, sessionValid } from '../src/features/tools/assistant_policy.js';
 
 function memoryStorage(entries) {
@@ -61,4 +63,37 @@ test('a saved pairing from an upgraded device is discarded and no relay request 
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
+});
+
+test('the configured assistant dialog names the registered plugin when translations are unavailable', () => {
+  const source = readFileSync(new URL('../src/features/tools/assistant.js', import.meta.url), 'utf8');
+  const fallback = source.match(/^const text = .*$/m)?.[0];
+  const start = source.indexOf('export function openAssistantDialog()');
+  const end = source.indexOf("\ndocument.addEventListener('visibilitychange'", start);
+  assert.ok(fallback && start >= 0 && end > start);
+
+  const document = fakeDocument();
+  const context = vm.createContext({
+    document, ASSISTANT_RELAY: 'https://relay.invalid', CHATGPT_INSTALL_URL: 'https://install.invalid',
+    session: null, state: '',
+    getUIText: () => undefined,
+    appAlert: async (_message, options) => document.register(options.messageHtml),
+    mountSettingAccess() {}, mountDriveAccess() {}, mountToolsAccess() {},
+  });
+  vm.runInContext(fallback, context);
+  vm.runInContext(source.slice(start, end).replace(/^export /, ''), context);
+  context.openAssistantDialog();
+
+  const details = document.created.filter(node => node.tag === 'details');
+  const pairing = details.find(node => node.html.includes('assistantAccountPair'));
+  const approval = details.find(node => node.children.some(child => child.href?.includes('plugins-settings')));
+  assert.equal(pairing.hidden, false);
+  assert.equal(approval.hidden, false);
+  const reconnect = pairing.children.find(child => child.textContent.startsWith('Already installed:'));
+  const approvalHelp = approval.children.find(child => child.textContent.startsWith('ONIQPILOT device access'));
+  const approvalRefresh = approval.children.find(child => child.textContent.startsWith('If old confirmation'));
+  assert.match(reconnect.textContent, /Installed > CarrotAssist > Reconnect/);
+  assert.match(document.byId.get('assistantAccountHelp').textContent, /Name it CarrotAssist/);
+  assert.match(approvalHelp.textContent, /CarrotAssist > Permissions/);
+  assert.match(approvalRefresh.textContent, /refresh tools in CarrotAssist plugin settings/);
 });

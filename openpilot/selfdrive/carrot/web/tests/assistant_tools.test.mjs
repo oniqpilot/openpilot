@@ -86,3 +86,34 @@ test('model panel opens the model dialog through the compact change button', asy
   assert.equal(await module.openToolPanel('egpu'), 'opened');
   assert.equal(open, true);
 });
+
+test('successful Tools authorization names the registered plugin without a translation', async (t) => {
+  function element() {
+    return { children: [], append(...children) { this.children.push(...children); }, setAttribute() {} };
+  }
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return { ok: true, json: async () => ({ ok: true, token: 'test-grant' }) };
+  });
+  const previousDocument = globalThis.document;
+  const previousStorage = globalThis.localStorage;
+  const previousTranslation = globalThis.getUIText;
+  globalThis.document = { createElement: element };
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  globalThis.getUIText = () => undefined;
+  try {
+    const { mountToolsAccess } = await import('../src/features/tools/assistant_tools.js?enable-fallback');
+    const container = element();
+    mountToolsAccess(container);
+    const [, button, feedback] = container.children[0].children;
+    await button.onclick();
+
+    assert.deepEqual(calls, [['/api/assistant/tools/enable', { confirmed: true }]]);
+    assert.match(feedback.textContent, /Installed > CarrotAssist > Reconnect/);
+  } finally {
+    globalThis.document = previousDocument;
+    globalThis.localStorage = previousStorage;
+    globalThis.getUIText = previousTranslation;
+  }
+});
