@@ -15,8 +15,18 @@ export VECLIB_MAXIMUM_THREADS=1
 # headroom for this until ui is moved to the CPU.
 export QCOM_PRIORITY=12
 
-if [ -z "$AGNOS_VERSION" ]; then
+AGNOS_MANIFEST_PATH=""
+agnos_model=""
+if [ -r /sys/firmware/devicetree/base/model ]; then
+  agnos_model="$(tr -d '\000\r\n' < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
+fi
+if [ "${agnos_model#comma }" = "mici" ]; then
+  # Use the stock comma four AGNOS version and its matching manifest together.
+  export AGNOS_VERSION="19.9"
+  AGNOS_MANIFEST_PATH="openpilot/system/hardware/comma/agnos.json"
+elif [ -z "$AGNOS_VERSION" ]; then
   export AGNOS_VERSION="19.8-carrot-bt1"
 fi
+unset agnos_model
 
 export STAGING_ROOT="/data/safe_staging"
