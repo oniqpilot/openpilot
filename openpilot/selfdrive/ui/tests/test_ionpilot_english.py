@@ -7,6 +7,7 @@ a msgid that names the product reads ONIQPILOT in English (app_en.po).
 import ast
 import re
 from pathlib import Path
+from string import Formatter
 
 import pytest
 
@@ -135,12 +136,25 @@ def test_no_other_ui_file_has_korean_text_without_an_english_pair():
   assert found - KOREAN_KNOWN - KOREAN_ALLOWED == set()
 
 
-def test_the_spinners_korean_is_its_default_label_and_the_rule_table():
+def test_every_korean_spinner_caption_has_an_english_pair():
   from openpilot.system.ui import spinner_status
   path = OPENPILOT / "system/ui/spinner_status.py"
   korean = {text for _, text, _ in literals(path) if HANGUL.search(text)}
-  expected = {spinner_status.DEFAULT_LABEL} | {ko for _, _, ko, _ in spinner_status._RULES}
-  assert korean == expected
+  pairs = [(spinner_status.DEFAULT_LABEL, spinner_status.DEFAULT_LABEL_EN)]
+  pairs.extend((ko, en) for _, _, ko, en in spinner_status._RULES)
+  pairs.extend(zip(spinner_status.MOTTOS, spinner_status.MOTTOS_EN, strict=True))
+  pairs.extend(zip(spinner_status.BOOT_MOTTOS, spinner_status.BOOT_MOTTOS_EN, strict=True))
+  assert korean == {ko for ko, _ in pairs}
+  for ko, en in pairs:
+    assert en.strip() and en.isascii()
+    assert {field for _, field, _, _ in Formatter().parse(ko)} == {field for _, field, _, _ in Formatter().parse(en)}
+
+  for status, mottos in ((spinner_status.SpinnerStatus(), spinner_status.BOOT_MOTTOS),
+                         (spinner_status.SpinnerStatus(language="main_en"), spinner_status.BOOT_MOTTOS_EN)):
+    for rank, motto in enumerate(mottos[:-1]):
+      status.boot_rank = rank
+      assert status.boot_caption() == motto
+    assert status.boot_caption(finished=True) == mottos[-1]
 
 
 def test_the_device_info_software_card_has_korean_and_an_english_msgid():

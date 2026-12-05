@@ -13,7 +13,7 @@ from openpilot.system.ui.lib import ionpilot_brand as brand, ionpilot_lang as la
 from openpilot.system.ui.lib.application import FONT_DIR, FontWeight, gui_app
 from openpilot.system.ui.spinner_animation import (BACKGROUND, BODY, BODY_COLOR, EYES, HEIGHT, WIDTH,
                                                   ZOOM_FRAMES, Stage, WelcomeLight)
-from openpilot.system.ui.spinner_status import BOOT_CHECKPOINTS, BOOT_MOTTOS, GLYPHS, SpinnerStatus, wrap_words
+from openpilot.system.ui.spinner_status import BOOT_CHECKPOINTS, GLYPHS, SpinnerStatus, wrap_words
 from openpilot.system.ui.widgets import Widget
 
 BG = rl.Color(*brand.BG, 255)
@@ -212,7 +212,7 @@ class Spinner(Widget):
 
     if scale < 2.5:
       if self.animation.boot:
-        motto = BOOT_MOTTOS[-1] if finish is not None else BOOT_MOTTOS[self.status.boot_rank]
+        motto = self.status.boot_caption(finished=finish is not None)
       else:
         motto = self.status.build_caption(finished=finish is not None)
       self._caption(motto, rect, 208, 24, CAPTION)

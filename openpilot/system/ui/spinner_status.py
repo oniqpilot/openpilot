@@ -40,6 +40,13 @@ BOOT_MOTTOS = (
   "주행 준비 중",
   "준비 완료",
 )
+BOOT_MOTTOS_EN = (
+  "Powering on",
+  "Waking up the sensors",
+  "Checking the cameras",
+  "Getting ready to drive",
+  "Ready",
+)
 BOOT_CHECKPOINTS = ("spinner:sensors", "spinner:camera", "spinner:road-ui")
 
 # The wheel swings like steering left and right; sine eases at both ends.
@@ -109,6 +116,10 @@ class SpinnerStatus:
     if self.compiling:
       return self.label
     return mottos[BUILD_MOTTO if self.motto_rank < 0 else self.motto_rank]
+
+  def boot_caption(self, *, finished: bool = False) -> str:
+    mottos = BOOT_MOTTOS_EN if self.language == lang.EN else BOOT_MOTTOS
+    return mottos[-1 if finished else self.boot_rank]
 
   def __post_init__(self):
     self.language = lang.normalize(self.language)
