@@ -10,7 +10,7 @@ import pyray as rl
 
 from openpilot.system.ui import spinner as sp
 from openpilot.system.ui.lib.application import FontWeight, gui_app
-from openpilot.system.ui.spinner_animation import BODY, EYES, HEIGHT, WIDTH, Stage
+from openpilot.system.ui.spinner_animation import BODY, EYES, HEIGHT, WIDTH, ZOOM_FRAMES, Stage
 from openpilot.system.ui.spinner_status import BOOT_MOTTOS, MOTTOS, MOTTOS_EN
 
 CACHE_LOCK = "SCons cache lock failed; cache preserved. Reboot to let the launcher repair /data/scons_cache, or check for another running build."
@@ -62,6 +62,11 @@ def main() -> dict:
     result = {"texts": texts.copy(), "bar": [pixel(x, 239) for x in (0, 497, 498, 535)],
               "eyes": [pixel(x + 6, y + 6) for x, y in EYES], "corner": pixel(0, 0),
               "center": pixel(WIDTH // 2, HEIGHT // 2), "body": pixel(BODY[0][0] + 6, BODY[0][1] + 6)}
+    if name == "zoom-1":
+      mark_colors = set(ZOOM_FRAMES[1][3:])
+      result["mark_bottom"] = next(y + 1 for y in range(HEIGHT - 1, -1, -1)
+                                   if any(pixel(x, y) in mark_colors for x in range(WIDTH)))
+      result["caption_top"] = typography[0]["y"]
     rl.unload_image(image)
     return result
 

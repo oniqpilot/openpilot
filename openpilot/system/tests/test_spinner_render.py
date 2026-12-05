@@ -48,6 +48,11 @@ def test_drive_off_hides_captions_and_ends_black(drawn):
                             "corner": [0, 0, 0], "center": [0, 0, 0], "body": [0, 0, 0]}
 
 
+def test_zoom_one_and_a_half_logo_clears_the_motto(drawn):
+  frame = drawn["zoom-1"]
+  assert frame["mark_bottom"] <= frame["caption_top"]
+
+
 def test_the_cache_lock_error_is_drawn_in_full_instead_of_the_bar(drawn):
   from openpilot.system.tests.spinner_render_driver import CACHE_LOCK
   error = drawn["error"]
