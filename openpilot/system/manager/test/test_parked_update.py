@@ -244,7 +244,7 @@ def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path
   finalized = tmp_path / "finalized"
   finalized.mkdir()
   (finalized / staged_record.MARKER).touch()
-  branch, commit = "ionpilot", "a" * 40
+  branch, commit = "release", "a" * 40
   staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
   monkeypatch.setattr(manager, "FINALIZED", str(finalized))
   monkeypatch.setattr(manager, "git_out", lambda *_args, **_kwargs: commit)
@@ -273,7 +273,7 @@ def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, sta
   finalized = tmp_path / "finalized"
   finalized.mkdir()
   (finalized / staged_record.MARKER).touch()
-  branch, commit = "ionpilot", "a" * 40
+  branch, commit = "release", "a" * 40
   staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
   monkeypatch.setattr(manager, "FINALIZED", str(finalized))
   monkeypatch.setattr(manager, "git_out", lambda *_args, **_kwargs: commit)

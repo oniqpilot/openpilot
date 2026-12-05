@@ -507,8 +507,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     ui_state.started = True
     params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
     set_vehicle("unknown", 0.5)
-    stage("ionpilot", remote_c)
-    publish("ionpilot", remote=remote_c)
+    stage("release", remote_c)
+    publish("release", remote=remote_c)
     params.put("UpdaterState", "idle")
     class Parent(Widget):
       def _render(self, rect):
@@ -544,7 +544,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       finally:
         rl.unload_image(image)
 
-    assert screen.apply_controller.confirm(("ionpilot", remote_c))
+    assert screen.apply_controller.confirm(("release", remote_c))
     set_vehicle("unknown", 0.51)
     out["moving_apply"] = take_apply()
     run()
@@ -561,7 +561,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     publish_car_state()
     run()
     out["ignition_off"] = state()
-    out["no_current_speed_apply"] = screen.apply_controller.confirm(("ionpilot", remote_c)) and take_apply()
+    out["no_current_speed_apply"] = screen.apply_controller.confirm(("release", remote_c)) and take_apply()
     return out
 
   if scenario == "update_parked":
