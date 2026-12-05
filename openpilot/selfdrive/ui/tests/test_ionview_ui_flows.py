@@ -231,10 +231,13 @@ def test_powered_parked_update_and_live_revocation():
 
 def test_unrecognized_update_revokes_on_fresh_movement():
   r = drive("update_unrecognized")
+  assert r["selection_hint"] is True
   assert r["stationary"] == [[True] * 5, True]
   assert r["moving_apply"] is False
   assert r["moving"] == [[False] * 5, False]
   assert r["no_current_speed"] == [[True] * 5, True]
+  assert r["thermal_stop"] == [[False] * 5, False]
+  assert r["ignition_off"] == [[True] * 5, True]
   assert r["no_current_speed_apply"] is True
 
 

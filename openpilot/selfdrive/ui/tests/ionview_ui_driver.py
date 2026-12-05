@@ -450,7 +450,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     panda = messaging.new_message("pandaStates", 1, valid=True)
     panda.logMonoTime = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
     panda.pandaStates[0].pandaType = "cuatro"
-    panda.pandaStates[0].ignitionCan = device.deviceState.started
+    panda.pandaStates[0].ignitionCan = vehicle.get("ignition_on", device.deviceState.started)
     ui_state.sm.update_msgs(time.monotonic(), [sample, device, panda])
 
   gui_app.add_nav_stack_tick(publish_car_state)
@@ -499,6 +499,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     take_apply()
 
   if scenario == "update_unrecognized":
+    from pytest import MonkeyPatch
+
     from openpilot.cereal import car
     from openpilot.system.ui.widgets import Widget
 
@@ -515,7 +517,18 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     gui_app.push_widget(Parent())
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
-    run(0.5)
+    shown_labels = set()
+    draw_label = screen.gui_label
+
+    def record_label(*args, **kwargs):
+      displayed = draw_label(*args, **kwargs)
+      shown_labels.add(displayed)
+      return displayed
+
+    with MonkeyPatch.context() as patch:
+      patch.setattr(screen, "gui_label", record_label)
+      run(0.5)
+    out["selection_hint"] = "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요" in shown_labels
     buttons = (layout._check_btn, layout._fetch_btn, layout._reboot_btn, layout._mode_toggle, layout._channel_btn)
     lease = parked_update.screen_params()
 
@@ -539,6 +552,15 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     set_vehicle("unknown", 1., age_ns=300_000_000)
     run()
     out["no_current_speed"] = state()
+    ui_state.started = False
+    vehicle["ignition_on"] = True
+    publish_car_state()
+    run()
+    out["thermal_stop"] = state()
+    vehicle["ignition_on"] = False
+    publish_car_state()
+    run()
+    out["ignition_off"] = state()
     out["no_current_speed_apply"] = screen.apply_controller.confirm(("ionpilot", remote_c)) and take_apply()
     return out
 

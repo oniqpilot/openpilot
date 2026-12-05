@@ -2,6 +2,7 @@
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pyray as rl
@@ -10,6 +11,20 @@ from pytest import MonkeyPatch
 
 os.environ["SCALE"] = "1"
 os.environ["BIG"] = "0"
+
+
+def capture(dialog, rect, path):
+  rl.begin_drawing()
+  rl.clear_background(rl.BLACK)
+  dialog._render(rect)
+  rl.rl_draw_render_batch_active()
+  image = rl.load_image_from_screen()
+  rl.end_drawing()
+  try:
+    if not rl.export_image(image, str(path)):
+      raise RuntimeError(f"Could not export {path.name}")
+  finally:
+    rl.unload_image(image)
 
 
 def main(output: Path, unrecognized: bool = False):
@@ -57,17 +72,24 @@ def main(output: Path, unrecognized: bool = False):
         dialog._saved_rpy = rpy
         if name == "guide-off":
           dialog._handle_mouse_release(rl.Vector2(268, 120))
-        rl.begin_drawing()
-        rl.clear_background(rl.BLACK)
-        dialog._render(rect)
-        rl.rl_draw_render_batch_active()
-        image = rl.load_image_from_screen()
-        rl.end_drawing()
-        try:
-          if not rl.export_image(image, str(output / f"{name}.png")):
-            raise RuntimeError(f"Could not export {name}")
-        finally:
-          rl.unload_image(image)
+        shot = output / f"{name}.png"
+        capture(dialog, rect, shot)
+        if unrecognized:
+          with TemporaryDirectory() as tmp:
+            without_label = Path(tmp) / "preview.png"
+            draw_label = road.gui_label
+            for notice in (road.UNRECOGNIZED_NOTICE, road.CAR_SELECTION_HINT):
+              def hide_notice(box, text, *args, hidden=notice, draw=draw_label, **kwargs):
+                if text != hidden:
+                  return draw(box, text, *args, **kwargs)
+
+              with MonkeyPatch.context() as patch:
+                patch.setattr(road, "gui_label", hide_notice)
+                capture(dialog, rect, without_label)
+              with Image.open(shot) as original, Image.open(without_label) as masked:
+                changed = ImageChops.difference(original.convert("RGB"), masked.convert("RGB")).getbbox()
+                if changed is None:
+                  raise RuntimeError(f"{name} is missing notice: {notice}")
       first, last = (cases[0][0], cases[-1][0])
       with Image.open(output / f"{first}.png") as guide_on, Image.open(output / f"{last}.png") as guide_off:
         if ImageChops.difference(guide_on.convert("RGB"), guide_off.convert("RGB")).getbbox() is None:

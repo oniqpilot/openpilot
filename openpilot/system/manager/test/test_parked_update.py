@@ -14,14 +14,16 @@ from openpilot.system.manager import manager
 from openpilot.system.manager.process_config import enable_updated
 
 
-def car_state(gear="park", speed=0., *, valid=True, stamp=None):
-  sm = messaging.SubMaster(["carState"])
+def car_state(gear="park", speed=0., *, valid=True, stamp=None, started=True):
+  sm = messaging.SubMaster(["carState", "deviceState", "pandaStates"])
+  device = messaging.new_message("deviceState", valid=True)
+  device.deviceState.started = started
   sample = messaging.new_message("carState", valid=valid)
   if stamp is not None:
     sample.logMonoTime = stamp
   sample.carState.gearShifter = gear
   sample.carState.vEgo = speed
-  sm.update_msgs(time.monotonic(), [sample])
+  sm.update_msgs(time.monotonic(), [sample, device])
   return sm
 
 
@@ -259,8 +261,15 @@ def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path
   assert (finalized / staged_record.APPROVAL).exists() is approved
 
 
-@pytest.mark.parametrize("speed,age,allowed", [(0.5, None, True), (0.51, None, False), (3., 1, True)])
-def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, speed, age, allowed):
+@pytest.mark.parametrize("started,ignition_on,speed,age,panda_stamp,allowed", [
+  (True, True, 0.5, None, None, True),
+  (True, True, 0.51, None, None, False),
+  (True, True, 3., 1, None, True),
+  (False, True, 3., 1, None, False),
+  (False, False, 3., 1, 1, False),
+  (False, False, 3., 1, None, True),
+])
+def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, started, ignition_on, speed, age, panda_stamp, allowed):
   finalized = tmp_path / "finalized"
   finalized.mkdir()
   (finalized / staged_record.MARKER).touch()
@@ -277,7 +286,8 @@ def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, spe
     params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
     manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
     params.put(parked_update.APPLY_KEY, {"time": parked_update.monotonic_ms(), "branch": branch, "commit": commit})
-    return device_snapshot(started=True, ignition_on=True, gear="unknown", speed=speed, car_stamp=age)
+    return device_snapshot(started=started, ignition_on=ignition_on, danger=not started,
+                           gear="unknown", speed=speed, car_stamp=age, panda_stamp=panda_stamp)
 
   assert run_manager(lambda: device_snapshot(started=True, ignition_on=True), mock_snapshot, ui_running=True) == [False, allowed]
   assert params.get(parked_update.APPLY_KEY) is None

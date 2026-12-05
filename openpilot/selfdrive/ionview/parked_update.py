@@ -43,7 +43,9 @@ def offroad_update_allowed(started: bool, parked_status: bool | None, offroad_so
 
 def update_park_status(sm, params: Params) -> bool | None:
   if car_is_unrecognized(params):
-    return unrecognized_speed_allows_access(sm, time.monotonic_ns())
+    # A thermal stop can mark the device offroad while ignition is still on.
+    return ((sm["deviceState"].started or ignition_is_off(sm))
+            and unrecognized_speed_allows_access(sm, time.monotonic_ns()))
   return car_state_park_status(sm)
 
 

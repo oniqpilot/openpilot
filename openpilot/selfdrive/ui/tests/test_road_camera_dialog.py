@@ -236,6 +236,22 @@ def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
   assert video_draw.call_count == 3
 
 
+@pytest.mark.parametrize("wide", [False, True])
+def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide):
+  preview._wide = wide
+  preview._camera.frame = None
+  mocker.patch.object(preview._camera, "_render")
+  mocker.patch.object(rl, "draw_rectangle_rec")
+  mocker.patch.object(rl, "draw_rectangle_rounded")
+  draw_label = mocker.patch.object(road, "gui_label")
+  with monkeypatch.context() as patch:
+    patch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()})
+    preview._render(preview.rect)
+  labels = {call.args[1] for call in draw_label.call_args_list}
+  assert "차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요" in labels
+  assert "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요" in labels
+
+
 def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
   memory = road.ui_state.params_memory
   assert preview._web_pairing is None
