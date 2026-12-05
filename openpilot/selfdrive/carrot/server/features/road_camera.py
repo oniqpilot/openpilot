@@ -1,21 +1,24 @@
 import asyncio
 import contextlib
-from hmac import compare_digest
+import hmac
+import json
+import re
+import secrets
 import struct
 import sys
 import time
 from urllib.parse import urlsplit
 
-from aiohttp import web
+from aiohttp import WSMsgType, web
 
-from openpilot.common.road_camera_pairing import FAILURES_PARAM, PARAMS_PATH, RoadCameraPairing, pairing_time_ns
+from openpilot.common.road_camera_pairing import FAILURES_PARAM, PARAMS_PATH, RoadCameraPairing, pairing_attempts, pairing_time_ns
 from openpilot.common.road_camera_preview import calibrated_rpy, guide_geometry
 from openpilot.common.vehicle_parked import CAR_STATE_MAX_AGE_NS, preview_allowed
 
 PARK_REQUIRED = "영상이 중지되었습니다. 차량을 완전히 정차하고 기어를 P에 놓은 뒤 다시 연결하세요."
 CAMERA_UNAVAILABLE = "앞 카메라 영상을 받을 수 없습니다. 기기가 대기 중이라면 기기에서 앞 카메라 미리보기를 먼저 여세요."
 PAIRING_REQUIRED = "기기에서 웹 앞 카메라를 허용한 뒤 PIN을 확인하세요."
-PROTOCOL = "road-camera-v1"
+PROTOCOL = "road-camera-v2"
 MAX_PIN_FAILURES = 5
 PRODUCER = "openpilot.selfdrive.carrot.server.services.road_camera_jpeg"
 PANDA_CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
@@ -85,21 +88,40 @@ def pairing_params():
     return None
 
 
-def authorize(params, protocols):
+def available_pairing(params):
   pairing = RoadCameraPairing.read(params)
-  pin = next((value[4:] for value in protocols if value.startswith("pin-")), "")
-  if (pairing is None or not pairing.valid(pairing_time_ns(), pairing.ignition) or not pairing.owner_alive()
-      or PROTOCOL not in protocols or not (len(pin) == 4 and pin.isascii() and pin.isdecimal())):
-    raise web.HTTPForbidden()
-
-  failures = params.get(FAILURES_PARAM) or {}
-  count = failures.get("count", 0) if failures.get("generation") == pairing.generation else 0
-  if count >= MAX_PIN_FAILURES:
-    raise web.HTTPForbidden()
-  if not compare_digest(pin, pairing.pin):
-    params.put(FAILURES_PARAM, {"generation": pairing.generation, "count": count + 1})
-    raise web.HTTPForbidden()
+  if pairing is None or not pairing.valid(pairing_time_ns(), pairing.ignition) or not pairing.owner_alive():
+    return None
+  attempts = pairing_attempts(params, pairing)
+  if attempts.get("session") or attempts.get("count", 0) >= MAX_PIN_FAILURES:
+    return None
   return pairing
+
+
+async def authenticate(ws, params, pairing):
+  nonce = secrets.token_hex(32)
+  await asyncio.wait_for(ws.send_json({"type": "challenge", "nonce": nonce}), 0.3)
+  message = await ws.receive(timeout=3)
+  if message.type != WSMsgType.TEXT:
+    return False
+  try:
+    response = json.loads(message.data)
+  except ValueError:
+    return False
+  if not isinstance(response, dict) or response.get("type") != "proof" or pairing != available_pairing(params):
+    return False
+  proof = response.get("proof")
+  if not isinstance(proof, str) or not re.fullmatch(r"[0-9a-f]{64}", proof):
+    return False
+  expected = hmac.digest(pairing.pin.encode("ascii"), nonce.encode("ascii"), "sha256").hex()
+  if not hmac.compare_digest(proof, expected):
+    count = pairing_attempts(params, pairing).get("count", 0)
+    params.put(FAILURES_PARAM, {"generation": pairing.generation, "count": count + 1})
+    return False
+
+  # Consume this generation before starting the viewer. The UI alone writes the grant.
+  params.put(FAILURES_PARAM, {"generation": pairing.generation, "session": "viewing"})
+  return pairing_attempts(params, pairing).get("session") == "viewing"
 
 
 async def start_camera():
@@ -126,8 +148,9 @@ async def ws_road_camera(request):
       raise web.HTTPForbidden()
 
   params = pairing_params()
-  protocols = [value.strip() for value in request.headers.get("Sec-WebSocket-Protocol", "").split(",")]
-  pairing = authorize(params, protocols)
+  pairing = available_pairing(params)
+  if request.headers.get("Sec-WebSocket-Protocol", "").strip() != PROTOCOL or pairing is None:
+    raise web.HTTPForbidden()
   ws = web.WebSocketResponse(protocols=(PROTOCOL,), heartbeat=3, timeout=1, max_msg_size=1024, compress=False)
   await ws.prepare(request)
   active = request.app[ACTIVE]
@@ -137,9 +160,14 @@ async def ws_road_camera(request):
     return ws
   active.add(ws)
 
-  reader = asyncio.create_task(ws.receive())
-  process = frame = None
+  reader = process = frame = None
+  authenticated = False
   try:
+    authenticated = await authenticate(ws, params, pairing)
+    if not authenticated:
+      await status(ws, PAIRING_REQUIRED)
+      return ws
+    reader = asyncio.create_task(ws.receive())
     sm = make_subscriber()
     rpy_saved = saved_calibration(request.app.get("params"))
     await status(ws, "차량 상태를 확인 중입니다.")
@@ -187,18 +215,22 @@ async def ws_road_camera(request):
     with contextlib.suppress(ConnectionError, TimeoutError):
       await status(ws, CAMERA_UNAVAILABLE)
   finally:
-    reader.cancel()
-    if frame is not None:
-      frame.cancel()
-    await asyncio.gather(*(task for task in (reader, frame) if task is not None), return_exceptions=True)
+    tasks = [task for task in (reader, frame) if task is not None]
+    for task in tasks:
+      task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     try:
       if process is not None:
         with contextlib.suppress(ProcessLookupError):
           process.kill()
         await process.communicate()
     finally:
-      active.discard(ws)
-      await ws.close(drain=False)
+      try:
+        if authenticated:
+          params.put(FAILURES_PARAM, {"generation": pairing.generation, "session": "finished"})
+      finally:
+        active.discard(ws)
+        await ws.close(drain=False)
   return ws
 
 

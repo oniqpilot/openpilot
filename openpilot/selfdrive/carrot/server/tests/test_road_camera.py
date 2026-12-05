@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import asdict
+import hmac
 import math
 import struct
 import time
@@ -124,37 +125,96 @@ def enable_pairing(params, now_ns=None):
   now_ns = pairing_time_ns() if now_ns is None else now_ns
   pairing = RoadCameraPairing.issue(now_ns, True)
   params.put(PAIRING_PARAM, asdict(pairing))
-  return road_camera.PROTOCOL, f"pin-{pairing.pin}"
+  return pairing
+
+
+async def read_challenge(ws):
+  challenge = await ws.receive_json(timeout=2)
+  assert challenge["type"] == "challenge"
+  nonce = challenge["nonce"]
+  assert len(bytes.fromhex(nonce)) == 32
+  return nonce
+
+
+async def send_proof(ws, pin, nonce):
+  proof = hmac.digest(pin.encode("ascii"), nonce.encode("ascii"), "sha256").hex()
+  await ws.send_json({"type": "proof", "proof": proof})
 
 
 def test_no_opt_in_expiry_wrong_pin_and_lockout(pairing_store, monkeypatch):
   async def exercise():
     app = web.Application()
     road_camera.register(app)
+    protocols = (road_camera.PROTOCOL,)
     async with TestClient(TestServer(app)) as client:
-      async def forbidden(protocols=(), path="/ws/road-camera"):
+      async def forbidden(offered=protocols, path="/ws/road-camera"):
         with pytest.raises(WSServerHandshakeError) as exc:
-          await client.ws_connect(path, protocols=protocols)
+          await client.ws_connect(path, protocols=offered)
         assert exc.value.status == 403
 
-      await forbidden((road_camera.PROTOCOL, "pin-0000"))
+      await forbidden()
       await forbidden(path="/ws/camera/road")
-      expired = enable_pairing(pairing_store, now_ns=pairing_time_ns() - 601_000_000_000)
-      await forbidden(expired)
+      enable_pairing(pairing_store, now_ns=pairing_time_ns() - 601_000_000_000)
+      await forbidden()
       correct = enable_pairing(pairing_store)
       with monkeypatch.context() as patch:
         patch.setattr(RoadCameraPairing, "owner_alive", lambda _: False)
-        await forbidden(correct)
-      await forbidden((road_camera.PROTOCOL,))
+        await forbidden()
+      await forbidden(())
+      await forbidden(("road-camera-v1", "pin-0000"))
       assert FAILURES_PARAM not in pairing_store
-      wrong = (road_camera.PROTOCOL, "pin-0001" if correct[1] == "pin-0000" else "pin-0000")
+      wrong_pin = "0001" if correct.pin == "0000" else "0000"
       for attempt in range(1, 6):
-        await forbidden(wrong)
+        async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+          await send_proof(ws, wrong_pin, await read_challenge(ws))
+          assert (await ws.receive_json(timeout=2))["message"] == road_camera.PAIRING_REQUIRED
         assert pairing_store[FAILURES_PARAM]["count"] == attempt
-      await forbidden(correct)
-      assert pairing_store[FAILURES_PARAM]["count"] == 5
-      new_credentials = enable_pairing(pairing_store)
-      assert road_camera.authorize(pairing_store, new_credentials).pin == new_credentials[1][4:]
+      await forbidden()
+      assert road_camera.available_pairing(pairing_store) is None
+      new_pairing = enable_pairing(pairing_store)
+      assert road_camera.available_pairing(pairing_store) == new_pairing
+
+  asyncio.run(exercise())
+
+
+def test_replayed_proof_is_rejected_and_viewer_consumes_pin(monkeypatch, pairing_store):
+  async def exercise():
+    pairing = enable_pairing(pairing_store)
+    monkeypatch.setattr(road_camera, "make_subscriber", VehicleState)
+    monkeypatch.setattr(road_camera, "start_camera", start_fake_camera)
+    app = web.Application()
+    road_camera.register(app)
+    protocols = (road_camera.PROTOCOL,)
+    async with TestClient(TestServer(app)) as client:
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+        captured_nonce = await read_challenge(ws)
+      # The grant is still available, but the same response cannot authenticate a new connection.
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+        assert await read_challenge(ws) != captured_nonce
+        await send_proof(ws, pairing.pin, captured_nonce)
+        assert (await ws.receive_json(timeout=2))["message"] == road_camera.PAIRING_REQUIRED
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+        nonce = await read_challenge(ws)
+        await send_proof(ws, pairing.pin, nonce)
+        assert (await ws.receive_json(timeout=2))["type"] == "status"
+        assert pairing_store[FAILURES_PARAM]["session"] == "viewing"
+        # A second proof on the same connection ends it instead of authenticating again.
+        await send_proof(ws, pairing.pin, nonce)
+        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
+      assert pairing_store[FAILURES_PARAM]["session"] == "finished"
+      with pytest.raises(WSServerHandshakeError) as exc:
+        await client.ws_connect("/ws/road-camera", protocols=protocols)
+      assert exc.value.status == 403
+      rotated = pairing.after_session(pairing_store)
+      assert rotated.pin != pairing.pin and rotated.generation != pairing.generation
+      assert rotated.expires_ns == pairing.expires_ns
+      pairing_store.put(PAIRING_PARAM, asdict(rotated))
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+        await send_proof(ws, pairing.pin, await read_challenge(ws))
+        assert (await ws.receive_json(timeout=2))["message"] == road_camera.PAIRING_REQUIRED
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+        await send_proof(ws, rotated.pin, await read_challenge(ws))
+        assert (await ws.receive_json(timeout=2))["type"] == "status"
 
   asyncio.run(exercise())
 
@@ -173,13 +233,18 @@ class CameraProcess:
     assert self.stopped.is_set()
 
 
+async def start_fake_camera():
+  return CameraProcess()
+
+
 @pytest.mark.parametrize("action", ["denied", "shift", "stale", "ignition", "revoked", "expiry", "close", "shutdown"])
 def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
   async def exercise():
     sm = VehicleState()
     sm.valid["liveCalibration"] = sm.alive["liveCalibration"] = True
     sm.values["liveCalibration"] = SimpleNamespace(calStatus="calibrated", rpyCalib=(0, 0.08, 0))
-    protocols = enable_pairing(pairing_store)
+    pairing = enable_pairing(pairing_store)
+    protocols = (road_camera.PROTOCOL,)
     monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
     workers = []
 
@@ -195,6 +260,7 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
     app = web.Application()
     road_camera.register(app)
     async with TestClient(TestServer(app)) as client, client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+      await send_proof(ws, pairing.pin, await read_challenge(ws))
       assert (await ws.receive_json(timeout=2))["type"] == "status"
       if action == "denied":
         assert (await ws.receive_json(timeout=2))["message"] == road_camera.PARK_REQUIRED

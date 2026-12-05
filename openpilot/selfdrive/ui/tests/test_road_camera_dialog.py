@@ -240,3 +240,28 @@ def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
   preview._update_state()
   memory.remove.assert_called_with(road.PAIRING_PARAM)
   assert preview._web_pairing is None
+
+
+def test_web_pairing_rotates_on_session_end_without_renewing_ttl(preview, monkeypatch, mocker):
+  from openpilot.common.road_camera_pairing import FAILURES_PARAM
+
+  monkeypatch.setattr(road.NavWidget, "_update_state", mocker.Mock())
+  preview._handle_mouse_release(rl.Vector2(30, 20))
+  first = preview._web_pairing
+  memory = road.ui_state.params_memory
+  record = {"generation": first.generation, "session": "viewing"}
+  memory.get.side_effect = lambda key: record if key == FAILURES_PARAM else None
+  preview._update_state()
+  assert preview._web_pairing == first
+  memory.put.assert_called_once()
+
+  record["session"] = "finished"
+  preview._update_state()
+  rotated = preview._web_pairing
+  assert rotated.pin != first.pin
+  assert rotated.generation != first.generation
+  assert rotated.expires_ns == first.expires_ns
+  assert memory.put.call_args.args[1]["pin"] == rotated.pin
+
+  preview._update_state()
+  assert memory.put.call_count == 2

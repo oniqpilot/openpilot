@@ -128,8 +128,14 @@ class RoadCameraDialog(NavWidget):
       self._camera.close()
 
   def _update_state(self):
-    if self._web_pairing is not None and (not self.can_pair() or not self._web_pairing.valid(pairing_time_ns(), ui_state.ignition)):
-      self._stop_web_pairing()
+    if pairing := self._web_pairing:
+      if not self.can_pair() or not pairing.valid(pairing_time_ns(), ui_state.ignition):
+        self._stop_web_pairing()
+      else:
+        refreshed = pairing.after_session(ui_state.params_memory)
+        if refreshed is not pairing:
+          ui_state.params_memory.put(PAIRING_PARAM, asdict(refreshed))
+          self._web_pairing = refreshed
     if not self.can_open():
       self._stop_preview()
     if not self._active:

@@ -1,6 +1,6 @@
 """Device-issued permission for the web road camera."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import secrets
 import time
@@ -29,6 +29,16 @@ class RoadCameraPairing:
   def issue(cls, now_ns, ignition):
     return cls(f"{secrets.randbelow(10_000):04d}", secrets.token_hex(16), now_ns + PAIRING_TTL_NS, ignition, os.getpid())
 
+  def after_session(self, params):
+    session = pairing_attempts(params, self)
+    if session.get("session") != "finished":
+      return self
+    # Draw from the other 9,999 values, preserving the original consent deadline.
+    previous = int(self.pin)
+    candidate = secrets.randbelow(9999)
+    pin = f"{candidate + (candidate >= previous):04d}"
+    return replace(self, pin=pin, generation=secrets.token_hex(16))
+
   @classmethod
   def read(cls, params):
     if not params:
@@ -52,3 +62,8 @@ class RoadCameraPairing:
     except OSError:
       return False
     return True
+
+
+def pairing_attempts(params, pairing):
+  record = params.get(FAILURES_PARAM) or {}
+  return record if record.get("generation") == pairing.generation else {}

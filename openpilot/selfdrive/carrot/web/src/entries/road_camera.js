@@ -1,9 +1,10 @@
+import { roadCameraProof } from "../features/road_camera_pairing.js";
+
 const canvas = document.getElementById("frame");
 const context = canvas.getContext("2d");
 const status = document.getElementById("status");
 const placeholder = document.getElementById("placeholder");
 const toggle = document.getElementById("toggle");
-const pairingForm = document.getElementById("pairing");
 const pin = document.getElementById("pin");
 const readyMessage = "기기에서 ‘웹 앞 카메라 허용’을 켠 뒤 표시된 PIN 4자리를 입력하세요.";
 let socket = null;
@@ -71,8 +72,11 @@ function start() {
   }
   guide = null;
   const current = ++generation;
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/road-camera`, ["road-camera-v1", `pin-${pin.value}`]);
+  let sessionPin = pin.value;
+  let challengeUsed = false;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/road-camera`, ["road-camera-v2"]);
   socket = ws;
+  pin.value = "";
   ws.binaryType = "blob";
   lastFrameAt = performance.now();
   clearFrame("카메라 연결 중…");
@@ -81,7 +85,23 @@ function start() {
   ws.onmessage = async ({ data }) => {
     if (current !== generation) return;
     if (typeof data === "string") {
-      const message = JSON.parse(data);
+      let message;
+      try {
+        message = JSON.parse(data);
+      } catch {
+        stop("인증 응답을 확인할 수 없습니다. 기기의 PIN을 확인하고 다시 시작하세요.");
+        return;
+      }
+      if (message.type === "challenge") {
+        if (challengeUsed || !/^[0-9a-f]{64}$/.test(message.nonce)) {
+          stop("인증 응답을 확인할 수 없습니다. 기기의 PIN을 확인하고 다시 시작하세요.");
+          return;
+        }
+        challengeUsed = true;
+        const proof = roadCameraProof(sessionPin, message.nonce);
+        sessionPin = "";
+        ws.send(JSON.stringify({ type: "proof", proof }));
+      }
       if (message.type === "guide") guide = message;
       if (message.type === "status") clearFrame(message.message);
       return;
@@ -109,17 +129,25 @@ function start() {
     }
   };
   ws.onclose = () => {
+    sessionPin = "";
     if (current === generation) stop(placeholder.hidden ? "연결이 종료되었습니다. 정차 상태를 확인하고 다시 시작해 주세요." : status.textContent);
   };
   ws.onerror = () => {
+    sessionPin = "";
     if (current === generation) stop("연결할 수 없습니다. 기기의 웹 앞 카메라 허용과 PIN, 정차 상태를 확인하세요. PIN을 5회 틀리면 기기에서 다시 허용해야 합니다.");
   };
 }
 
-pairingForm.addEventListener("submit", event => {
-  event.preventDefault();
+function toggleStream() {
   if (socket) stop("영상이 중지되었습니다.");
   else start();
+}
+toggle.addEventListener("click", toggleStream);
+pin.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    toggleStream();
+  }
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stop("화면을 벗어나 영상이 중지되었습니다. PIN을 확인하고 영상을 시작하세요.");
