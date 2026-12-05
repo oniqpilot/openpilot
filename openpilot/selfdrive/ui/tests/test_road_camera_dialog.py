@@ -147,6 +147,44 @@ def test_auto_close_keeps_navigation_correct(preview, mocker, moving):
   assert stack == [device_screen]
 
 
+def test_close_while_parked_completes_delayed_onroad_navigation(preview, monkeypatch, mocker):
+  from openpilot.selfdrive.ui.mici.layouts import main
+  from openpilot.system.ui.widgets import nav_widget
+
+  device_screen = object()
+  stack = [device_screen, preview]
+  app = mocker.Mock()
+  app.widget_in_stack.return_value = False
+  app.get_active_widget.side_effect = lambda: stack[-1]
+  app.pop_widget.side_effect = lambda: stack.pop().hide_event()
+  # Model the dismissal request while retaining the underlying screen to check the Close pop.
+  app.pop_widgets_to.side_effect = lambda _, callback: preview.dismiss(callback)
+  for module in (main, road, nav_widget):
+    monkeypatch.setattr(module, "gui_app", app)
+
+  clock = mocker.patch.object(rl, "get_time", return_value=10.0)
+  layout = SimpleNamespace(_prev_onroad=False, _onroad_time_delay=None, _onboarding_window=object(),
+                           _prev_standstill=True, _show_plot_mode=0, _onroad_layout=mocker.Mock(), _scroll_to=mocker.Mock())
+  monkeypatch.setattr(road.ui_state, "started", True)
+  road.ui_state.params.get_int.return_value = 0
+  road.ui_state.params.get_bool.return_value = False
+  road.ui_state.sm["carState"].standstill = True
+
+  main.MiciMainLayout._handle_transitions(layout)
+  app.pop_widgets_to.assert_not_called()
+  clock.return_value += main.ONROAD_DELAY
+  main.MiciMainLayout._handle_transitions(layout)
+  app.pop_widgets_to.assert_called_once()
+  layout._scroll_to.assert_not_called()
+  assert preview.can_open() and preview._active and preview.is_dismissing
+
+  preview._handle_mouse_release(rl.Vector2(505, 20))
+
+  layout._scroll_to.assert_called_once_with(layout._onroad_layout)
+  app.pop_widget.assert_called_once()
+  assert stack == [device_screen]
+
+
 def test_preview_camera_never_registers_transition_callback(preview):
   preview.hide_event()
   assert road.ui_state._offroad_transition_callbacks == []
