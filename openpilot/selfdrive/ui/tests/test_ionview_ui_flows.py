@@ -277,6 +277,15 @@ def test_mici_home_shows_the_name_once_beside_the_symbol_with_channel_and_versio
   assert r["version"] == "Release v1.4.5"
   assert [t for t in r["texts"] if "오닉파일럿" in t] == ["오닉파일럿"], "the name appears once"
   assert len(r["brand_draws"]) == 1, "one symbol on the screen: the footer copy is gone"
+  mark_x, mark_y, mark_w, mark_h = r["symbol"]
+  title_x, title_y, _, title_h = r["title_rect"]
+  version_x, version_y, version_w, _ = r["version_rect"]
+  ip_x, _, ip_w, _ = r["ip_rect"]
+  assert mark_x == version_x == ip_x == 8
+  assert version_w == ip_w == 536 - 2 * 8
+  assert 0 < title_x - (mark_x + mark_w) <= 16
+  assert title_y <= mark_y < mark_y + mark_h <= min(title_y + title_h, version_y)
+  assert 40 <= mark_h <= 55
   assert r["ip_font"] < r["version_font"], "the IP line stays small"
   assert not [t for t in r["textures"] if "carrot" in t]
   assert not any("2025/11/28" in t or "14e868f" in t for t in r["texts"]), "date and commit moved to device info"
@@ -290,6 +299,7 @@ def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
   assert x + w < 200, "the target stays on the left; the title and version keep tap-for-settings"
   assert r["tap_symbol"] == "web" and r["tap_symbol_edge"] == "web"
   assert r["tap_title"] == "settings" and r["tap_below_symbol"] == "settings"
+  assert r["tap_version"] == r["tap_ip"] == "settings"
 
 
 @pytest.mark.parametrize("branch", ["ionpilot", "feature/ionpilot-onboarding", "feature/ionpilot-onboarding-wizard-and-car-picker-r2",

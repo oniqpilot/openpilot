@@ -1133,12 +1133,19 @@ def drive_home(params, run) -> dict:
   web = home._web_entry_rect
   symbol = brand_draws[0] if brand_draws else None
   title = home._openpilot_label
+  version = home._version_label
+  ip = home._ip_label
   return {"texts": texts, "title": title._text, "version": home._version_label._text, "ip_font": home._ip_label.font_size,
           "version_font": home._version_label.font_size, "textures": textures, "brand_draws": brand_draws,
+          "title_rect": (title.rect.x, title.rect.y, title.rect.width, title.rect.height),
+          "version_rect": (version.rect.x, version.rect.y, version.rect.width, version.rect.height),
+          "ip_rect": (ip.rect.x, ip.rect.y, ip.rect.width, ip.rect.height),
           "web_rect": (web.x, web.y, web.width, web.height), "symbol": symbol,
           "tap_symbol": tap(web.x + web.width / 2, web.y + web.height / 2),
           "tap_symbol_edge": tap(web.x + 2, web.y + web.height - 2),
           "tap_title": tap(title.rect.x + 20, title.rect.y + 20),
+          "tap_version": tap(version.rect.x + 2, version.rect.y + 2),
+          "tap_ip": tap(ip.rect.x + 2, ip.rect.y + 2),
           "tap_below_symbol": tap(web.x + web.width / 2, web.y + web.height + 6)}
 
 

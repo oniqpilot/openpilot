@@ -15,10 +15,12 @@ from openpilot.selfdrive.ionview.channels import version_line
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
-SYMBOL_SIZE = 136  # the canvas keeps the brand clear space around the mark
-SYMBOL_TOP = 12
-SYMBOL_GAP = 18  # with the canvas margin: the brand clear space (0.25 x mark height) to the title
 TITLE_TOP = 14
+TITLE_FONT_SIZE = 55
+SYMBOL_CANVAS = 136
+SYMBOL_WIDTH = 70
+SYMBOL_HEIGHT = 48
+SYMBOL_GAP = 12
 
 NetworkType = log.DeviceState.NetworkType
 
@@ -102,9 +104,10 @@ class MiciHomeLayout(Widget):
 
     self._ip_address = "Offline"
 
-    # The big symbol is also the web/pairing entry: tapping it opens the carrot web dialog.
-    self._symbol = gui_app.texture("ionpilot/symbol.png", SYMBOL_SIZE, SYMBOL_SIZE)
-    self._web_entry_rect = rl.Rectangle(HOME_PADDING, SYMBOL_TOP, SYMBOL_SIZE, SYMBOL_SIZE)
+    # Crop the transparent canvas padding so the mark fits in the title row.
+    self._symbol = gui_app.texture("ionpilot/symbol.png", SYMBOL_CANVAS, SYMBOL_CANVAS)
+    self._symbol_source = rl.Rectangle(20, 35, 96, 66)
+    self._web_entry_rect = rl.Rectangle(0, 0, 0, 0)
     self._experimental_icon = IconWidget("icons_mici/experimental_mode.png", (48, 48))
     self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
 
@@ -115,7 +118,8 @@ class MiciHomeLayout(Widget):
       self._mic_icon,
     ], spacing=18)
 
-    self._openpilot_label = UnifiedLabel(brand_name(multilang.language), font_size=55, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
+    self._openpilot_label = UnifiedLabel(brand_name(multilang.language), font_size=TITLE_FONT_SIZE,
+                                         font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
     self._version_label = UnifiedLabel("", font_size=30, font_weight=FontWeight.ROMAN, scroll=True)  # a long dev branch scrolls
     self._ip_label = UnifiedLabel("", font_size=26, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
 
@@ -177,28 +181,29 @@ class MiciHomeLayout(Widget):
     return version_line(ui_state.params.get("GitBranch"), ui_state.params.get("Version"))
 
   def _render(self, _):
-    symbol_x, symbol_y = self.rect.x + HOME_PADDING, self.rect.y + SYMBOL_TOP
-    self._web_entry_rect = rl.Rectangle(symbol_x, symbol_y, SYMBOL_SIZE, SYMBOL_SIZE)
-    rl.draw_texture_ex(self._symbol, rl.Vector2(symbol_x, symbol_y), 0.0, 1.0, rl.WHITE)
-
-    text_x = symbol_x + SYMBOL_SIZE + SYMBOL_GAP
-    text_width = self.rect.x + self.rect.width - HOME_PADDING - text_x
+    text_x = self.rect.x + HOME_PADDING
+    text_width = self.rect.width - 2 * HOME_PADDING
     y = self.rect.y + TITLE_TOP
-    self._openpilot_label.set_max_width(text_width)
-    self._openpilot_label.set_position(text_x, y)
+    title_indent = SYMBOL_WIDTH + SYMBOL_GAP
+    symbol = rl.Rectangle(text_x, y + 8, SYMBOL_WIDTH, SYMBOL_HEIGHT)
+    self._web_entry_rect = rl.Rectangle(text_x, y, SYMBOL_WIDTH + SYMBOL_GAP / 2, TITLE_FONT_SIZE + 8)
+    rl.draw_texture_pro(self._symbol, self._symbol_source, symbol, rl.Vector2(0, 0), 0.0, rl.WHITE)
+
+    self._openpilot_label.set_max_width(text_width - title_indent)
+    self._openpilot_label.set_position(text_x + title_indent, y)
     self._openpilot_label.render()
     y += self._openpilot_label.font_size + 14
 
     if self._version_text:
       self._version_label.set_max_width(text_width)
       self._version_label.set_text(self._version_text)
-      self._version_label.set_position(text_x + 2, y)
+      self._version_label.set_position(text_x, y)
       self._version_label.render()
     y += self._version_label.font_size + 12
 
     self._ip_label.set_max_width(text_width)
     self._ip_label.set_text(self._ip_address)
-    self._ip_label.set_position(text_x + 2, y)
+    self._ip_label.set_position(text_x, y)
     self._ip_label.render()
 
     # ***** Center-aligned bottom section icons *****
