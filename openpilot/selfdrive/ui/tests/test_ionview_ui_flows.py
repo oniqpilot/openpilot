@@ -426,6 +426,16 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["opened_from_settings"] == "PhoneSetupGuide"
   assert r["waiting_for_wifi"] is True
   assert r["qr"] == [True, connect_url("192.168.1.7", TOKEN), qr_title]
+  assert r["qr_viewport"] == [536, 240]
+  qr_x, qr_y, qr_w, qr_h = r["qr_rect"]
+  title_x, title_y, _, _ = r["qr_title_rect"]
+  close_x, close_y, close_w, close_h = r["qr_close_rect"]
+  assert qr_w == qr_h and qr_y == title_y
+  assert qr_y + qr_h == close_y + close_h
+  assert 0 <= qr_x < qr_x + qr_w < title_x == close_x < close_x + close_w <= 536
+  assert 0 <= qr_y < qr_y + qr_h <= 240
+  assert " ".join(r["qr_hint_lines"]) == r["qr_hint"]
+  assert len(r["qr_hint_lines"]) <= 2
   assert r["window_unchanged_after_render"] is True
   assert r["closed"] == "DeviceLayoutMici"
   if onroad_signal == "standstill":

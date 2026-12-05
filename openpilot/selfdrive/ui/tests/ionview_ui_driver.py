@@ -278,6 +278,23 @@ def drive_phone_setup(params, run, top) -> dict:
     run(1.2)
     out["qr"] = (guide._qr.available, guide._qr._data, guide._title.text)
     out["window_unchanged_after_render"] = window_path.stat().st_ino == window
+    qr_render = guide._qr.render
+
+    def rect_values(rect):
+      return (rect.x, rect.y, rect.width, rect.height)
+
+    def capture_qr_rect(rect):
+      out["qr_rect"] = rect_values(rect)
+      return qr_render(rect)
+
+    with MonkeyPatch.context() as capture:
+      capture.setattr(guide._qr, "render", capture_qr_rect)
+      run(count=1)
+    out["qr_title_rect"] = rect_values(guide._title.rect)
+    out["qr_close_rect"] = rect_values(guide._close_button.rect)
+    out["qr_viewport"] = (gui_app.width, gui_app.height)
+    out["qr_hint_lines"] = guide._copy.rendered_lines
+    out["qr_hint"] = guide._copy.text
     shot("phone-setup-qr")
 
     record.mark()

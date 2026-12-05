@@ -85,21 +85,25 @@ class PhoneSetupGuide(NavWidget):
     super()._render(rect)
     x, y = rect.x + 24, rect.y + 21
     right = rect.x + rect.width - 24
-    qr_size = 174
+    title_y = y + 2
+    button_height = 48
+    button_bottom = rect.y + rect.height - 13
+    button_y = button_bottom - button_height
     if self._qr.available:
-      self._qr.render(rl.Rectangle(x, y, qr_size, qr_size))
-      x += qr_size + 22
+      qr_size = button_bottom - title_y
+      x, right = rect.x + 16, rect.x + rect.width - 16
+      self._qr.render(rl.Rectangle(x, title_y, qr_size, qr_size))
+      x += qr_size + 12
 
-    self._title.render(rl.Rectangle(x, y + 2, right - x, 65))
+    self._title.render(rl.Rectangle(x, title_y, right - x, 65))
     self._copy.render(rl.Rectangle(x, y + 62, right - x, 86))
 
-    button_y = rect.y + rect.height - 61
     # The button callback can open the window while widgets consume this frame's touch.
     active = self._active
     if not active:
-      self._open_button.render(rl.Rectangle(x, button_y, 286, 48))
+      self._open_button.render(rl.Rectangle(x, button_y, 286, button_height))
     close_x = x if active else x + 302
-    self._close_button.render(rl.Rectangle(close_x, button_y, right - close_x, 48))
+    self._close_button.render(rl.Rectangle(close_x, button_y, right - close_x, button_height))
 
 
 class PhoneSetupButton(BigButton):
