@@ -1,6 +1,7 @@
 """Cache freshness, framebuffer binding and desktop video capture without a GPU or device Params."""
 import ast
 import importlib.util
+import os
 from pathlib import Path
 import queue
 from types import SimpleNamespace
@@ -17,6 +18,17 @@ def methods(filename, class_name, names, scope):
   cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
   exec(compile(ast.Module(body=[cls], type_ignores=[]), filename, 'exec'), scope)
   return scope[class_name]
+
+
+@pytest.mark.parametrize(('pc', 'capture_enabled'), [(False, False), (True, True)])
+def test_record_environment_flag_is_desktop_only(monkeypatch, pc, capture_enabled):
+  monkeypatch.setenv('RECORD', '1')
+  tree = ast.parse((LIB / 'application.py').read_text(encoding='utf8'))
+  flag = next(node for node in tree.body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == 'RECORD' for target in node.targets))
+  scope = {'os': os, 'PC': pc}
+  exec(compile(ast.Module(body=[flag], type_ignores=[]), 'application.py', 'exec'), scope)
+  assert scope['RECORD'] is capture_enabled
 
 
 @pytest.fixture

@@ -52,3 +52,27 @@ test('MCP existing screen/settings/drive grants cannot run Tools; separately gra
     } finally { await client.close(); await server.close(); }
   }
 });
+
+test('MCP omits retired recording actions and rejects them during prepare', async () => {
+  const calls = [];
+  const bridge = { accountToolsAction: (...args) => { calls.push(args); return { status: 'queued' }; } };
+  const server = createServer(() => {}, bridge, 'owner', ['carrot.tools']);
+  const client = new Client({ name: 'test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a); await client.connect(b);
+  try {
+    const listed = await client.callTool({ name: 'list_carrot_tool_actions', arguments: {} });
+    assert.equal(Boolean(listed.isError), false);
+    const { actions } = JSON.parse(listed.content[0].text);
+    assert.ok(actions.includes('git_pull'));
+    const { tools } = await client.listTools();
+    const { inputSchema } = tools.find(tool => tool.name === 'prepare_carrot_tool_action');
+    for (const action of ['record_start', 'record_stop', 'delete_all_videos']) {
+      assert.equal(actions.includes(action), false);
+      assert.equal(inputSchema.properties.action.enum.includes(action), false);
+      const result = await client.callTool({ name: 'prepare_carrot_tool_action', arguments: { action } });
+      assert.equal(result.isError, true);
+    }
+    assert.deepEqual(calls, []);
+  } finally { await client.close(); await server.close(); }
+});

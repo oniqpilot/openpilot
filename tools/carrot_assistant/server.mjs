@@ -73,7 +73,7 @@ export function createServer(onTool = () => {}, bridge = createBridge(), session
       { app: z.literal('naver_map') }, () => bridge.accountToolsAction(sessionId, 'open', { action: 'naver_map' }));
     toolsTool('prepare_carrot_tool_action', 'GitPull·재시작·초기화·삭제·백업·진단 로그 전송 작업을 준비합니다. 아직 실행하지 않습니다. prepared의 title/effect를 안내하고 후속 사용자 확인을 받은 뒤 commit하세요. Git reset 모드나 로그 종류가 모호하면 먼저 물으세요. 작업은 정차·보조 해제가 필요합니다.',
       { action: z.enum(toolActions) }, args => bridge.accountToolsAction(sessionId, 'prepare', args));
-    toolsTool('commit_carrot_tool_action', '준비된 작업의 영향에 대해 사용자가 후속 확인했을 때 한 번 실행합니다. 불확실한 결과를 자동 재실행하지 않습니다. running은 job_id로 상태를 조회하세요. requested는 재시작·전송·녹화 등의 요청 접수이며 실제 완료가 아닙니다.',
+    toolsTool('commit_carrot_tool_action', '준비된 작업의 영향에 대해 사용자가 후속 확인했을 때 한 번 실행합니다. 불확실한 결과를 자동 재실행하지 않습니다. running은 job_id로 상태를 조회하세요. requested는 재시작·전송 등의 요청 접수이며 실제 완료가 아닙니다.',
       { proposal_id: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }, args => bridge.accountToolsAction(sessionId, 'commit', args));
     toolsTool('get_carrot_tool_request', '마지막 요청 전달 상태를 확인합니다. 바깥 status completed는 응답 수신일 뿐이며 실제 작업은 result.status를 따릅니다. queued/expired는 성공이 아닙니다.', {}, () => bridge.accountToolsStatus(sessionId), true);
     toolsTool('get_carrot_tool_job', '이 연결에서 시작한 job_id의 실제 작업 상태를 읽습니다. requested는 요청 접수만 확인한 것입니다. 완료된 재시작이나 업로드로 과장하지 마세요. unknown/failed나 연결 끊김 뒤 자동 재실행하지 않습니다.',
