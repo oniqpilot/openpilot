@@ -15,6 +15,7 @@ from openpilot.selfdrive.ionview.bridged import IFACE, PORT, TOKEN_BYTES, ensure
 from openpilot.system.ui.lib.multilang import tr, tr_noop, trn
 
 REFRESH_S = 1.0
+PAIRING_QR_SIZE = 224
 
 RUNNING_STATES = ("starting", "serving", "no_wifi")  # only meaningful while the car is on
 STATUS_TEXTS = {
@@ -96,6 +97,11 @@ class PairingView:
   token: str = ""
   url: str | None = None
   status: str = ""
+
+  @property
+  def qr_unavailable_text(self) -> str:
+    return (tr("Connect to Wi-Fi to show the QR code") if self.enabled else
+            tr("Turn on the ionview bridge to show the QR code"))
 
 
 class PairingState:

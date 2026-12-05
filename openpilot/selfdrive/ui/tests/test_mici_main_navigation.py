@@ -6,6 +6,7 @@ import pytest
 from openpilot.selfdrive.ui.mici.layouts import main
 from openpilot.system.ui.lib.scroll_panel2 import ScrollState
 from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.scroller import Scroller
 
 
 class Panel(Widget):
@@ -35,9 +36,12 @@ def layout(monkeypatch, mocker):
   road = Panel()
   road.is_swiping_left = lambda: False
   road.set_cluster_hud_connected = mocker.Mock()
+  monkeypatch.setattr(main, "HioniqConnectPanel", lambda state: Panel())
   monkeypatch.setattr(main, "MiciHomeLayout", lambda: home)
   monkeypatch.setattr(main, "AugmentedRoadView", lambda **kwargs: road)
-  monkeypatch.setattr(main, "MiciOffroadAlerts", Panel)
+  alerts = Panel()
+  alerts.active_alerts = mocker.Mock(return_value=0)
+  monkeypatch.setattr(main, "MiciOffroadAlerts", lambda: alerts)
   monkeypatch.setattr(main, "SettingsLayout", Panel)
   monkeypatch.setattr(main, "DebugPlot", Panel)
   for name in ("FirstRunTick", "PromptTick", "OnboardingWindow", "CarrotWebDialog"):
@@ -47,16 +51,17 @@ def layout(monkeypatch, mocker):
   screen = main.MiciMainLayout()
   scroller = screen._scroller
   scroller.set_rect(rl.Rectangle(0, 0, app.width, app.height))
-  scroller.scroll_panel.set_offset(-app.width)
+  scroller.scroll_panel.set_offset(-2 * app.width)
   return screen, scroller, state, app
 
 
 def test_parked_swipe_panels_and_home_shortcuts(layout):
   screen, scroller, _, app = layout
   scroller._layout()
-  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout]
-  assert scroller.content_size == 2 * app.width
+  assert scroller._visible_items == [screen._connect_layout, screen._alerts_layout, screen._home_layout]
+  assert scroller.content_size == 3 * app.width
   assert screen._home_layout.rect.x == 0
+  assert screen._connect_layout.rect.x == -2 * app.width
   assert screen._alerts_layout.rect.x == -app.width
 
   callbacks = screen._home_layout.set_callbacks.call_args.kwargs
@@ -88,11 +93,11 @@ def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
   state.started = False
   screen._handle_transitions()
   assert not scroller.is_auto_scrolling
-  assert scroller.scroll_panel.get_offset() == -app.width
+  assert scroller.scroll_panel.get_offset() == -2 * app.width
   scroller._update_state()
   scroller._layout()
-  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout]
-  assert -app.width <= scroller.scroll_panel.get_offset() <= 0
+  assert scroller._visible_items == [screen._connect_layout, screen._alerts_layout, screen._home_layout]
+  assert -2 * app.width <= scroller.scroll_panel.get_offset() <= 0
   assert abs(screen._home_layout.rect.x) < app.width / 2
   for _ in range(120):
     scroller._layout()
@@ -151,7 +156,7 @@ def test_late_settings_dismissal_cannot_scroll_to_hidden_road(layout):
   assert screen._onroad_layout.rect.x == app.width
   callback()
   assert not scroller.is_auto_scrolling
-  assert scroller.scroll_panel.get_offset() == -app.width
+  assert scroller.scroll_panel.get_offset() == -2 * app.width
 
 
 def test_ignition_off_settles_on_home_during_fling(layout, monkeypatch):
@@ -172,3 +177,47 @@ def test_ignition_off_settles_on_home_during_fling(layout, monkeypatch):
     scroller._update_state()
     scroller._layout()
   assert abs(screen._home_layout.rect.x) < 1
+
+
+@pytest.mark.parametrize("active_alerts", [0, 1])
+def test_initial_parked_panel(layout, monkeypatch, active_alerts):
+  screen, scroller, _, app = layout
+  screen._alerts_layout.active_alerts.return_value = active_alerts
+  scroller.scroll_panel.set_offset(0)
+  monkeypatch.setattr(Scroller, "_render", lambda self, rect: self._scroller._layout())
+  monkeypatch.setattr(main, "draw_b1_badge", lambda *args, **kwargs: None)
+
+  screen._render(scroller.rect)
+
+  expected = screen._alerts_layout if active_alerts else screen._home_layout
+  assert expected.rect.x == 0
+  assert scroller.scroll_panel.get_offset() == -(1 if active_alerts else 2) * app.width
+
+
+@pytest.mark.parametrize("parked_index, onroad_index", [(0, 0), (1, 0), (2, 1)])
+def test_ignition_on_preserves_visible_parked_panel(layout, parked_index, onroad_index):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  scroller.scroll_panel.set_offset(-parked_index * app.width)
+  scroller._layout()
+
+  state.started = True
+  screen._handle_transitions()
+  scroller._layout()
+
+  assert screen._connect_layout not in scroller._visible_items
+  assert scroller._visible_items[onroad_index].rect.x == 0
+
+
+def test_connect_panel_does_no_work_outside_viewport(layout, mocker):
+  screen, scroller, _, app = layout
+  render = mocker.patch.object(screen._connect_layout, "render")
+  scroller._layout()
+
+  scroller._render_item(screen._connect_layout)
+  render.assert_not_called()
+
+  scroller.scroll_panel.set_offset(-app.width + 12)
+  scroller._layout()
+  scroller._render_item(screen._connect_layout)
+  render.assert_called_once()

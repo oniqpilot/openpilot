@@ -5,7 +5,7 @@ import pyray as rl
 
 from openpilot.selfdrive.ionview_setup.setupd import set_bridge_without_setup
 from openpilot.selfdrive.ui.carrot_web import fit_single_line_font_size
-from openpilot.selfdrive.ui.ionview_pairing import PairingState, ws_address
+from openpilot.selfdrive.ui.ionview_pairing import PAIRING_QR_SIZE, PairingState, ws_address
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -28,7 +28,7 @@ PLACEHOLDER_BG = rl.Color(38, 38, 38, 255)
 class _PairingCard(Widget):
   """QR on the left; status, address and token on the right."""
 
-  QR_SIZE = 224
+  QR_SIZE = PAIRING_QR_SIZE
   GAP = 20
 
   def __init__(self, state: PairingState):
@@ -45,8 +45,7 @@ class _PairingCard(Widget):
     view = self._state.view
     self._qr.set_data(view.url)
     self._status.set_text(view.status)
-    self._no_qr.set_text(tr("Connect to Wi-Fi to show the QR code") if view.enabled else
-                         tr("Turn on the ionview bridge to show the QR code"))
+    self._no_qr.set_text(view.qr_unavailable_text)
 
   def _render(self, rect: rl.Rectangle):
     view = self._state.view

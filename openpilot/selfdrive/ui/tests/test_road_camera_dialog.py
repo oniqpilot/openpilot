@@ -185,6 +185,9 @@ def test_close_while_parked_completes_delayed_onroad_navigation(preview, monkeyp
   clock = mocker.patch.object(rl, "get_time", return_value=10.0)
   layout = SimpleNamespace(_prev_onroad=False, _onroad_time_delay=None, _onboarding_window=object(),
                            _prev_standstill=True, _show_plot_mode=0, _onroad_layout=mocker.Mock(), _scroll_to=mocker.Mock())
+  layout._scroller = mocker.Mock()
+  layout._scroller.scroll_panel.get_offset.return_value = -1072
+  layout._connect_layout = SimpleNamespace(rect=rl.Rectangle(0, 0, 536, 240))
   monkeypatch.setattr(road.ui_state, "started", True)
   road.ui_state.params.get_int.return_value = 0
   road.ui_state.params.get_bool.return_value = False

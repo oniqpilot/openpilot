@@ -1867,3 +1867,6 @@ msgstr "커밋 {}"
 
 msgid "Newer commit {}"
 msgstr "새 버전 커밋 {}"
+
+msgid "Scan with the Hioniq app"
+msgstr "하이오닉 앱에서 스캔"

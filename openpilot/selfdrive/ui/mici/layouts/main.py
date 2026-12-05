@@ -1,5 +1,7 @@
 import pyray as rl
 import openpilot.cereal.messaging as messaging
+from openpilot.selfdrive.ui.ionview_pairing import PairingState
+from openpilot.selfdrive.ui.mici.layouts.hioniq_connect import HioniqConnectPanel
 from openpilot.selfdrive.ui.mici.layouts.ionpilot_firstrun import FirstRunTick
 from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
@@ -31,6 +33,8 @@ class MiciMainLayout(Scroller):
     self._setup = False
 
     # Initialize widgets
+    self._connect_layout = HioniqConnectPanel(PairingState(ui_state.params, started=lambda: ui_state.started))
+    self._connect_layout.set_visible(lambda: not ui_state.is_onroad())
     self._home_layout = MiciHomeLayout()
     self._alerts_layout = MiciOffroadAlerts()
     self._settings_layout = SettingsLayout()
@@ -42,11 +46,12 @@ class MiciMainLayout(Scroller):
     self._in_plot_mode = False
 
     # Initialize widget rects
-    for widget in (self._home_layout, self._settings_layout, self._alerts_layout, self._onroad_layout, self._debug_layout):
+    for widget in (self._connect_layout, self._home_layout, self._settings_layout, self._alerts_layout, self._onroad_layout, self._debug_layout):
       # TODO: set parent rect and use it if never passed rect from render (like in Scroller)
       widget.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
     self._scroller.add_widgets([
+      self._connect_layout,
       self._alerts_layout,
       self._home_layout,
       self._onroad_layout,
@@ -88,10 +93,10 @@ class MiciMainLayout(Scroller):
 
   def _render(self, _):
     if not self._setup:
-      if self._alerts_layout.active_alerts() > 0:
-        self._scroller.scroll_to(self._alerts_layout.rect.x)
-      else:
-        self._scroller.scroll_to(self._rect.width)
+      target_x = self._connect_layout.rect.width if self._connect_layout.is_visible else 0
+      if self._alerts_layout.active_alerts() == 0:
+        target_x += self._alerts_layout.rect.width
+      self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + target_x)
       self._setup = True
 
     # Render
@@ -112,12 +117,17 @@ class MiciMainLayout(Scroller):
       # offroad: immediately scroll to home, but don't pop nav stack (can stay in settings)
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
+        # Removing the first panel shifts the remaining panels left by one width.
+        offset = self._scroller.scroll_panel.get_offset()
+        target = min(0, offset + self._connect_layout.rect.width)
+        self._scroller.scroll_to(offset - target)
       else:
         self._onroad_time_delay = None
         self._show_plot_mode = 0
         self._in_plot_mode = False
         # The parked strip ends at home. Jump before the hidden panels disappear.
-        self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + self._home_layout.rect.width)
+        home_x = self._connect_layout.rect.width + self._alerts_layout.rect.width
+        self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + home_x)
 
     # FIXME: these two pops can interrupt user interacting in the settings
     if self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY:
