@@ -119,9 +119,7 @@ async def authenticate(ws, params, pairing):
     params.put(FAILURES_PARAM, {"generation": pairing.generation, "count": count + 1})
     return False
 
-  # Consume this generation before starting the viewer. The UI alone writes the grant.
-  params.put(FAILURES_PARAM, {"generation": pairing.generation, "session": "viewing"})
-  return pairing_attempts(params, pairing).get("session") == "viewing"
+  return True
 
 
 async def start_camera():
@@ -154,19 +152,23 @@ async def ws_road_camera(request):
   ws = web.WebSocketResponse(protocols=(PROTOCOL,), heartbeat=3, timeout=1, max_msg_size=1024, compress=False)
   await ws.prepare(request)
   active = request.app[ACTIVE]
-  if active:
-    await status(ws, "다른 브라우저에서 앞 카메라를 보고 있습니다.")
-    await ws.close()
-    return ws
-  active.add(ws)
-
   reader = process = frame = None
   authenticated = False
   try:
-    authenticated = await authenticate(ws, params, pairing)
+    if not await authenticate(ws, params, pairing):
+      await status(ws, PAIRING_REQUIRED)
+      return ws
+    if active:
+      await status(ws, "다른 브라우저에서 앞 카메라를 보고 있습니다.")
+      return ws
+
+    # Validate the proof and consume the generation in the same event-loop turn.
+    params.put(FAILURES_PARAM, {"generation": pairing.generation, "session": "viewing"})
+    authenticated = pairing_attempts(params, pairing).get("session") == "viewing"
     if not authenticated:
       await status(ws, PAIRING_REQUIRED)
       return ws
+    active.add(ws)
     reader = asyncio.create_task(ws.receive())
     sm = make_subscriber()
     rpy_saved = saved_calibration(request.app.get("params"))
@@ -234,12 +236,20 @@ async def ws_road_camera(request):
   return ws
 
 
+async def finish_interrupted_session(_app):
+  params = pairing_params()
+  pairing = RoadCameraPairing.read(params)
+  if pairing is not None and pairing_attempts(params, pairing).get("session") == "viewing":
+    params.put(FAILURES_PARAM, {"generation": pairing.generation, "session": "finished"})
+
+
 async def stop_stream(app):
   await asyncio.gather(*(ws.close(drain=False) for ws in tuple(app[ACTIVE])))
 
 
 def register(app):
   app[ACTIVE] = set()
+  app.on_startup.append(finish_interrupted_session)
   app.on_shutdown.append(stop_stream)
   app.router.add_get("/ws/road-camera", ws_road_camera, allow_head=False)
   app.router.add_get("/ws/camera/{camera}", ws_road_camera, allow_head=False)

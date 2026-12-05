@@ -219,6 +219,59 @@ def test_replayed_proof_is_rejected_and_viewer_consumes_pin(monkeypatch, pairing
   asyncio.run(exercise())
 
 
+def test_waiting_for_proof_does_not_reserve_viewer(monkeypatch, pairing_store):
+  async def exercise():
+    pairing = enable_pairing(pairing_store)
+    monkeypatch.setattr(road_camera, "make_subscriber", VehicleState)
+    monkeypatch.setattr(road_camera, "start_camera", start_fake_camera)
+    app = web.Application()
+    road_camera.register(app)
+    protocols = (road_camera.PROTOCOL,)
+    async with TestClient(TestServer(app)) as client, client.ws_connect("/ws/road-camera", protocols=protocols) as waiting:
+      waiting_nonce = await read_challenge(waiting)
+      assert not app[road_camera.ACTIVE]
+      async with client.ws_connect("/ws/road-camera", protocols=protocols) as viewer:
+        await send_proof(viewer, pairing.pin, await read_challenge(viewer))
+        assert (await viewer.receive_json(timeout=2))["type"] == "status"
+        assert (await viewer.receive_json(timeout=2))["type"] == "status"
+        assert (await viewer.receive_json(timeout=2))["type"] == "guide"
+        assert await viewer.receive_bytes(timeout=2) == b"synthetic jpeg"
+        assert len(app[road_camera.ACTIVE]) == 1
+
+        await send_proof(waiting, pairing.pin, waiting_nonce)
+        assert (await waiting.receive_json(timeout=2))["message"] == road_camera.PAIRING_REQUIRED
+        assert (await waiting.receive(timeout=2)).type == WSMsgType.CLOSE
+        assert len(app[road_camera.ACTIVE]) == 1
+
+  asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_restart_finishes_interrupted_session_but_preserves_lockout(pairing_store, interrupted):
+  async def exercise():
+    pairing = enable_pairing(pairing_store)
+    record = {"generation": pairing.generation, **({"session": "viewing"} if interrupted else {"count": 5})}
+    pairing_store.put(FAILURES_PARAM, record)
+    # Restart without calling the previous application's socket cleanup.
+    app = web.Application()
+    road_camera.register(app)
+    async with TestClient(TestServer(app)) as client:
+      assert road_camera.available_pairing(pairing_store) is None
+      renewed = pairing.after_session(pairing_store)
+      if interrupted:
+        assert pairing_store[FAILURES_PARAM]["session"] == "finished"
+        assert renewed.pin != pairing.pin
+        assert renewed.expires_ns == pairing.expires_ns
+        pairing_store.put(PAIRING_PARAM, asdict(renewed))
+        async with client.ws_connect("/ws/road-camera", protocols=(road_camera.PROTOCOL,)) as ws:
+          assert await read_challenge(ws)
+      else:
+        assert pairing_store[FAILURES_PARAM] == record
+        assert renewed is pairing
+
+  asyncio.run(exercise())
+
+
 class CameraProcess:
   def __init__(self):
     self.stdout = asyncio.StreamReader()
