@@ -11,7 +11,7 @@ import pyray as rl
 from openpilot.system.ui import spinner as sp
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.spinner_animation import BODY, EYES, HEIGHT, WIDTH, Stage
-from openpilot.system.ui.spinner_status import BOOT_MOTTOS, MOTTOS
+from openpilot.system.ui.spinner_status import BOOT_MOTTOS, MOTTOS, MOTTOS_EN
 
 CACHE_LOCK = "SCons cache lock failed; cache preserved. Reboot to let the launcher repair /data/scons_cache, or check for another running build."
 
@@ -60,7 +60,7 @@ def main() -> dict:
     rl.unload_image(image)
     return result
 
-  glyphs = {char for phrase in MOTTOS + BOOT_MOTTOS for char in phrase}
+  glyphs = {char for phrase in MOTTOS + MOTTOS_EN + BOOT_MOTTOS for char in phrase}
   missing = sorted(char for char in glyphs if rl.get_glyph_info(spinner._font, ord(char)).value != ord(char))
   spinner.set_text("93")
   spinner.show_elapsed = False
@@ -106,6 +106,20 @@ def main() -> dict:
   for ms in (1600, 1680):
     draw(ms)
   out["boot-black"] = draw(1760, "boot-black")
+  for language in (sp.lang.KO, sp.lang.EN):
+    sp._read_language = lambda language=language: language
+    spinner = sp.Spinner()
+    spinner.show_elapsed = False
+    spinner.set_text("93")
+    draw(0)
+    out[f"{language}-motto"] = texts.copy()
+    for second in (12, 13):
+      spinner.set_text(f"Compiling · 03:{second} · keep ignition on")
+      draw(second * 1000)
+      out[f"{language}-compile-{second}"] = texts.copy()
+    spinner.set_text(sp.FINISH)
+    draw(14000)
+    out[f"{language}-ready"] = texts.copy()
   out["perf"] = {"samples": len(samples), "median_ms": statistics.median(samples), "max_ms": max(samples)}
   return out
 

@@ -66,3 +66,14 @@ def test_boot_starts_with_complete_body_and_hands_over_without_zoom(drawn):
   assert fade["texts"] == ["준비 완료", "00:00"]
   assert 0 < fade["body"][0] < lit["body"][0]
   assert black == drawn["black"]
+
+
+@pytest.mark.parametrize("language,motto,instruction,ready", [
+  ("main_ko", "품질 검사 중", "eGPU 모델 컴파일 중 · 03:{} · 시동을 켜 두세요", "조립 완료, 출발!"),
+  ("main_en", "Checking quality", "Compiling eGPU model - 03:{} - keep the ignition on", "Assembly complete. Let's go!"),
+])
+def test_compile_instructions_and_build_mottos_render_in_selected_language(drawn, language, motto, instruction, ready):
+  assert drawn[f"{language}-motto"] == [motto]
+  for second in (12, 13):
+    assert drawn[f"{language}-compile-{second}"] == [instruction.format(second)]
+  assert drawn[f"{language}-ready"] == [ready]

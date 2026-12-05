@@ -23,6 +23,15 @@ MOTTOS = (
   "품질 검사 중",
   "조립 완료, 출발!",
 )
+MOTTOS_EN = (
+  "Parts are arriving",
+  "Unpacking the boxes",
+  "Putting the parts in place",
+  "Connecting the circuits",
+  "Finishing the welds",
+  "Checking quality",
+  "Assembly complete. Let's go!",
+)
 BUILD_MOTTO = 3
 BOOT_MOTTOS = (
   "전원 켜는 중",
@@ -45,6 +54,7 @@ INDETERMINATE_FRACTION = 0.3
 
 ERROR = "error"
 STAGE = "stage"
+COMPILE = "compile"
 
 # (pattern, kind, Korean label, English label). Labels may use the pattern's named groups. A "pct" group sets the bar;
 # a "detail" group is shown verbatim under the label.
@@ -56,7 +66,7 @@ _RULES: list[tuple[re.Pattern, str, str, str]] = [(re.compile(p), kind, ko, en) 
   (r"^Checking GPU · (?P<n>\d+/\d+)", STAGE, "GPU 확인 중 · {n}", "Checking GPU - {n}"),
   (r"^USB eGPU transient readiness error: .*\((?P<n>\d+/\d+)\)$", STAGE, "GPU 준비 기다리는 중 · 다시 시도 {n}", "Waiting for GPU - retry {n}"),
   (r"^USB eGPU not ready for optional model compilation", STAGE, "eGPU 준비 안 됨 · 기본 모델로 시작", "eGPU not ready - starting with the default model"),
-  (r"^Compiling · (?P<t>\d+:\d+) · keep ignition on$", STAGE, "eGPU 모델 컴파일 중 · {t} · 시동을 켜 두세요",
+  (r"^Compiling · (?P<t>\d+:\d+) · keep ignition on$", COMPILE, "eGPU 모델 컴파일 중 · {t} · 시동을 켜 두세요",
    "Compiling eGPU model - {t} - keep the ignition on"),
   (r"^USB eGPU PCIe link not ready; .*\((?P<n>\d+/\d+)\)$", STAGE, "eGPU 연결 기다리는 중 · 다시 시도 {n}", "Waiting for eGPU - retry {n}"),
   (r"^USB eGPU model unavailable", STAGE, "eGPU 모델 없음 · 기본 모델로 시작", "No eGPU model - starting with the default model"),
@@ -86,10 +96,19 @@ class SpinnerStatus:
   language: str = lang.KO  # LanguageSetting: main_ko | main_en
   motto_rank: int = -1
   boot_rank: int = 0
+  compiling: bool = False
 
   @property
   def motto(self) -> str:
-    return MOTTOS[BUILD_MOTTO if self.motto_rank < 0 else self.motto_rank]
+    return self.build_caption()
+
+  def build_caption(self, *, finished: bool = False) -> str:
+    mottos = MOTTOS_EN if self.language == lang.EN else MOTTOS
+    if finished:
+      return mottos[-1]
+    if self.compiling:
+      return self.label
+    return mottos[BUILD_MOTTO if self.motto_rank < 0 else self.motto_rank]
 
   def __post_init__(self):
     self.language = lang.normalize(self.language)
@@ -99,6 +118,7 @@ class SpinnerStatus:
   def feed(self, line: str) -> None:
     line = line.strip()
     if line.isdigit():
+      self.compiling = False
       self.progress = min(int(line), 100)
       self.motto_rank = max(self.motto_rank, BUILD_MOTTO + min(2, 3 * self.progress // 100))
       return
@@ -117,6 +137,7 @@ class SpinnerStatus:
         if label != self.label:
           # A new phase has no known progress until it reports one.
           self.progress = None
+      self.compiling = kind == COMPILE
       self.label = label
       self.detail = groups.get("detail") or ""
       if ko == "eGPU 모델 설치 중":
