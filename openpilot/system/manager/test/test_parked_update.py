@@ -124,14 +124,11 @@ def test_stale_apply_is_consumed_without_reboot(tmp_path):
 
 
 def device_snapshot(*, started=False, ignition_on=False, ignition_line=False, panda_stamp=None, gear="drive", speed=2.0,
-                    car_valid=True, car_stamp=None, danger=False, no_sources=False):
+                    car_valid=True, car_stamp=None, danger=False, sources=("pandaStates", "carState")):
   device = messaging.new_message("deviceState", valid=True)
   device.deviceState.started = started
   if danger:
     device.deviceState.thermalStatus = "danger"
-
-  if no_sources:
-    return [device]
 
   panda = messaging.new_message("pandaStates", 1, valid=True)
   panda.pandaStates[0].pandaType = "cuatro"
@@ -145,7 +142,8 @@ def device_snapshot(*, started=False, ignition_on=False, ignition_line=False, pa
   state.carState.vEgo = speed
   if car_stamp is not None:
     state.logMonoTime = car_stamp
-  return [device, panda, state]
+  telemetry = {"pandaStates": panda, "carState": state}
+  return [device, *(telemetry[source] for source in sources)]
 
 
 @pytest.fixture
@@ -196,10 +194,12 @@ def run_manager(monkeypatch, tmp_path):
   pytest.param({"ignition_line": True, "car_stamp": 1}, False, False, id="stale-drive-line-ignition"),
   pytest.param({}, False, False, id="fresh-drive-ignition-off"),
   pytest.param({"car_stamp": 1}, False, True, id="stale-drive-ignition-off"),
-  pytest.param({"no_sources": True}, False, False, id="missing-sources"),
-  pytest.param({"no_sources": True}, True, True, id="noboard-no-sources"),
+  pytest.param({"sources": ()}, False, False, id="missing-sources"),
+  pytest.param({"sources": ()}, True, True, id="noboard-no-sources"),
   pytest.param({"ignition_line": True, "car_stamp": 1}, True, False, id="noboard-with-ignition-source"),
-  pytest.param({"started": True, "no_sources": True}, True, False, id="noboard-started"),
+  pytest.param({"ignition_on": True, "sources": ("pandaStates",)}, True, False, id="noboard-only-ignition-on-panda"),
+  pytest.param({"car_stamp": 1, "sources": ("carState",)}, True, False, id="noboard-only-stale-car-state"),
+  pytest.param({"started": True, "sources": ()}, True, False, id="noboard-started"),
 ])
 def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path, snapshot, noboard, approved):
   if noboard:
