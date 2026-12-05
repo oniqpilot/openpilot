@@ -1,5 +1,7 @@
 import pyray as rl
-import openpilot.cereal.messaging as messaging
+from openpilot.selfdrive.ionview_setup.intro import IntroRecord
+from openpilot.selfdrive.ui.ionpilot_firstrun import is_unconfigured
+from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_SECONDS
 from openpilot.selfdrive.ui.ionview_pairing import PairingState
 from openpilot.selfdrive.ui.mici.layouts.hioniq_connect import HioniqConnectPanel
 from openpilot.selfdrive.ui.mici.layouts.ionpilot_firstrun import FirstRunTick
@@ -7,7 +9,7 @@ from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
 from openpilot.selfdrive.ui.mici.layouts.update_prompt import PromptTick
-from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.b1_badge import draw as draw_b1_badge
@@ -25,20 +27,27 @@ class MiciMainLayout(Scroller):
   def __init__(self):
     super().__init__(snap_items=True, spacing=0, pad=0, scroll_indicator=False, edge_shadows=False)
 
-    self._pm = messaging.PubMaster(['bookmarkButton'])
-
     self._prev_onroad = False
     self._prev_standstill = False
     self._onroad_time_delay: float | None = None
     self._setup = False
 
     # Initialize widgets
-    self._connect_layout = HioniqConnectPanel(PairingState(ui_state.params, started=lambda: ui_state.started))
+    pairing = PairingState(ui_state.params, started=lambda: ui_state.started)
+    record = IntroRecord()
+
+    def setup_done():
+      return record.done() or not is_unconfigured(ui_state.params)
+
+    def show_seconds():
+      return ui_state.params.get_bool(SHOW_SECONDS)
+
+    self._connect_layout = HioniqConnectPanel(pairing, setup_done, show_seconds)
     self._connect_layout.set_visible(lambda: not ui_state.is_onroad())
     self._home_layout = MiciHomeLayout()
     self._alerts_layout = MiciOffroadAlerts()
     self._settings_layout = SettingsLayout()
-    self._onroad_layout = AugmentedRoadView(bookmark_callback=self._on_bookmark_clicked)
+    self._onroad_layout = HioniqConnectPanel(pairing, setup_done, show_seconds, alerts=AlertRenderer())
     self._debug_layout = DebugPlot()
     self._onroad_layout.set_visible(ui_state.is_onroad)
     self._debug_layout.set_visible(ui_state.is_onroad)
@@ -58,9 +67,6 @@ class MiciMainLayout(Scroller):
       self._debug_layout,
     ])
     self._scroller.set_reset_scroll_at_show(False)
-
-    # Disable scrolling when onroad is interacting with bookmark
-    self._scroller.set_scrolling_enabled(lambda: not self._onroad_layout.is_swiping_left())
 
     # Set callbacks
     self._setup_callbacks()
@@ -101,9 +107,10 @@ class MiciMainLayout(Scroller):
 
     # Render
     super()._render(self._rect)
-    # The runtime badge occupies y=12..48 in the HUD content area. Keep the
-    # S3 link on a second row, aligned with it and clear of the side panel.
-    draw_b1_badge(self._rect, top=52, right_margin=SIDE_PANEL_WIDTH + 24)
+    # Keep the S3 link clear of the digit cards on the active QR/clock panel.
+    panel = self._onroad_layout if ui_state.started else self._connect_layout
+    panel_centered = abs(panel.rect.x - self._rect.x) < self._rect.width / 2
+    draw_b1_badge(self._rect, top=201 if panel_centered else 52, right_margin=SIDE_PANEL_WIDTH + 24)
 
   def _handle_transitions(self):
     # Don't pop if onboarding
@@ -137,10 +144,6 @@ class MiciMainLayout(Scroller):
     if ui_state.started:
       show_plot_mode = ui_state.params.get_int("ShowPlotMode")
       cluster_hud_connected = ui_state.params.get_bool("ClusterHudConnected")
-      self._onroad_layout.set_cluster_hud_connected(
-        cluster_hud_connected,
-        ui_state.show_camera_with_cluster,
-      )
       effective_plot_mode = 0 if cluster_hud_connected else show_plot_mode
       if effective_plot_mode != self._show_plot_mode:
         if effective_plot_mode <= 0:
@@ -171,8 +174,3 @@ class MiciMainLayout(Scroller):
       # Screen turns off on timeout offroad, so pop immediately without animation
       gui_app.pop_widgets_to(self, instant=True)
       self._scroll_to(self._home_layout)
-
-  def _on_bookmark_clicked(self):
-    user_bookmark = messaging.new_message('bookmarkButton')
-    user_bookmark.valid = True
-    self._pm.send('bookmarkButton', user_bookmark)

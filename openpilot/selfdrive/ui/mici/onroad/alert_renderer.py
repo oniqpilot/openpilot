@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.filter_simple import BounceFilter, FirstOrderFilter
 from openpilot.system.hardware import TICI
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 
@@ -142,8 +143,13 @@ class AlertRenderer(Widget):
     if ss.alertSize == 0:
       return None
 
-    # Return current alert
-    ret = Alert(text1=ss.alertText1, text2=ss.alertText2, size=ss.alertSize.raw, status=ss.alertStatus.raw,
+    # Suppress the advisory dashcam copy in MICI. Keep security-key and takeover alerts.
+    event_name = ss.alertType.partition("/")[0]
+    if event_name in ("startupNoControl", "startupNoCar", "dashcamMode", "carUnrecognized"):
+      return None
+
+    title = tr("openpilot Unavailable") if event_name == "startupNoSecOcKey" else ss.alertText1
+    ret = Alert(text1=title, text2=ss.alertText2, size=ss.alertSize.raw, status=ss.alertStatus.raw,
                 visual_alert=ss.alertHudVisual, alert_type=ss.alertType)
     self._prev_alert = ret
     return ret
@@ -264,8 +270,9 @@ class AlertRenderer(Widget):
     else:
       icon_alpha = int(min(self._turn_signal_alpha_filter.x, 255))
 
-    rl.draw_texture(alert_layout.icon.texture, pos_x, int(self._rect.y + alert_layout.icon.margin_y),
-                    rl.Color(255, 255, 255, int(icon_alpha * self._alpha_filter.x)))
+    position = rl.Vector2(pos_x, int(self._rect.y + alert_layout.icon.margin_y))
+    rl.draw_texture_ex(alert_layout.icon.texture, position, 0, 1,
+                       rl.Color(255, 255, 255, int(icon_alpha * self._alpha_filter.x)))
 
   def _draw_background(self, alert: Alert) -> None:
     # draw top gradient for alert text at top

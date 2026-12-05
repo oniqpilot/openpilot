@@ -5,7 +5,6 @@ from pathlib import Path
 UI_DIR = Path(__file__).parents[1]
 MAIN_LAYOUT_PATH = UI_DIR / "layouts" / "main.py"
 ROAD_VIEW_PATH = UI_DIR / "onroad" / "augmented_road_view.py"
-MICI_MAIN_LAYOUT_PATH = UI_DIR / "mici" / "layouts" / "main.py"
 MICI_ROAD_VIEW_PATH = UI_DIR / "mici" / "onroad" / "augmented_road_view.py"
 UI_STATE_PATH = UI_DIR / "ui_state.py"
 
@@ -78,9 +77,8 @@ def _assert_main_layout_forwards_camera_preference(path: Path, class_name: str, 
   assert _is_attr(setter.args[1], "ui_state", "show_camera_with_cluster")
 
 
-def test_main_layouts_forward_external_hud_connection_and_camera_preference():
+def test_main_layout_forwards_external_hud_connection_and_camera_preference():
   _assert_main_layout_forwards_camera_preference(MAIN_LAYOUT_PATH, "MainLayout", "_render")
-  _assert_main_layout_forwards_camera_preference(MICI_MAIN_LAYOUT_PATH, "MiciMainLayout", "_handle_transitions")
 
 
 def test_ui_state_caches_camera_preference_as_exact_enabled_value():
@@ -128,7 +126,7 @@ def test_external_hud_skips_camera_and_model_but_retains_device_hud():
     if isinstance(node, ast.If) and _is_cluster_camera_suppressed(node.test, negated=True)
   ]
 
-  assert any(_calls(node, "draw_rectangle_rec") and _calls(ast.Module(body=node.orelse), "_render")
+  assert any(_calls(node, "draw_rectangle_rec") and _calls(ast.Module(body=node.orelse, type_ignores=[]), "_render")
              for node in connected)
   assert any(_calls(node, "_switch_stream_if_needed") and _calls(node, "_update_calibration")
              for node in disconnected)

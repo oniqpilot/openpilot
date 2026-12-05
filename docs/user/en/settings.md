@@ -207,3 +207,7 @@ This page documents source inputs for offline log analysis, replay, and simulati
 - `VehicleSpeedCameraDistanceTime`
 
 Defaults, ranges, and units are defined in the [settings catalog](../../../openpilot/selfdrive/carrot_settings.json). Compare implementation state transitions with recorded or synthetic messages in the relevant tests.
+
+## MICI flip clock
+
+The swipe panel shows the Hioniq pairing QR before initial setup and a 24-hour flip clock after setup. Turn on **Settings → Toggles → Show seconds** to display seconds. The setting defaults to off. The clock panel replaces forward video in the driving strip. The forward-camera preview remains available in device settings while parked.

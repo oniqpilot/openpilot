@@ -1902,3 +1902,9 @@ msgstr "PIN {pin} · 끄기"
 #: openpilot/selfdrive/ui/mici/onroad/road_camera_dialog.py
 msgid "Allow web camera"
 msgstr "웹 앞 카메라 허용"
+
+msgid "Show seconds"
+msgstr "초 표시"
+
+msgid "Show seconds on the flip clock"
+msgstr "시분초 표시"

@@ -470,6 +470,7 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["before_tap"] == [False, False]
   assert (r["title"], r["action"]) == (title, action)
   assert r["not_now"] == ["MiciMainLayout", False, False]
+  assert r["strip_setup_before"] is False and r["strip_setup_after"] is True
   assert r["opened_from_settings"] == "PhoneSetupGuide"
   assert r["waiting_for_wifi"] is True
   assert r["qr"] == [True, connect_url("192.168.1.7", TOKEN), qr_title]
@@ -488,8 +489,8 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["closed"] == "DeviceLayoutMici"
   if onroad_signal == "standstill":
     assert r["ui_started"] and r["onroad_first_frame"] == ["MiciMainLayout", False, False]
-    assert r["camera_scrolls"] == ["MiciMainLayout"]
+    assert r["clock_scrolls"] == ["MiciMainLayout"]
   else:
     assert not r["ui_started"] and r["onroad_first_frame"] == ["DeviceLayoutMici", False, False]
-    assert r["camera_scrolls"] == []
+    assert r["clock_scrolls"] == []
   assert r["completed_hidden"] and r["reset_visible"] and r["language_still_available"]

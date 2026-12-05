@@ -22,7 +22,6 @@ def layout(monkeypatch, mocker):
   monkeypatch.setattr(main, "gui_app", app)
   monkeypatch.setattr("openpilot.system.ui.widgets.scroller.gui_app", app)
   monkeypatch.setattr("openpilot.system.ui.lib.scroll_panel2.gui_app", app)
-  monkeypatch.setattr(main, "messaging", mocker.Mock())
   monkeypatch.setattr(main, "device", mocker.Mock())
 
   state = SimpleNamespace(started=False, show_camera_with_cluster=False, params=mocker.Mock(), sm={"carState": SimpleNamespace(standstill=False)})
@@ -33,12 +32,9 @@ def layout(monkeypatch, mocker):
 
   home = Panel()
   home.set_callbacks = mocker.Mock()
-  road = Panel()
-  road.is_swiping_left = lambda: False
-  road.set_cluster_hud_connected = mocker.Mock()
-  monkeypatch.setattr(main, "HioniqConnectPanel", lambda state: Panel())
+  monkeypatch.setattr(main, "AlertRenderer", Panel)
+  monkeypatch.setattr(main, "HioniqConnectPanel", lambda *args, **kwargs: Panel())
   monkeypatch.setattr(main, "MiciHomeLayout", lambda: home)
-  monkeypatch.setattr(main, "AugmentedRoadView", lambda **kwargs: road)
   alerts = Panel()
   alerts.active_alerts = mocker.Mock(return_value=0)
   monkeypatch.setattr(main, "MiciOffroadAlerts", lambda: alerts)
@@ -71,7 +67,7 @@ def test_parked_swipe_panels_and_home_shortcuts(layout):
   app.push_widget.assert_called_with(main.CarrotWebDialog.return_value)
 
 
-def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
+def test_clock_panel_opens_on_start_and_returns_home_from_debug(layout):
   screen, scroller, state, app = layout
   state.params.get_int.return_value = 0
   state.params.get_bool.return_value = False
@@ -83,6 +79,10 @@ def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
   screen._handle_transitions()
   app.pop_widgets_to.assert_called_once()
   assert scroller._scrolling_to[0] == -2 * app.width
+  scroller.scroll_panel.set_offset(-2 * app.width)
+  scroller._layout()
+  screen._onroad_layout._click_callback()
+  assert scroller._scrolling_to[0] == -app.width
 
   state.params.get_int.return_value = 1
   screen._handle_transitions()
@@ -102,6 +102,18 @@ def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
   for _ in range(120):
     scroller._layout()
   assert abs(screen._home_layout.rect.x) < 1
+
+
+def test_cluster_hud_leaves_clock_as_onroad_default_with_plot_setting(layout):
+  screen, scroller, state, _ = layout
+  state.params.get_int.return_value = 1
+  state.params.get_bool.side_effect = lambda key: key == "ClusterHudConnected"
+  state.started = True
+  screen._handle_transitions()
+  scroller._layout()
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -2 * scroller.rect.width
 
 
 def test_ignition_off_cancels_pending_onroad_navigation(layout):
@@ -136,7 +148,7 @@ def test_persisted_plot_opens_after_first_onroad_layout(layout):
   assert scroller._scrolling_to[0] == -3 * app.width
 
 
-def test_late_settings_dismissal_cannot_scroll_to_hidden_road(layout):
+def test_late_settings_dismissal_cannot_scroll_to_hidden_onroad_panel(layout):
   screen, scroller, state, app = layout
   state.params.get_int.return_value = 0
   state.params.get_bool.return_value = False
@@ -209,15 +221,19 @@ def test_ignition_on_preserves_visible_parked_panel(layout, parked_index, onroad
   assert scroller._visible_items[onroad_index].rect.x == 0
 
 
-def test_connect_panel_does_no_work_outside_viewport(layout, mocker):
-  screen, scroller, _, app = layout
-  render = mocker.patch.object(screen._connect_layout, "render")
+@pytest.mark.parametrize("started", [False, True])
+def test_qr_clock_panel_does_no_work_outside_viewport(layout, mocker, started):
+  screen, scroller, state, app = layout
+  state.started = started
+  panel = screen._onroad_layout if started else screen._connect_layout
+  scroller.scroll_panel.set_offset(-app.width if started else -2 * app.width)
+  render = mocker.patch.object(panel, "render")
   scroller._layout()
 
-  scroller._render_item(screen._connect_layout)
+  scroller._render_item(panel)
   render.assert_not_called()
 
-  scroller.scroll_panel.set_offset(-app.width + 12)
+  scroller.scroll_panel.set_offset(-app.width - 12 if started else -app.width + 12)
   scroller._layout()
-  scroller._render_item(screen._connect_layout)
+  scroller._render_item(panel)
   render.assert_called_once()

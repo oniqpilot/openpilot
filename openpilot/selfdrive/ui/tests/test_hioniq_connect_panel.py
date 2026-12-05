@@ -25,7 +25,7 @@ def panel(monkeypatch, mocker):
   unavailable = mocker.patch.object(hioniq_connect, "UnifiedLabel").return_value
   mocker.patch.object(rl, "draw_rectangle_rounded")
   clock = mocker.patch.object(rl, "get_time", return_value=10.0)
-  widget = HioniqConnectPanel(state)
+  widget = HioniqConnectPanel(state, setup_done=lambda: False, show_seconds=lambda: False)
   texture.assert_called_once_with(light_on_dark=True)
   return widget, params, lookup, qr, labels, unavailable, clock
 

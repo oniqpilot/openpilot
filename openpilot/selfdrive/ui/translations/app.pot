@@ -1520,3 +1520,9 @@ msgstr ""
 #: openpilot/selfdrive/ui/widgets/carrot_web_dialog.py:51
 msgid "ONIQPILOT Web"
 msgstr ""
+
+msgid "Show seconds"
+msgstr ""
+
+msgid "Show seconds on the flip clock"
+msgstr ""

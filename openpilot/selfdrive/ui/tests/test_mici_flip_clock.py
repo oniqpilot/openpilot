@@ -1,0 +1,102 @@
+import time
+from types import SimpleNamespace
+
+import pyray as rl
+import pytest
+
+from openpilot.common.params import ParamKeyFlag, Params
+from openpilot.selfdrive.ui.mici.layouts import flip_clock, hioniq_connect
+from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+
+
+@pytest.mark.parametrize("seconds, width, count", [(False, 80, 4), (True, 62, 6)])
+def test_clock_geometry(seconds, width, count):
+  card_width, slots = flip_clock.clock_geometry(seconds)
+  assert card_width == width
+  assert len(slots) == count
+  assert slots[0] + slots[-1] + width == 536
+  assert slots[1] - slots[0] == width + 8
+  assert slots[2] - slots[1] == width + 24
+
+
+def test_only_changed_digits_flip_and_toggle_relayouts():
+  clock = flip_clock.FlipClock()
+  start = int(time.mktime((2026, 12, 6, 17, 23, 59, 0, 0, -1)))
+  clock.update(0, start, False)
+  assert clock.digits == clock.previous == "1723"
+  clock.update(0.1, start, False)
+  assert clock.changed_at == 0
+  clock.update(0.2, start + 1, False)
+  assert clock.digits == "1724"
+  assert clock.previous == "1723"
+  assert clock.changed_at == 0.2
+  clock.update(0.3, start + 2, False)
+  assert clock.changed_at == 0.2
+  clock.update(0.31, start + 2, True)
+  assert clock.digits == clock.previous == "172401"
+  clock.update(15, start + 15, True)
+  assert clock.digits == clock.previous == "172414"
+
+
+def test_panel_switches_live_and_stops_pairing_refresh(monkeypatch, mocker):
+  now = mocker.Mock(return_value=0.0)
+  setup_done = mocker.Mock(return_value=False)
+  show_seconds = mocker.Mock(return_value=False)
+  monkeypatch.setattr(rl, "get_time", now)
+  monkeypatch.setattr(hioniq_connect, "UnifiedLabel", mocker.Mock())
+  panel = hioniq_connect.HioniqConnectPanel(mocker.Mock(), setup_done, show_seconds)
+  qr = mocker.patch.object(panel, "_render_pairing")
+  clock = mocker.patch.object(panel._clock, "draw")
+  rect = rl.Rectangle(0, 0, 536, 240)
+  panel._render(rect)
+  qr.assert_called_once_with(rect, 0.0)
+  clock.assert_not_called()
+
+  setup_done.return_value = True
+  now.return_value = 0.5
+  panel._render(rect)
+  clock.assert_called_once_with(rect, 0.5, False)
+  show_seconds.return_value = True
+  now.return_value = 0.51
+  panel._render(rect)
+  clock.assert_called_with(rect, 0.51, True)
+  qr.assert_called_once()
+  assert setup_done.call_count == 2
+
+
+def test_seconds_param_is_persistent_default_off(tmp_path):
+  params = Params(str(tmp_path))
+  assert flip_clock.SHOW_SECONDS.encode() in params.all_keys()
+  assert params.get_key_flag(flip_clock.SHOW_SECONDS) == ParamKeyFlag.PERSISTENT
+  assert params.get(flip_clock.SHOW_SECONDS, return_default=True) is False
+  params.put_bool(flip_clock.SHOW_SECONDS, True)
+  assert Params(str(tmp_path)).get_bool(flip_clock.SHOW_SECONDS) is True
+
+
+@pytest.mark.parametrize("event, suppressed", [
+  ("dashcamMode/permanent", True),
+  ("startupNoCar/permanent", True),
+  ("startupNoControl/noEntry", True),
+  ("carUnrecognized/permanent", True),
+  ("startupNoSecOcKey/permanent", False),
+  ("impactDashcamReboot/immediateDisable", False),
+  ("steerUnavailable/immediateDisable", False),
+])
+def test_mici_removes_dashcam_advisories_but_keeps_safety_alerts(event, suppressed):
+  renderer = AlertRenderer.__new__(AlertRenderer)
+  ss = SimpleNamespace(alertType=event, alertSize=SimpleNamespace(raw=2),
+                       alertStatus=SimpleNamespace(raw=1), alertHudVisual=0,
+                       alertText1="Original title", alertText2="Original details")
+  sm = {"selfdriveState": ss}
+
+  class LiveMessages(dict):
+    updated = {"selfdriveState": True}
+
+  alert = renderer.get_alert(LiveMessages(sm))
+  if suppressed:
+    assert alert is None
+  else:
+    assert alert is not None
+    assert alert.text2 == ss.alertText2
+    if event.startswith("startupNoSecOcKey"):
+      assert alert.text1 != ss.alertText1

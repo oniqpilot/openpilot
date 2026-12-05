@@ -202,20 +202,6 @@ def drive_phone_setup(params, run, top) -> dict:
   from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
-  from openpilot.system.ui.widgets import Widget
-
-  class CameraPlaceholder(Widget):
-    def __init__(self, bookmark_callback):
-      super().__init__()
-
-    def _render(self, rect):
-      pass
-
-    def is_swiping_left(self):
-      return False
-
-    def set_cluster_hud_connected(self, *args):
-      pass
 
   def tap(widget):
     hit = widget._hit_rect
@@ -247,11 +233,11 @@ def drive_phone_setup(params, run, top) -> dict:
     ip = [None]
     setup = PhoneSetup(params, ui_state.is_offroad, record.done, lookup=lambda _: ip[0])
     patch.setattr(screen, "phone_setup", lambda: setup)
-    patch.setattr(main_module, "AugmentedRoadView", CameraPlaceholder)
+    patch.setattr(main_module, "IntroRecord", lambda: record)
 
     home = main_module.MiciMainLayout()
     run(0.5)
-    out = {"before_training": top()}
+    out = {"before_training": top(), "strip_setup_before": home._connect_layout._setup_done()}
     home._onboarding_window._on_terms_accepted()
     run(0.5)
     out["during_training"] = top()
@@ -306,6 +292,7 @@ def drive_phone_setup(params, run, top) -> dict:
     shot("phone-setup-qr")
 
     record.mark()
+    out["strip_setup_after"] = home._connect_layout._setup_done()
     params.put_bool("IonviewSetupOpen", False)
     run(1.5)
     out["closed"] = top()
@@ -325,12 +312,12 @@ def drive_phone_setup(params, run, top) -> dict:
     run(0.5)
     assert guide._qr.available and setup.active()
     standstill_handoff = os.environ.get("IONPILOT_FIRSTRUN_ONROAD") == "standstill"
-    camera_scrolls = []
+    clock_scrolls = []
     scroll_to = home._scroll_to
 
     def observe_scroll(layout):
       if layout is home._onroad_layout:
-        camera_scrolls.append(top())
+        clock_scrolls.append(top())
       scroll_to(layout)
 
     patch.setattr(home, "_scroll_to", observe_scroll)
@@ -343,7 +330,7 @@ def drive_phone_setup(params, run, top) -> dict:
     params.put_bool("IsOnroad", True)
     run(count=1)
     out["onroad_first_frame"] = (top(), guide._qr.available, gui_app.widget_in_stack(guide))
-    out["camera_scrolls"] = camera_scrolls
+    out["clock_scrolls"] = clock_scrolls
     out["ui_started"] = ui_state.started
     return out
 

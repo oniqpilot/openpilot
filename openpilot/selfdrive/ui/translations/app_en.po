@@ -1534,3 +1534,9 @@ msgstr "Commit {}"
 
 msgid "Newer commit {}"
 msgstr "Newer commit {}"
+
+msgid "Show seconds"
+msgstr "Show seconds"
+
+msgid "Show seconds on the flip clock"
+msgstr "Show seconds on the flip clock"

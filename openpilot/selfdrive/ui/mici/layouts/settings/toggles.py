@@ -1,6 +1,9 @@
 from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_SECONDS
+from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HangulParamControl
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -22,7 +25,11 @@ class TogglesLayoutMici(NavScroller):
     record_mic = BigParamControl("record & upload mic audio", "RecordAudio", toggle_callback=restart_needed_callback)
     enable_openpilot = BigParamControl("enable openpilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback)
 
+    clock_seconds = HangulParamControl(tr("Show seconds"), SHOW_SECONDS)
+    clock_seconds.set_value(tr("Show seconds on the flip clock"))
+
     self._scroller.add_widgets([
+      clock_seconds,
       self._personality_toggle,
       self._experimental_btn,
       is_metric_toggle,
@@ -35,6 +42,7 @@ class TogglesLayoutMici(NavScroller):
 
     # Toggle lists
     self._refresh_toggles = (
+      (SHOW_SECONDS, clock_seconds),
       ("ExperimentalMode", self._experimental_btn),
       ("IsMetric", is_metric_toggle),
       ("IsLdwEnabled", ldw_toggle),
