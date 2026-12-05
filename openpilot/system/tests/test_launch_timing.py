@@ -50,6 +50,46 @@ launch_timing_finish 0
   ]
 
 
+def test_boot_rotation_preserves_records_after_competing_launcher_reads_old_header(tmp_path):
+  helper = (ROOT / 'scripts/launch_timing.sh').read_text()
+  helper = (helper.replace('/tmp/launch_timing.log', './timing.log')
+            .replace('/proc/sys/kernel/random/boot_id', './boot_id')
+            .replace('/proc/uptime', './uptime'))
+  (tmp_path / 'boot_id').write_text('current\n')
+  (tmp_path / 'uptime').write_text('10.23 0.00\n')
+  (tmp_path / 'timing.log').write_text('# boot_id=previous\nold boot\n')
+
+  # At the second launcher's lock boundary, let a fresh Bash process complete
+  # the first launch. Both observed the old header before acquiring the lock.
+  probe = tmp_path / 'rotate.sh'
+  probe.write_text(helper + r'''
+set -eu
+flock() {
+  test "$*" = '-w 0.1 8' || return 1
+  test "$header" = '# boot_id=previous' || return 1
+  if [[ $role == second ]]; then
+    bash "$0" first || return 1
+    cp timing.log first-launch.log || return 1
+  fi
+}
+role=$1
+launch_timing_init
+launch_timing_event "$role" start
+launch_timing_event "$role" end
+launch_timing_finish 0
+''')
+  subprocess.run(['bash', str(probe), 'second'], cwd=tmp_path, check=True, timeout=5)
+
+  first = (tmp_path / 'first-launch.log').read_text().splitlines()
+  log = (tmp_path / 'timing.log').read_text().splitlines()
+  assert first[0] == '# boot_id=current'
+  assert any(' first end rc=0 ' in row for row in first)
+  assert log[:len(first)] == first
+  assert any(' second end rc=0 ' in row for row in log[len(first):])
+  assert sum('startup start' in row for row in log) == 2
+  assert len({row.split()[-1] for row in log[1:]}) == 2
+
+
 def test_report_isolates_interleaved_attempts_and_accepts_equals_in_filename(tmp_path):
   (tmp_path / 'timing=boot.log').write_text('''[launch-timing] 1000 startup start rc=0 attempt=boot:0:123
 [launch-timing] 1010 repository_lock start rc=0 attempt=boot:0:123
