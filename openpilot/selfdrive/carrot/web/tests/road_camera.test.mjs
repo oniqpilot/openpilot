@@ -13,9 +13,10 @@ function page(hidden = false) {
   const context = {
     clearRect() { calls.clear++; },
     drawImage() { calls.draws++; },
+    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
   };
-  const elements = Object.fromEntries(["frame", "status", "placeholder", "toggle", "pairing", "pin", "camera"].map(id => [
-    id, { value: "", style: {}, events: {}, addEventListener(name, fn) { this.events[name] = fn; }, focus() {} },
+  const elements = Object.fromEntries(["frame", "status", "placeholder", "toggle", "pairing", "pin", "camera", "camera-mode", "camera-label", "main-legend", "wide-notice"].map(id => [
+    id, { value: "", style: {}, events: {}, addEventListener(name, fn) { this.events[name] = fn; }, focus() {}, setAttribute(name, value) { this[name] = value; } },
   ]));
   elements.frame.getContext = () => context;
   const events = {};
@@ -134,4 +135,31 @@ test("malformed challenges never produce a proof", async () => {
     assert.equal(ws.sent.length, 0);
     assert.equal(ws.closed, true);
   }
+});
+
+test("wide switch clears the main frame and recovers within the same session", async () => {
+  const h = page();
+  h.elements.pin.value = "1234";
+  h.submit();
+  const ws = h.sockets[0];
+  const message = data => ws.onmessage({ data: JSON.stringify(data) });
+  const mode = h.elements["camera-mode"];
+  assert.equal(mode.disabled, true);
+  await message({ type: "status", state: "connecting", camera: "road" });
+  await ws.onmessage({ data: {} });
+  mode.events.click();
+  assert.deepEqual(JSON.parse(ws.sent[0]), { type: "switch", camera: "wide" });
+  await ws.onmessage({ data: {} });
+  assert.equal(h.calls.draws, 1);
+  await message({ type: "status", state: "connecting", camera: "wide" });
+  await message({ type: "guide", camera: "wide" });
+  await ws.onmessage({ data: {} });
+  assert.equal(h.calls.draws, 2);
+  assert.equal(h.elements["main-legend"].hidden, true);
+  assert.equal(h.elements["wide-notice"].hidden, false);
+  await message({ type: "status", state: "unavailable", camera: "wide", message: "광각 영상이 없습니다" });
+  assert.equal(h.elements.placeholder.textContent, "광각 영상이 없습니다");
+  mode.events.click();
+  assert.deepEqual(JSON.parse(ws.sent[1]), { type: "switch", camera: "road" });
+  assert.equal(h.sockets.length, 1);
 });

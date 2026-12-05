@@ -28,9 +28,15 @@ def encode_frame(buffer):
   return jpeg.tobytes() if ok else None
 
 
-def main():
+STREAMS = {
+  "road": VisionStreamType.VISION_STREAM_ROAD,
+  "wide": VisionStreamType.VISION_STREAM_WIDE_ROAD,
+}
+
+
+def main(camera_name="road"):
   cv2.setNumThreads(1)
-  camera = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_ROAD, True)
+  camera = VisionIpcClient("camerad", STREAMS[camera_name], True)
   out = sys.stdout.buffer
   # The server owns the write end of stdin. EOF also stops us if it crashes.
   while not select.select([sys.stdin], [], [], 0)[0]:
@@ -49,4 +55,4 @@ def main():
 
 
 if __name__ == "__main__":
-  main()
+  main(*sys.argv[1:])

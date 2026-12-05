@@ -265,3 +265,25 @@ def test_web_pairing_rotates_on_session_end_without_renewing_ttl(preview, monkey
 
   preview._update_state()
   assert memory.put.call_count == 2
+
+
+def test_wide_toggle_releases_camera_and_times_out(preview, mocker):
+  clock = mocker.patch.object(road, "monotonic", return_value=100)
+  mocker.patch.object(rl, "draw_rectangle_rounded")
+  label = mocker.patch.object(road, "gui_label")
+  main = preview._camera
+  toggle = rl.Vector2(250, 20)
+  preview._handle_mouse_release(toggle)
+  wide = preview._camera
+  assert main.client is None
+  assert wide.stream_type == road.VisionStreamType.VISION_STREAM_WIDE_ROAD
+
+  mocker.patch.object(wide, "_render")
+  clock.return_value += road.FRAME_TIMEOUT + 0.1
+  preview._render(preview.rect)
+  assert wide.client is None
+  assert road.WIDE_UNAVAILABLE in [call.args[1] for call in label.call_args_list]
+
+  preview._handle_mouse_release(toggle)
+  assert preview._camera.stream_type == road.VisionStreamType.VISION_STREAM_ROAD
+  assert preview._camera.client is not None

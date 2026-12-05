@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from time import monotonic
 
 import capnp
 import pyray as rl
@@ -6,7 +7,7 @@ from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
 from openpilot.common.road_camera_pairing import PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
-from openpilot.common.road_camera_preview import calibrated_rpy, camera_guide_geometry
+from openpilot.common.road_camera_preview import FRAME_TIMEOUT, WIDE_NOTICE, WIDE_UNAVAILABLE, calibrated_rpy, camera_guide_geometry
 from openpilot.common.road_camera_preview import horizon_y as horizon_y
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.vehicle_parked import car_state_park_status
@@ -59,6 +60,17 @@ def draw_guide(rect, camera, rpy, pitch_limits=PITCH_LIMITS):
     gui_label(box, tr("Blue: calibrated horizon"), font_size=14, color=cyan, alignment=TextAlignment.CENTER)
 
 
+def draw_wide_guide(rect, show_center):
+  if show_center:
+    center = rect.x + rect.width / 2
+    start, end = (center, rect.y + 7), (center, rect.y + rect.height - 7)
+    rl.draw_line_ex(start, end, 4, rl.Color(0, 0, 0, 200))
+    rl.draw_line_ex(start, end, 2, rl.WHITE)
+  box = rl.Rectangle(rect.x, rect.y + rect.height - 28, rect.width, 28)
+  rl.draw_rectangle_rec(box, rl.Color(0, 0, 0, 200))
+  gui_label(box, WIDE_NOTICE, font_size=14, alignment=TextAlignment.CENTER)
+
+
 class RoadCameraDialog(NavWidget):
   _web_pairing: RoadCameraPairing | None = None
 
@@ -83,6 +95,17 @@ class RoadCameraDialog(NavWidget):
   def _pairing_rect(self):
     return rl.Rectangle(self._rect.x + 4, self._rect.y + 2, 210, 40)
 
+  def _camera_rect(self):
+    return rl.Rectangle(self._rect.x + 220, self._rect.y + 2, 102, 40)
+
+  def _toggle_camera(self):
+    self._camera.close()
+    self._wide = not self._wide
+    stream = VisionStreamType.VISION_STREAM_WIDE_ROAD if self._wide else VisionStreamType.VISION_STREAM_ROAD
+    self._camera = CameraView("camerad", stream, track_offroad_transition=False)
+    self._last_frame_at = monotonic()
+    self._wide_unavailable = False
+
   @staticmethod
   def can_open():
     sm = ui_state.sm
@@ -98,6 +121,9 @@ class RoadCameraDialog(NavWidget):
   def __init__(self):
     super().__init__()
     self._camera = CameraView("camerad", VisionStreamType.VISION_STREAM_ROAD, track_offroad_transition=False)
+    self._wide = False
+    self._wide_unavailable = False
+    self._last_frame_at = monotonic()
     self._guide_visible = True
     self._active = False
     self._saved_rpy = None
@@ -152,6 +178,8 @@ class RoadCameraDialog(NavWidget):
         self._finish_dismissal()
     elif rl.check_collision_point_rec(mouse_pos, self._pairing_rect()):
       self._toggle_web_pairing()
+    elif rl.check_collision_point_rec(mouse_pos, self._camera_rect()):
+      self._toggle_camera()
     else:
       self._guide_visible = not self._guide_visible
 
@@ -159,21 +187,37 @@ class RoadCameraDialog(NavWidget):
     if not self._active:
       return
 
-    self._camera._render(rect)
+    if not self._wide_unavailable:
+      previous = self._camera.frame
+      self._camera._render(rect)
+      if self._wide:
+        if self._camera.frame is not None and self._camera.frame is not previous:
+          self._last_frame_at = monotonic()
+        elif monotonic() - self._last_frame_at > FRAME_TIMEOUT:
+          self._camera.close()
+          self._wide_unavailable = True
     if frame := self._camera.frame:
-      sm = ui_state.sm
-      sensor = str(sm["roadCameraState"].sensor)
-      camera = DEVICE_CAMERAS.get(("mici", sensor), DEVICE_CAMERAS["mici", "os04c10"]).fcam
-      if self._guide_visible:
-        rpy = self._saved_rpy
-        if sm.alive["liveCalibration"] and sm.valid["liveCalibration"]:
-          rpy = calibrated_rpy(sm["liveCalibration"])
-        video = video_rect(rect, frame.width, frame.height)
+      video = video_rect(rect, frame.width, frame.height)
+      if self._wide or self._guide_visible:
         rl.begin_scissor_mode(int(video.x), int(video.y), int(video.width), int(video.height))
-        draw_guide(video, camera, rpy)
+        if self._wide:
+          draw_wide_guide(video, self._guide_visible)
+        else:
+          sm = ui_state.sm
+          sensor = str(sm["roadCameraState"].sensor)
+          camera = DEVICE_CAMERAS.get(("mici", sensor), DEVICE_CAMERAS["mici", "os04c10"]).fcam
+          rpy = self._saved_rpy
+          if sm.alive["liveCalibration"] and sm.valid["liveCalibration"]:
+            rpy = calibrated_rpy(sm["liveCalibration"])
+          draw_guide(video, camera, rpy)
         rl.end_scissor_mode()
     else:
-      gui_label(rect, tr("camera starting"), font_size=28, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+      message = WIDE_UNAVAILABLE if self._wide_unavailable else tr("camera starting")
+      gui_label(rect, message, font_size=28, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+
+    camera_rect = self._camera_rect()
+    rl.draw_rectangle_rounded(camera_rect, 0.45, 8, rl.Color(0, 0, 0, 220))
+    gui_label(camera_rect, "광각" if self._wide else "주 카메라", font_size=16, alignment=TextAlignment.CENTER)
 
     pairing_rect = self._pairing_rect()
     rl.draw_rectangle_rounded(pairing_rect, 0.45, 8, rl.Color(0, 0, 0, 220))

@@ -6,14 +6,14 @@
       "kind": "bundle",
       "source": "src/entries/road_camera.js",
       "path": "js/generated/road-camera.js",
-      "hash": "e124f36269e3a7aebed0d7c341c90aba72b99ffb9d1de3e5b95286b67ecf5be0"
+      "hash": "742f7e6a95588e8c3701604b0f753289d6e7f88f889b691e7fee37f9cb6e3019"
     },
     {
       "id": "road-camera.styles",
       "kind": "bundle",
       "source": "src/entries/road_camera.css",
       "path": "css/generated/road-camera.css",
-      "hash": "3091a36434efc4089d567c2f8cfb5f4b5491658359dc5c9d4bf38a638fcee653"
+      "hash": "425b313d3fc2a7e163da4c53cb710914e6816564d76d46e0f3053bb1766d11a5"
     },
     {
       "id": "app.asset-url",

@@ -154,6 +154,7 @@ def test_no_opt_in_expiry_wrong_pin_and_lockout(pairing_store, monkeypatch):
 
       await forbidden()
       await forbidden(path="/ws/camera/road")
+      await forbidden(path="/ws/camera/wide")
       enable_pairing(pairing_store, now_ns=pairing_time_ns() - 601_000_000_000)
       await forbidden()
       correct = enable_pairing(pairing_store)
@@ -278,20 +279,23 @@ class CameraProcess:
     image = b"synthetic jpeg"
     self.stdout.feed_data(struct.pack(">I", len(image)) + image)
     self.stopped = asyncio.Event()
+    self.reaped = False
 
   def kill(self):
     self.stopped.set()
 
   async def communicate(self):
     assert self.stopped.is_set()
+    self.reaped = True
 
 
-async def start_fake_camera():
+async def start_fake_camera(_camera):
   return CameraProcess()
 
 
+@pytest.mark.parametrize("camera", ["road", "wide"])
 @pytest.mark.parametrize("action", ["denied", "shift", "stale", "ignition", "revoked", "expiry", "close", "shutdown"])
-def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
+def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
   async def exercise():
     sm = VehicleState()
     sm.valid["liveCalibration"] = sm.alive["liveCalibration"] = True
@@ -301,7 +305,7 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
     monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
     workers = []
 
-    async def start():
+    async def start(_camera):
       worker = CameraProcess()
       workers.append(worker)
       return worker
@@ -312,7 +316,7 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
 
     app = web.Application()
     road_camera.register(app)
-    async with TestClient(TestServer(app)) as client, client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
+    async with TestClient(TestServer(app)) as client, client.ws_connect(f"/ws/camera/{camera}", protocols=protocols) as ws:
       await send_proof(ws, pairing.pin, await read_challenge(ws))
       assert (await ws.receive_json(timeout=2))["type"] == "status"
       if action == "denied":
@@ -324,10 +328,12 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
       assert (await ws.receive_json(timeout=2))["type"] == "status"
       guide = await ws.receive_json(timeout=2)
       assert guide["type"] == "guide"
-      assert guide["top"] < guide["target"] < guide["bottom"]
-      camera = DEVICE_CAMERAS["mici", "os04c10"].fcam
-      horizon = 0.5 - (camera.focal_length / camera.height) * math.tan(0.08)
-      assert guide["horizon"] == pytest.approx([horizon, horizon])
+      assert guide["camera"] == camera
+      if camera == "road":
+        assert guide["top"] < guide["target"] < guide["bottom"]
+        intrinsics = DEVICE_CAMERAS["mici", "os04c10"].fcam
+        horizon = 0.5 - (intrinsics.focal_length / intrinsics.height) * math.tan(0.08)
+        assert guide["horizon"] == pytest.approx([horizon, horizon])
       assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
       assert len(workers) == 1
       assert not workers[0].stopped.is_set()
@@ -360,3 +366,57 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
 def test_generic_web_params_cannot_write_pairing(key):
   with pytest.raises(ValueError, match="controlled internally"):
     set_param_value(key, {})
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pairing_store, missing):
+  async def exercise():
+    sm = VehicleState()
+    monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
+    monkeypatch.setattr(road_camera, "FRAME_TIMEOUT", 0.25)
+    pairing = enable_pairing(pairing_store)
+    workers = []
+
+    async def start(camera):
+      if workers:
+        assert workers[-1][1].reaped
+      worker = CameraProcess()
+      if camera == road_camera.Camera.WIDE and missing:
+        worker.stdout = asyncio.StreamReader()
+      workers.append((camera, worker))
+      return worker
+
+    monkeypatch.setattr(road_camera, "start_camera", start)
+    app = web.Application()
+    road_camera.register(app)
+    async with TestClient(TestServer(app)) as client:
+      with pytest.raises(WSServerHandshakeError) as bad_path:
+        await client.ws_connect("/ws/camera/driver", protocols=(road_camera.PROTOCOL,))
+      assert bad_path.value.status == 404
+      async with client.ws_connect("/ws/road-camera", protocols=(road_camera.PROTOCOL,)) as ws:
+        await send_proof(ws, pairing.pin, await read_challenge(ws))
+        assert (await ws.receive_json(timeout=2))["type"] == "status"
+        assert (await ws.receive_json(timeout=2))["camera"] == "road"
+        assert (await ws.receive_json(timeout=2))["camera"] == "road"
+        assert await ws.receive_bytes(timeout=2)
+
+        await ws.send_json({"type": "switch", "camera": "wide"})
+        assert (await ws.receive_json(timeout=2))["camera"] == "wide"
+        if missing:
+          assert (await ws.receive_json(timeout=2))["message"] == road_camera.WIDE_UNAVAILABLE
+          assert workers[-1][1].reaped
+        else:
+          assert await ws.receive_json(timeout=2) == {"type": "guide", "camera": "wide"}
+          assert await ws.receive_bytes(timeout=2)
+
+        await ws.send_json({"type": "switch", "camera": "road"})
+        assert (await ws.receive_json(timeout=2))["camera"] == "road"
+        assert (await ws.receive_json(timeout=2))["camera"] == "road"
+        assert await ws.receive_bytes(timeout=2)
+        await ws.send_json({"type": "switch", "camera": ["driver"]})
+        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
+        assert [camera for camera, _ in workers] == ["road", "wide", "road"]
+        assert all(worker.reaped for _, worker in workers)
+        assert pairing_store[FAILURES_PARAM]["session"] == "finished"
+
+  asyncio.run(exercise())

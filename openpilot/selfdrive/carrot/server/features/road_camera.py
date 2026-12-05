@@ -7,12 +7,13 @@ import secrets
 import struct
 import sys
 import time
+from enum import StrEnum
 from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
 from openpilot.common.road_camera_pairing import FAILURES_PARAM, PARAMS_PATH, RoadCameraPairing, pairing_attempts, pairing_time_ns
-from openpilot.common.road_camera_preview import calibrated_rpy, guide_geometry
+from openpilot.common.road_camera_preview import FRAME_TIMEOUT, WIDE_UNAVAILABLE, calibrated_rpy, guide_geometry
 from openpilot.common.vehicle_parked import CAR_STATE_MAX_AGE_NS, preview_allowed
 
 PARK_REQUIRED = "영상이 중지되었습니다. 차량을 완전히 정차하고 기어를 P에 놓은 뒤 다시 연결하세요."
@@ -23,6 +24,22 @@ MAX_PIN_FAILURES = 5
 PRODUCER = "openpilot.selfdrive.carrot.server.services.road_camera_jpeg"
 PANDA_CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
 ACTIVE = web.AppKey("road_camera_active", set)
+
+
+class Camera(StrEnum):
+  ROAD = "road"
+  WIDE = "wide"
+
+
+def requested_camera(message):
+  if message.type == WSMsgType.TEXT:
+    try:
+      data = json.loads(message.data)
+      if isinstance(data, dict) and data.get("type") == "switch":
+        return Camera(data.get("camera"))
+    except ValueError:
+      pass
+  return None
 
 
 def state_is_fresh(sm, service, now_ns, max_age_ns):
@@ -122,9 +139,19 @@ async def authenticate(ws, params, pairing):
   return True
 
 
-async def start_camera():
-  return await asyncio.create_subprocess_exec(sys.executable, "-m", PRODUCER,
+async def start_camera(camera):
+  return await asyncio.create_subprocess_exec(sys.executable, "-m", PRODUCER, camera.value,
                                               stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+
+
+async def stop_camera(process, frame):
+  if frame is not None:
+    frame.cancel()
+    await asyncio.gather(frame, return_exceptions=True)
+  if process is not None:
+    with contextlib.suppress(ProcessLookupError):
+      process.kill()
+    await process.communicate()
 
 
 async def read_frame(pipe):
@@ -134,13 +161,15 @@ async def read_frame(pipe):
   return await pipe.readexactly(length)
 
 
-async def status(ws, message):
-  await asyncio.wait_for(ws.send_json({"type": "status", "message": message}), 0.3)
+async def status(ws, message, **fields):
+  await asyncio.wait_for(ws.send_json({"type": "status", "message": message, **fields}), 0.3)
 
 
 async def ws_road_camera(request):
-  if request.match_info.get("camera", "road") != "road":
-    raise web.HTTPNotFound()
+  try:
+    camera = Camera(request.match_info.get("camera", Camera.ROAD))
+  except ValueError:
+    raise web.HTTPNotFound() from None
   if origin := request.headers.get("Origin"):
     if urlsplit(origin).netloc != request.host:
       raise web.HTTPForbidden()
@@ -180,28 +209,52 @@ async def ws_road_camera(request):
     if error := stream_error(sm, params, pairing):
       await status(ws, error)
       return ws
-    process = await start_camera()
-    last_frame = time.monotonic()
     last_guide = None
-    await status(ws, "앞 카메라 영상에 연결 중입니다.")
-    frame = asyncio.create_task(read_frame(process.stdout))
+    pending_camera = camera
     while True:
-      done, _ = await asyncio.wait({reader, frame}, timeout=0.08, return_when=asyncio.FIRST_COMPLETED)
-      if reader in done:
-        break
-
       if error := stream_error(sm, params, pairing):
         await status(ws, error)
         break
-      if time.monotonic() - last_frame > 4:
-        await status(ws, CAMERA_UNAVAILABLE)
+      if pending_camera is not None:
+        camera, pending_camera = pending_camera, None
+        await status(ws, "앞 카메라 영상에 연결 중입니다.", camera=camera, state="connecting")
+        process = await start_camera(camera)
+        last_frame = time.monotonic()
+        last_guide = None
+        frame = asyncio.create_task(read_frame(process.stdout))
+
+      waiting = {reader, frame} if frame is not None else {reader}
+      done, _ = await asyncio.wait(waiting, timeout=0.08, return_when=asyncio.FIRST_COMPLETED)
+      if reader in done:
+        selected = requested_camera(reader.result())
+        if selected is None:
+          break
+        reader = asyncio.create_task(ws.receive())
+        if selected != camera or process is None:
+          await stop_camera(process, frame)
+          process = frame = None
+          pending_camera = selected
+          continue
+      if error := stream_error(sm, params, pairing):
+        await status(ws, error)
         break
+      if frame is not None and (time.monotonic() - last_frame > FRAME_TIMEOUT or
+                                (frame in done and frame.exception() is not None)):
+        await stop_camera(process, frame)
+        process = frame = None
+        if camera == Camera.ROAD:
+          await status(ws, CAMERA_UNAVAILABLE)
+          break
+        await status(ws, WIDE_UNAVAILABLE, camera=camera, state="unavailable")
+        continue
       if frame in done:
         jpeg = frame.result()
         rpy = rpy_saved
         if sm.alive["liveCalibration"] and sm.valid["liveCalibration"]:
           rpy = calibrated_rpy(sm["liveCalibration"])
-        guide = guide_geometry(str(sm["roadCameraState"].sensor), rpy, str(sm["deviceState"].deviceType))
+        guide = {"camera": camera}
+        if camera == Camera.ROAD:
+          guide.update(guide_geometry(str(sm["roadCameraState"].sensor), rpy, str(sm["deviceState"].deviceType)))
         if guide != last_guide:
           await asyncio.wait_for(ws.send_json({"type": "guide", **guide}), 0.3)
           last_guide = guide
@@ -215,17 +268,13 @@ async def ws_road_camera(request):
     pass
   except (OSError, ValueError, asyncio.IncompleteReadError):
     with contextlib.suppress(ConnectionError, TimeoutError):
-      await status(ws, CAMERA_UNAVAILABLE)
+      await status(ws, WIDE_UNAVAILABLE if camera == Camera.WIDE else CAMERA_UNAVAILABLE)
   finally:
-    tasks = [task for task in (reader, frame) if task is not None]
-    for task in tasks:
-      task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    if reader is not None:
+      reader.cancel()
+      await asyncio.gather(reader, return_exceptions=True)
     try:
-      if process is not None:
-        with contextlib.suppress(ProcessLookupError):
-          process.kill()
-        await process.communicate()
+      await stop_camera(process, frame)
     finally:
       try:
         if authenticated:

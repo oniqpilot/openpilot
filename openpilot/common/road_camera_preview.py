@@ -7,6 +7,11 @@ from openpilot.common.transformations.transformations import euler2rot_single
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS, RPY_INIT, is_calibration_valid
 
 
+FRAME_TIMEOUT = 4
+WIDE_UNAVAILABLE = "광각 영상이 없습니다"
+WIDE_NOTICE = "광각은 참고용 — 위치 맞춤은 주 카메라 기준"
+
+
 def horizon_y(center_y, focal_length, pitch):
   return center_y - focal_length * math.tan(pitch)
 

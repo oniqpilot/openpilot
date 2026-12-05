@@ -5,6 +5,10 @@ const context = canvas.getContext("2d");
 const status = document.getElementById("status");
 const placeholder = document.getElementById("placeholder");
 const toggle = document.getElementById("toggle");
+const cameraMode = document.getElementById("camera-mode");
+const cameraLabel = document.getElementById("camera-label");
+const mainLegend = document.getElementById("main-legend");
+const wideNotice = document.getElementById("wide-notice");
 const pin = document.getElementById("pin");
 const readyMessage = "기기에서 ‘웹 앞 카메라 허용’을 켠 뒤 표시된 PIN 4자리를 입력하세요.";
 let socket = null;
@@ -13,6 +17,18 @@ let generation = 0;
 let decoding = false;
 let lastFrameAt = 0;
 let frameRevision = 0;
+let camera = "road";
+let switching = false;
+let unavailable = false;
+
+function showCamera(name) {
+  camera = name;
+  const wide = camera === "wide";
+  cameraMode.setAttribute("aria-pressed", String(wide));
+  cameraLabel.hidden = wide;
+  mainLegend.hidden = wide;
+  wideNotice.hidden = !wide;
+}
 
 function clearFrame(message) {
   frameRevision += 1;
@@ -28,6 +44,10 @@ function stop(message) {
   socket = null;
   if (previous) previous.close();
   toggle.textContent = "영상 시작";
+  cameraMode.disabled = true;
+  switching = false;
+  unavailable = false;
+  showCamera("road");
   pin.disabled = false;
   toggle.disabled = document.hidden;
   clearFrame(message);
@@ -48,6 +68,10 @@ function line(x1, y1, x2, y2, color) {
 function drawGuide() {
   if (!guide) return;
   const { width, height } = canvas;
+  if (camera === "wide") {
+    line(width / 2, 7, width / 2, height - 7, "#fff");
+    return;
+  }
   context.fillStyle = "#ffe07024";
   context.fillRect(0, guide.top * height, width, (guide.bottom - guide.top) * height);
   line(width / 2, 7, width / 2, height - 7, "#fff");
@@ -102,11 +126,22 @@ function start() {
         sessionPin = "";
         ws.send(JSON.stringify({ type: "proof", proof }));
       }
-      if (message.type === "guide") guide = message;
-      if (message.type === "status") clearFrame(message.message);
+      if (message.type === "guide" && message.camera === camera) guide = message;
+      if (message.type === "status") {
+        if (message.state === "connecting" && ["road", "wide"].includes(message.camera)) {
+          showCamera(message.camera);
+          guide = null;
+          switching = false;
+          unavailable = false;
+          lastFrameAt = performance.now();
+          cameraMode.disabled = false;
+        }
+        if (message.state === "unavailable") unavailable = true;
+        clearFrame(message.message);
+      }
       return;
     }
-    if (decoding) return;
+    if (decoding || switching || unavailable) return;
     decoding = true;
     const revision = frameRevision;
     try {
@@ -119,7 +154,7 @@ function start() {
         drawGuide();
         lastFrameAt = performance.now();
         placeholder.hidden = true;
-        status.textContent = "실시간 영상 · 정차 상태에서 조정하세요";
+        status.textContent = camera === "wide" ? "실시간 광각 영상" : "실시간 영상 · 정차 상태에서 조정하세요";
       }
       bitmap.close();
     } catch {
@@ -142,6 +177,15 @@ function toggleStream() {
   if (socket) stop("영상이 중지되었습니다.");
   else start();
 }
+cameraMode.addEventListener("click", () => {
+  if (!socket || cameraMode.disabled) return;
+  switching = true;
+  cameraMode.disabled = true;
+  unavailable = false;
+  lastFrameAt = performance.now();
+  clearFrame("카메라 전환 중…");
+  socket.send(JSON.stringify({ type: "switch", camera: camera === "wide" ? "road" : "wide" }));
+});
 toggle.addEventListener("click", toggleStream);
 pin.addEventListener("keydown", event => {
   if (event.key === "Enter") {
@@ -155,6 +199,6 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => stop("영상이 중지되었습니다."));
 setInterval(() => {
-  if (socket && performance.now() - lastFrameAt > 5000) stop("영상 수신이 지연되어 중지되었습니다. 다시 시작해 주세요.");
+  if (socket && !unavailable && performance.now() - lastFrameAt > 5000) stop("영상 수신이 지연되어 중지되었습니다. 다시 시작해 주세요.");
 }, 1000);
 stop(readyMessage);
