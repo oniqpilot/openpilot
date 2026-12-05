@@ -169,7 +169,8 @@ class MiciMainLayout(Scroller):
         self._onroad_time_delay = None
         self._show_plot_mode = 0
         self._in_plot_mode = False
-        self._scroll_to(self._home_layout)
+        # The parked strip ends at home. Jump before the hidden panels disappear.
+        self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + self._home_layout.rect.width)
 
     # FIXME: these two pops can interrupt user interacting in the settings
     if self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY:
@@ -185,12 +186,14 @@ class MiciMainLayout(Scroller):
       )
       effective_plot_mode = 0 if cluster_hud_connected else show_plot_mode
       if effective_plot_mode != self._show_plot_mode:
-        self._show_plot_mode = effective_plot_mode
-        if self._show_plot_mode > 0:
-          self._scroll_to(self._debug_layout)
-        else:
+        if effective_plot_mode <= 0:
+          self._show_plot_mode = effective_plot_mode
           self._in_plot_mode = False
           self._scroll_to(self._onroad_layout)
+        elif self._debug_layout in self._scroller._visible_items:
+          # The ignition tick runs before the newly visible panel has a position.
+          self._show_plot_mode = effective_plot_mode
+          self._scroll_to(self._debug_layout)
 
     # When car leaves standstill, pop nav stack and scroll to onroad
     CS = ui_state.sm["carState"]

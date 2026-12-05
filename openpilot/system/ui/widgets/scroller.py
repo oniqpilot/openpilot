@@ -121,6 +121,10 @@ class _Scroller(Widget):
                 block_widget_interaction: bool = False):
     assert smooth or (not block_interrupt and not block_widget_interaction), "Instant scroll cannot block interaction"
 
+    if not smooth:
+      self._scrolling_to = None, False, False
+      self._scroll_snap_filter.x = 0.0
+
     # already there
     if abs(pos) < 1:
       return

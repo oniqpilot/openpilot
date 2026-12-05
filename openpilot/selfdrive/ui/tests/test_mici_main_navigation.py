@@ -86,9 +86,16 @@ def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
 
   state.started = False
   screen._handle_transitions()
-  assert scroller._scrolling_to[0] == -app.width
+  assert not scroller.is_auto_scrolling
+  assert scroller.scroll_panel.get_offset() == -app.width
+  scroller._update_state()
   scroller._layout()
   assert scroller._visible_items == [screen._alerts_layout, screen._home_layout]
+  assert -app.width <= scroller.scroll_panel.get_offset() <= 0
+  assert abs(screen._home_layout.rect.x) < app.width / 2
+  for _ in range(120):
+    scroller._layout()
+  assert abs(screen._home_layout.rect.x) < 1
 
 
 def test_ignition_off_cancels_pending_onroad_navigation(layout):
@@ -106,3 +113,41 @@ def test_ignition_off_cancels_pending_onroad_navigation(layout):
   screen._handle_transitions()
   app.pop_widgets_to.assert_not_called()
   assert screen._onroad_time_delay is None
+
+
+def test_persisted_plot_opens_after_first_onroad_layout(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 1
+  state.params.get_bool.return_value = False
+  scroller._layout()
+
+  state.started = True
+  screen._handle_transitions()
+  assert not scroller.is_auto_scrolling
+
+  scroller._layout()
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -3 * app.width
+
+
+def test_late_settings_dismissal_cannot_scroll_to_hidden_road(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  app.pop_widgets_to.side_effect = None
+  app.push_widget(screen._settings_layout)
+  state.started = True
+  screen._handle_transitions()
+  scroller._layout()
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_called_once()
+  callback = app.pop_widgets_to.call_args.args[1]
+
+  state.started = False
+  screen._handle_transitions()
+  scroller._layout()
+  assert screen._onroad_layout.rect.x == app.width
+  callback()
+  assert not scroller.is_auto_scrolling
+  assert scroller.scroll_panel.get_offset() == -app.width
