@@ -124,13 +124,16 @@ class RoadCameraDialog(NavWidget):
       self._stop_preview()
     if not self._active:
       if gui_app.get_active_widget() is self:
-        gui_app.pop_widget()
+        self._finish_dismissal()
       return
     super()._update_state()
 
   def _handle_mouse_release(self, mouse_pos):
+    if not self._active:
+      return
     if mouse_pos.x >= self._rect.x + self._rect.width - 72 and mouse_pos.y <= self._rect.y + 44:
-      gui_app.pop_widget()
+      if gui_app.get_active_widget() is self:
+        self._finish_dismissal()
     else:
       self._guide_visible = not self._guide_visible
 

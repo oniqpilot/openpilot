@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pyray as rl
+from PIL import Image, ImageChops
 from pytest import MonkeyPatch
 
 os.environ["SCALE"] = "1"
@@ -59,6 +60,9 @@ def main(output: Path):
             raise RuntimeError(f"Could not export {name}")
         finally:
           rl.unload_image(image)
+      with Image.open(output / "guide-on-target.png") as guide_on, Image.open(output / "guide-off.png") as guide_off:
+        if ImageChops.difference(guide_on.convert("RGB"), guide_off.convert("RGB")).getbbox() is None:
+          raise RuntimeError("Guide-off capture matches guide-on capture")
     finally:
       rl.close_window()
 

@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import pyray as rl
 import pytest
@@ -52,6 +53,7 @@ def test_close_releases_camera_and_resets_param(monkeypatch, mocker, unsafe):
   if unsafe:
     monkeypatch.setattr(dialog, "can_open", lambda: False)
     road.gui_app.get_active_widget.return_value = dialog
+    monkeypatch.setattr(dialog, "_finish_dismissal", road.gui_app.pop_widget)
     dialog._update_state()
     road.gui_app.pop_widget.assert_called_once()
   dialog.hide_event()
@@ -74,3 +76,103 @@ def test_ui_restart_clears_preview_flag(monkeypatch, mocker):
   with pytest.raises(StopAfterReset):
     ui.main()
   ui.ui_state.params.put_bool.assert_called_once_with("IsDriverViewEnabled", False)
+
+
+class Telemetry(dict):
+  def __init__(self, gear="park"):
+    super().__init__(
+      carState=SimpleNamespace(vEgo=0, gearShifter=gear),
+      roadCameraState=SimpleNamespace(sensor="os04c10"),
+      liveCalibration=SimpleNamespace(calStatus="calibrated", rpyCalib=(0, 0.09, 0)),
+    )
+    self.alive = {"carState": True, "liveCalibration": True}
+    self.valid = self.alive.copy()
+
+
+@pytest.fixture
+def preview(monkeypatch, mocker):
+  from openpilot.selfdrive.ui.mici.onroad import cameraview
+
+  monkeypatch.setattr(cameraview, "TICI", False)
+  monkeypatch.setattr(cameraview, "VisionIpcClient", mocker.Mock())
+  monkeypatch.setattr(rl, "load_shader_from_memory", lambda *_: SimpleNamespace(id=0))
+  monkeypatch.setattr(rl, "get_shader_location", lambda *_: -1)
+  monkeypatch.setattr(road, "device", mocker.Mock())
+  monkeypatch.setattr(road.ui_state, "params", mocker.Mock(get=lambda _: None))
+  monkeypatch.setattr(road.ui_state, "sm", Telemetry())
+  monkeypatch.setattr(road.ui_state, "ignition", True)
+  monkeypatch.setattr(road.ui_state, "_offroad_transition_callbacks", [])
+  dialog = road.RoadCameraDialog()
+  dialog.set_rect(rl.Rectangle(0, 0, 536, 240))
+  dialog.show_event()
+  yield dialog
+  dialog.hide_event()
+
+
+def test_device_button_rejects_drive(monkeypatch, mocker):
+  sm = Telemetry("drive")
+  monkeypatch.setattr(road.ui_state, "sm", sm)
+  monkeypatch.setattr(road.ui_state, "ignition", True)
+  monkeypatch.setattr(road.RoadCameraDialog, "__init__", lambda self: None)
+  push = mocker.patch.object(road.gui_app, "push_widget")
+  road.RoadCameraDialog.open()
+  push.assert_not_called()
+  sm["carState"].gearShifter = "park"
+  road.RoadCameraDialog.open()
+  push.assert_called_once()
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_auto_close_keeps_navigation_correct(preview, mocker, moving):
+  from openpilot.system.ui.widgets import nav_widget
+
+  device_screen = object()
+  app = mocker.Mock()
+  stack = [device_screen, preview]
+  app.get_active_widget.side_effect = lambda: stack[-1]
+  app.pop_widget.side_effect = lambda: stack.pop().hide_event()
+  mocker.patch.object(road, "gui_app", app)
+  mocker.patch.object(nav_widget, "gui_app", app)
+  onroad_scroll = mocker.Mock()
+  cs = road.ui_state.sm["carState"]
+  if moving:
+    preview.dismiss(onroad_scroll)
+    cs.vEgo = 1
+  else:
+    cs.gearShifter = "drive"
+  preview._update_state()
+  preview._handle_mouse_release(rl.Vector2(505, 20))
+  assert onroad_scroll.call_count == int(moving)
+  app.pop_widget.assert_called_once()
+  assert stack == [device_screen]
+
+
+def test_preview_camera_never_registers_transition_callback(preview):
+  preview.hide_event()
+  assert road.ui_state._offroad_transition_callbacks == []
+
+
+def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
+  preview._saved_rpy = (0, -0.05, 0)
+  preview._camera.frame = SimpleNamespace(width=1344, height=760)
+  video_draw = mocker.patch.object(preview._camera, "_render")
+  draw_line = mocker.patch.object(rl, "draw_line_ex")
+  for name in ("begin_scissor_mode", "end_scissor_mode", "draw_rectangle_rec", "draw_rectangle_rounded"):
+    mocker.patch.object(rl, name)
+  mocker.patch.object(road, "gui_label")
+
+  road.ui_state.sm.valid["liveCalibration"] = False
+  preview._render(preview.rect)
+  saved_y = draw_line.call_args.args[0][1]
+  road.ui_state.sm.valid["liveCalibration"] = True
+  preview._render(preview.rect)
+  live_y = draw_line.call_args.args[0][1]
+  focal = DEVICE_CAMERAS["mici", "os04c10"].fcam.focal_length * 240 / 760
+  assert saved_y == pytest.approx(road.horizon_y(120, focal, -0.05))
+  assert live_y == pytest.approx(road.horizon_y(120, focal, 0.09))
+
+  draw_line.reset_mock()
+  preview._handle_mouse_release(rl.Vector2(268, 120))
+  preview._render(preview.rect)
+  draw_line.assert_not_called()
+  assert video_draw.call_count == 3
