@@ -1528,3 +1528,9 @@ msgstr "Version details"
 
 msgid "Version {}"
 msgstr "Version {}"
+
+msgid "Commit {}"
+msgstr "Commit {}"
+
+msgid "Newer commit {}"
+msgstr "Newer commit {}"

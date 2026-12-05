@@ -611,6 +611,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     prefix = "W" * 39
     params.put("UpdaterState", "idle")
     displace_note = scenario == "update_settings_note_displacement"
+    # The full commit changes, but the exported seven-character identity stays the same.
+    remote_d = remote_c[:7] + remote_d[7:]
     notes = ("첫 번째 변경 사항", "두 번째 변경 사항", "세 번째 변경 사항") if displace_note else ("준비된 빌드의 변경 사항",)
     stage(branch, remote_c, prefix + "A", notes=notes)
     layout = screen.IonpilotUpdateLayout()
@@ -619,20 +621,22 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     original_draw = rl.draw_text_ex
 
     def draw_card_version():
-      visible_versions = []
+      visible_versions, commits = [], []
 
       def capture(font, text, pos, size, spacing, color):
         if text.startswith("0.0.0-dev") and "WWW" in text:
           visible_versions.append(text)
+        if text.startswith("커밋 "):
+          commits.append(text)
         original_draw(font, text, pos, size, spacing, color)
 
       with MonkeyPatch.context() as patch:
         patch.setattr(rl, "draw_text_ex", capture)
         run(0.5)
       assert visible_versions
-      return visible_versions[-1]
+      return visible_versions[-1], commits[-1] if commits else ""
 
-    out["card_text_a"] = draw_card_version()
+    out["card_text_a"], out["card_commit_a"] = draw_card_version()
     if displace_note:
       out["initial_rendered_notes"] = card._rendered_notes
       out["all_initial_notes_visible"] = card._rendered_notes_complete
@@ -644,7 +648,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       params.put("UpdateFailedCount", 1)
     layout._scroller.scroll_panel.set_offset(0)
     layout._poll._next = 0
-    out["card_text_b"] = draw_card_version()
+    out["card_text_b"], out["card_commit_b"] = draw_card_version()
     out["card_after_replacement"] = card.rendered_build
     if displace_note:
       out["replacement_card_notes"] = card._view.notes
@@ -767,21 +771,47 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     return out
 
   if scenario == "update_entry":
+    from pytest import MonkeyPatch
     from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
-    screen.local_release = lambda: release_info.Release("2026.12.1", "release", "0.11.1", ())
+
+    screen.local_release = lambda: None
+    params.put("Version", "2026.12.1")
     device_panel = DeviceLayoutMici()
     gui_app.push_widget(device_panel)
     run(0.3)
-    names = [type(w).__name__ for w in device_panel._scroller.items]
-    out["items"] = names
-    entry = next(w for w in device_panel._scroller.items if isinstance(w, screen.IonpilotUpdateBigButton))
-    out["unchecked_entry"] = (entry.text, entry.value, entry._has_update)
-    publish("release")
-    entry._refresh()
-    out["entry"] = (entry.text, entry.value, entry._has_update)
-    entry._click_callback()
-    run(0.5)
+    items = device_panel._scroller.items
+    out["items"] = [type(w).__name__ for w in items]
+    entry = next(w for w in items if isinstance(w, screen.IonpilotUpdateBigButton))
+    device_panel._scroller.scroll_to(entry.rect.x - 20)
+    run(0.4)
+    circles = []
+    original_circle, original_text = rl.draw_circle, rl.draw_text_ex
+    details = []
+
+    def capture_circle(x, y, radius, color):
+      if radius == 5 and (color.r, color.g, color.b) == (83, 190, 255):
+        circles.append(rl.check_collision_point_rec(rl.Vector2(x, y), entry.rect))
+      original_circle(x, y, radius, color)
+
+    def capture_detail(font, text, pos, size, spacing, color):
+      if text == "2026.12.1":
+        details.append(text)
+      original_text(font, text, pos, size, spacing, color)
+
+    with MonkeyPatch.context() as patch:
+      patch.setattr(rl, "draw_circle", capture_circle)
+      run()
+      out["unchecked_entry"] = (entry.text, entry._sub_label.rendered_lines, any(circles))
+      circles.clear()
+      publish("release")
+      entry._refresh()
+      run()
+      out["entry"] = (entry.text, entry._sub_label.rendered_lines, any(circles))
+      patch.setattr(rl, "draw_text_ex", capture_detail)
+      entry._click_callback()
+      run(0.5)
     out["opened"] = top()
+    out["installed_detail_drawn"] = bool(details)
     return out
 
   if scenario == "update_offer":
@@ -1158,11 +1188,22 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   out["ready_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value)
 
   publish("feature/staging", remote=remote_d)  # the remote moved on to D while C is staged
-  release("feature/staging", "2026.12.2", ["D 의 변경 사항"], commit=remote_d)
+  release("feature/staging", "2026.12.1", ["D 의 변경 사항"], commit=remote_d)
   run(1.5)
   out["ready_and_newer"] = shown()
   out["ready_and_newer_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value,
                                  layout._fetch_btn.value)
+  from pytest import MonkeyPatch
+  original_draw = rl.draw_text_ex
+
+  def capture_commit_row(font, text, pos, size, spacing, color):
+    if text.startswith("커밋 "):
+      out["staged_and_newer_commits"] = text
+    original_draw(font, text, pos, size, spacing, color)
+
+  with MonkeyPatch.context() as patch:
+    patch.setattr(rl, "draw_text_ex", capture_commit_row)
+    run()
   # Keep the download button visible for both staged builds so the touch still hits the reboot button.
   publish("feature/staging", remote="e" * 40)
   run(1.0)

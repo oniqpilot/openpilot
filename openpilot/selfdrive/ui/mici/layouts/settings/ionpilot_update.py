@@ -153,9 +153,10 @@ class _UpdateCard(Widget):
                                          wrap_text=False, scroll=True)
     self.rendered_build: tuple[tuple[str, str] | None, str] = (None, "")
     self._rendered_version = ""
+    self._rendered_commit = ""
     self._rendered_notes: tuple[str, ...] = ()
     self._rendered_notes_complete = False
-    self._status = UnifiedLabel("", font_size=24, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.1)
+    self._status = UnifiedLabel("", font_size=22, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.1)
 
   def refresh(self, view: UpdateView):
     self._view = view
@@ -174,11 +175,19 @@ class _UpdateCard(Widget):
   def _render(self, rect: rl.Rectangle):
     x, width = rect.x + 8, rect.width - 16
     gui_label(rl.Rectangle(x, rect.y + 19, width, 32), tr("Version details"), 28, WHITE, font_weight=FontWeight.BOLD)
-    version_rect = rl.Rectangle(x, rect.y + 53, width, 30)
+    version_rect = rl.Rectangle(x, rect.y + 48, width, 29)
     version = gui_label(version_rect, self._view.versions, self._version_font_size(width), WHITE, font_weight=FontWeight.SEMI_BOLD,
                         alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP)
-    self._installed_build.render(rl.Rectangle(x, rect.y + 83, width, 24))
-    self._status.render(rl.Rectangle(x, rect.y + 108, width, 52))
+    self._installed_build.render(rl.Rectangle(x, rect.y + 78, width, 23))
+    commit_rect = rl.Rectangle(x, rect.y + 101, width, 24)
+    commits = []
+    if self._view.target_commit:
+      commits.append(tr("Commit {}").format(self._view.target_commit))
+    if self._view.newer_commit:
+      commits.append(tr("Newer commit {}").format(self._view.newer_commit))
+    if commits:
+      gui_label(commit_rect, " | ".join(commits), 19, GREY, elide_right=False)
+    self._status.render(rl.Rectangle(x, rect.y + (126 if commits else 106), width, 28))
     viewport = self._hit_rect
     rendered_notes = []
     for i, note in enumerate(self._view.notes):
@@ -194,6 +203,11 @@ class _UpdateCard(Widget):
     if not (self._view.shows_staged_build and self.enabled and self._touch_valid()
             and visible.width >= version_rect.width and visible.height >= version_rect.height):
       return
+    commit = self._view.target_commit
+    if commit:
+      visible_commit = rl.get_collision_rec(commit_rect, viewport)
+      if visible_commit.width < commit_rect.width or visible_commit.height < commit_rect.height:
+        return
     key, reboot_version = self._view.staged_key, self._view.reboot_version
     previous_key, _ = self.rendered_build
     notes = tuple(rendered_notes)
@@ -203,14 +217,15 @@ class _UpdateCard(Widget):
     notes_changed = (notes[:shared] != self._rendered_notes[:shared]
                      or (len(notes) > shared and self._rendered_notes_complete)
                      or (len(self._rendered_notes) > shared and notes_complete))
-    version_fits = bool(reboot_version) and version == self._view.versions
-    if previous_key is None or key == previous_key or version_fits or version != self._rendered_version or notes_changed:
+    if previous_key is None or key == previous_key or version != self._rendered_version or commit != self._rendered_commit or notes_changed:
       self.rendered_build = (key, reboot_version)
+      self._rendered_commit = commit
       self._rendered_version, self._rendered_notes, self._rendered_notes_complete = version, notes, notes_complete
 
   def show_event(self):
     super().show_event()
     self.rendered_build = (None, "")
+    self._rendered_commit = ""
     self._rendered_version, self._rendered_notes, self._rendered_notes_complete = "", (), False
 
 

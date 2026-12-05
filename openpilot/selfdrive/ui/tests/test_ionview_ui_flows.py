@@ -83,13 +83,14 @@ def test_cancelling_the_dialog_keeps_the_token():
 def test_the_update_screen_follows_updated_and_sends_its_signals():
   r = drive("update_screen")
   assert r["new"] == {"status": "새 버전 있음 · 2026.12.1 · 후방 차량을 더 빨리 보여줘요", "check": True, "fetch": True, "reboot": False}
-  assert r["versions"] == "0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)"
+  assert r["versions"] == "0.0.0-dev → 2026.12.1"
   assert r["downloading"] == {"status": "받는 중…", "check": False, "fetch": False, "reboot": False}
   assert r["ready"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": False, "reboot": True}
-  assert r["ready_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)", ["준비된 빌드의 변경 사항"], "2026.12.1"], "the finalized build's own RELEASE.json"
+  assert r["ready_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항"], "2026.12.1"], "the finalized build's own RELEASE.json"
   assert r["ready_and_newer"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": True, "reboot": True}
-  assert r["ready_and_newer_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)", ["준비된 빌드의 변경 사항", "더 새 버전 있음 · 2026.12.2"],
-                                       "2026.12.1", "2026.12.2"]
+  assert r["ready_and_newer_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항", "더 새 버전 있음 · 2026.12.1"],
+                                       "2026.12.1", "2026.12.1"]
+  assert r["staged_and_newer_commits"] == "커밋 ccccccc | 새 버전 커밋 ddddddd"
   assert r["reboot_param"] is True
 
 
@@ -131,7 +132,7 @@ def test_settings_reboot_rejects_a_clipped_version_until_the_full_text_is_visibl
 
 def test_settings_card_does_not_record_the_staged_build_when_showing_a_download():
   r = drive("update_settings_visibility")
-  assert r["downloading_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.3 (eeeeeee)", ["받는 중인 빌드의 변경 사항"],
+  assert r["downloading_card"] == ["0.0.0-dev", [],
                                    [["release", "c" * 40], "2026.12.1"]]
   assert r["card_after_return"] == [["release", "d" * 40], "2026.12.1"]
 
@@ -150,10 +151,11 @@ def test_settings_reboot_accepts_a_long_version_already_shown_on_the_card():
 def test_settings_rejects_indistinguishable_elided_versions_until_a_visible_note_changes():
   r = drive("update_settings_elided")
   assert r["card_text_a"] == r["card_text_b"] and r["card_text_a"].endswith("...")
+  assert r["card_commit_a"] == r["card_commit_b"] == "커밋 ccccccc"
   assert r["button_text_a"] and r["button_text_a"] == r["button_text_b"]
   assert r["card_after_replacement"] == [["release", "c" * 40], "W" * 39 + "A"]
   assert r["indistinguishable_rejected"] == [False, False]
-  assert r["card_after_note_change"] == [["release", "d" * 40], "W" * 39 + "B"]
+  assert r["card_after_note_change"] == [["release", "c" * 7 + "d" * 33], "W" * 39 + "B"]
   assert r["visible_note_approved"] == [True, True]
 
 
@@ -229,9 +231,10 @@ def test_the_device_panel_opens_the_update_screen():
   r = drive("update_entry")
   assert "IonpilotUpdateBigButton" in r["items"] and "UpdateOpenpilotBigButton" not in r["items"]
   assert r["items"].index("IonpilotUpdateBigButton") == 1, "where the stock update button was"
-  assert r["unchecked_entry"] == ["오닉파일럿", "버전 2026.12.1", False]
-  assert r["entry"] == ["오닉파일럿", "버전 2026.12.1", True]
+  assert r["unchecked_entry"] == ["오닉파일럿", ["버전 2026.12.1"], False]
+  assert r["entry"] == ["오닉파일럿", ["버전 2026.12.1"], True]
   assert r["opened"] == "IonpilotUpdateLayout"
+  assert r["installed_detail_drawn"]
 
 
 def test_check_now_says_why_it_cannot_run_and_when_updated_does_not_answer():

@@ -1861,3 +1861,9 @@ msgstr "버전 상세"
 
 msgid "Version {}"
 msgstr "버전 {}"
+
+msgid "Commit {}"
+msgstr "커밋 {}"
+
+msgid "Newer commit {}"
+msgstr "새 버전 커밋 {}"

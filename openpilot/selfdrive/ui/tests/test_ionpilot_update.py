@@ -61,9 +61,9 @@ def test_a_new_version_without_release_info():
 
 @pytest.mark.parametrize("state", ["downloading...", "finalizing update..."])
 def test_downloading(state):
-  v = view(updater_state=state, fetch_available=True, new_version="2026.12.1", new_notes=NOTES)
+  v = view(updater_state=state, fetch_available=True, new_version="2026.12.1", new_notes=NOTES, new_commit="c" * 40)
   assert (v.status, v.summary) == ("받는 중…", "받는 중…")
-  assert v.versions == "0.0.0-dev → 2026.12.1"
+  assert (v.versions, v.target_commit, v.newer_commit, v.notes) == ("0.0.0-dev", "", "", ())
   assert buttons(v) == (False, False, False)
 
 
@@ -266,7 +266,7 @@ def test_truth_table(name, setup, staged, status, buttons_):
 
 def test_the_snapshot_reads_the_records_for_the_current_pick():
   params = device()
-  assert read_snapshot(params, None) == snap(updater_state="idle", checked=False, installed_commit=INSTALLED)
+  assert read_snapshot(params, None) == snap(updater_state="idle", checked=False)
   params.put("UpdaterState", "downloading...")
   params.put("UpdateFailedCount", 2)
   params.put("IonpilotUpdaterPass", pass_record(done=5, remote=NEWER))
@@ -275,7 +275,7 @@ def test_the_snapshot_reads_the_records_for_the_current_pick():
   assert read_snapshot(params, S_OLDER) == UpdateSnapshot("downloading...", True, True, True, True, "2026.12.2", NOTES,
                                                           "2026.12.1", READY_NOTES, "command failed: ['git', 'fetch']",
                                                           channel_missing=False, done=5, pending_pick=False,
-                                                          installed_commit=INSTALLED, new_commit=NEWER, ready_commit=STAGED)
+                                                          new_commit=NEWER, ready_commit=STAGED)
 
 
 def test_the_stock_flags_are_not_read():
@@ -629,19 +629,30 @@ def test_every_atlas_has_the_en_dash():
 
 
 @pytest.mark.parametrize("current,target,expected", [
-  ("2026.12.1", "2026.12.2", "2026.12.1 → 2026.12.2 (ccccccc)"),
-  ("2026.12.1", "2026.12.1", "2026.12.1 (aaaaaaa) → 2026.12.1 (ccccccc)"),
-  ("0.0.0-dev", "0.0.0-dev", "0.0.0-dev (aaaaaaa) → 0.0.0-dev (ccccccc)"),
-  ("0.0.0-dev", "2026.12.1", "0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)"),
-  ("2026.12.1", "0.0.0-dev", "2026.12.1 (aaaaaaa) → 0.0.0-dev (ccccccc)"),
-  ("2026.12.1", None, "2026.12.1 → ccccccc"),
+  ("2026.12.1", "2026.12.2", "2026.12.1 → 2026.12.2"),
+  ("2026.12.1", "2026.12.1", "2026.12.1"),
+  ("0.0.0-dev", "0.0.0-dev", "0.0.0-dev"),
+  ("0.0.0-dev", "2026.12.1", "0.0.0-dev → 2026.12.1"),
+  ("2026.12.1", "0.0.0-dev", "2026.12.1 → 0.0.0-dev"),
+  ("2026.12.1", None, "2026.12.1"),
 ])
 def test_the_card_identifies_the_current_and_target_builds(current, target, expected):
   for fields in (
     {"fetch_available": True, "new_version": target, "new_commit": "c" * 40},
     {"update_ready": True, "ready_version": target, "ready_commit": "c" * 40},
   ):
-    assert update_view(snap(installed_commit="a" * 40, **fields), current, tr=ko_tr).versions == expected
+    actual = update_view(snap(**fields), current, tr=ko_tr)
+    assert (actual.versions, actual.target_commit) == (expected, "ccccccc")
+
+
+def test_automatic_download_does_not_use_the_previous_pass_installed_commit():
+  params = device()
+  params.put("IonpilotUpdaterPass", pass_record(remote=INSTALLED))
+  params.put("UpdaterState", "downloading...")
+  snapshot = read_snapshot(params, None)
+  assert snapshot.new_commit == INSTALLED
+  actual = update_view(snapshot, "2026.12.1", tr=ko_tr)
+  assert (actual.status, actual.versions, actual.target_commit) == ("받는 중…", "2026.12.1", "")
 
 
 @pytest.mark.parametrize("legacy", ["ionpilot", "ionpilot-beta", "ionpilot-staging"])
