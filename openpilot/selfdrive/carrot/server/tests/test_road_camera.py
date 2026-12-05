@@ -1,9 +1,12 @@
 import asyncio
+import errno
+import os
 from dataclasses import asdict
 import hmac
 import math
 import struct
 import time
+from textwrap import dedent
 from types import SimpleNamespace
 
 import cv2
@@ -368,8 +371,8 @@ def test_generic_web_params_cannot_write_pairing(key):
     set_param_value(key, {})
 
 
-@pytest.mark.parametrize("missing", [False, True])
-def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pairing_store, missing):
+@pytest.mark.parametrize("wide_state", ["streaming", "timeout", "launch-error"])
+def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pairing_store, wide_state):
   async def exercise():
     sm = VehicleState()
     monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
@@ -380,8 +383,10 @@ def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pair
     async def start(camera):
       if workers:
         assert workers[-1][1].reaped
+      if camera == road_camera.Camera.WIDE and wide_state == "launch-error":
+        raise OSError(errno.EAGAIN, "temporary producer launch failure")
       worker = CameraProcess()
-      if camera == road_camera.Camera.WIDE and missing:
+      if camera == road_camera.Camera.WIDE and wide_state == "timeout":
         worker.stdout = asyncio.StreamReader()
       workers.append((camera, worker))
       return worker
@@ -402,9 +407,13 @@ def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pair
 
         await ws.send_json({"type": "switch", "camera": "wide"})
         assert (await ws.receive_json(timeout=2))["camera"] == "wide"
-        if missing:
-          assert (await ws.receive_json(timeout=2))["message"] == road_camera.WIDE_UNAVAILABLE
+        if wide_state != "streaming":
+          assert await ws.receive_json(timeout=2) == {
+            "type": "status", "message": road_camera.WIDE_UNAVAILABLE, "camera": "wide", "state": "unavailable",
+          }
           assert workers[-1][1].reaped
+          assert pairing_store[FAILURES_PARAM]["session"] == "viewing"
+          assert len(app[road_camera.ACTIVE]) == 1
         else:
           assert await ws.receive_json(timeout=2) == {"type": "guide", "camera": "wide"}
           assert await ws.receive_bytes(timeout=2)
@@ -415,8 +424,43 @@ def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pair
         assert await ws.receive_bytes(timeout=2)
         await ws.send_json({"type": "switch", "camera": ["driver"]})
         assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
-        assert [camera for camera, _ in workers] == ["road", "wide", "road"]
+        expected = ["road", "road"] if wide_state == "launch-error" else ["road", "wide", "road"]
+        assert [camera for camera, _ in workers] == expected
         assert all(worker.reaped for _, worker in workers)
         assert pairing_store[FAILURES_PARAM]["session"] == "finished"
+
+  asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("camera", "stream"), [
+  (road_camera.Camera.ROAD, "VISION_STREAM_ROAD"),
+  (road_camera.Camera.WIDE, "VISION_STREAM_WIDE_ROAD"),
+])
+def test_producer_subscribes_to_requested_vision_stream(monkeypatch, tmp_path, camera, stream):
+  # Inject only at the VisionIPC boundary inside the real producer subprocess.
+  (tmp_path / "sitecustomize.py").write_text(
+    dedent("""\
+      import msgq.visionipc
+
+      def record_subscription(name, stream, conflate):
+        print(name, stream.name, conflate)
+        raise SystemExit(0)
+
+      msgq.visionipc.VisionIpcClient = record_subscription
+    """),
+    encoding="utf-8",
+  )
+  paths = [str(tmp_path), os.environ.get("PYTHONPATH", "")]
+  monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, paths)))
+
+  async def exercise():
+    process = await road_camera.start_camera(camera)
+    try:
+      stdout, _ = await asyncio.wait_for(process.communicate(), timeout=10)
+      assert process.returncode == 0
+      assert stdout.decode().strip() == f"camerad {stream} True"
+    finally:
+      if process.returncode is None:
+        await road_camera.stop_camera(process, None)
 
   asyncio.run(exercise())

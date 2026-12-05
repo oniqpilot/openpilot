@@ -158,7 +158,7 @@ function start() {
       }
       bitmap.close();
     } catch {
-      if (current === generation) stop("영상을 표시할 수 없습니다. 다시 시작해 주세요.");
+      if (current === generation && revision === frameRevision) stop("영상을 표시할 수 없습니다. 다시 시작해 주세요.");
     } finally {
       decoding = false;
     }

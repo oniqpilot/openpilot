@@ -8,12 +8,17 @@ import { roadCameraProof } from "../src/features/road_camera_pairing.js";
 
 const source = readFileSync(new URL("../src/entries/road_camera.js", import.meta.url), "utf8").replace(/^import .*;\n/, "");
 
-function page(hidden = false) {
-  const calls = { clear: 0, draws: 0 };
+function page(hidden = false, decode = async () => ({ width: 768, height: 434, close() {} })) {
+  const calls = { clear: 0, draws: 0, fills: [], strokes: [] };
+  let path;
   const context = {
     clearRect() { calls.clear++; },
     drawImage() { calls.draws++; },
-    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+    fillRect(...rect) { calls.fills.push(rect); },
+    beginPath() { path = []; },
+    moveTo(...point) { path.push(point); },
+    lineTo(...point) { path.push(point); },
+    stroke() { calls.strokes.push([this.strokeStyle, path]); },
   };
   const elements = Object.fromEntries(["frame", "status", "placeholder", "toggle", "pairing", "pin", "camera", "camera-mode", "camera-label", "main-legend", "wide-notice"].map(id => [
     id, { value: "", style: {}, events: {}, addEventListener(name, fn) { this.events[name] = fn; }, focus() {}, setAttribute(name, value) { this[name] = value; } },
@@ -31,7 +36,7 @@ function page(hidden = false) {
     document, WebSocket, roadCameraProof, location: { protocol: "http:", host: "device:4561" },
     performance: { now: () => 1000 }, setInterval() {},
     window: { addEventListener(name, fn) { events[name] = fn; } },
-    createImageBitmap: async () => ({ width: 768, height: 434, close() {} }),
+    createImageBitmap: decode,
   });
   const submit = () => elements.toggle.events.click();
   return { elements, document, events, sockets, calls, submit };
@@ -145,8 +150,15 @@ test("wide switch clears the main frame and recovers within the same session", a
   const message = data => ws.onmessage({ data: JSON.stringify(data) });
   const mode = h.elements["camera-mode"];
   assert.equal(mode.disabled, true);
+  const center = [[384, 7], [384, 427]];
   await message({ type: "status", state: "connecting", camera: "road" });
+  await message({ type: "guide", camera: "road", top: 0.25, bottom: 0.75, target: 0.5, horizon: [0.25, 0.5] });
   await ws.onmessage({ data: {} });
+  assert.deepEqual(h.calls.fills, [[0, 108.5, 768, 217]]);
+  assert.deepEqual(h.calls.strokes.filter(([color]) => color === "#fff"), [["#fff", center]]);
+  assert.deepEqual(h.calls.strokes.filter(([color]) => color === "#ffe070")[0], ["#ffe070", [[0, 217], [768, 217]]]);
+  assert.deepEqual(h.calls.strokes.filter(([color]) => color === "#6eebff"), [["#6eebff", [[0, 108.5], [768, 217]]]]);
+  h.calls.fills.length = h.calls.strokes.length = 0;
   mode.events.click();
   assert.deepEqual(JSON.parse(ws.sent[0]), { type: "switch", camera: "wide" });
   await ws.onmessage({ data: {} });
@@ -155,6 +167,8 @@ test("wide switch clears the main frame and recovers within the same session", a
   await message({ type: "guide", camera: "wide" });
   await ws.onmessage({ data: {} });
   assert.equal(h.calls.draws, 2);
+  assert.deepEqual(h.calls.fills, []);
+  assert.deepEqual(h.calls.strokes, [["#000c", center], ["#fff", center]]);
   assert.equal(h.elements["main-legend"].hidden, true);
   assert.equal(h.elements["wide-notice"].hidden, false);
   await message({ type: "status", state: "unavailable", camera: "wide", message: "광각 영상이 없습니다" });
@@ -162,4 +176,26 @@ test("wide switch clears the main frame and recovers within the same session", a
   mode.events.click();
   assert.deepEqual(JSON.parse(ws.sent[1]), { type: "switch", camera: "road" });
   assert.equal(h.sockets.length, 1);
+});
+
+test("rejecting a stale road decode after switching leaves the wide session active", async () => {
+  let rejectRoad;
+  const roadDecode = new Promise((_, reject) => { rejectRoad = reject; });
+  const h = page(false, data => data.road ? roadDecode : Promise.resolve({ width: 768, height: 434, close() {} }));
+  h.elements.pin.value = "1234";
+  h.submit();
+  const ws = h.sockets[0];
+  const message = data => ws.onmessage({ data: JSON.stringify(data) });
+  await message({ type: "status", state: "connecting", camera: "road" });
+  const staleFrame = ws.onmessage({ data: { road: true } });
+  h.elements["camera-mode"].events.click();
+  await message({ type: "status", state: "connecting", camera: "wide", message: "wide connecting" });
+  rejectRoad(new Error("stale road decode"));
+  await staleFrame;
+  assert.equal(ws.closed, false);
+  assert.equal(h.elements.pin.disabled, true);
+  assert.equal(h.elements.status.textContent, "wide connecting");
+  await ws.onmessage({ data: {} });
+  assert.equal(h.calls.draws, 1);
+  assert.equal(h.elements.status.textContent, "실시간 광각 영상");
 });

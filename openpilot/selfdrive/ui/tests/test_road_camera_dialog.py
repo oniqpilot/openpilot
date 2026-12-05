@@ -287,3 +287,25 @@ def test_wide_toggle_releases_camera_and_times_out(preview, mocker):
   preview._handle_mouse_release(toggle)
   assert preview._camera.stream_type == road.VisionStreamType.VISION_STREAM_ROAD
   assert preview._camera.client is not None
+
+
+def test_wide_frame_draws_reference_guide(preview, mocker):
+  preview._handle_mouse_release(rl.Vector2(250, 20))
+  wide = preview._camera
+  frame = SimpleNamespace(width=1344, height=760)
+  wide.client.recv.return_value = frame
+  render_textures = mocker.patch.object(wide, "_render_textures")
+  for name in ("begin_scissor_mode", "end_scissor_mode", "draw_rectangle_rec", "draw_rectangle_rounded"):
+    mocker.patch.object(rl, name)
+  lines = mocker.patch.object(rl, "draw_line_ex")
+  label = mocker.patch.object(road, "gui_label")
+  road_guide = mocker.patch.object(road, "draw_guide")
+
+  preview._render(preview.rect)
+
+  assert wide.frame is frame
+  render_textures.assert_called_once()
+  assert road.WIDE_NOTICE in [call.args[1] for call in label.call_args_list]
+  road_guide.assert_not_called()
+  assert lines.call_count == 2
+  assert lines.call_args.args[:2] == ((268, 7), (268, 233))

@@ -218,7 +218,13 @@ async def ws_road_camera(request):
       if pending_camera is not None:
         camera, pending_camera = pending_camera, None
         await status(ws, "앞 카메라 영상에 연결 중입니다.", camera=camera, state="connecting")
-        process = await start_camera(camera)
+        try:
+          process = await start_camera(camera)
+        except OSError:
+          if camera == Camera.ROAD:
+            raise
+          await status(ws, WIDE_UNAVAILABLE, camera=camera, state="unavailable")
+          continue
         last_frame = time.monotonic()
         last_guide = None
         frame = asyncio.create_task(read_frame(process.stdout))
