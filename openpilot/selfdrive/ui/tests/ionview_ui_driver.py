@@ -431,7 +431,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     marker.touch()
     staged_record.write_record(str(finalized), branch, commit, version, notes)
 
-  vehicle = {"gear": "park", "speed": 0.0, "age_ns": 0}
+  vehicle = {"gear": "park", "speed": 0.0, "age_ns": 1_000_000_000}
 
   def publish_car_state():
     sample = messaging.new_message("carState", valid=True)
@@ -486,10 +486,12 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     take_apply()
 
   if scenario == "update_parked":
+    from pytest import MonkeyPatch
     from openpilot.system.ui.widgets import Widget
 
     branch = "ionpilot"
     ui_state.started = True
+    set_vehicle()
     stage(branch, remote_c)
     publish(branch, remote=remote_d)
     release(branch, "2026.12.2", ["펼쳐 보기 개선"], commit=remote_d)
@@ -549,7 +551,28 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["reboot_after_shift"] = take_apply(), params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists()
     set_vehicle()
     run()
-    out["apply_in_park"] = screen.apply_controller.confirm((branch, remote_c)) and take_apply()
+    real_fresh = screen.staged_check.fresh
+
+    def check_with_queued_sample(gear):
+      def slow_check(pick):
+        time.sleep(0.30)
+        assert not screen.update_allowed(), "the cached sample expired while the UI was blocked"
+        vehicle.update(gear=gear)
+        return real_fresh(pick)
+      return slow_check
+
+    for result, gear in (("apply_after_slow_check_in_drive", "drive"), ("apply_after_slow_check_in_park", "park")):
+      set_vehicle()
+      with MonkeyPatch.context() as patch:
+        patch.setattr(screen.staged_check, "fresh", check_with_queued_sample(gear))
+        patch.setattr(ui_state.sm, "update", lambda _: publish_car_state())
+        out[result] = screen.apply_controller.confirm((branch, remote_c))
+    out["apply_in_park"] = take_apply()
+
+    ui_state.started = False
+    set_vehicle("drive", age_ns=1_000_000_000)
+    run()
+    out["offroad"] = status()
 
     layout.dismiss()
     run(0.6)
@@ -860,8 +883,11 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     set_vehicle("drive", 1.0)
     run(1.5)
     out["onroad"] = top()
-    ui_state.started = False
     set_vehicle()
+    run(1.5)
+    out["powered_park_prompt"] = top()
+    ui_state.started = False
+    set_vehicle("drive", age_ns=1_000_000_000)
     run(1.5)
     out["parked_again"] = top()
 
@@ -953,7 +979,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     tap_prompt("_now_btn")
     out["onroad_tap"] = params.get_bool("DoReboot")
     ui_state.started = False
-    set_vehicle()
+    set_vehicle("drive", age_ns=1_000_000_000)
     run(1.5)
     tap_prompt("_now_btn")
     out["confirmed"] = params.get_bool("DoReboot")

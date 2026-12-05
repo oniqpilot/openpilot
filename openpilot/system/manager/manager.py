@@ -207,9 +207,9 @@ def manager_thread(update_status: UpdateStatus) -> None:
   update_screen = screen_params()
   update_screen.remove(SCREEN_KEY)
 
-  def parked_now() -> bool:
+  def update_allowed_now() -> bool:
     sm.update(0)
-    return car_state_parked(sm)
+    return not sm["deviceState"].started or car_state_parked(sm)
 
   def check_staged_update() -> dict | None:
     pick = resolve_pick(params.get("IonpilotTargetBranch"), params.get("GitBranch"), HARDWARE.get_device_type())
@@ -223,7 +223,6 @@ def manager_thread(update_status: UpdateStatus) -> None:
 
   started_prev = False
   ignition_prev = False
-  last_parked: bool | None = None
 
   while True:
     sm.update(1000)
@@ -254,10 +253,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
     not_run = ignore if xiaoge_ready else [*ignore, 'xiaoge_data']
     ui = managed_processes["ui"].proc
     parked_status = car_state_park_status(sm)
-    if parked_status is not None:
-      last_parked = parked_status
     parked_session = parked_screen_active(update_screen, ui is not None and ui.is_alive(), parked_status is True)
-    should_run_updated = enable_updated(started, params, sm['carParams'], parked_session=parked_session, last_parked=last_parked)
+    should_run_updated = enable_updated(started, params, sm['carParams'], parked_session=parked_session, parked_status=parked_status)
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
                    should_run={"updated": should_run_updated})
 
@@ -284,7 +281,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
       pass
 
     # Exit main loop when uninstall/shutdown/reboot is needed
-    accept_apply(params, parked_now, FINALIZED, check_staged_update)
+    accept_apply(params, update_allowed_now, FINALIZED, check_staged_update)
     shutdown = False
     for param in ("DoUninstall", "DoShutdown", "DoReboot"):
       if params.get_bool(param):

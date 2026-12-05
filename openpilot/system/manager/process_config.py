@@ -72,9 +72,9 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 def enable_updated(started: bool, params: Params, CP: car.CarParams, *, parked_session: bool = False,
-                   last_parked: bool | None = None) -> bool:
-  # An offroad transition can be caused by a fault even while the car is moving.
-  return (parked_session or (not started and last_parked is not False)) and params.get_bool("SoftwareMenu")
+                   parked_status: bool | None = None) -> bool:
+  # Fresh unsafe telemetry can outlive the offroad transition. Resume offroad scheduling once it expires.
+  return (parked_session or (not started and parked_status is not False)) and params.get_bool("SoftwareMenu")
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)

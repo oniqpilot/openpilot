@@ -5,7 +5,7 @@ it read, so the table is testable without params, files or a window.
   ready      a staged build (the update card's S: staged_record.installable() for the one sampled pick, and not the
              running commit) - the notice 「업데이트 준비됐어요」 shows
   prompted   eligible for the automatic question and the user has not chosen 「나중에」 for this build
-  applying   the user confirmed in Park and the launcher check passed on the tap; the manager still has to accept it
+  applying   the user confirmed offroad or while parked and the launcher check passed on the tap; the manager still has to accept it
 
 「나중에」 is kept per UI process, keyed by the staged build (branch, commit), including across restaging.
 """

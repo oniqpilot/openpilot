@@ -5,7 +5,7 @@ import pytest
 
 from openpilot.cereal import car, messaging
 from openpilot.common.params import Params
-from openpilot.common.vehicle_parked import car_state_parked
+from openpilot.common.vehicle_parked import car_state_park_status, car_state_parked
 from openpilot.selfdrive.ionview import parked_update, staged_record
 from openpilot.system.manager.process_config import enable_updated
 
@@ -53,11 +53,17 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   moving = car_state("drive", 1.)
 
   def may_run(sm, ui_running=True, started=True):
-    active = parked_update.parked_screen_active(params, ui_running, car_state_parked(sm))
-    return enable_updated(started, params, cp, parked_session=active)
+    status = car_state_park_status(sm)
+    active = parked_update.parked_screen_active(params, ui_running, status is True)
+    return enable_updated(started, params, cp, parked_session=active, parked_status=status)
 
   assert may_run(parked, started=False)
-  assert not enable_updated(False, params, cp, last_parked=False)
+  unsafe = car_state("drive", valid=False)
+  assert not may_run(unsafe, started=False)
+  assert not may_run(moving, started=False)
+  unsafe.logMonoTime["carState"] = 1
+  assert may_run(unsafe, started=False)
+  assert not may_run(unsafe)
   assert not may_run(parked)
   screen.update(True, now)
   assert may_run(parked)

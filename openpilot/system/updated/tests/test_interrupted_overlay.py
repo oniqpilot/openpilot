@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from openpilot.common.params import Params
 from openpilot.selfdrive.ionview import staged_record
 from openpilot.system.updated import updated
 
@@ -21,8 +22,6 @@ def test_restart_rebuilds_interrupted_overlay_and_keeps_completed_stage(tmp_path
   branch, commit = "ionpilot", "a" * 40
   staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
   in_progress = staging / ".fetch_in_progress"
-  if interrupted:
-    in_progress.touch()
   for key, path in {
     "BASEDIR": base, "STAGING_ROOT": staging, "FINALIZED": finalized,
     "OVERLAY_MERGED": staging / "merged", "OVERLAY_UPPER": staging / "upper",
@@ -32,13 +31,57 @@ def test_restart_rebuilds_interrupted_overlay_and_keeps_completed_stage(tmp_path
   monkeypatch.setattr(updated.os, "sync", lambda: None)
   monkeypatch.setattr(updated.os.path, "ismount", lambda _: True)
   commands = []
-  monkeypatch.setattr(updated, "run", lambda cmd, cwd=None: commands.append(cmd) or "")
+  merged = staging / "merged"
+  merged.mkdir()
+  lock = merged / "fetch.lock"
+
+  def run(cmd, cwd=None):
+    commands.append(cmd)
+    if cmd[:2] == ["git", "fetch"]:
+      assert cwd == str(merged)
+      lock.touch()
+      raise KeyboardInterrupt
+    return ""
+
+  monkeypatch.setattr(updated, "run", run)
+  if interrupted:
+    monkeypatch.setattr(updated, "setup_git_options", lambda _: None)
+    updater = updated.Updater()
+    monkeypatch.setattr(updater, "resolve_now", lambda: branch)
+    with pytest.raises(KeyboardInterrupt):
+      updater.fetch_update()
+    assert in_progress.exists() and lock.exists()
+    assert not marker.exists()
+    commands.clear()
+
   updated.init_overlay()
   if interrupted:
     assert commands[0][:3] == ["sudo", "umount", "-l"]
-    assert not in_progress.exists()
+    assert not in_progress.exists() and not lock.exists()
     assert not marker.exists()
     assert not Path(finalized, staged_record.RECORD).exists()
   else:
     assert commands[0][0] == "find" and len(commands) == 1
     assert staged_record.installable(str(finalized), branch, head=lambda: commit)
+
+
+def test_interrupted_agnos_flash_clears_update_alert(monkeypatch):
+  from openpilot.system.hardware.tici import agnos
+
+  params = Params()
+  alert = "Offroad_NeosUpdate"
+  assert params.get(alert) is None
+  monkeypatch.setattr(updated.HARDWARE, "get_os_version", lambda: "old")
+  monkeypatch.setattr(updated, "run", lambda *_: "new\nagnos.json")
+  monkeypatch.setattr(updated, "set_consistent_flag", lambda _: None)
+  monkeypatch.setattr(agnos, "get_target_slot_number", lambda: 1)
+
+  def interrupt_flash(manifest, slot, _logger):
+    assert manifest == f"{updated.OVERLAY_MERGED}/agnos.json" and slot == 1
+    assert params.get(alert) is not None
+    raise KeyboardInterrupt
+
+  monkeypatch.setattr(agnos, "flash_agnos_update", interrupt_flash)
+  with pytest.raises(KeyboardInterrupt):
+    updated.handle_agnos_update()
+  assert params.get(alert) is None

@@ -49,18 +49,18 @@ class UpdateScreenLease:
       self.last_write = None
 
 
-def accept_apply(params: Params, parked: Callable[[], bool], finalized: str, check: Callable[[], dict | None]) -> bool:
+def accept_apply(params: Params, allowed: Callable[[], bool], finalized: str, check: Callable[[], dict | None]) -> bool:
   request = params.get(APPLY_KEY)
   if request is None:
     return False
   params.remove(APPLY_KEY)
-  if not isinstance(request, dict) or not recent(request.get("time"), monotonic_ms()) or not parked():
+  if not isinstance(request, dict) or not recent(request.get("time"), monotonic_ms()) or not allowed():
     return False
   record = check()
   if record is None or (request.get("branch"), request.get("commit")) != (record["branch"], record["commit"]):
     return False
   branch, commit = record["branch"], record["commit"]
-  if not parked():
+  if not allowed():
     return False
   try:
     approve(finalized, branch, commit)
@@ -69,7 +69,7 @@ def accept_apply(params: Params, parked: Callable[[], bool], finalized: str, che
     return False
   current = read_record(finalized)
   if (not Path(finalized, MARKER).is_file() or current is None
-      or (current["branch"], current["commit"]) != (branch, commit) or not parked()):
+      or (current["branch"], current["commit"]) != (branch, commit) or not allowed()):
     consume_approval(finalized, branch, commit)
     return False
   params.put_bool("DoReboot", True)

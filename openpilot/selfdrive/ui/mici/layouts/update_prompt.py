@@ -1,8 +1,8 @@
-"""「지금 업데이트할까요? 약 N분 걸려요」 [지금 업데이트] [나중에]: asked when parked (offroad) with a ready build, on top
+"""「지금 업데이트할까요? 약 N분 걸려요」 [지금 업데이트] [나중에]: asked offroad or in Park at standstill with a ready build, on top
 of the main layout only (never over settings, onboarding or another screen). update_apply decides; the settings
 screen's apply_controller holds 「나중에」 and is the one apply path (the card's 재부팅해서 적용 uses it too).
 
-The question closes by itself when the build stops being ready or the car goes onroad; that is not 「나중에」, so it
+The question closes by itself when the build stops being ready or updates become unavailable; that is not 「나중에」, so it
 comes back when parked again. It has no swipe-back: a system pop also fires the back callback, so only the buttons
 choose.
 """
@@ -13,7 +13,7 @@ import pyray as rl
 from openpilot.selfdrive.ionview.update_apply import Phase
 from openpilot.selfdrive.ui.ionpilot_update import prompt_text
 from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as update_screen
-from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import GREY, WHITE, StagedUpdateButton, offroad, update_allowed
+from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import GREY, WHITE, StagedUpdateButton, update_allowed
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
@@ -66,7 +66,7 @@ class UpdatePrompt(NavScroller):
                                        icon=gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
     self._later_btn = StagedUpdateButton(tr("later"), self._actionable_key, self._later)
     for button in (self._now_btn, self._later_btn):
-      button.set_enabled(lambda: offroad() and update_allowed() and not _controller().state.applying)
+      button.set_enabled(lambda: update_allowed() and not _controller().state.applying)
     self._next_poll = 0.0
     self._scroller.add_widgets([self._card, self._now_btn, self._later_btn])
 
@@ -79,12 +79,12 @@ class UpdatePrompt(NavScroller):
     self._refresh_or_close()
 
   def _refresh(self) -> bool:
-    """False when there is nothing to ask any more (the build is gone, or onroad); applying keeps the screen."""
+    """False when there is nothing to ask any more (the build or eligibility is gone); applying keeps the screen."""
     self._next_poll = time.monotonic() + POLL_S
     staged = update_screen.ready_now()
     if _controller().state.applying:
       return True
-    if staged is None or not (offroad() and update_allowed()):
+    if staged is None or not update_allowed():
       self._card.polled_key = None
       return False
     ready = tr("Your update is ready")
@@ -132,9 +132,9 @@ _prompt: UpdatePrompt | None = None
 
 
 def open_prompt() -> None:
-  """Show the question (the notice's tap, or PromptTick). Offroad with a ready build only."""
+  """Show the question (the notice's tap, or PromptTick). Requires an eligible vehicle state and a ready build."""
   global _prompt
-  if not (offroad() and update_allowed()) or update_screen.ready_now() is None:
+  if not update_allowed() or update_screen.ready_now() is None:
     return
   if _prompt is None:
     _prompt = UpdatePrompt()

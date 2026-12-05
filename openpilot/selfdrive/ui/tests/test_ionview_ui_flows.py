@@ -208,7 +208,10 @@ def test_powered_parked_update_and_live_revocation():
   assert r["back_in_park"] == [[True] * 5, True]
   assert r["apply_queued"] is True
   assert r["reboot_after_shift"] == [False, False, False]
+  assert r["apply_after_slow_check_in_drive"] is False
+  assert r["apply_after_slow_check_in_park"] is True
   assert r["apply_in_park"] is True
+  assert r["offroad"] == [[True] * 5, False]
   assert r["closed"] is True
 
 
@@ -367,6 +370,7 @@ def test_parked_with_a_ready_build_the_device_asks(prompt_run):
 def test_driving_off_closes_the_question_without_postponing_it(prompt_run):
   r = prompt_run
   assert r["onroad"] == "Main"
+  assert r["powered_park_prompt"] == "UpdatePrompt"
   assert r["parked_again"] == "UpdatePrompt"
 
 

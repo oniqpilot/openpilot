@@ -46,12 +46,14 @@ GREY = rl.Color(0xAA, 0xAA, 0xAA, 255)
 NOTE_GREY = rl.Color(200, 200, 200, 255)
 
 
-def offroad() -> bool:
-  return ui_state.is_offroad()
-
-
 def update_allowed() -> bool:
-  return car_state_parked(ui_state.sm)
+  return ui_state.is_offroad() or car_state_parked(ui_state.sm)
+
+
+def update_allowed_now() -> bool:
+  # The staged Git and overlay checks can outlast the sample used to draw the button.
+  ui_state.sm.update(0)
+  return update_allowed()
 
 
 staged_check = StagedCheck(updater.FINALIZED, install_dir=updater.BASEDIR)  # the launcher's install check on the staged build
@@ -83,11 +85,11 @@ class ApplyController:
     return self._state
 
   def phase(self) -> Phase:
-    return update_apply.phase(self.state, ready_now(), offroad() and update_allowed())
+    return update_apply.phase(self.state, ready_now(), update_allowed())
 
   def later(self, expected: tuple[str, str] | None) -> bool:
     staged = ready_now(fresh=True)
-    if staged is None or staged.key != expected or not (offroad() and update_allowed()):
+    if staged is None or staged.key != expected or not update_allowed_now():
       return False
     self._state = update_apply.choose_later(self.state, staged)
     return True
@@ -98,7 +100,7 @@ class ApplyController:
     if self.state.applying:
       return True
     staged = ready_now(fresh=True)
-    if staged is None or staged.key != expected or not update_allowed():
+    if staged is None or staged.key != expected or not update_allowed_now():
       return False
     ui_state.params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": staged.branch, "commit": staged.commit})
     self._state = update_apply.confirm(self.state, staged, offroad=True)
@@ -424,7 +426,7 @@ class IonpilotUpdateLayout(NavScroller):
     self._channel_btn.set_value(channel_value(shown_pick(ui_state.params, DEVICE_TYPE)))
 
   def _update_state(self):
-    self._lease.update(update_allowed() and not self.is_dismissing, monotonic_ms())
+    self._lease.update(car_state_parked(ui_state.sm) and not self.is_dismissing, monotonic_ms())
     super()._update_state()
     if self._pending is not None and not self._pending.responded:
       # every frame until updated picks it up: a quick check could start and finish between two polls
@@ -440,7 +442,7 @@ class IonpilotUpdateLayout(NavScroller):
 
   def show_event(self):
     super().show_event()
-    self._lease.update(update_allowed(), monotonic_ms())
+    self._lease.update(car_state_parked(ui_state.sm), monotonic_ms())
     self._follow_pending()  # a pass may have finished while the screen was away
     self._show(current_view(self._pending))
     self._refresh_settings()
