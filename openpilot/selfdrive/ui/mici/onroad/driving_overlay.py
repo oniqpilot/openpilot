@@ -1,0 +1,31 @@
+import pyray as rl
+
+from openpilot.cereal import car
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.onroad.driver_preview import DriverPreview
+from openpilot.system.ui.widgets import Widget
+
+
+class DrivingOverlay(Widget):
+  """The device HUD, alerts and driver monitoring over the QR or clock."""
+
+  def __init__(self):
+    super().__init__()
+    self._hud = HudRenderer(show_date_time=False)
+    self._alerts = AlertRenderer()
+    self._driver_preview = DriverPreview(compact=True)
+
+  def _render(self, rect: rl.Rectangle):
+    alert, fading_out = self._alerts.will_render()
+    steer_required = alert is not None and alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
+    self._hud.set_can_draw_top_icons(alert is None)
+    self._hud.set_wheel_critical_icon(steer_required and not fading_out)
+    content = rl.Rectangle(rect.x, rect.y, rect.width - SIDE_PANEL_WIDTH, rect.height)
+    self._hud.render(content)
+
+    # Leave the steering wheel and exclamation point visible beside takeover text.
+    inset = 100 if steer_required else 0
+    self._alerts.render(rl.Rectangle(content.x + inset, content.y, content.width - inset, content.height))
+    self._driver_preview.draw_onroad(rect, alert is not None)

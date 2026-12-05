@@ -100,3 +100,34 @@ def test_mici_removes_dashcam_advisories_but_keeps_safety_alerts(event, suppress
     assert alert.text2 == ss.alertText2
     if event.startswith("startupNoSecOcKey"):
       assert alert.text1 != ss.alertText1
+
+
+def test_changed_digit_draws_a_folding_flap(monkeypatch):
+  clock = flip_clock.FlipClock()
+  rect = rl.Rectangle(0, 0, 536, 240)
+  wall = [int(time.mktime((2026, 12, 6, 17, 23, 59, 0, 0, -1)))]
+  monkeypatch.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall[0], localtime=time.localtime, strftime=time.strftime))
+  halves = []
+
+  def draw(rect, color):
+    if color in (flip_clock.UPPER, flip_clock.LOWER):
+      halves.append((rect.x, rect.y, rect.height))
+
+  monkeypatch.setattr(rl, "draw_rectangle_rec", draw)
+  clock.draw(rect, 0.0, False)
+  assert len(halves) == 8
+  wall[0] += 1
+  clock.draw(rect, 0.1, False)
+  halves.clear()
+  clock.draw(rect, 0.34, False)
+  changed_x = flip_clock.clock_geometry(False)[1][-1]
+  folded = [(x, y, height) for x, y, height in halves if height < 58]
+  assert len(folded) == 1
+  x, y, height = folded[0]
+  assert x == changed_x
+  assert 0 < height < 58
+  assert y + height == 117
+  halves.clear()
+  clock.draw(rect, 0.66, False)
+  assert len(halves) == 8
+  assert all(height == 58 for _, _, height in halves)

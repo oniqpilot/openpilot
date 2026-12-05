@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 import pyray as rl
 
-from openpilot.selfdrive.ui.mici.layouts.flip_clock import FlipClock
+from openpilot.selfdrive.ui.mici.layouts.flip_clock import BACKGROUND, FlipClock
 from openpilot.selfdrive.ui.ionview_pairing import PAIRING_QR_SIZE, PairingState
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
@@ -13,12 +13,12 @@ from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
 class HioniqConnectPanel(Widget):
   def __init__(self, state: PairingState, setup_done: Callable[[], bool], show_seconds: Callable[[], bool],
-               alerts: Widget | None = None):
+               driving_overlay: Widget | None = None):
     super().__init__()
     self._state = state
     self._setup_done = setup_done
     self._show_seconds = show_seconds
-    self._alerts = alerts
+    self._driving_overlay = driving_overlay
     self._clock = FlipClock()
     self._next_setup_check = 0.0
     self._last_frame = float("-inf")
@@ -35,27 +35,41 @@ class HioniqConnectPanel(Widget):
       self._configured = self._setup_done()
       self._next_setup_check = now + 0.5
     self._last_frame = now
+    clock_rect = rect
+    if self._driving_overlay is not None:
+      rl.draw_rectangle_rec(rect, BACKGROUND)
+      # The wheel sits above the clock and the speed and DM displays sit below it.
+      clock_rect = rl.Rectangle(rect.x, rect.y + 40, rect.width, 104)
     if self._configured:
-      self._clock.draw(rect, now, self._show_seconds())
+      self._clock.draw(clock_rect, now, self._show_seconds())
     else:
       self._render_pairing(rect, now)
-    if self._alerts is not None:
-      self._alerts.render(rect)
+    if self._driving_overlay is not None:
+      self._driving_overlay.render(rect)
 
   def _render_pairing(self, rect: rl.Rectangle, now: float):
     self._state.refresh(now)
     view = self._state.view
     self._qr.set_data(view.url)
 
-    qr_rect = rl.Rectangle(rect.x + 24, rect.y + (rect.height - PAIRING_QR_SIZE) / 2, PAIRING_QR_SIZE, PAIRING_QR_SIZE)
+    if self._driving_overlay is not None:
+      qr_rect = rl.Rectangle(rect.x + rect.width - 181, rect.y + 25, 110, 110)
+      x, width = rect.x + 109, qr_rect.x - rect.x - 119
+      hint_y, brand_y, brand_size = 66, 88, 36
+    else:
+      qr_rect = rl.Rectangle(rect.x + 24, rect.y + (rect.height - PAIRING_QR_SIZE) / 2, PAIRING_QR_SIZE, PAIRING_QR_SIZE)
+      x = qr_rect.x + qr_rect.width + 4
+      width = rect.x + rect.width - x - 24
+      hint_y, brand_y, brand_size = 28, 62, 60
     if not self._qr.render(qr_rect):
       rl.draw_rectangle_rounded(qr_rect, 0.08, 8, rl.Color(38, 38, 38, 255))
       self._unavailable.set_text(view.qr_unavailable_text)
+      if self._driving_overlay is not None:
+        self._unavailable.render(rl.Rectangle(x, rect.y + hint_y, width, 54))
+        return
       self._unavailable.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
 
-    x = qr_rect.x + qr_rect.width + 4
-    width = rect.x + rect.width - x - 24
-    gui_label(rl.Rectangle(x, rect.y + 28, width, 32), tr("Scan with the Hioniq app"), 24, rl.LIGHTGRAY,
+    gui_label(rl.Rectangle(x, rect.y + hint_y, width, 32), tr("Scan with the Hioniq app"), 20 if self._driving_overlay else 24, rl.LIGHTGRAY,
               font_weight=FontWeight.SEMI_BOLD, alignment=TextAlignment.LEFT)
-    gui_label(rl.Rectangle(x, rect.y + 62, width, 68), "Hioniq", 60, rl.WHITE,
+    gui_label(rl.Rectangle(x, rect.y + brand_y, width, brand_size + 8), "Hioniq", brand_size, rl.WHITE,
               font_weight=FontWeight.BOLD, alignment=TextAlignment.LEFT)

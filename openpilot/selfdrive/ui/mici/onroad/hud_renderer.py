@@ -175,8 +175,9 @@ class TurnIntent(Widget):
 
 
 class HudRenderer(Widget):
-  def __init__(self):
+  def __init__(self, show_date_time: bool = True):
     super().__init__()
+    self._show_date_time = show_date_time
     self._overlay = OverlayLayer(1)
     self._overlay_state = None
     self._traffic_light_info = None
@@ -523,7 +524,7 @@ class HudRenderer(Widget):
     # --------------------------------------------------------------------------
     time_block_right = time_x
 
-    if show_date_time != 0:
+    if self._show_date_time and show_date_time != 0:
       weekdays_ko = ["일", "월", "화", "수", "목", "금", "토"]
       # Python weekday(): 월=0 ... 일=6 이라서 C tm_wday 스타일로 변환
       weekday = weekdays_ko[(now.weekday() + 1) % 7]

@@ -60,6 +60,8 @@ def main(scenario: str) -> dict:
       out[f"{name}_off"] = params.get_bool(key)
     return out
 
+  if scenario == "mici_clock":
+    return drive_mici_clock(params)
   if scenario == "mici_home":
     return drive_home(params, run)
   if scenario == "mici_driving_labels":
@@ -187,6 +189,141 @@ def main(scenario: str) -> dict:
     return out
 
   raise SystemExit(f"unknown scenario {scenario}")
+
+
+def drive_mici_clock(params):
+  from pathlib import Path
+
+  from pytest import MonkeyPatch
+
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.ui.mici.layouts.flip_clock import UPPER
+  from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
+  from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
+  from openpilot.selfdrive.ui.mici.onroad import hud_renderer
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MousePos, gui_app
+
+  params.put("CarSelected3", "test vehicle")
+  params.put_bool("MiciClockShowSeconds", False)
+  ui_state.started = True
+  ui_state.started_frame = ui_state.sm.frame
+  ui_state.is_metric = True
+  ui_state.lat_active = True
+  screen = MiciMainLayout()
+  panel = screen._onroad_layout
+
+  car_state = messaging.new_message("carState", valid=True)
+  car_state.carState.vEgo = 20
+  car_state.carState.vCruiseCluster = 90
+  car_state.carState.gearShifter = "drive"
+  driver = messaging.new_message("driverStateV2", valid=True)
+  dm = messaging.new_message("driverMonitoringState", valid=True)
+  dm.driverMonitoringState.activePolicy = "vision"
+  dm.driverMonitoringState.visionPolicyState.faceDetected = True
+  driver.driverStateV2.leftDriverData.faceOrientation = [0.0, 0.0, 0.0]
+  driver.driverStateV2.leftDriverData.faceOrientationStd = [0.1, 0.1, 0.1]
+  driver.driverStateV2.leftDriverData.leftEyeProb = 1.0
+  driver.driverStateV2.leftDriverData.rightEyeProb = 1.0
+  state = messaging.new_message("selfdriveState", valid=True)
+  state.selfdriveState.enabled = True
+  state.selfdriveState.active = True
+
+  def feed():
+    now = time.monotonic()
+    driver.driverStateV2.frameId += 1
+    for msg in (car_state, driver, dm, state):
+      msg.logMonoTime = int(now * 1e9)
+    ui_state.sm.update_msgs(now, [msg.as_reader() for msg in (car_state, driver, dm, state)])
+
+  rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+  folder = os.environ.get("MICI_CLOCK_SHOTS")
+
+  def draw(name=None):
+    feed()
+    rl.begin_drawing()
+    rl.clear_background(rl.BLACK)
+    panel.render(rect)
+    if folder and name:
+      rl.rl_draw_render_batch_active()
+      image = rl.load_image_from_screen()
+      try:
+        assert (image.width, image.height) == (536, 240)
+        assert rl.export_image(image, str(Path(folder) / (name + ".png")))
+      finally:
+        rl.unload_image(image)
+    rl.end_drawing()
+
+  overlay = panel._driving_overlay
+  labels = overlay._alerts._alert_text1_label
+  draws = []
+  text = []
+  speed_text = []
+  wheel_tints = []
+  extra_textures = []
+  alert_text = []
+
+  with MonkeyPatch.context() as patch:
+    def observe(obj, name, record):
+      original = getattr(obj, name)
+
+      def render(*args, **kwargs):
+        record(args)
+        return original(*args, **kwargs)
+
+      patch.setattr(obj, name, render)
+
+    observe(rl, "draw_text_ex", lambda args: text.append(args[1]))
+    observe(hud_renderer, "draw_text_ui_style", lambda args: speed_text.append(args[0]))
+    observe(rl, "draw_texture_pro", lambda args: wheel_tints.append(args[5]) if args[0].id == overlay._hud._txt_wheel.id else None)
+    observe(rl, "draw_texture_ex", lambda args: extra_textures.append(args[0].id))
+    observe(rl, "draw_rectangle_rec", lambda args: draws.append("clock") if args[1] == UPPER else None)
+
+    def record_alert(_):
+      draws.append("alert")
+      alert_text.append(labels.text)
+
+    observe(labels, "render", record_alert)
+    draw()
+    if folder:
+      time.sleep(0.55)  # Let the real set-speed animation settle in the capture.
+      draw("onroad-hud")
+    dm_labels = [label for label in text if label.startswith("DM ")]
+    state.selfdriveState.alertText1 = "Pay Attention"
+    state.selfdriveState.alertText2 = "Driver Distracted"
+    state.selfdriveState.alertType = "driverDistracted2/permanent"
+    state.selfdriveState.alertSize = "mid"
+    state.selfdriveState.alertStatus = "userPrompt"
+    state.selfdriveState.alertHudVisual = "steerRequired"
+    wheel_tints.clear()
+    extra_textures.clear()
+    text.clear()
+    for _ in range(12 if folder else 1):
+      draws.clear()
+      draw()
+    if folder:
+      draws.clear()
+      draw("onroad-steer-required")
+    wheel = any(tint.r > tint.g for tint in wheel_tints)
+    exclamation = overlay._hud._txt_exclamation_point.id in extra_textures
+    safety_text = alert_text[-1] if alert_text else ""
+    alert_over_clock = "clock" in draws and draws[-1] == "alert"
+    dm_during_alert = any(label.startswith("DM ") for label in text)
+
+  toggles = TogglesLayoutMici()
+  toggle = next(item for item in toggles._scroller.items if getattr(item, "param", None) == "MiciClockShowSeconds")
+  rl.begin_drawing()
+  toggles.render(rect)
+  rl.end_drawing()
+  hit = toggle._hit_rect
+  assert hit.width > 0 and hit.height > 0
+  tap = MousePos(hit.x + hit.width / 2, hit.y + hit.height / 2)
+  toggle._handle_mouse_release(tap)
+  after_tap = Params().get_bool("MiciClockShowSeconds")
+  toggle._handle_mouse_release(tap)
+  return {"dm_labels": dm_labels, "speed_text": speed_text, "wheel": wheel, "exclamation": exclamation,
+          "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
+          "toggle_on": after_tap, "toggle_off": not Params().get_bool("MiciClockShowSeconds")}
 
 
 def drive_phone_setup(params, run, top) -> dict:

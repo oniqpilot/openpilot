@@ -38,6 +38,16 @@ def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
   assert r["opened"] == "IonviewConnectLayout"
 
 
+def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
+  result = drive("mici_clock")
+  assert {"72", "90"} <= set(result["speed_text"])
+  assert result["dm_labels"]
+  assert result["wheel"] and result["exclamation"]
+  assert result["safety_text"] == "pay attention" and result["alert_over_clock"]
+  assert not result["dm_during_alert"]
+  assert result["toggle_on"] and result["toggle_off"]
+
+
 def test_big_ui_toggles_write_their_params_and_make_the_token():
   r = drive("big_toggles", BIG="1", SCALE="0.5")
   assert r["bridge_on"] == [True, True]

@@ -32,7 +32,7 @@ def layout(monkeypatch, mocker):
 
   home = Panel()
   home.set_callbacks = mocker.Mock()
-  monkeypatch.setattr(main, "AlertRenderer", Panel)
+  monkeypatch.setattr(main, "DrivingOverlay", Panel)
   monkeypatch.setattr(main, "HioniqConnectPanel", lambda *args, **kwargs: Panel())
   monkeypatch.setattr(main, "MiciHomeLayout", lambda: home)
   alerts = Panel()
