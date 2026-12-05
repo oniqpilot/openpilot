@@ -6,7 +6,8 @@ from openpilot.common.swaglog import cloudlog
 
 
 class QRCodeTexture:
-  def __init__(self):
+  def __init__(self, *, light_on_dark: bool = False):
+    self._light_on_dark = light_on_dark
     self._data: str | None = None
     self._texture: rl.Texture | None = None
 
@@ -32,7 +33,9 @@ class QRCodeTexture:
       )
       qr.add_data(normalized)
       qr.make(fit=True)
-      pil_image = qr.make_image(fill_color="black", back_color="white").convert("RGBA")
+      # Let the dark screen show through the background and four-module quiet zone.
+      fill_color, back_color = ("white", "transparent") if self._light_on_dark else ("black", "white")
+      pil_image = qr.make_image(fill_color=fill_color, back_color=back_color).convert("RGBA")
       pixels = np.asarray(pil_image, dtype=np.uint8)
 
       image = rl.Image()

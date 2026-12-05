@@ -27,7 +27,7 @@ class PhoneSetupGuide(NavWidget):
   def __init__(self, setup: PhoneSetup):
     super().__init__()
     self._setup = setup
-    self._qr = QRCodeTexture()
+    self._qr = QRCodeTexture(light_on_dark=True)
     self._next = 0.0
     self._active = False
     self._failed = False

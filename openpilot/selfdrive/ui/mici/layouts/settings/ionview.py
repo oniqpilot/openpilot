@@ -15,6 +15,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
+from openpilot.system.ui.widgets.nav_widget import NAV_BAR_HEIGHT, NAV_BAR_MARGIN
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.system.ui.widgets.slider import LargerSlider
 
@@ -34,7 +35,7 @@ class _PairingCard(Widget):
     super().__init__()
     self.set_rect(rl.Rectangle(0, 0, gui_app.width - 40, gui_app.height))
     self._state = state
-    self._qr = QRCodeTexture()
+    self._qr = QRCodeTexture(light_on_dark=True)
     self._status = UnifiedLabel("", font_size=28, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.05)
     self._no_qr = UnifiedLabel("", font_size=28, font_weight=FontWeight.SEMI_BOLD, text_color=GREY,
                                alignment=TextAlignment.CENTER, alignment_vertical=TextAlignmentVertical.MIDDLE)
@@ -49,7 +50,11 @@ class _PairingCard(Widget):
 
   def _render(self, rect: rl.Rectangle):
     view = self._state.view
-    qr_rect = rl.Rectangle(rect.x, rect.y + (rect.height - self.QR_SIZE) / 2, self.QR_SIZE, self.QR_SIZE)
+    qr_y = (rect.height - self.QR_SIZE) / 2
+    if self._qr.available:
+      # Keep the navigation handle above the four-module quiet zone.
+      qr_y = max(qr_y, NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1)
+    qr_rect = rl.Rectangle(rect.x, rect.y + qr_y, self.QR_SIZE, self.QR_SIZE)
     if not self._qr.render(qr_rect):
       rl.draw_rectangle_rounded(qr_rect, 0.08, 8, PLACEHOLDER_BG)
       self._no_qr.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
