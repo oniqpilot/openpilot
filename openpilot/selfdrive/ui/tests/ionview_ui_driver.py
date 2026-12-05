@@ -119,6 +119,8 @@ def main(scenario: str) -> dict:
     return out
 
   from openpilot.selfdrive.ui.mici.layouts.settings.ionview import IonviewConnectLayout
+  from openpilot.system.ui.widgets.nav_widget import NAV_BAR_MARGIN
+
   params.put_bool("IonviewBridgeEnabled", True)
   params.put("IonviewBridgeToken", TOKEN)
   layout = IonviewConnectLayout()
@@ -135,7 +137,7 @@ def main(scenario: str) -> dict:
   real_draw = rl.draw_texture_pro
 
   def spy_draw(texture, source, dest, origin, rotation, tint):
-    drawn.append((texture.id, int(dest.width), int(dest.height)))
+    drawn.append((texture.id, int(dest.width), int(dest.height), dest.y - layout.rect.y))
     return real_draw(texture, source, dest, origin, rotation, tint)
   rl.draw_texture_pro = spy_draw
 
@@ -144,10 +146,13 @@ def main(scenario: str) -> dict:
     drawn.clear()
     run(count=3)
     texture = card._qr._texture
-    return sum(1 for tid, w, h in drawn if texture is not None and tid == texture.id and (w, h) == (card.QR_SIZE, card.QR_SIZE))
+    return sum(1 for tid, w, h, _ in drawn if texture is not None and tid == texture.id and (w, h) == (card.QR_SIZE, card.QR_SIZE))
   out["qr_draws"] = qr_draws()
 
   if scenario == "qr_updates":
+    out["qr_light_on_dark"] = card._qr._light_on_dark
+    out["qr_top_edges"] = [y for tid, _, _, y in drawn if tid == card._qr._texture.id]
+    out["nav_handle_bottom"] = NAV_BAR_MARGIN + layout._nav_bar.rect.height
     addr[0] = "10.0.0.6"
     run(1.5)
     out["moved"] = (card._qr._data, card._qr.available)
@@ -279,6 +284,7 @@ def drive_phone_setup(params, run, top) -> dict:
     ip[0] = "192.168.1.7"
     run(1.2)
     out["qr"] = (guide._qr.available, guide._qr._data, guide._title.text)
+    out["qr_light_on_dark"] = guide._qr._light_on_dark
     out["window_unchanged_after_render"] = window_path.stat().st_ino == window
     qr_render = guide._qr.render
 

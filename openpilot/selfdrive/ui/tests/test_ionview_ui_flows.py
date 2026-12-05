@@ -50,6 +50,8 @@ def test_the_qr_card_shows_the_payload_and_follows_address_and_token():
   r = drive("qr_updates")
   assert r["qr"] == [r["expected"], True]
   assert r["qr_draws"] >= 3, "the card draws its QR texture at full size every frame"
+  assert r["qr_light_on_dark"] is True
+  assert min(r["qr_top_edges"]) >= r["nav_handle_bottom"], "the navigation handle must clear the QR quiet zone"
   assert r["moved"] == [r["expected"].replace("10.0.0.5", "10.0.0.6"), True]
   assert r["retokened"][0].endswith("&t=other-token-0001") and "10.0.0.6" in r["retokened"][0] and r["retokened"][1]
   assert r["no_wifi"] == ["", False]
@@ -454,6 +456,7 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["opened_from_settings"] == "PhoneSetupGuide"
   assert r["waiting_for_wifi"] is True
   assert r["qr"] == [True, connect_url("192.168.1.7", TOKEN), qr_title]
+  assert r["qr_light_on_dark"] is True
   assert r["qr_viewport"] == [536, 240]
   qr_x, qr_y, qr_w, qr_h = r["qr_rect"]
   title_x, title_y, _, _ = r["qr_title_rect"]
