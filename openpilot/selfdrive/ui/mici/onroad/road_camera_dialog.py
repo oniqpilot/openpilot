@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from time import monotonic
+from time import monotonic, monotonic_ns
 
 import capnp
 import pyray as rl
@@ -7,10 +7,11 @@ from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
 from openpilot.common.road_camera_pairing import PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
-from openpilot.common.road_camera_preview import FRAME_TIMEOUT, WIDE_NOTICE, WIDE_UNAVAILABLE, calibrated_rpy, camera_guide_geometry
+from openpilot.common.road_camera_preview import (FRAME_TIMEOUT, UNRECOGNIZED_NOTICE, WIDE_NOTICE, WIDE_UNAVAILABLE,
+                                                  calibrated_rpy, camera_guide_geometry)
 from openpilot.common.road_camera_preview import horizon_y as horizon_y
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
-from openpilot.common.vehicle_parked import car_state_park_status
+from openpilot.common.vehicle_parked import CAR_SELECTION_HINT, car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
 from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
@@ -76,6 +77,8 @@ class RoadCameraDialog(NavWidget):
 
   @staticmethod
   def can_pair():
+    if car_is_unrecognized(ui_state.params):
+      return unrecognized_speed_allows_access(ui_state.sm, monotonic_ns())
     parked = car_state_park_status(ui_state.sm)
     return parked is True or (parked is None and not ui_state.ignition and not ui_state.started)
 
@@ -109,6 +112,8 @@ class RoadCameraDialog(NavWidget):
   @staticmethod
   def can_open():
     sm = ui_state.sm
+    if car_is_unrecognized(ui_state.params):
+      return unrecognized_speed_allows_access(sm, monotonic_ns())
     cs = sm["carState"]
     return preview_allowed(ui_state.ignition or ui_state.started, sm.alive["carState"], sm.valid["carState"],
                            cs.vEgo, cs.gearShifter)
@@ -214,6 +219,14 @@ class RoadCameraDialog(NavWidget):
     else:
       message = WIDE_UNAVAILABLE if self._wide_unavailable else tr("camera starting")
       gui_label(rect, message, font_size=28, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+
+    if car_is_unrecognized(ui_state.params):
+      notice = rl.Rectangle(rect.x, rect.y + 44, rect.width, 47)
+      rl.draw_rectangle_rec(notice, rl.Color(0, 0, 0, 220))
+      gui_label(rl.Rectangle(notice.x, notice.y, notice.width, 24), UNRECOGNIZED_NOTICE,
+                font_size=13, color=rl.GOLD, alignment=TextAlignment.CENTER)
+      gui_label(rl.Rectangle(notice.x, notice.y + 24, notice.width, 23), CAR_SELECTION_HINT,
+                font_size=15, alignment=TextAlignment.CENTER)
 
     camera_rect = self._camera_rect()
     rl.draw_rectangle_rounded(camera_rect, 0.45, 8, rl.Color(0, 0, 0, 220))

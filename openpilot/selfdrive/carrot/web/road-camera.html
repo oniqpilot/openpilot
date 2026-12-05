@@ -10,7 +10,11 @@
 <body>
   <main>
     <header><h1>앞 카메라 맞추기</h1><a href="/">콘솔로 돌아가기</a></header>
-    <p class="instruction">차량을 P에 놓고 정차한 뒤, 차량 중심과 수평선에 맞춰 기기를 조정하세요.</p>
+    <p class="instruction" id="park-instruction">차량을 P에 놓고 정차한 뒤, 차량 중심과 수평선에 맞춰 기기를 조정하세요.</p>
+    <div class="instruction" id="unrecognized-notice" role="status" hidden>
+      <p>차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요</p>
+      <p>차량 미선택 — 하이오닉 앱에서 차량을 선택하세요</p>
+    </div>
     <div class="camera-controls">
       <button id="camera-mode" type="button" aria-pressed="false" disabled>광각</button>
       <span id="camera-label">주 카메라</span>
@@ -33,7 +37,7 @@
       <li><span class="line target"></span>목표 수평선 · 허용 범위</li>
       <li><span class="line calibrated"></span>보정된 수평선</li>
     </ul>
-    <p class="note">기어·속도·차량 상태를 확인할 수 없으면 영상이 중지됩니다. 다른 화면으로 이동하거나 화면을 끄면 연결이 종료됩니다.</p>
+    <p class="note"><span id="park-note">기어·속도·차량 상태를 확인할 수 없으면 영상이 중지됩니다. </span>다른 화면으로 이동하거나 화면을 끄면 연결이 종료됩니다.</p>
   </main>
   <script src="/js/generated/road-camera.js" defer></script>
 </body>

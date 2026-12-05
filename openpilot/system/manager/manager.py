@@ -11,7 +11,6 @@ from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 import openpilot.system.sentry as sentry
 from openpilot.common.utils import atomic_write
-from openpilot.common.vehicle_parked import car_state_park_status
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.atc_params import migrate_atc_params
@@ -23,7 +22,7 @@ from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
 from openpilot.selfdrive.ionview.parked_update import (SCREEN_KEY, accept_apply, offroad_source_ready, parked_screen_active, screen_params,
-                                                      update_allowed)
+                                                      update_allowed, update_park_status)
 from openpilot.selfdrive.ionview.staged_record import git_out, installable_record, overlay_fresh
 from openpilot.selfdrive.ionview.update_policy import adopt_target, reseed_target, resolve_pick
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
@@ -210,7 +209,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
 
   def update_allowed_now() -> bool:
     sm.update(0)
-    return update_allowed(sm)
+    return update_allowed(sm, params)
 
   def check_staged_update() -> dict | None:
     pick = resolve_pick(params.get("IonpilotTargetBranch"), params.get("GitBranch"), HARDWARE.get_device_type())
@@ -253,7 +252,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
     xiaoge_ready = xiaoge_startup.update(started, sm, sm['carParams'], params.get_bool('ControlsReady'), now)
     not_run = ignore if xiaoge_ready else [*ignore, 'xiaoge_data']
     ui = managed_processes["ui"].proc
-    parked_status = car_state_park_status(sm)
+    parked_status = update_park_status(sm, params)
     parked_session = parked_screen_active(update_screen, ui is not None and ui.is_alive(), parked_status is True)
     should_run_updated = enable_updated(started, params, sm["carParams"], parked_session=parked_session,
                                         parked_status=parked_status, offroad_source_ok=offroad_source_ready(sm))

@@ -15,6 +15,7 @@ import pytest
 from aiohttp import WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
+from openpilot.cereal import car
 from openpilot.common.road_camera_pairing import FAILURES_PARAM, PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.carrot.server.features import road_camera
@@ -62,6 +63,23 @@ def test_gate(speed, gear, valid, age, allowed):
   sm.valid["carState"] = valid
   sm.logMonoTime["carState"] -= age
   assert road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"]) is allowed
+
+
+@pytest.mark.parametrize("speed,valid,age,allowed", [
+  (0.5, True, 0, True),
+  (0.51, True, 0, False),
+  (1., False, 0, True),
+  (1., True, 300_000_000, True),
+])
+def test_mock_gate(speed, valid, age, allowed):
+  sm = VehicleState()
+  sm["carState"].gearShifter = "unknown"
+  sm["carState"].vEgo = speed
+  sm.valid["carState"] = valid
+  sm.car_age_ns = age
+  sm.update(0)
+  assert road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"], unrecognized=True) is allowed
+  assert not road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"] + 600_000_000, unrecognized=True)
 
 
 def test_idle_needs_current_device_and_ignition_evidence():
@@ -365,6 +383,40 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
   asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("camera", ["road", "wide"])
+@pytest.mark.parametrize("moving_at_start", [False, True])
+def test_mock_stream_warns_and_stops_on_movement(monkeypatch, pairing_store, camera, moving_at_start):
+  async def exercise():
+    sm = VehicleState()
+    sm["carState"].gearShifter = "unknown"
+    sm.valid["carState"] = moving_at_start
+    sm["carState"].vEgo = 0.51
+    pairing = enable_pairing(pairing_store)
+    monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
+    monkeypatch.setattr(road_camera, "start_camera", start_fake_camera)
+    app = web.Application()
+    with pytest.warns(web.NotAppKeyWarning):
+      app["params"] = {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()}
+    road_camera.register(app)
+    async with TestClient(TestServer(app)) as client, client.ws_connect(f"/ws/camera/{camera}", protocols=(road_camera.PROTOCOL,)) as ws:
+      await send_proof(ws, pairing.pin, await read_challenge(ws))
+      assert (await ws.receive_json(timeout=2))["unrecognized"] is True
+      if moving_at_start:
+        denied = await ws.receive_json(timeout=2)
+        assert (denied["message"], denied["unrecognized"]) == (road_camera.STOP_REQUIRED, True)
+        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
+        return
+      assert (await ws.receive_json(timeout=2))["unrecognized"] is True
+      assert (await ws.receive_json(timeout=2))["unrecognized"] is True
+      assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
+      sm.valid["carState"] = True
+      sm["carState"].vEgo = 0.51
+      assert (await ws.receive_json(timeout=2))["message"] == road_camera.STOP_REQUIRED
+      assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
+
+  asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("key", [PAIRING_PARAM, FAILURES_PARAM])
 def test_generic_web_params_cannot_write_pairing(key):
   with pytest.raises(ValueError, match="controlled internally"):
@@ -415,7 +467,7 @@ def test_switch_camera_keeps_pairing_and_reaps_previous_worker(monkeypatch, pair
           assert pairing_store[FAILURES_PARAM]["session"] == "viewing"
           assert len(app[road_camera.ACTIVE]) == 1
         else:
-          assert await ws.receive_json(timeout=2) == {"type": "guide", "camera": "wide"}
+          assert await ws.receive_json(timeout=2) == {"type": "guide", "camera": "wide", "unrecognized": False}
           assert await ws.receive_bytes(timeout=2)
 
         await ws.send_json({"type": "switch", "camera": "road"})

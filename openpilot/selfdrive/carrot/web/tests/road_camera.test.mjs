@@ -20,7 +20,7 @@ function page(hidden = false, decode = async () => ({ width: 768, height: 434, c
     lineTo(...point) { path.push(point); },
     stroke() { calls.strokes.push([this.strokeStyle, path]); },
   };
-  const elements = Object.fromEntries(["frame", "status", "placeholder", "toggle", "pairing", "pin", "camera", "camera-mode", "camera-label", "main-legend", "wide-notice"].map(id => [
+  const elements = Object.fromEntries(["frame", "status", "placeholder", "toggle", "pairing", "pin", "camera", "camera-mode", "camera-label", "main-legend", "wide-notice", "unrecognized-notice", "park-instruction", "park-note"].map(id => [
     id, { value: "", style: {}, events: {}, addEventListener(name, fn) { this.events[name] = fn; }, focus() {}, setAttribute(name, value) { this[name] = value; } },
   ]));
   elements.frame.getContext = () => context;
@@ -198,4 +198,20 @@ test("rejecting a stale road decode after switching leaves the wide session acti
   await ws.onmessage({ data: {} });
   assert.equal(h.calls.draws, 1);
   assert.equal(h.elements.status.textContent, "실시간 광각 영상");
+});
+
+test("unrecognized notice persists when the wide stream changes status", async () => {
+  const h = page();
+  h.elements.pin.value = "1234";
+  h.submit();
+  const ws = h.sockets[0];
+  await ws.onmessage({ data: JSON.stringify({ type: "status", state: "connecting", camera: "road", unrecognized: true }) });
+  assert.equal(h.elements["unrecognized-notice"].hidden, false);
+  assert.equal(h.elements["park-instruction"].hidden, true);
+  assert.equal(h.elements["park-note"].hidden, true);
+  await ws.onmessage({ data: JSON.stringify({ type: "status", state: "connecting", camera: "wide", unrecognized: true }) });
+  await ws.onmessage({ data: { jpeg: true } });
+  assert.equal(h.elements["unrecognized-notice"].hidden, false);
+  await ws.onmessage({ data: JSON.stringify({ type: "guide", camera: "wide", unrecognized: false }) });
+  assert.equal(h.elements["unrecognized-notice"].hidden, true);
 });

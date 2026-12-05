@@ -76,7 +76,7 @@ def main(scenario: str) -> dict:
 
   if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
                   "update_stays_open", "update_prompt", "update_settings_visibility", "update_settings_long_version", "update_settings_elided",
-                  "update_settings_note_displacement", "update_settings_changed_commit", "update_parked"):
+                  "update_settings_note_displacement", "update_settings_changed_commit", "update_parked", "update_unrecognized"):
     return drive_update(scenario, params, run, top, tap)
 
   from openpilot.selfdrive.ui.ionview_pairing import connect_url
@@ -497,6 +497,50 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       run(count=1)
     assert releases == 1, f"queued touch did not reach {button.text}: {hit}"
     take_apply()
+
+  if scenario == "update_unrecognized":
+    from openpilot.cereal import car
+    from openpilot.system.ui.widgets import Widget
+
+    ui_state.started = True
+    params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
+    set_vehicle("unknown", 0.5)
+    stage("ionpilot", remote_c)
+    publish("ionpilot", remote=remote_c)
+    params.put("UpdaterState", "idle")
+    class Parent(Widget):
+      def _render(self, rect):
+        pass
+
+    gui_app.push_widget(Parent())
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.5)
+    buttons = (layout._check_btn, layout._fetch_btn, layout._reboot_btn, layout._mode_toggle, layout._channel_btn)
+    lease = parked_update.screen_params()
+
+    def state():
+      return [button.enabled for button in buttons], lease.get(parked_update.SCREEN_KEY) is not None
+
+    out["stationary"] = state()
+    if capture := os.getenv("UNRECOGNIZED_CAPTURE"):
+      rl.rl_draw_render_batch_active()
+      image = rl.load_image_from_screen()
+      try:
+        assert rl.export_image(image, f"{capture}/update-unrecognized.png")
+      finally:
+        rl.unload_image(image)
+
+    assert screen.apply_controller.confirm(("ionpilot", remote_c))
+    set_vehicle("unknown", 0.51)
+    out["moving_apply"] = take_apply()
+    run()
+    out["moving"] = state()
+    set_vehicle("unknown", 1., age_ns=300_000_000)
+    run()
+    out["no_current_speed"] = state()
+    out["no_current_speed_apply"] = screen.apply_controller.confirm(("ionpilot", remote_c)) and take_apply()
+    return out
 
   if scenario == "update_parked":
     from pytest import MonkeyPatch

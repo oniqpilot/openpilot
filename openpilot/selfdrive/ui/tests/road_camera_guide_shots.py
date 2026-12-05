@@ -1,4 +1,4 @@
-"""Render a synthetic C4 road-camera preview. Run with an output directory as the only argument."""
+"""Render a synthetic C4 road-camera preview. Pass an output directory and optionally --unrecognized."""
 import os
 import sys
 from pathlib import Path
@@ -12,7 +12,7 @@ os.environ["SCALE"] = "1"
 os.environ["BIG"] = "0"
 
 
-def main(output: Path):
+def main(output: Path, unrecognized: bool = False):
   from openpilot.common.prefix import OpenpilotPrefix
 
   with OpenpilotPrefix():
@@ -21,6 +21,7 @@ def main(output: Path):
     with MonkeyPatch.context() as patch:
       patch.setattr(HARDWARE, "get_device_type", lambda: "mici")
       from openpilot.selfdrive.ui.mici.onroad import road_camera_dialog as road
+    from openpilot.cereal import car
     from openpilot.system.ui.lib.multilang import multilang
 
     class SampleCamera:
@@ -45,7 +46,14 @@ def main(output: Path):
       rect = rl.Rectangle(0, 0, road.gui_app.width, road.gui_app.height)
       dialog.set_rect(rect)
       dialog._active = True
-      for name, rpy in (("guide-on-target", None), ("guide-on-calibrated", (0, 0.09, 0)), ("guide-off", None)):
+      if unrecognized:
+        road.ui_state.params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
+        road.ui_state.ignition = True
+        assert dialog.can_open() and dialog.can_pair()
+      cases = (("preview-unrecognized", None), ("wide-preview-unrecognized", None)) if unrecognized else (
+        ("guide-on-target", None), ("guide-on-calibrated", (0, 0.09, 0)), ("guide-off", None))
+      for name, rpy in cases:
+        dialog._wide = name.startswith("wide-")
         dialog._saved_rpy = rpy
         if name == "guide-off":
           dialog._handle_mouse_release(rl.Vector2(268, 120))
@@ -60,12 +68,13 @@ def main(output: Path):
             raise RuntimeError(f"Could not export {name}")
         finally:
           rl.unload_image(image)
-      with Image.open(output / "guide-on-target.png") as guide_on, Image.open(output / "guide-off.png") as guide_off:
+      first, last = (cases[0][0], cases[-1][0])
+      with Image.open(output / f"{first}.png") as guide_on, Image.open(output / f"{last}.png") as guide_off:
         if ImageChops.difference(guide_on.convert("RGB"), guide_off.convert("RGB")).getbbox() is None:
-          raise RuntimeError("Guide-off capture matches guide-on capture")
+          raise RuntimeError(f"{first} and {last} match")
     finally:
       rl.close_window()
 
 
 if __name__ == "__main__":
-  main(Path(sys.argv[1]).resolve())
+  main(Path(sys.argv[1]).resolve(), "--unrecognized" in sys.argv[2:])

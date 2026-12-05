@@ -16,7 +16,7 @@ from dataclasses import replace
 import pyray as rl
 
 from openpilot.common.time_helpers import system_time_valid
-from openpilot.common.vehicle_parked import car_state_parked
+from openpilot.common.vehicle_parked import CAR_SELECTION_HINT, car_is_unrecognized
 from openpilot.selfdrive.ionview import parked_update
 from openpilot.selfdrive.ionview.parked_update import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
 from openpilot.selfdrive.ionview.release_info import local_release
@@ -50,7 +50,7 @@ UPDATE_DOT = rl.Color(83, 190, 255, 255)
 
 
 def update_allowed() -> bool:
-  return parked_update.update_allowed(ui_state.sm)
+  return parked_update.update_allowed(ui_state.sm, ui_state.params)
 
 
 def update_allowed_now() -> bool:
@@ -174,7 +174,12 @@ class _UpdateCard(Widget):
 
   def _render(self, rect: rl.Rectangle):
     x, width = rect.x + 8, rect.width - 16
-    gui_label(rl.Rectangle(x, rect.y + 19, width, 32), tr("Version details"), 28, WHITE, font_weight=FontWeight.BOLD)
+    unrecognized = car_is_unrecognized(ui_state.params)
+    if unrecognized:
+      gui_label(rl.Rectangle(x, rect.y + 10, width, 18), CAR_SELECTION_HINT, 16, rl.GOLD)
+    title_top, title_height, title_size = (27, 21, 20) if unrecognized else (19, 32, 28)
+    gui_label(rl.Rectangle(x, rect.y + title_top, width, title_height), tr("Version details"), title_size, WHITE,
+              font_weight=FontWeight.BOLD)
     version_rect = rl.Rectangle(x, rect.y + 48, width, 29)
     version = gui_label(version_rect, self._view.versions, self._version_font_size(width), WHITE, font_weight=FontWeight.SEMI_BOLD,
                         alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP)
@@ -456,7 +461,8 @@ class IonpilotUpdateLayout(NavScroller):
     self._channel_btn.set_value(channel_value(shown_pick(ui_state.params, DEVICE_TYPE)))
 
   def _update_state(self):
-    self._lease.update(car_state_parked(ui_state.sm) and not self.is_dismissing, monotonic_ms())
+    self._lease.update(not self.is_dismissing and parked_update.update_park_status(ui_state.sm, ui_state.params) is True,
+                       monotonic_ms())
     super()._update_state()
     if self._pending is not None and not self._pending.responded:
       # every frame until updated picks it up: a quick check could start and finish between two polls
@@ -472,7 +478,7 @@ class IonpilotUpdateLayout(NavScroller):
 
   def show_event(self):
     super().show_event()
-    self._lease.update(car_state_parked(ui_state.sm), monotonic_ms())
+    self._lease.update(parked_update.update_park_status(ui_state.sm, ui_state.params) is True, monotonic_ms())
     self._follow_pending()  # a pass may have finished while the screen was away
     self._show(current_view(self._pending))
     self._refresh_settings()

@@ -7,7 +7,7 @@ from pathlib import Path
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.vehicle_parked import car_state_park_status
+from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
 from openpilot.selfdrive.ionview.staged_record import MARKER, approve, consume_approval, read_record
 
 SCREEN_KEY = "IonpilotParkedUpdate"
@@ -41,8 +41,14 @@ def offroad_update_allowed(started: bool, parked_status: bool | None, offroad_so
   return not started and parked_status is not False and offroad_source_ok
 
 
-def update_allowed(sm) -> bool:
-  parked_status = car_state_park_status(sm)
+def update_park_status(sm, params: Params) -> bool | None:
+  if car_is_unrecognized(params):
+    return unrecognized_speed_allows_access(sm, time.monotonic_ns())
+  return car_state_park_status(sm)
+
+
+def update_allowed(sm, params: Params) -> bool:
+  parked_status = update_park_status(sm, params)
   return parked_status is True or offroad_update_allowed(sm["deviceState"].started, parked_status, offroad_source_ready(sm))
 
 

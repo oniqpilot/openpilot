@@ -9,6 +9,9 @@ const cameraMode = document.getElementById("camera-mode");
 const cameraLabel = document.getElementById("camera-label");
 const mainLegend = document.getElementById("main-legend");
 const wideNotice = document.getElementById("wide-notice");
+const unrecognizedNotice = document.getElementById("unrecognized-notice");
+const parkInstruction = document.getElementById("park-instruction");
+const parkNote = document.getElementById("park-note");
 const pin = document.getElementById("pin");
 const readyMessage = "기기에서 ‘웹 앞 카메라 허용’을 켠 뒤 표시된 PIN 4자리를 입력하세요.";
 let socket = null;
@@ -94,6 +97,9 @@ function start() {
     pin.focus();
     return;
   }
+  unrecognizedNotice.hidden = true;
+  parkInstruction.hidden = false;
+  parkNote.hidden = false;
   guide = null;
   const current = ++generation;
   let sessionPin = pin.value;
@@ -125,6 +131,11 @@ function start() {
         const proof = roadCameraProof(sessionPin, message.nonce);
         sessionPin = "";
         ws.send(JSON.stringify({ type: "proof", proof }));
+      }
+      if (typeof message.unrecognized === "boolean") {
+        unrecognizedNotice.hidden = !message.unrecognized;
+        parkInstruction.hidden = message.unrecognized;
+        parkNote.hidden = message.unrecognized;
       }
       if (message.type === "guide" && message.camera === camera) guide = message;
       if (message.type === "status") {

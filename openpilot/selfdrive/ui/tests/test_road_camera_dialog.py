@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pyray as rl
 import pytest
 
+from openpilot.cereal import car
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.ui.mici.onroad import road_camera_dialog as road
 
@@ -123,6 +124,22 @@ def test_device_button_rejects_drive(monkeypatch, mocker):
   sm["carState"].gearShifter = "park"
   road.RoadCameraDialog.open()
   push.assert_called_once()
+
+
+def test_mock_preview_and_pairing_follow_fresh_speed(preview, monkeypatch):
+  params = road.ui_state.params
+  monkeypatch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()})
+  sm = road.ui_state.sm
+  sm["carState"].gearShifter = "unknown"
+  sm["carState"].vEgo = 0.5
+  assert preview.can_open() and preview.can_pair()
+  sm["carState"].vEgo = 0.51
+  assert not preview.can_open() and not preview.can_pair()
+  sm.logMonoTime["carState"] = time.monotonic_ns() - 300_000_000
+  assert preview.can_open() and preview.can_pair()
+  monkeypatch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="hyundai").to_bytes()})
+  assert not preview.can_open() and not preview.can_pair()
+  monkeypatch.setattr(road.ui_state, "params", params)
 
 
 @pytest.mark.parametrize("moving", [False, True])

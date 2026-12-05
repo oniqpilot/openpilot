@@ -8,6 +8,7 @@ from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS, RPY_INIT, i
 
 
 FRAME_TIMEOUT = 4
+UNRECOGNIZED_NOTICE = "차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요"
 WIDE_UNAVAILABLE = "광각 영상이 없습니다"
 WIDE_NOTICE = "광각은 참고용 — 위치 맞춤은 주 카메라 기준"
 

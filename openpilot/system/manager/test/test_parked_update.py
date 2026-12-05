@@ -46,6 +46,36 @@ def test_gate_rejects_absent_stale_and_future_data():
   assert not car_state_parked(car_state(stamp=now + 1_000_000_000))
 
 
+@pytest.mark.parametrize("brand", ["hyundai", "mock"])
+@pytest.mark.parametrize("gear", ["park", "drive", "unknown"])
+@pytest.mark.parametrize("sample,speed,valid,stamp", [
+  ("stopped", 0., True, None),
+  ("threshold", 0.5, True, None),
+  ("moving", 0.51, True, None),
+  ("invalid", 3., False, None),
+  ("nonfinite", float("nan"), True, None),
+  ("stale", 3., True, 1),
+  ("missing", 0., False, 0),
+])
+def test_update_gate_vehicle_matrix(brand, gear, sample, speed, valid, stamp):
+  sm = car_state(gear, speed, valid=valid, stamp=stamp)
+  # A missing selection is compatible with a successfully auto-fingerprinted car.
+  params = {"CarParams": car.CarParams.new_message(brand=brand).to_bytes()}
+  status = parked_update.update_park_status(sm, params)
+  if brand == "mock":
+    assert status is (sample != "moving")
+  elif sample in ("stale", "missing"):
+    assert status is None
+  else:
+    assert status is (sample == "stopped" and gear == "park")
+
+
+def test_missing_or_corrupt_active_fingerprint_keeps_park_requirement():
+  sm = car_state("unknown")
+  assert parked_update.update_park_status(sm, {"CarSelected3": "MOCK"}) is False
+  assert parked_update.update_park_status(sm, {"CarParams": b"corrupt"}) is False
+
+
 def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   params = Params(str(tmp_path))
   cp = car.CarParams.new_message()
@@ -163,7 +193,10 @@ def run_manager(monkeypatch, tmp_path):
   # The started-to-offroad transition also clears the navigation key in shared memory.
   monkeypatch.setattr(manager, "Params", lambda path=None: Params(str(tmp_path / "shm")) if path else Params())
 
-  def run(*snapshots):
+  def run(*snapshots, ui_running=False):
+    if ui_running:
+      process.name = "ui"
+      process.proc = SimpleNamespace(is_alive=lambda: True)
     snapshots = iter(snapshots)
     decisions = []
 
@@ -224,6 +257,32 @@ def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path
   assert params.get(parked_update.APPLY_KEY) is None
   assert params.get_bool("DoReboot") is approved
   assert (finalized / staged_record.APPROVAL).exists() is approved
+
+
+@pytest.mark.parametrize("speed,age,allowed", [(0.5, None, True), (0.51, None, False), (3., 1, True)])
+def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, speed, age, allowed):
+  finalized = tmp_path / "finalized"
+  finalized.mkdir()
+  (finalized / staged_record.MARKER).touch()
+  branch, commit = "ionpilot", "a" * 40
+  staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
+  monkeypatch.setattr(manager, "FINALIZED", str(finalized))
+  monkeypatch.setattr(manager, "git_out", lambda *_args, **_kwargs: commit)
+  monkeypatch.setattr(manager, "overlay_fresh", lambda _: True)
+  params = Params()
+  params.put("GitBranch", branch)
+  params.put("SoftwareMenu", 1)
+
+  def mock_snapshot():
+    params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
+    manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
+    params.put(parked_update.APPLY_KEY, {"time": parked_update.monotonic_ms(), "branch": branch, "commit": commit})
+    return device_snapshot(started=True, ignition_on=True, gear="unknown", speed=speed, car_stamp=age)
+
+  assert run_manager(lambda: device_snapshot(started=True, ignition_on=True), mock_snapshot, ui_running=True) == [False, allowed]
+  assert params.get(parked_update.APPLY_KEY) is None
+  assert params.get_bool("DoReboot") is allowed
+  assert (finalized / staged_record.APPROVAL).exists() is allowed
 
 
 def test_manager_thermal_fault_waits_for_confirmed_ignition_off(run_manager):
