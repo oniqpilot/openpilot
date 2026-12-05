@@ -4,6 +4,7 @@ from types import SimpleNamespace, ModuleType
 from pathlib import Path
 import importlib
 import sys
+import time
 
 import pytest
 
@@ -39,7 +40,6 @@ def test_car_prompt_survives_existing_install(monkeypatch, selected, expected, c
 
 class VehicleState:
   def __init__(self):
-    import time
     self.now = time.monotonic_ns()
     boot_now = time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
     self.logMonoTime = dict.fromkeys(('carState', 'selfdriveState', 'controlsState'), self.now)
@@ -51,13 +51,16 @@ class VehicleState:
       'selfdriveState': SimpleNamespace(enabled=False),
       'controlsState': SimpleNamespace(enabled=False),
     }
-    self.polls = 0
+    self.pending_pandas = None
 
   def __getitem__(self, name):
     return self.values[name]
 
   def update(self, timeout):
-    self.polls += 1
+    if self.pending_pandas is not None:
+      self.values['pandaStates'] = self.pending_pandas
+      self.logMonoTime['pandaStates'] = time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+      self.pending_pandas = None
 
 
 @pytest.fixture
@@ -136,6 +139,34 @@ def test_car_write_requires_current_ignition_off(monkeypatch, vehicle, condition
   assert response.status == (200 if allowed else 409)
   assert json.loads(response.body)['ok'] is allowed
   assert len(writes) == int(allowed)
+
+
+
+def test_car_write_polls_ignition_after_catalog_read(monkeypatch, vehicle):
+  name = 'Hyundai Ioniq 9'
+  writes = []
+
+  def read_catalog():
+    # A report arriving during the catalog read stays invisible until the poll.
+    vehicle.pending_pandas = [SimpleNamespace(pandaType='tres', ignitionLine=True, ignitionCan=False)]
+    return {}, {}, {}, []
+
+  monkeypatch.setattr(params, 'resolves', lambda value: value == name)
+  monkeypatch.setattr(params, 'get_settings_cached', read_catalog)
+  monkeypatch.setattr(params, 'get_param_values', lambda *args: {})
+  monkeypatch.setattr(params, 'append_param_change', lambda *args, **kwargs: None)
+  monkeypatch.setattr(params, 'secret_param_names', lambda: set())
+  monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
+
+  async def body():
+    return {'name': 'CarSelected3', 'value': name}
+
+  app = {}
+  params.init_car_selection_vehicle_state(app)
+  response = asyncio.run(params.api_param_set(SimpleNamespace(json=body, app=app)))
+  assert response.status == 409
+  assert not json.loads(response.body)['ok']
+  assert not writes
 
 
 def test_supported_cars_omits_unresolvable_names(monkeypatch, tmp_path):
