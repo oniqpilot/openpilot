@@ -2,7 +2,22 @@
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
-source "$DIR/launch_env.sh"
+# shellcheck source=scripts/launch_timing.sh
+if source "$DIR/scripts/launch_timing.sh" 2>/dev/null; then
+  launch_timing_init 2>/dev/null
+else
+  launch_timing_log=
+  launch_timing_event() { :; }
+  launch_timing_finish() { :; }
+  launch_timed() {
+    shift
+    "$@"
+    launch_timing_rc=$?
+    return "$launch_timing_rc"
+  }
+fi
+
+launch_timed launch_environment source "$DIR/launch_env.sh"
 
 function disable_automatic_git_maintenance {
   # Git fetch/pull can otherwise leave a detached repack running into a drive.
@@ -113,50 +128,50 @@ function ensure_python_package {
 }
 
 function bootstrap_runtime_dependencies {
-  if ! ensure_python_package serial pyserial 1 || \
-     ! ensure_python_package msgpack msgpack 1 || \
-     ! ensure_python_package aiohttp aiohttp 1 1 || \
-     ! ensure_python_package "aiortc; import av; import pylibsrtp" "aiortc==1.14.0" 1 1 || \
-     ! ensure_python_package psutil psutil 1 || \
-     ! ensure_python_package crcmod crcmod-plus 1 || \
-     ! ensure_python_package jsonrpc json-rpc 1 || \
-     ! ensure_python_package qrcode qrcode 1; then
+  if ! launch_timed python_pyserial ensure_python_package serial pyserial 1 || \
+     ! launch_timed python_msgpack ensure_python_package msgpack msgpack 1 || \
+     ! launch_timed python_aiohttp ensure_python_package aiohttp aiohttp 1 1 || \
+     ! launch_timed python_aiortc ensure_python_package "aiortc; import av; import pylibsrtp" "aiortc==1.14.0" 1 1 || \
+     ! launch_timed python_psutil ensure_python_package psutil psutil 1 || \
+     ! launch_timed python_crcmod ensure_python_package crcmod crcmod-plus 1 || \
+     ! launch_timed python_jsonrpc ensure_python_package jsonrpc json-rpc 1 || \
+     ! launch_timed python_qrcode ensure_python_package qrcode qrcode 1; then
     return 1
   fi
 
-  ensure_python_package brotli brotli 0
-  ensure_python_package usb pyusb 0
+  launch_timed python_brotli ensure_python_package brotli brotli 0
+  launch_timed python_pyusb ensure_python_package usb pyusb 0
 
   # Xiaoge lane/BSD inference uses a pinned, bundled OpenCV wheel. Keep NumPy
   # from AGNOS and install only into pydeps, never the read-only system venv.
   # Prepare it even when ShareData is off so the settings toggle works offline.
-  ensure_python_package "cv2; assert cv2.__version__ == '4.13.0'; assert hasattr(cv2.dnn, 'readNetFromONNX')" \
+  launch_timed python_opencv ensure_python_package "cv2; assert cv2.__version__ == '4.13.0'; assert hasattr(cv2.dnn, 'readNetFromONNX')" \
     "opencv-python-headless==4.13.0.92" 0
 
   # AGNOS 19 follows current comma, which no longer includes the legacy Eigen
   # and libjpeg wrappers used by this branch's rednose and JPEG encoder. Keep
   # those native headers/libraries available from official offline wheels.
   if { [ -f /TICI ] || [ -f /AGNOS ]; } && \
-     { ! ensure_python_package eigen eigen 1 || ! ensure_python_package libjpeg libjpeg 1; }; then
+     { ! launch_timed python_eigen ensure_python_package eigen eigen 1 || ! launch_timed python_libjpeg ensure_python_package libjpeg libjpeg 1; }; then
     return 1
   fi
 
   # MPC headers, templates, native libraries and CasADi now come from one wheel.
-  if ! ensure_python_package "acados; from acados.acados_template import AcadosOcpSolver; from casadi import SX" \
+  if ! launch_timed python_acados ensure_python_package "acados; from acados.acados_template import AcadosOcpSolver; from casadi import SX" \
       "comma-deps-acados==0.2.2.post103" 1; then
     return 1
   fi
 
-  if ! ensure_python_package json11 "comma-deps-json11==20170411.0.post103" 1; then
+  if ! launch_timed python_json11 ensure_python_package json11 "comma-deps-json11==20170411.0.post103" 1; then
     return 1
   fi
 
   # Development checkouts build C++ tests by default, matching SConstruct extras.
-  if [ -f "$DIR/.gitattributes" ] && ! ensure_python_package catch2 "comma-deps-catch2==2.13.10.post96" 1; then
+  if [ -f "$DIR/.gitattributes" ] && ! launch_timed python_catch2 ensure_python_package catch2 "comma-deps-catch2==2.13.10.post96" 1; then
     return 1
   fi
 
-  ensure_python_package shapely shapely 0
+  launch_timed python_shapely ensure_python_package shapely shapely 0
 }
 
 function show_agnos_update_failure {
@@ -197,9 +212,11 @@ function agnos_init {
 
     # A completed inactive slot only needs activation and a reboot. Check this
     # before any network or standalone-UI dependency work.
-    if python3 "$AGNOS_PY" --verify "$MANIFEST"; then
+    if launch_timed agnos_verify python3 "$AGNOS_PY" --verify "$MANIFEST"; then
       echo "Verified AGNOS update activated; rebooting."
-      if sudo reboot; then
+      if launch_timed agnos_reboot sudo reboot; then
+        launch_timing_event agnos_init end
+        launch_timing_finish 0
         while true; do sleep 1; done
       fi
       show_agnos_update_failure "The updated slot is ready, but the reboot command failed."
@@ -210,7 +227,7 @@ function agnos_init {
       echo "jeepney already installed."
     else
       echo "Installing the AGNOS updater UI dependency."
-      if ! python3 -m pip install --target "$PYDEPS" --upgrade --timeout 15 --retries 2 jeepney; then
+      if ! launch_timed agnos_jeepney_install python3 -m pip install --target "$PYDEPS" --upgrade --timeout 15 --retries 2 jeepney; then
         show_agnos_update_failure "The updater UI dependency could not be installed. Check the network, then retry."
         return 1
       fi
@@ -221,8 +238,10 @@ function agnos_init {
     : > "$AGNOS_UI_LOG"
     for attempt in 1 2 3; do
       echo "Starting AGNOS updater UI (${attempt}/3)." | tee -a "$AGNOS_UI_LOG"
+      launch_timing_event agnos_updater_ui start
       python3 "$DIR/openpilot/system/ui/updater.py" "$AGNOS_PY" "$MANIFEST" 2>&1 | tee -a "$AGNOS_UI_LOG"
       ui_result=${PIPESTATUS[0]}
+      launch_timing_event agnos_updater_ui end "$ui_result"
       echo "AGNOS updater UI exited with status ${ui_result}." | tee -a "$AGNOS_UI_LOG"
       sleep 2
     done
@@ -644,6 +663,7 @@ function run_startup_command {
 
 function show_startup_failure {
   local reason="$1"
+  launch_timing_finish "${2:-1}"
   # No build/manager can still hold the checkout when the update button runs.
   flock -u 9
   exec 9>&-
@@ -664,7 +684,8 @@ function launch {
   # servers must not inherit it. Never delete the lock file itself.
   export CARROT_REPO_LOCK_PATH="${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}"
   exec 9>"$CARROT_REPO_LOCK_PATH"
-  if ! flock -w 300 9; then
+  if ! launch_timed repository_lock flock -w 300 9; then
+    launch_timing_finish "$launch_timing_rc"
     echo "Another repository operation is still running; launch deferred."
     exec 9>&-
     start_carrot_recovery
@@ -673,7 +694,7 @@ function launch {
   export CARROT_BOOT_LOCK_FD=9
   # The launcher owns startup failure display, including Python import errors.
   export CARROT_STARTUP_RECOVERY=1
-  cleanup_stale_git_lfs_hooks
+  launch_timed stale_lfs_hooks cleanup_stale_git_lfs_hooks
 
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
@@ -686,22 +707,27 @@ function launch {
   # 3. ionpilot: its record (finalized/.ionpilot_staged.json) is whole, for the pick, and for the staged HEAD
   #    (openpilot/selfdrive/ionview/staged_record.py). The user must also have approved that build.
 
+  launch_timing_event overlay_check start
   if [ -f "${DIR}/.overlay_init" ]; then
     find ${DIR}/.git -newer ${DIR}/.overlay_init | grep -q '.' 2> /dev/null
     if [ $? -eq 0 ]; then
       echo "${DIR} has been modified, skipping overlay update installation"
     else
       if [ ! -d /data/safe_staging/old_openpilot ]; then
-        if PYTHONPATH="${DIR}" python3 -m openpilot.selfdrive.ionview.staged_record "${STAGING_ROOT}/finalized" "${DIR}"; then
+        if PYTHONPATH="${DIR}" launch_timed staged_record python3 -m openpilot.selfdrive.ionview.staged_record "${STAGING_ROOT}/finalized" "${DIR}"; then
           echo "Valid overlay update found, installing"
           LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
 
-          mv $DIR /data/safe_staging/old_openpilot
-          mv "${STAGING_ROOT}/finalized" $DIR
+          launch_timed overlay_backup mv $DIR /data/safe_staging/old_openpilot
+          launch_timed overlay_install mv "${STAGING_ROOT}/finalized" $DIR
           cd $DIR
 
           echo "Restarting launch script ${LAUNCHER_LOCATION}"
           unset AGNOS_VERSION
+          launch_timing_event overlay_check end
+          if [[ -n $launch_timing_log ]]; then
+            export launch_timing_resume_pid=$$ launch_timing_epoch launch_timing_start
+          fi
           exec "${LAUNCHER_LOCATION}"
         fi
       else
@@ -710,12 +736,18 @@ function launch {
     fi
   fi
 
+  launch_timing_event overlay_check end
+
+  launch_timing_event python_environment start
   # handle pythonpath
   ln -sfn $(pwd) /data/pythonpath
   PYDEPS="$DIR/pydeps"
   mkdir -p "$PYDEPS"
   export PYTHONPATH="$PYDEPS:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
+  launch_timing_event python_environment end
+
+  launch_timing_event recovery_ssh start
   # Keep recovery access available even when an OS update or source build fails.
   if [ ! -f /data/params/d/GithubSshKeys ]; then
     echo -n openpilot > /data/params/d/GithubUsername
@@ -724,106 +756,119 @@ function launch {
   if [ "$(cat /data/params/d/SshEnabled 2>/dev/null)" != "1" ]; then
     echo -n 1 > /data/params/d/SshEnabled
   fi
+  launch_timing_event recovery_ssh end
+  launch_timing_event recovery_server_spawn start
   (
     exec 9>&-
     unset CARROT_BOOT_LOCK_FD
     start_carrot_recovery
   )
+  launch_timing_event recovery_server_spawn end "$?"
 
   # hardware specific init
   if [ -f /AGNOS ]; then
     # The updater UI imports TiciLPA through HARDWARE before the full runtime
     # bootstrap. Its pure-Python serial dependency also works on the old OS.
-    if ! run_startup_command ensure_python_package serial pyserial 1; then
-      show_startup_failure "AGNOS startup dependency pyserial is unavailable"
+    if ! launch_timed agnos_pyserial run_startup_command ensure_python_package serial pyserial 1; then
+      show_startup_failure "AGNOS startup dependency pyserial is unavailable" "$launch_timing_rc"
     fi
-    if ! agnos_init; then
+    if ! launch_timed agnos_init agnos_init; then
+      launch_timing_finish "$launch_timing_rc"
       flock -u 9
       while true; do sleep 1; done
     fi
     # Offline wall-clock floor after any OS update, before dependency/bootstrap
     # or Params SCons work. GPS timed starts only after the main build.
-    if ! run_startup_command python3 "$DIR/openpilot/common/build_time.py"; then
-      show_startup_failure "System clock correction failed before build"
+    if ! launch_timed clock_floor run_startup_command python3 "$DIR/openpilot/common/build_time.py"; then
+      show_startup_failure "System clock correction failed before build" "$launch_timing_rc"
     fi
   fi
 
   # AGNOS must be current before installing its matching offline wheels. SCons
   # imports native dependency modules while building Params, so bootstrap them
   # before the first SCons invocation.
-  if ! run_startup_command bootstrap_runtime_dependencies; then
-    show_startup_failure "Runtime dependency installation failed"
+  if ! launch_timed runtime_dependencies run_startup_command bootstrap_runtime_dependencies; then
+    show_startup_failure "Runtime dependency installation failed" "$launch_timing_rc"
   fi
 
   # A Rebuild All request and an unusable SCons cache must be handled before the
   # Params build, which shares /data/scons_cache; otherwise a failure there would
   # keep them pending.
-  if ! heal_scons_cache; then
-    show_startup_failure "SCons cache is unusable and could not be removed: /data/scons_cache"
+  if ! launch_timed cache_repair heal_scons_cache; then
+    show_startup_failure "SCons cache is unusable and could not be removed: /data/scons_cache" "$launch_timing_rc"
     return 1
   fi
-  if ! consume_rebuild_request; then
-    show_startup_failure "Rebuild All cleanup failed; see /data/rebuild_all.last.log"
+  if ! launch_timed build_state_check consume_rebuild_request; then
+    show_startup_failure "Rebuild All cleanup failed; see /data/rebuild_all.last.log" "$launch_timing_rc"
     return 1
   fi
 
   # Build Params before any long-running carrot service imports it.
-  if ! run_startup_command bash "$DIR/scripts/ensure_params_build.sh"; then
+  if ! launch_timed params_build run_startup_command bash "$DIR/scripts/ensure_params_build.sh"; then
     echo "Params registry build failed, not starting openpilot."
-    show_startup_failure "Params registry build failed"
+    show_startup_failure "Params registry build failed" "$launch_timing_rc"
   fi
 
   # Export in the parent so manager also knows the external watchdog owns the
   # web server. An export inside the subshell never reaches manager and causes
   # a second carrot_server to crash repeatedly on the occupied carrot web port.
+  launch_timing_event web_watchdog_spawn start
   export CARROT_WEB_EXTERNAL="${CARROT_WEB_EXTERNAL:-1}"
   (
     exec 9>&-
     unset CARROT_BOOT_LOCK_FD
     start_carrot_web
   )
+  launch_timing_event web_watchdog_spawn end "$?"
 
 
   FORCE_REBUILD=0
   # A reset before the Params build must still force the full build below.
   [ "$BUILD_STATE_RESET" = "1" ] && FORCE_REBUILD=1
   # Accept the pending external model once per real boot, before either backend.
-  flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || exit 1
-  prepare_big_model_if_needed
-  invalidate_modeld_build_if_needed
-  invalidate_native_build_if_needed
+  launch_timed model_catalog flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || {
+    launch_timing_finish "$?"
+    exit 1
+  }
+  launch_timed egpu_prepare prepare_big_model_if_needed
+  launch_timed model_artifact_check invalidate_modeld_build_if_needed
+  launch_timed native_artifact_check invalidate_native_build_if_needed
 
 
-  rm -f openpilot/selfdrive/pandad/*.so
+  launch_timed pandad_cleanup rm -f openpilot/selfdrive/pandad/*.so
   # write tmux scrollback to a file
-  tmux capture-pane -pq -S-1500 > /tmp/launch_log
+  launch_timed tmux_capture tmux capture-pane -pq -S-1500 > /tmp/launch_log
 
   # start manager
   cd openpilot/system/manager
   if [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
     # C4: missing binaries or a reset can force a real build even with unchanged inputs.
     if [ "$FORCE_REBUILD" = "1" ] && [ ! -f "$BUILD_MARKER" ]; then
-      arm_build_marker
+      launch_timed arm_build_marker arm_build_marker
     fi
-    if ! run_startup_command ./build.py; then
+    if ! launch_timed main_build run_startup_command ./build.py; then
       echo "openpilot build failed, not starting manager."
-      show_startup_failure "openpilot build failed"
+      show_startup_failure "openpilot build failed" "$launch_timing_rc"
     fi
     if [ "$FORCE_REBUILD" = "1" ]; then
+      launch_timing_event model_stamps start
       mkdir -p "$DIR/openpilot/selfdrive/modeld/models"
       echo -n "$MODEL_BUILD_STAMP_VALUE" > "$DIR/openpilot/selfdrive/modeld/models/.build_stamp"
       if [ -n "$BIG_MODEL_SHA" ] && big_model_artifact_ready; then
         echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
       fi
+      launch_timing_event model_stamps end "$?"
     fi
   fi
-  finish_build_marker
+  launch_timed build_state_finalize finish_build_marker
   # Never start driving services if a rebuild left the Params registry stale.
-  if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
+  if ! launch_timed params_final_check run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
     echo "Native Params still do not match this checkout; not starting manager."
-    show_startup_failure "Native Params do not match this checkout"
+    show_startup_failure "Native Params do not match this checkout" "$launch_timing_rc"
   fi
-  start_big_model_update
+  launch_timed egpu_background_spawn start_big_model_update
+  # Manager stays in the foreground for the session; summarize at handoff.
+  launch_timing_finish 0
   if ! run_startup_command start_manager; then
     show_startup_failure "Manager failed to start"
   fi

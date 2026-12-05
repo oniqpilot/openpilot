@@ -157,7 +157,8 @@ def test_agnos_startup_repairs_serial_before_updater_import(tmp_path, package_st
     subprocess.run([str(python), "-m", "pip", "install", "--no-index", "--no-deps", "--target", str(pydeps), str(wheel)],
                    env=env, check=True, capture_output=True, timeout=30)
   script = tmp_path / "startup.sh"
-  script.write_text(r'''
+  timing = (Path(BASEDIR) / "scripts/launch_timing.sh").read_text(encoding="utf-8")
+  script.write_text(timing + r'''
 DIR="$BOOTSTRAP_ROOT"
 PYDEPS="$DIR/pydeps"
 python3() { "$BOOTSTRAP_PYTHON" "$@"; }

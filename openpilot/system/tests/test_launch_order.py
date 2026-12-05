@@ -17,8 +17,8 @@ def test_selected_egpu_delivery_precedes_build_and_manager(tmp_path, present, su
   source = (Path(BASEDIR) / 'launch_chffrplus.sh').read_text(encoding='utf-8')
   prepare = source[source.index('function prepare_big_model_if_needed {'):source.index('function start_big_model_update {')]
   launch = source[source.index('function launch {'):]
-  prepare_call = launch.index('  prepare_big_model_if_needed\n')
-  assert prepare_call < launch.index('  invalidate_modeld_build_if_needed\n') < launch.index('run_startup_command ./build.py')
+  prepare_call = launch.index('prepare_big_model_if_needed\n')
+  assert prepare_call < launch.index('invalidate_modeld_build_if_needed\n') < launch.index('run_startup_command ./build.py')
   assert launch.index('run_startup_command ./build.py') < launch.index('run_startup_command start_manager')
   # Execute the real shell function. A background delivery would return before
   # the marker is written, so an old-model startup race fails this test.
@@ -105,7 +105,8 @@ command bash -c 'printf "manager=%s\n" "${CARROT_WEB_EXTERNAL-unset}"'
 test "$CARROT_BOOT_LOCK_FD" = 9
 true >&9
 '''
-  result = subprocess.run([bash, "-c", harness], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5, check=False)
+  timing = (Path(BASEDIR) / "scripts/launch_timing.sh").read_text(encoding="utf-8")
+  result = subprocess.run([bash, "-c", timing + harness], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5, check=False)
   assert result.returncode == 0, result.stdout + result.stderr
   assert result.stdout.splitlines() == [f"web={expected}", f"manager={expected}"]
 
@@ -119,12 +120,12 @@ def test_recovery_and_agnos_precede_params_build() -> None:
   ssh_access = launch.index("/data/params/d/SshEnabled")
   recovery = launch.index("  start_carrot_recovery", ssh_access)
   updater_dependency = launch.index("run_startup_command ensure_python_package serial pyserial 1")
-  agnos_update = launch.index("    if ! agnos_init; then")
+  agnos_update = launch.index("    if ! launch_timed agnos_init agnos_init; then")
   clock_floor = launch.index('python3 "$DIR/openpilot/common/build_time.py"')
-  dependencies = launch.index("  if ! run_startup_command bootstrap_runtime_dependencies; then")
+  dependencies = launch.index("  if ! launch_timed runtime_dependencies run_startup_command bootstrap_runtime_dependencies; then")
   params_build = launch.index('bash "$DIR/scripts/ensure_params_build.sh"')
   web = launch.index("  start_carrot_web")
-  build = launch.index("    if ! run_startup_command ./build.py; then")
+  build = launch.index("    if ! launch_timed main_build run_startup_command ./build.py; then")
   manager = launch.index("  if ! run_startup_command start_manager; then")
 
   assert pythonpath < ssh_access < recovery < updater_dependency < agnos_update < clock_floor < dependencies < params_build < web < build < manager
@@ -168,8 +169,8 @@ def test_agnos_ui_failure_never_auto_installs_and_shows_recovery_status() -> Non
   assert "/data/agnos-updater-ui.log" in source
   assert "--timeout 15 --retries 2 jeepney" in agnos_init
   assert 'rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE"' in agnos_init
-  assert "if ! agnos_init; then" in source
-  assert source.index("if ! agnos_init; then") < source.index('bash "$DIR/scripts/ensure_params_build.sh"')
+  assert "if ! launch_timed agnos_init agnos_init; then" in source
+  assert source.index("if ! launch_timed agnos_init agnos_init; then") < source.index('bash "$DIR/scripts/ensure_params_build.sh"')
 
 
 def test_agnos_update_ui_dispatch_uses_only_the_selected_device_ui() -> None:

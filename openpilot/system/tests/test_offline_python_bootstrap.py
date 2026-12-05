@@ -174,7 +174,7 @@ def test_launcher_bootstraps_from_local_wheels_first() -> None:
   assert "ensure_python_package libjpeg libjpeg 1" in launcher
   assert '"comma-deps-acados==0.2.2.post103" 1' in launcher
   assert 'ensure_python_package json11 "comma-deps-json11==20170411.0.post103" 1' in launcher
-  assert 'if [ -f "$DIR/.gitattributes" ] && ! ensure_python_package catch2 "comma-deps-catch2==2.13.10.post96" 1' in launcher
+  assert 'if [ -f "$DIR/.gitattributes" ] && ! launch_timed python_catch2 ensure_python_package catch2 "comma-deps-catch2==2.13.10.post96" 1' in launcher
   assert "[ -f /TICI ] || [ -f /AGNOS ]" in launcher
   assert "ensure_python_package shapely shapely 0" in launcher
   assert "pip install shapely" not in launcher

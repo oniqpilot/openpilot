@@ -67,7 +67,8 @@ def test_mici_first_boot_uses_stock_agnos(tmp_path, version):
   launcher = (Path(BASEDIR) / "launch_chffrplus.sh").read_text()
   agnos_init = launcher.split("function agnos_init {", 1)[1].split("function start_carrot_recovery", 1)[0]
   agnos_init = agnos_init.replace(MODEL_PATH, str(model_file)).replace("/VERSION", str(installed_version))
-  result = subprocess.run(["bash", "-c", f"""
+  timing = (Path(BASEDIR) / "scripts/launch_timing.sh").read_text()
+  result = subprocess.run(["bash", "-c", timing + f"""
 source launch_env.sh
 DIR="$PWD"
 export AGNOS_UPDATE_CONFIRMATION_FILE="$PWD/update-confirmed"

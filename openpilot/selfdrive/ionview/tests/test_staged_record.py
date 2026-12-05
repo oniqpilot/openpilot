@@ -181,7 +181,8 @@ def run_launcher(device, tmp_path, *, existing_backup=False, **kw) -> tuple[str,
   block = launcher_block().replace("/data/safe_staging", "${STAGING_ROOT}").replace('exec "${LAUNCHER_LOCATION}"', "echo EXEC")
   env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
   env.update(DIR=str(install), STAGING_ROOT=str(staging), IONPILOT_PARAMS_D=str(params))
-  out = subprocess.run(["bash", "-c", block], capture_output=True, text=True, cwd=tmp_path, env=env)
+  timing = (REPO / "scripts/launch_timing.sh").read_text()
+  out = subprocess.run(["bash", "-c", timing + block], capture_output=True, text=True, cwd=tmp_path, env=env)
   return out.stdout, not finalized.exists()
 
 

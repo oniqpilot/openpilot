@@ -421,8 +421,9 @@ class CacheExclusionTests(unittest.TestCase):
 
   def test_launcher_repairs_cache_before_consuming_request(self):
     source = (ROOT / 'launch_chffrplus.sh').read_text()
-    block = source[source.index('  if ! heal_scons_cache;'):source.index('  # Build Params before')]
-    prefix = ('heal_scons_cache() { echo repair; return "$1"; }\n' +
+    block = source[source.index('  if ! launch_timed cache_repair heal_scons_cache;'):source.index('  # Build Params before')]
+    timing = (ROOT / 'scripts/launch_timing.sh').read_text()
+    prefix = timing + ('heal_scons_cache() { echo repair; return "$1"; }\n' +
               'consume_rebuild_request() { echo consume; }\n' +
               'show_startup_failure() { echo failure; }\n')
     # Test both execution order and failure propagation, without actual cleanup.

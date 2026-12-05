@@ -118,8 +118,9 @@ timeout() { echo simulated-clean; return 2; }
     self.assertNotEqual(r.returncode, 0)
 
   def test_launch_stops_before_params_on_cleanup_failure(self):
-    block = self.source[self.source.index('  if ! consume_rebuild_request;'):self.source.index('  # Build Params before')]
-    script = ('consume_rebuild_request() { return 1; }\nshow_startup_failure() { echo "$*"; }\nlaunch_test() {\n' +
+    block = self.source[self.source.index('  if ! launch_timed build_state_check consume_rebuild_request;'):self.source.index('  # Build Params before')]
+    timing = (ROOT / 'scripts/launch_timing.sh').read_text()
+    script = timing + ('consume_rebuild_request() { return 1; }\nshow_startup_failure() { echo "$*"; }\nlaunch_test() {\n' +
               block + '\necho unexpected-params;\n}\nlaunch_test')
     r = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=5)
     self.assertNotEqual(r.returncode, 0)
@@ -258,7 +259,7 @@ timeout() { echo simulated-clean; return 2; }
     launch = self.source[self.source.index('function launch {'):]
     build = launch.index('run_startup_command ./build.py')
     self.assertLess(launch.index('arm_build_marker'), build)
-    self.assertGreater(launch.index('\n  finish_build_marker\n'), build)
+    self.assertGreater(launch.index('\n  launch_timed build_state_finalize finish_build_marker\n'), build)
     self.assertNotIn('rm -f "$BUILD_MARKER"', launch)
     finish = self.source[self.source.index('function finish_build_marker {'):self.source.index('function prune_interrupted_cache {')]
     self.assertLess(finish.index('if ! sync;'), finish.index('rm -f "$BUILD_MARKER"'))
