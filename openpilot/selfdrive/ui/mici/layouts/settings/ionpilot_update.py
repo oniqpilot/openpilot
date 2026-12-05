@@ -16,7 +16,7 @@ from dataclasses import replace
 import pyray as rl
 
 from openpilot.common.time_helpers import system_time_valid
-from openpilot.common.vehicle_parked import CAR_SELECTION_HINT, car_is_unrecognized
+from openpilot.common.vehicle_parked import car_is_unrecognized
 from openpilot.selfdrive.ionview import parked_update
 from openpilot.selfdrive.ionview.parked_update import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
 from openpilot.selfdrive.ionview.release_info import local_release
@@ -176,7 +176,7 @@ class _UpdateCard(Widget):
     x, width = rect.x + 8, rect.width - 16
     unrecognized = car_is_unrecognized(ui_state.params)
     if unrecognized:
-      gui_label(rl.Rectangle(x, rect.y + 10, width, 18), CAR_SELECTION_HINT, 16, rl.GOLD)
+      gui_label(rl.Rectangle(x, rect.y + 10, width, 18), tr("No vehicle selected. Select your vehicle in the Hioniq app."), 16, rl.GOLD)
     title_top, title_height, title_size = (27, 21, 20) if unrecognized else (19, 32, 28)
     gui_label(rl.Rectangle(x, rect.y + title_top, width, title_height), tr("Version details"), title_size, WHITE,
               font_weight=FontWeight.BOLD)

@@ -8,7 +8,6 @@ from openpilot.cereal import car
 
 CAR_STATE_MAX_AGE_NS = 250_000_000
 UNRECOGNIZED_SPEED_LIMIT = 0.5  # m/s
-CAR_SELECTION_HINT = "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요"
 
 
 @lru_cache(maxsize=1)

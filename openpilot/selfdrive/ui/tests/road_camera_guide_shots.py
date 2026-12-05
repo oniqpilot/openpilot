@@ -78,7 +78,8 @@ def main(output: Path, unrecognized: bool = False):
           with TemporaryDirectory() as tmp:
             without_label = Path(tmp) / "preview.png"
             draw_label = road.gui_label
-            for notice in (road.UNRECOGNIZED_NOTICE, road.CAR_SELECTION_HINT):
+            for msgid in (road.UNRECOGNIZED_NOTICE, road.CAR_SELECTION_HINT):
+              notice = road.tr(msgid)
               def hide_notice(box, text, *args, hidden=notice, draw=draw_label, **kwargs):
                 if text != hidden:
                   return draw(box, text, *args, **kwargs)

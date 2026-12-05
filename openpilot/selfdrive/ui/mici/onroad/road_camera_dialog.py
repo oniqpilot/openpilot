@@ -7,19 +7,24 @@ from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
 from openpilot.common.road_camera_pairing import PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
-from openpilot.common.road_camera_preview import (FRAME_TIMEOUT, UNRECOGNIZED_NOTICE, WIDE_NOTICE, WIDE_UNAVAILABLE,
-                                                  calibrated_rpy, camera_guide_geometry)
+from openpilot.common.road_camera_preview import FRAME_TIMEOUT, calibrated_rpy, camera_guide_geometry
 from openpilot.common.road_camera_preview import horizon_y as horizon_y
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
-from openpilot.common.vehicle_parked import CAR_SELECTION_HINT, car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
+from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
 from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
-from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
+
+
+UNRECOGNIZED_NOTICE = tr_noop("Vehicle not recognized. Use this preview only while stopped.")
+WIDE_NOTICE = tr_noop("Wide camera is for reference. Use the main camera for alignment.")
+WIDE_UNAVAILABLE = tr_noop("Wide camera feed unavailable")
+CAR_SELECTION_HINT = tr_noop("No vehicle selected. Select your vehicle in the Hioniq app.")
 
 
 def video_rect(rect, width, height):
@@ -69,7 +74,7 @@ def draw_wide_guide(rect, show_center):
     rl.draw_line_ex(start, end, 2, rl.WHITE)
   box = rl.Rectangle(rect.x, rect.y + rect.height - 28, rect.width, 28)
   rl.draw_rectangle_rec(box, rl.Color(0, 0, 0, 200))
-  gui_label(box, WIDE_NOTICE, font_size=14, alignment=TextAlignment.CENTER)
+  gui_label(box, tr(WIDE_NOTICE), font_size=14, alignment=TextAlignment.CENTER)
 
 
 class RoadCameraDialog(NavWidget):
@@ -217,24 +222,24 @@ class RoadCameraDialog(NavWidget):
           draw_guide(video, camera, rpy)
         rl.end_scissor_mode()
     else:
-      message = WIDE_UNAVAILABLE if self._wide_unavailable else tr("camera starting")
+      message = tr(WIDE_UNAVAILABLE) if self._wide_unavailable else tr("camera starting")
       gui_label(rect, message, font_size=28, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
 
     if car_is_unrecognized(ui_state.params):
       notice = rl.Rectangle(rect.x, rect.y + 44, rect.width, 47)
       rl.draw_rectangle_rec(notice, rl.Color(0, 0, 0, 220))
-      gui_label(rl.Rectangle(notice.x, notice.y, notice.width, 24), UNRECOGNIZED_NOTICE,
+      gui_label(rl.Rectangle(notice.x, notice.y, notice.width, 24), tr(UNRECOGNIZED_NOTICE),
                 font_size=13, color=rl.GOLD, alignment=TextAlignment.CENTER)
-      gui_label(rl.Rectangle(notice.x, notice.y + 24, notice.width, 23), CAR_SELECTION_HINT,
+      gui_label(rl.Rectangle(notice.x, notice.y + 24, notice.width, 23), tr(CAR_SELECTION_HINT),
                 font_size=15, alignment=TextAlignment.CENTER)
 
     camera_rect = self._camera_rect()
     rl.draw_rectangle_rounded(camera_rect, 0.45, 8, rl.Color(0, 0, 0, 220))
-    gui_label(camera_rect, "광각" if self._wide else "주 카메라", font_size=16, alignment=TextAlignment.CENTER)
+    gui_label(camera_rect, tr("Wide") if self._wide else tr("Main camera"), font_size=16, alignment=TextAlignment.CENTER)
 
     pairing_rect = self._pairing_rect()
     rl.draw_rectangle_rounded(pairing_rect, 0.45, 8, rl.Color(0, 0, 0, 220))
-    pairing_label = f"PIN {self._web_pairing.pin} · 끄기" if self._web_pairing else "웹 앞 카메라 허용"
+    pairing_label = tr("PIN {pin} - Turn off").format(pin=self._web_pairing.pin) if self._web_pairing else tr("Allow web camera")
     gui_label(pairing_rect, pairing_label, font_size=16, alignment=TextAlignment.CENTER)
 
     close = rl.Rectangle(rect.x + rect.width - 72, rect.y + 2, 68, 40)

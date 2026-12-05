@@ -8,6 +8,7 @@ import pytest
 from openpilot.cereal import car
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.ui.mici.onroad import road_camera_dialog as road
+from openpilot.system.ui.lib.multilang import Multilang
 
 
 def test_guide_projects_pitch_and_centers_on_video(monkeypatch, mocker):
@@ -240,7 +241,16 @@ def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
 
 
 @pytest.mark.parametrize("wide", [False, True])
-def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide):
+@pytest.mark.parametrize("language, expected", [
+  ("ko", {"차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요",
+          "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요", "웹 앞 카메라 허용"}),
+  ("en", {"Vehicle not recognized. Use this preview only while stopped.",
+          "No vehicle selected. Select your vehicle in the Hioniq app.", "Allow web camera"}),
+])
+def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide, language, expected):
+  translations = Multilang()
+  translations.change_language(language, persist=False)
+  monkeypatch.setattr(road, "tr", translations.tr)
   preview._wide = wide
   preview._camera.frame = None
   mocker.patch.object(preview._camera, "_render")
@@ -251,8 +261,8 @@ def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide):
     patch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()})
     preview._render(preview.rect)
   labels = {call.args[1] for call in draw_label.call_args_list}
-  assert "차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요" in labels
-  assert "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요" in labels
+  assert expected <= labels
+  assert translations.tr("Wide" if wide else "Main camera") in labels
 
 
 def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
@@ -318,7 +328,7 @@ def test_wide_toggle_releases_camera_and_times_out(preview, mocker):
   clock.return_value += road.FRAME_TIMEOUT + 0.1
   preview._render(preview.rect)
   assert wide.client is None
-  assert road.WIDE_UNAVAILABLE in [call.args[1] for call in label.call_args_list]
+  assert road.tr(road.WIDE_UNAVAILABLE) in [call.args[1] for call in label.call_args_list]
 
   preview._handle_mouse_release(toggle)
   assert preview._camera.stream_type == road.VisionStreamType.VISION_STREAM_ROAD
@@ -341,7 +351,7 @@ def test_wide_frame_draws_reference_guide(preview, mocker):
 
   assert wide.frame is frame
   render_textures.assert_called_once()
-  assert road.WIDE_NOTICE in [call.args[1] for call in label.call_args_list]
+  assert road.tr(road.WIDE_NOTICE) in [call.args[1] for call in label.call_args_list]
   road_guide.assert_not_called()
   assert lines.call_count == 2
   assert lines.call_args.args[:2] == ((268, 7), (268, 233))
