@@ -140,8 +140,10 @@ _KOREAN_TEXT_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 
 
 def font_fallback(font: rl.Font, text: str | bytes | None = None) -> rl.Font:
-  """Keep locale fallback and also render Korean text in other locales."""
+  """Use the requested font for ASCII and preserve fallback for other scripts."""
   if not gui_app.has_font(FontWeight.DISPLAY):
+    return font
+  if text is not None and text.isascii():
     return font
   if multilang.requires_unifont():
     return gui_app.font(FontWeight.DISPLAY)

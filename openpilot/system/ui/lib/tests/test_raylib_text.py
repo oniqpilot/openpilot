@@ -148,6 +148,9 @@ def test_legacy_locale_and_bootstrap_without_display_font(korean_renderer):
   assert r.font_fallback(r.normal) is r.normal
   r.language.value = "ko"
   assert r.font_fallback(r.normal) is r.display
+  assert r.font_fallback(r.normal, "driving personality") is r.normal
+  assert r.font_fallback(r.normal, b"experimental mode") is r.normal
+  assert r.font_fallback(r.normal, "Wi-Fi 설정") is r.display
   r.gui_app.has_font = lambda weight: False
   assert r.font_fallback(r.normal, "한글") is r.normal
 
@@ -186,7 +189,7 @@ def test_eliding_away_korean_keeps_measurement_and_draw_font(korean_renderer, la
 
 def test_locale_change_invalidates_label_and_measurement_caches(korean_renderer):
   r = korean_renderer
-  label = r.UnifiedLabel("AB", font_size=20)
+  label = r.UnifiedLabel("9°", font_size=20)
   rect = r.rl.Rectangle(0, 0, 100, 40)
   for language, font, width in [("en", r.normal, 20), ("ko", r.display, 40), ("en", r.normal, 20)]:
     r.language.value = language

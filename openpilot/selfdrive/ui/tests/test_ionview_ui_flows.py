@@ -302,6 +302,15 @@ def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
   assert r["tap_version"] == r["tap_ip"] == "settings"
 
 
+def test_mici_driving_buttons_fit_english_labels_in_korean_ui():
+  r = drive("mici_driving_labels", IONPILOT_UI_LANGUAGE="main_ko")
+  assert r["language"] == "ko"
+  assert r["personality"] == ["driving", "personality"]
+  assert r["value"] == ["aggressive"]
+  assert r["value_height"] >= r["required_value_height"]
+  assert r["experimental"] == ["experimental", "mode"]
+
+
 @pytest.mark.parametrize("branch", ["ionpilot", "feature/ionpilot-onboarding", "feature/ionpilot-onboarding-wizard-and-car-picker-r2",
                                     "feature/" + "W" * 180])
 def test_device_info_shows_the_whole_branch_for_any_length(branch):

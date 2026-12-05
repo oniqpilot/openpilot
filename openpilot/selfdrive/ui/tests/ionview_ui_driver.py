@@ -62,6 +62,8 @@ def main(scenario: str) -> dict:
 
   if scenario == "mici_home":
     return drive_home(params, run)
+  if scenario == "mici_driving_labels":
+    return drive_driving_labels(params, run)
 
   if scenario == "language_picker":
     return drive_language(params, run, top)
@@ -1092,6 +1094,32 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   out["onroad_enabled"] = {name: getattr(layout, name).enabled for name in
                            ("_check_btn", "_reboot_btn", "_mode_toggle", "_channel_btn", "_metered_toggle")}
   return out
+
+
+def drive_driving_labels(params, run) -> dict:
+  from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.system.ui.lib.multilang import multilang
+
+  params.put("LongitudinalPersonality", 0)
+  layout = TogglesLayoutMici()
+  gui_app.push_widget(layout)
+  run(0.6)
+  personality = layout._personality_toggle
+  title = personality._label
+  value = personality._sub_label
+  result = {
+    "language": multilang.language,
+    "personality": title.rendered_lines,
+    "value": value.rendered_lines,
+    "value_height": value.rect.height,
+    "required_value_height": value.get_content_height(int(value.rect.width)),
+  }
+  experimental = layout._experimental_btn
+  layout._scroller.scroll_to(experimental.rect.x - 20)
+  run(0.6)
+  result["experimental"] = experimental._label.rendered_lines
+  return result
 
 
 def drive_home(params, run) -> dict:
