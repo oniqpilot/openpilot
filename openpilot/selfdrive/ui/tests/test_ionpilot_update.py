@@ -543,6 +543,34 @@ def test_the_snapshot_uses_the_pick_it_is_given():
   assert (s.checked, s.fetch_available) == (True, True), "the card for the sampled pick, not a second read (beta)"
 
 
+def test_failed_download_keeps_the_checked_commit_in_the_retry_offer():
+  params = device()
+  params.put("IonpilotUpdaterPass", pass_record(remote=REMOTE, done=1))
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": REMOTE, "version": "2026.12.2", "notes": ["새 버전"]})
+  params.put("UpdateFailedCount", 1)
+  params.put("LastUpdateException", "command failed: git fetch")
+
+  actual = card(params)
+  assert actual.can_fetch
+  assert (actual.fetch_version, actual.target_commit) == ("2026.12.2", REMOTE[:7])
+
+
+def test_download_tap_hides_both_commits_and_old_notes_while_updater_is_idle():
+  params = device()
+  params.put("IonpilotUpdaterPass", pass_record(remote=REMOTE, done=1))
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": REMOTE, "version": "2026.12.2", "notes": ["새 버전"]})
+  params.put("IonpilotUpdateRequest", {"id": 1, "kind": "check", "pick": "release"})
+  before = card(params, S_OLDER)
+  assert before.can_fetch and before.notes
+  assert (before.target_commit, before.newer_commit) == (STAGED[:7], REMOTE[:7])
+
+  request_id = write_request(params, "fetch", "release")
+  assert params.get("UpdaterState") == "idle"
+  after = card(params, S_OLDER, pending=PendingRequest("fetch", since=2.0, id=request_id), now=2.0)
+  assert after.status == "받는 중…"
+  assert (after.target_commit, after.newer_commit, after.notes) == ("", "", ())
+
+
 def test_a_taken_then_interrupted_download_clears_and_offers_download_again():
   """Gate r5, the screen: 받기 (id 2) was taken, updated was killed mid-download (UpdaterState left at downloading),
   then restarted (idle) and has not published yet. The tap is no longer pending, and the card offers 받기 again."""

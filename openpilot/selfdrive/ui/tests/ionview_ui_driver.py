@@ -76,7 +76,7 @@ def main(scenario: str) -> dict:
 
   if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
                   "update_stays_open", "update_prompt", "update_settings_visibility", "update_settings_long_version", "update_settings_elided",
-                  "update_settings_note_displacement", "update_parked"):
+                  "update_settings_note_displacement", "update_settings_changed_commit", "update_parked"):
     return drive_update(scenario, params, run, top, tap)
 
   from openpilot.selfdrive.ui.ionview_pairing import connect_url
@@ -604,15 +604,17 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["closed"] = lease.get(parked_update.SCREEN_KEY) is None
     return out
 
-  if scenario in ("update_settings_elided", "update_settings_note_displacement"):
+  if scenario in ("update_settings_elided", "update_settings_note_displacement", "update_settings_changed_commit"):
     from pytest import MonkeyPatch
 
     branch = "release"
     prefix = "W" * 39
     params.put("UpdaterState", "idle")
     displace_note = scenario == "update_settings_note_displacement"
-    # The full commit changes, but the exported seven-character identity stays the same.
-    remote_d = remote_c[:7] + remote_d[7:]
+    changed_commit = scenario == "update_settings_changed_commit"
+    if not changed_commit:
+      # The full commit changes, but the exported seven-character identity stays the same.
+      remote_d = remote_c[:7] + remote_d[7:]
     notes = ("첫 번째 변경 사항", "두 번째 변경 사항", "세 번째 변경 사항") if displace_note else ("준비된 빌드의 변경 사항",)
     stage(branch, remote_c, prefix + "A", notes=notes)
     layout = screen.IonpilotUpdateLayout()
@@ -643,7 +645,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     scroll_to_update_button(layout, button)
     out["button_text_a"] = button._sub_label.rendered_lines
 
-    stage(branch, remote_d, prefix + "B", notes=notes)
+    stage(branch, remote_d, prefix + ("A" if changed_commit else "B"), notes=notes)
     if displace_note:
       params.put("UpdateFailedCount", 1)
     layout._scroller.scroll_panel.set_offset(0)
@@ -655,6 +657,9 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     scroll_to_update_button(layout, button)
     out["button_text_b"] = button._sub_label.rendered_lines
     queue_update_tap(button)
+    if changed_commit:
+      out["visible_commit_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_d))
+      return out
     out["indistinguishable_rejected"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists())
     if displace_note:
       return out

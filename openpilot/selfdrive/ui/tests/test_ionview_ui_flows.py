@@ -159,6 +159,14 @@ def test_settings_rejects_indistinguishable_elided_versions_until_a_visible_note
   assert r["visible_note_approved"] == [True, True]
 
 
+def test_settings_approve_a_replacement_distinguished_only_by_its_visible_commit():
+  r = drive("update_settings_changed_commit")
+  assert r["card_text_a"] == r["card_text_b"] and r["card_text_a"].endswith("...")
+  assert r["button_text_a"] == r["button_text_b"]
+  assert (r["card_commit_a"], r["card_commit_b"]) == ("커밋 ccccccc", "커밋 ddddddd")
+  assert r["visible_commit_approved"] == [True, True]
+
+
 def test_settings_check_warning_does_not_identify_an_indistinguishable_replacement():
   r = drive("update_settings_elided")
   assert r["warning_notes"] == ["준비된 빌드의 변경 사항", "업데이트를 확인하지 못했어요"]
