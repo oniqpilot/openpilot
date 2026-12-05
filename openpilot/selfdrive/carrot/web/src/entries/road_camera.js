@@ -1,0 +1,116 @@
+const canvas = document.getElementById("frame");
+const context = canvas.getContext("2d");
+const status = document.getElementById("status");
+const placeholder = document.getElementById("placeholder");
+const toggle = document.getElementById("toggle");
+let socket = null;
+let guide = null;
+let generation = 0;
+let decoding = false;
+let lastFrameAt = 0;
+let frameRevision = 0;
+
+function clearFrame(message) {
+  frameRevision += 1;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  placeholder.hidden = false;
+  placeholder.textContent = message;
+  status.textContent = message;
+}
+
+function stop(message) {
+  generation += 1;
+  const previous = socket;
+  socket = null;
+  if (previous) previous.close();
+  toggle.textContent = "영상 다시 시작";
+  clearFrame(message);
+}
+
+function line(x1, y1, x2, y2, color) {
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.strokeStyle = "#000c";
+  context.lineWidth = 4;
+  context.stroke();
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.stroke();
+}
+
+function drawGuide() {
+  if (!guide) return;
+  const { width, height } = canvas;
+  context.fillStyle = "#ffe07024";
+  context.fillRect(0, guide.top * height, width, (guide.bottom - guide.top) * height);
+  line(width / 2, 7, width / 2, height - 7, "#fff");
+  line(0, guide.target * height, width, guide.target * height, "#ffe070");
+  context.strokeStyle = "#ffe070";
+  context.lineWidth = 6;
+  for (const x of [5, width - 24]) {
+    context.beginPath();
+    context.moveTo(x, guide.target * height);
+    context.lineTo(x + 19, guide.target * height);
+    context.stroke();
+  }
+  if (guide.horizon) line(0, guide.horizon[0] * height, width, guide.horizon[1] * height, "#6eebff");
+}
+
+function start() {
+  if (document.hidden || socket) return;
+  guide = null;
+  const current = ++generation;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/road-camera`);
+  socket = ws;
+  ws.binaryType = "blob";
+  lastFrameAt = performance.now();
+  clearFrame("카메라 연결 중…");
+  toggle.textContent = "영상 중지";
+  ws.onmessage = async ({ data }) => {
+    if (current !== generation) return;
+    if (typeof data === "string") {
+      const message = JSON.parse(data);
+      if (message.type === "guide") guide = message;
+      if (message.type === "status") clearFrame(message.message);
+      return;
+    }
+    if (decoding) return;
+    decoding = true;
+    const revision = frameRevision;
+    try {
+      const bitmap = await createImageBitmap(data);
+      if (current === generation && revision === frameRevision) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        document.getElementById("camera").style.aspectRatio = `${bitmap.width} / ${bitmap.height}`;
+        context.drawImage(bitmap, 0, 0);
+        drawGuide();
+        lastFrameAt = performance.now();
+        placeholder.hidden = true;
+        status.textContent = "실시간 영상 · 정차 상태에서 조정하세요";
+      }
+      bitmap.close();
+    } catch {
+      if (current === generation) stop("영상을 표시할 수 없습니다. 다시 시작해 주세요.");
+    } finally {
+      decoding = false;
+    }
+  };
+  ws.onclose = () => {
+    if (current === generation) stop(placeholder.hidden ? "연결이 종료되었습니다. 정차 상태를 확인하고 다시 시작해 주세요." : status.textContent);
+  };
+  ws.onerror = () => {
+    if (current === generation) stop("카메라에 연결할 수 없습니다. 정차 상태와 네트워크를 확인해 주세요.");
+  };
+}
+
+toggle.addEventListener("click", () => socket ? stop("영상이 중지되었습니다.") : start());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stop("화면을 벗어나 영상이 중지되었습니다. 다시 시작해 주세요.");
+});
+window.addEventListener("pagehide", () => stop("영상이 중지되었습니다."));
+setInterval(() => {
+  if (socket && performance.now() - lastFrameAt > 5000) stop("영상 수신이 지연되어 중지되었습니다. 다시 시작해 주세요.");
+}, 1000);
+start();

@@ -17,7 +17,7 @@ from aiohttp import ClientSession, web
 
 from openpilot.cereal import messaging
 
-from ..realtime.transports import CameraWsHub, RawWsHub
+from ..realtime.transports import RawWsHub
 from . import features
 from .config import SELFDRIVE_ASSETS_DIR, WEB_DIR, migrate_legacy_carrot_state
 from .live_runtime.broker import RealtimeBroker
@@ -108,7 +108,6 @@ async def on_startup(app: web.Application) -> None:
   # SubMaster (msgq) is not thread-safe, so two parallel polls can crash it
   # and take the whole server down.
   app["realtime_broker_poll_lock"] = asyncio.Lock()
-  app["realtime_camera_hub"] = CameraWsHub(messaging)
   app["realtime_raw_hub"] = RawWsHub(messaging)
   app["git_status_task"] = asyncio.create_task(git_status_loop())
   app["auto_update_task"] = asyncio.create_task(auto_update_loop())
@@ -147,13 +146,6 @@ async def on_cleanup(app: web.Application) -> None:
       pass
     except Exception:
       pass
-
-  realtime_camera_hub = app.get("realtime_camera_hub")
-  if realtime_camera_hub is not None:
-    try:
-      await realtime_camera_hub.stop_all()
-    except Exception:
-      traceback.print_exc()
 
   realtime_raw_hub = app.get("realtime_raw_hub")
   if realtime_raw_hub is not None:

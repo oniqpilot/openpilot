@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>앞 카메라 맞추기 · ONIQPILOT</title>
+  <link rel="stylesheet" href="/css/generated/design-tokens.css">
+  <link rel="stylesheet" href="/css/generated/road-camera.css">
+</head>
+<body>
+  <main>
+    <header><h1>앞 카메라 맞추기</h1><a href="/">콘솔로 돌아가기</a></header>
+    <p class="instruction">차량을 P에 놓고 정차한 뒤, 차량 중심과 수평선에 맞춰 기기를 조정하세요.</p>
+    <div class="camera" id="camera">
+      <canvas id="frame" aria-label="앞 카메라 실시간 영상과 정렬 안내선"></canvas>
+      <p id="placeholder">카메라 연결 중…</p>
+    </div>
+    <div class="controls">
+      <p id="status" role="status" aria-live="polite">카메라 연결 중…</p>
+      <button id="toggle" type="button">영상 중지</button>
+    </div>
+    <ul class="legend" aria-label="안내선 설명">
+      <li><span class="line center"></span>차량 중심</li>
+      <li><span class="line target"></span>목표 수평선 · 허용 범위</li>
+      <li><span class="line calibrated"></span>보정된 수평선</li>
+    </ul>
+    <p class="note">기어·속도·차량 상태를 확인할 수 없으면 영상이 중지됩니다. 다른 화면으로 이동하거나 화면을 끄면 연결이 종료됩니다.</p>
+  </main>
+  <script src="/js/generated/road-camera.js" defer></script>
+</body>
+</html>

@@ -1,14 +1,13 @@
-import math
-
 import capnp
 import pyray as rl
 from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
+from openpilot.common.road_camera_preview import calibrated_rpy, camera_guide_geometry
+from openpilot.common.road_camera_preview import horizon_y as horizon_y
+from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
-from openpilot.common.transformations.camera import DEVICE_CAMERAS, view_frame_from_device_frame
-from openpilot.common.transformations.transformations import euler2rot_single
-from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS, RPY_INIT, is_calibration_valid
+from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
@@ -17,30 +16,18 @@ from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 
 
-def horizon_y(center_y, focal_length, pitch):
-  return center_y - focal_length * math.tan(pitch)
-
-
 def video_rect(rect, width, height):
   scale = min(rect.width / width, rect.height / height)
   return rl.Rectangle(rect.x + (rect.width - width * scale) / 2, rect.y + (rect.height - height * scale) / 2,
                       width * scale, height * scale)
 
 
-def calibrated_rpy(calibration):
-  rpy = tuple(calibration.rpyCalib)
-  if calibration.calStatus == "calibrated" and len(rpy) == 3 and all(map(math.isfinite, rpy)) and is_calibration_valid(rpy):
-    return rpy
-  return None
-
-
 def draw_guide(rect, camera, rpy, pitch_limits=PITCH_LIMITS):
   center_x = rect.x + rect.width / 2
-  center_y = rect.y + rect.height / 2
-  focal_length = camera.focal_length * rect.height / camera.height
-  top = horizon_y(center_y, focal_length, pitch_limits[1])
-  bottom = horizon_y(center_y, focal_length, pitch_limits[0])
-  target = horizon_y(center_y, focal_length, RPY_INIT[1])
+  guide = camera_guide_geometry(camera, rpy, pitch_limits, rect.width / rect.height)
+  top = rect.y + rect.height * guide["top"]
+  bottom = rect.y + rect.height * guide["bottom"]
+  target = rect.y + rect.height * guide["target"]
   yellow = rl.Color(255, 224, 112, 255)
   cyan = rl.Color(110, 235, 255, 255)
 
@@ -54,12 +41,9 @@ def draw_guide(rect, camera, rpy, pitch_limits=PITCH_LIMITS):
   for x in (rect.x + 5, rect.x + rect.width - 24):
     rl.draw_line_ex((x, target), (x + 19, target), 6, yellow)
 
-  if rpy is not None:
-    nx, ny, nz = view_frame_from_device_frame @ euler2rot_single(rpy)[:, 2]
-    if abs(ny) > 1e-6:
-      offset = rect.width * nx / (2 * ny)
-      current = center_y - focal_length * nz / ny
-      line((rect.x, current + offset), (rect.x + rect.width, current - offset), cyan)
+  if guide["horizon"] is not None:
+    left, right = guide["horizon"]
+    line((rect.x, rect.y + rect.height * left), (rect.x + rect.width, rect.y + rect.height * right), cyan)
 
   box = rl.Rectangle(rect.x, rect.y + rect.height - 44, rect.width, 44)
   rl.draw_rectangle_rec(box, rl.Color(0, 0, 0, 200))

@@ -3,7 +3,8 @@ import json
 from aiohttp import WSMsgType, web
 
 from ...realtime.raw_protocol import build_raw_hello, build_raw_multiplex_hello
-from ...realtime.transports import CameraWsHub, RawWsHub
+from ...realtime.transports import RawWsHub
+from . import road_camera
 
 
 async def ws_raw(request: web.Request) -> web.WebSocketResponse:
@@ -85,15 +86,8 @@ async def ws_compact_state(request: web.Request) -> web.WebSocketResponse:
   return ws
 
 
-async def ws_camera(request: web.Request) -> web.WebSocketResponse:
-  hub: CameraWsHub | None = request.app.get("realtime_camera_hub")
-  if hub is None:
-    raise web.HTTPServiceUnavailable(text="realtime camera hub unavailable")
-  return await hub.ws_camera(request)
-
-
 def register(app: web.Application) -> None:
   app.router.add_get("/ws/compact_state", ws_compact_state)
   app.router.add_get("/ws/raw_multiplex", ws_raw_multiplex)
   app.router.add_get("/ws/raw/{service}", ws_raw)
-  app.router.add_get("/ws/camera/{camera}", ws_camera)
+  road_camera.register(app)

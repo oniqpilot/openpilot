@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "assets": [
     {
+      "id": "road-camera.runtime",
+      "kind": "bundle",
+      "source": "src/entries/road_camera.js",
+      "path": "js/generated/road-camera.js",
+      "hash": "d44c4e76827c260c7f2b1c41737af46e46afea0fa58288fe42445c65914e40f3"
+    },
+    {
+      "id": "road-camera.styles",
+      "kind": "bundle",
+      "source": "src/entries/road_camera.css",
+      "path": "css/generated/road-camera.css",
+      "hash": "8d99372760654f364da2d8a86a9d44054afb5ead11f19d24b0da64933bdad070"
+    },
+    {
       "id": "app.asset-url",
       "kind": "bundle",
       "source": "src/entries/app.js",
