@@ -460,7 +460,6 @@ function runPageEnter(page, prevPage, pushHistory) {
   }
 
   if (page === "carrot") {
-    if (typeof loadRecordState === "function") loadRecordState().catch(() => {});
   }
 }
 
@@ -922,7 +921,6 @@ document.querySelector(".oniqpilot-brand")?.addEventListener("click", event => {
 });
 btnTools.onclick = () => showPage("tools", true, getSwipeTransition(CURRENT_PAGE, "tools"));
 if (btnHome) btnHome.onclick = () => showPage("setting", true);
-btnRecordToggle.onclick = () => { if (typeof toggleRecord === "function") toggleRecord(); };
 btnSetting.onclick = () => {
   if (CURRENT_PAGE === "setting") {
     resetSettingPageToRoot();

@@ -104,7 +104,7 @@ def test_actual_application_close_releases_import_before_display(monkeypatch, eg
   env = {'rl': NS(is_window_ready=lambda: ready[0], close_window=window_close), 'PC': True}
   exec(compile(code, 'actual_application_close', 'exec'), env)
   app = NS(_textures={}, _fonts={}, _render_texture=None, _burn_in_shader=None,
-           close_ffmpeg=lambda: None, stop_recording=lambda: None)
+           close_ffmpeg=lambda: None)
   env['close'](app)
   env['close'](app)
   assert calls == ['window']

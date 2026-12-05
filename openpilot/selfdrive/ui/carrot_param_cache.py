@@ -5,10 +5,8 @@ from typing import Generic, TypeVar
 
 CARROT_PARAM_REFRESH_INTERVAL = 0.5
 PARAM_READ_RETRY_INTERVAL = 0.05
-PENDING_WRITE_TIMEOUT = 1.0
 
 T = TypeVar("T")
-_NO_PENDING_WRITE = object()
 
 
 class TimedSnapshotCache(Generic[T]):
@@ -20,8 +18,6 @@ class TimedSnapshotCache(Generic[T]):
     self._interval = interval
     self._next_refresh_time = 0.0
     self._read_failures = 0
-    self._pending_write: object = _NO_PENDING_WRITE
-    self._pending_write_deadline = 0.0
 
   @property
   def value(self) -> T:
@@ -46,25 +42,9 @@ class TimedSnapshotCache(Generic[T]):
       return self._value
 
     self._read_failures = 0
-    if self._pending_write is not _NO_PENDING_WRITE:
-      if value != self._pending_write and now < self._pending_write_deadline:
-        # A nonblocking write has not reached the Params file yet. Keep the
-        # local source of truth and check for acknowledgement on the next TTL.
-        self._next_refresh_time = now + self._interval
-        return self._value
-      self._pending_write = _NO_PENDING_WRITE
-
     self._value = value
     self._next_refresh_time = now + self._interval
     return value
-
-  def store_pending(self, value: T, now: float) -> None:
-    """Keep a nonblocking write authoritative until observed or its timeout."""
-    self._pending_write = value
-    self._pending_write_deadline = now + PENDING_WRITE_TIMEOUT
-    self._read_failures = 0
-    self._value = value
-    self._next_refresh_time = now + self._interval
 
 
 @dataclass(frozen=True)
@@ -112,7 +92,3 @@ def read_realtime_ui_params(params) -> RealtimeUiParamSnapshot:
     is_metric=params.get_bool("IsMetric"),
     always_on_dm=params.get_bool("AlwaysOnDM"),
   )
-
-
-def read_screen_record(params) -> bool:
-  return params.get_bool("ScreenRecord")

@@ -11,7 +11,6 @@ from typing import Iterable, List, Optional, Tuple
 KNOWN_TOOL_ACTIONS = {
   "backup_settings",
   "delete_all_logs",
-  "delete_all_videos",
   "git_branch_list",
   "git_checkout",
   "git_log",

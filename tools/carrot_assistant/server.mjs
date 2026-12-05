@@ -65,13 +65,13 @@ export function createServer(onTool = () => {}, bridge = createBridge(), session
     });
     toolsTool('list_carrot_tool_actions', '도구 화면에서 열 수 있는 창과 실행 가능한 작업 목록. 임의 버튼 ID·셸·파일 경로는 받지 않습니다.', {}, () => ({
       actions: toolActions, panels: toolPanels,
-      rules: '작업은 prepare → 제목·영향 안내 → 후속 사용자 확인 → commit 순서. GitPull 후 재시작은 별개 요청. send_tmux_log는 기기에 저장, server_tmux_log는 기존 서버로 진단 로그 전송 요청이며 주행기록 업로드가 아닙니다. record_start/stop은 화면 녹화. git_reset_*는 HEAD 고정. 파일 복원·QR·클립보드·저장소 초기화는 화면 안내 후 사용자가 선택해야 합니다.',
+      rules: '작업은 prepare → 제목·영향 안내 → 후속 사용자 확인 → commit 순서. GitPull 후 재시작은 별개 요청. send_tmux_log는 기기에 저장, server_tmux_log는 기존 서버로 진단 로그 전송 요청이며 주행기록 업로드가 아닙니다. git_reset_*는 HEAD 고정. 파일 복원·QR·클립보드·저장소 초기화는 화면 안내 후 사용자가 선택해야 합니다.',
     }), true);
     toolsTool('open_carrot_tool_panel', '도구 화면이나 지정한 선택창을 엽니다. opened만 화면 열기 완료. needs_input은 해당 버튼을 표시한 상태이며 폰에서 파일·QR·초기화 등을 직접 선택해야 합니다. 작업 실행 완료가 아닙니다.',
       { action: z.enum(toolPanels) }, args => bridge.accountToolsAction(sessionId, 'open', args));
     toolsTool('open_carrot_phone_app', '네이버지도, 네이버맵 또는 Naver Map을 열어 달라는 현재 명령에 사용합니다. CarrotAssist 폰에서 네이버지도 실행을 한 번 요청하고 결과만 말하세요. 미설치와 실행 요청을 구분합니다.',
       { app: z.literal('naver_map') }, () => bridge.accountToolsAction(sessionId, 'open', { action: 'naver_map' }));
-    toolsTool('prepare_carrot_tool_action', 'GitPull·재시작·초기화·삭제·백업·진단 로그 전송·화면 녹화 작업을 준비합니다. 아직 실행하지 않습니다. prepared의 title/effect를 안내하고 후속 사용자 확인을 받은 뒤 commit하세요. Git reset 모드나 로그 종류가 모호하면 먼저 물으세요. 화면 녹화 외 작업은 정차·보조 해제가 필요합니다.',
+    toolsTool('prepare_carrot_tool_action', 'GitPull·재시작·초기화·삭제·백업·진단 로그 전송 작업을 준비합니다. 아직 실행하지 않습니다. prepared의 title/effect를 안내하고 후속 사용자 확인을 받은 뒤 commit하세요. Git reset 모드나 로그 종류가 모호하면 먼저 물으세요. 작업은 정차·보조 해제가 필요합니다.',
       { action: z.enum(toolActions) }, args => bridge.accountToolsAction(sessionId, 'prepare', args));
     toolsTool('commit_carrot_tool_action', '준비된 작업의 영향에 대해 사용자가 후속 확인했을 때 한 번 실행합니다. 불확실한 결과를 자동 재실행하지 않습니다. running은 job_id로 상태를 조회하세요. requested는 재시작·전송·녹화 등의 요청 접수이며 실제 완료가 아닙니다.',
       { proposal_id: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }, args => bridge.accountToolsAction(sessionId, 'commit', args));

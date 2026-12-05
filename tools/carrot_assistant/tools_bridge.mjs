@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
 export const toolActions = ['git_pull', 'git_sync', 'git_reset_hard', 'git_reset_mixed', 'git_reset_soft',
-  'reboot', 'rebuild_all', 'reset_calib', 'delete_all_videos', 'delete_all_logs', 'send_tmux_log',
-  'server_tmux_log', 'backup_settings', 'record_start', 'record_stop'];
+  'reboot', 'rebuild_all', 'reset_calib', 'delete_all_logs', 'send_tmux_log',
+  'server_tmux_log', 'backup_settings'];
 export const toolPanels = ['tools', 'car_select', 'language', 'web_settings', 'device_info', 'bluetooth', 'assistant',
   'git_branch', 'git_log', 'git_reset_repo', 'restore_settings', 'qr_backup_settings', 'qr_restore_settings',
   'copy_settings', 'view_settings', 'egpu', 'naver_map'];

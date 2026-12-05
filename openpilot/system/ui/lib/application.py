@@ -24,10 +24,9 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
-import datetime
 
 #_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
-_DEFAULT_FPS = 20 
+_DEFAULT_FPS = 20
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
 FPS_DROP_THRESHOLD = 0.9  # FPS drop threshold for triggering a warning
 FPS_CRITICAL_THRESHOLD = 0.5  # Critical threshold for triggering strict actions
@@ -53,7 +52,7 @@ SCALE = float(os.getenv("SCALE", "1.0"))
 GRID_SIZE = int(os.getenv("GRID", "0"))
 PROFILE_RENDER = int(os.getenv("PROFILE_RENDER", "0"))
 PROFILE_STATS = int(os.getenv("PROFILE_STATS", "100"))  # Number of functions to show in profile output
-RECORD = os.getenv("RECORD") == "1"
+RECORD = PC and os.getenv("RECORD") == "1"
 RECORD_OUTPUT = str(Path(os.getenv("RECORD_OUTPUT", "output")).with_suffix(".mp4"))
 RECORD_QUALITY = int(os.getenv("RECORD_QUALITY", "23"))  # Dynamic bitrate quality level (CRF); 0 is lossless (bigger size), max is 51, default is 23 for x264
 RECORD_BITRATE = os.getenv("RECORD_BITRATE", "")  # Target bitrate e.g. "2000k" (overrides RECORD_QUALITY when set)
@@ -298,7 +297,7 @@ def _make_framebuffer_reader():
 class GuiApplication:
   def __init__(self, width: int | None = None, height: int | None = None):
     # Capture the actual target after BeginDrawing: PLATFORM_COMMA binds its
-    # internal rotated_fb even when screen recording is disabled.
+    # rotated framebuffer on the device.
     self.render_framebuffer = 0
     self._read_framebuffer = rl.rl_get_active_framebuffer
     self._set_log_callback()
@@ -347,141 +346,8 @@ class GuiApplication:
     self._profile_render_frames = PROFILE_RENDER
     self._render_profiler = None
     self._render_profile_start_time = None
-
-    self._record_enabled = False
-    self._record_dir = Path("/data/media/0/videos")
-    self._record_max_sec = 60
-    self._record_t0 = 0.0
     self._record_every_n = 3
     self._record_frame_idx = 0
-
-  def _new_record_path(self) -> Path:
-    self._record_dir.mkdir(parents=True, exist_ok=True)
-    name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".mp4"
-    return self._record_dir / name
-  
-  def start_recording(self):
-    if self._record_enabled:
-      return
-
-    self._ensure_render_texture_for_recording()
-    if not self._render_texture:
-      return
-
-    out_path = self._new_record_path()
-    self._init_ffmpeg(out_path)
-
-    self._record_enabled = True
-    self._record_t0 = time.monotonic()
-    print(f"[REC] start -> {out_path}")
-
-  def stop_recording(self):
-    if not self._record_enabled:
-      return
-    self._record_enabled = False
-    self.close_ffmpeg()  # application.py에 이미 있는 close_ffmpeg 그대로 사용
-    print("[REC] stop")
-
-  def toggle_recording(self):
-    if self._record_enabled:
-      self.stop_recording()
-    else:
-      self.start_recording()
-
-  def is_recording(self) -> bool:
-    return self._record_enabled
-
-  def _ensure_render_texture_for_recording(self):
-    if self._render_texture is None:
-      self._render_texture = rl.load_render_texture(self._width, self._height)
-      rl.set_texture_filter(self._render_texture.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-
-  def _release_unused_render_texture(self):
-    # Only at a frame boundary: a widget can stop recording inside texture mode.
-    # Preserve targets required by scaling, burn-in visualization or CLI recording.
-    if self._render_texture is not None and not (self._record_enabled or RECORD or BURN_IN_MODE or self._scale != 1.0):
-      rl.unload_render_texture(self._render_texture)
-      self._render_texture = None
-
-  def _init_ffmpeg(self, out_path: Path):
-    self.close_ffmpeg()
-
-    # 내부 튜닝(원하면 여기만 조절)
-    record_quality = 23          # CRF
-    record_bitrate = ""          # e.g. "2000k" (원하면 사용)
-    record_speed = 1             # 배속(출력 fps = 입력 fps * speed)
-    preset = "ultrafast"
-
-    fps = self._target_fps if self._target_fps > 0 else _DEFAULT_FPS
-    # Frames reach ffmpeg only every `_record_every_n` render frames, so the
-    # declared input rate must match that real capture rate; otherwise the
-    # encoded video plays back exactly `_record_every_n` times too fast.
-    capture_fps = fps / max(1, self._record_every_n)
-    output_fps = fps * record_speed
-
-    ffmpeg_args = [
-      "ffmpeg",
-      "-v", "warning",
-      "-nostats",
-      "-f", "rawvideo",
-      "-pix_fmt", "rgba",
-      "-s", f"{self._width}x{self._height}",
-      "-r", f"{capture_fps:g}",
-      "-i", "pipe:0",
-      "-vf", "vflip,format=yuv420p",
-      "-r", str(output_fps),
-      "-c:v", "libx264",
-      "-preset", preset,
-      "-crf", str(record_quality),
-    ]
-
-    if record_bitrate:
-      ffmpeg_args += ["-b:v", record_bitrate, "-maxrate", record_bitrate, "-bufsize", record_bitrate]
-
-    ffmpeg_args += [
-      "-y",
-      "-f", "mp4",
-      str(out_path),
-    ]
-
-    self._ffmpeg_proc = subprocess.Popen(ffmpeg_args, stdin=subprocess.PIPE)
-    self._ffmpeg_queue = queue.Queue(maxsize=8) # 60 -> 8, 메모리 사용량 줄이기 위해 버퍼 크기 감소
-    self._ffmpeg_stop_event = threading.Event()
-    self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
-    self._ffmpeg_thread.start()
-
-  def close_ffmpeg(self):
-    if self._ffmpeg_thread is not None:
-      self._ffmpeg_stop_event.set()
-      try:
-        self._ffmpeg_queue.put(None, timeout=1.0)
-      except Exception:
-        pass
-      self._ffmpeg_thread.join(timeout=30)
-
-    if self._ffmpeg_proc is not None:
-      try:
-        if self._ffmpeg_proc.stdin:
-          try:
-            self._ffmpeg_proc.stdin.flush()
-          except Exception:
-            pass
-          self._ffmpeg_proc.stdin.close()
-        try:
-          self._ffmpeg_proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-          self._ffmpeg_proc.terminate()
-          self._ffmpeg_proc.wait()
-      except Exception:
-        try:
-          self._ffmpeg_proc.kill()
-        except Exception:
-          pass
-
-    self._ffmpeg_proc = None
-    self._ffmpeg_queue = None
-    self._ffmpeg_thread = None
-    self._ffmpeg_stop_event = None  
 
   @property
   def frame(self):
@@ -864,9 +730,6 @@ class GuiApplication:
       self._mouse.stop()
 
     self.close_ffmpeg()
-
-    self.stop_recording()
-    self.close_ffmpeg()
     rl.close_window()
 
   @property
@@ -903,9 +766,6 @@ class GuiApplication:
           yield False
           continue
 
-        self._release_unused_render_texture()
-        # Start/stop can happen during widget rendering. Pair begin/end with the
-        # target selected at frame start, never a newly allocated recording one.
         render_texture = self._render_texture
         if render_texture:
           rl.begin_texture_mode(render_texture)
@@ -959,7 +819,7 @@ class GuiApplication:
 
         rl.end_drawing()
 
-        if (RECORD or self._record_enabled) and render_texture is not None:
+        if RECORD and render_texture is not None:
           self._record_frame_idx += 1
           # A saturated encoder queue cannot use another frame. Skip the costly
           # synchronous GPU readback and copy rather than discarding it afterward.
@@ -970,13 +830,8 @@ class GuiApplication:
             try:
               self._ffmpeg_queue.put_nowait(data)  # Async write via background thread
             except queue.Full:
-              pass          
+              pass
             rl.unload_image(image)
-            
-          if self._record_enabled:
-            if (time.monotonic() - self._record_t0) >= self._record_max_sec:
-              self.stop_recording()
-              self.start_recording()
 
         self._monitor_fps()
         self._frame += 1

@@ -59,25 +59,14 @@ test("global touch gesture cancellation only runs for cancelable events", () => 
   assert.match(navigation, /if \(e\.cancelable && now - lastTouchEnd <= 300\) e\.preventDefault\(\)/);
 });
 
-test("record toggle does not report a failed follow-up read after a successful write", () => {
-  const car = read("js/pages/car.js");
-
-  assert.match(car, /await setParam\("ScreenRecord", next\);[\s\S]*?applyRecordFabState\(next\);/);
-  assert.match(car, /const observed = await loadRecordState\(\{ force: true \}\);[\s\S]*?if \(observed === next\) return;/);
-  assert.match(car, /await loadRecordState\(\{ force: true \}\);[\s\S]*?catch \{[\s\S]*?applyRecordFabState\(next\);/);
-});
-
-test("dashcam and screen-record players expose adjacent-item navigation", () => {
+test("dashcam players expose adjacent-item navigation", () => {
   const dashcam = read("src/features/logs/dashcam.js");
   const runtime = read("src/features/logs/runtime.js");
-  const screenrecord = read("src/features/logs/screenrecord.js");
 
   assert.match(dashcam, /segments:\s*dashcamPlayerSegments/);
   assert.match(runtime, /movePlayerSegment\(-1\)/);
   assert.match(runtime, /movePlayerSegment\(1\)/);
   assert.match(runtime, /segmentSession\.move\(offset\)/);
-  assert.match(screenrecord, /onPrevious:\s*previous/);
-  assert.match(screenrecord, /onNext:\s*next/);
 });
 
 test("dashcam player direct send shows progress and the shared result without a success toast", () => {

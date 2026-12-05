@@ -69,7 +69,7 @@ openpilot/selfdrive/carrot/
 | Replay | `web/src/features/replay/` |
 | Settings | `web/src/features/settings/` |
 | Tools | `web/src/features/tools/` |
-| Logs, dashcam, screen recording | `web/src/features/logs/` |
+| Logs, dashcam | `web/src/features/logs/` |
 | Local, support, and guest terminal | `web/src/features/terminal/` |
 | First-run flow | `web/src/features/intro/` |
 | Shared UI | `web/src/ui/` |

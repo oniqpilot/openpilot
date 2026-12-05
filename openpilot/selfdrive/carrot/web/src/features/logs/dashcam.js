@@ -2,7 +2,6 @@
 
 import { dashcamReadStateStore } from "./dashcam_player_session.js";
 import { createLogsSegmentStatusTag } from "./player/components.js";
-import { loadScreenrecordVideos } from "./screenrecord.js";
 import { openRouteSummary } from "./route_summary/index.js";
 import {
   formatLogBytes,
@@ -1152,7 +1151,6 @@ function startDashcamAutoRefresh() {
   if (dashcamState.refreshTimer) return;
   dashcamState.refreshTimer = window.setInterval(() => {
     if (CURRENT_PAGE !== "logs" || dashcamState.scrollBusy) return;
-    if (logsActiveTab === "screen") loadScreenrecordVideos({ silent: true }).catch(() => {});
     else if (!dashcamState.loading && !dashcamState.loadingMore && !dashcamState.loadingSegments?.size) {
       loadDashcamRoutes({ silent: true }).catch(() => {});
     }

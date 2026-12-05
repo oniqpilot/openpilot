@@ -45,18 +45,6 @@ CARROT_FINGERPRINT_BASELINE_PATH = os.path.join(CARROT_STATE_DIR, "fingerprint_b
 DASHCAM_ROOT = "/data/media/0/realdata"
 DASHCAM_CACHE_DIR = os.path.join(CARROT_DATA_DIR, "cache", "dashcam")
 
-# Screen recording
-SCREEN_RECORDING_DIRS = (
-  "/data/media/0/videos",
-  "/data/media/0/screenrecord",
-  "/data/media/0/screen_recordings",
-  "/data/media/0/screenrecords",
-  "/data/media/0/ScreenRecords",
-  "/data/media/0/Movies",
-  "/sdcard/Movies",
-)
-SCREEN_RECORDING_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".ts", ".hevc")
-
 # Internal services
 WEBRTCD_URL = "http://127.0.0.1:5001/stream"
 

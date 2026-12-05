@@ -17,7 +17,7 @@ async def test_tools_http_enforces_origin_grant_expiry_and_confirmation_flow(tmp
     guard()
     starts.append(body)
     return 'a' * 12
-  service = AssistantTools(tmp_path / 'grants.json', lambda: True, start, lambda _: None, lambda _: None)
+  service = AssistantTools(tmp_path / 'grants.json', lambda: True, start, lambda _: None)
   app = web.Application()
   app[routes.STATE] = service
   routes.register(app)

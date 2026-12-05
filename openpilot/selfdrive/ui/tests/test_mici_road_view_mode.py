@@ -28,7 +28,7 @@ def screen():
   namespace = {
     "CameraBase": CameraBase, "ui_state": state, "rl": rl, "SIDE_PANEL_WIDTH": 80,
     "time": SimpleNamespace(monotonic=lambda: 100.0),
-    "gui_app": SimpleNamespace(is_recording=lambda: False), "messaging": Mock(),
+    "gui_app": SimpleNamespace(), "messaging": Mock(),
     "native_draw": SimpleNamespace(active=lambda: False),
     "native_geometry": SimpleNamespace(active=lambda: False),
     "native_text": SimpleNamespace(active=lambda: False),

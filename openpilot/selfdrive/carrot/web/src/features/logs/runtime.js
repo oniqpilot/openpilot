@@ -34,18 +34,8 @@ import {
   uploadDashcamSegments,
   uploadRecentDashcamSegments,
 } from "./dashcam.js";
-import {
-  loadScreenrecordVideos,
-  openScreenrecordPlayer,
-  renderScreenrecordVideos,
-  scheduleScreenrecordWindowRender,
-  screenrecordApiPath,
-  screenrecordShouldLoadMore,
-  screenrecordState,
-  showScreenrecordMenu,
-} from "./screenrecord.js";
 
-// Logs page — shared infra used by both the Dashcam and Screen Recording tabs.
+// Logs page — Dashcam page infrastructure.
 // Owns: tab state, scroll persistence, lazy-image observer, generic helpers,
 // the video player, and page bind/init/teardown.
 
@@ -55,13 +45,13 @@ const LOGS_MENU_UPLOAD = "upload_recent";
 const LOGS_RECENT_UPLOAD_LIMITS = Object.freeze([2, 5, 10]);
 
 let logsActiveTab = "dashcam";
-const logsScrollTops = { dashcam: 0, screen: 0 };
+const logsScrollTops = { dashcam: 0 };
 let logsLazyImageObserver = null;
 let logsMenuOpen = false;
 let logsTabsController = null;
 
 function normalizeLogsTab(tab) {
-  return tab === "screen" ? "screen" : "dashcam";
+  return "dashcam";
 }
 
 function logsTabItems() {
@@ -74,19 +64,19 @@ function isLogsPageActive() {
 }
 
 function getLogsScroller(tab = logsActiveTab) {
-  return document.getElementById(tab === "screen" ? "screenrecordVideos" : "dashcamRoutes");
+  return document.getElementById("dashcamRoutes");
 }
 
 function saveLogsScrollTop(tab = logsActiveTab) {
   const scroller = getLogsScroller(tab);
   if (!scroller) return;
-  logsScrollTops[tab === "screen" ? "screen" : "dashcam"] = scroller.scrollTop || 0;
+  logsScrollTops["dashcam"] = scroller.scrollTop || 0;
 }
 
 function restoreLogsScrollTop(tab = logsActiveTab, options = {}) {
   const scroller = getLogsScroller(tab);
   if (!scroller) return;
-  const key = tab === "screen" ? "screen" : "dashcam";
+  const key = "dashcam";
   const nextTop = options.reset === true ? 0 : (logsScrollTops[key] || 0);
   if (CURRENT_PAGE === "logs") {
     window.scrollTo(0, 0);
@@ -100,7 +90,6 @@ function restoreLogsScrollTop(tab = logsActiveTab, options = {}) {
       if (!isLogsPageActive()) return;
       scroller.scrollTop = nextTop;
       if (key === "dashcam" && typeof scheduleDashcamWindowRender === "function") scheduleDashcamWindowRender();
-      if (key === "screen" && typeof scheduleScreenrecordWindowRender === "function") scheduleScreenrecordWindowRender();
     });
   });
 }
@@ -288,18 +277,15 @@ function unobserveLogsLazyImages(root) {
 }
 
 function logsLoadingSkeletonHtml(type = "dashcam") {
-  const count = type === "screen" ? 6 : 4;
-  const itemClass = type === "screen" ? "logs-loading-row" : "logs-loading-card";
+  const count = 4;
+  const itemClass = "logs-loading-card";
   return `<div class="logs-loading-list" aria-hidden="true">${Array.from({ length: count }, (_, i) =>
     `<div class="${itemClass}" style="--i:${i}"></div>`
   ).join("")}</div>`;
 }
 
 function logsEmptyStateHtml(type = "dashcam") {
-  const isScreen = type === "screen";
-  const title = isScreen
-    ? getUIText("screenrecord_empty_title", "No screen recordings")
-    : getUIText("dashcam_empty_title", "No dashcam records");
+  const title = getUIText("dashcam_empty_title", "No dashcam records");
 
   return `
     <div class="logs-empty-state" role="status">
@@ -756,13 +742,7 @@ function activateLogsTab(tab, options = {}) {
   logsTabsController?.sync();
 
   if (shouldLoad) {
-    if (logsActiveTab === "screen" && !screenrecordState.initialized) {
-      screenrecordState.initialized = true;
-      loadScreenrecordVideos().catch(() => {});
-    } else if (logsActiveTab === "screen") {
-      renderScreenrecordVideos();
-      loadScreenrecordVideos({ silent: true }).catch(() => {});
-    } else if (dashcamState.initialized) {
+    if (dashcamState.initialized) {
       loadDashcamRoutes({ silent: true }).catch(() => {});
     }
   }
@@ -796,12 +776,10 @@ function handleLogsPageChange(event) {
   saveLogsScrollTop(logsActiveTab);
   cancelDashcamRouteRender();
   dashcamState.loadSeq += 1;
-  screenrecordState.loadSeq += 1;
   dashcamState.loading = false;
   dashcamState.loadingMore = false;
   dashcamState.loadingSegments?.clear?.();
   setDashcamLoadingMoreUi(false);
-  screenrecordState.loading = false;
   dashcamState.scrollBusy = false;
   if (dashcamState.scrollTimer) {
     window.clearTimeout(dashcamState.scrollTimer);
@@ -817,7 +795,6 @@ function handleLogsPageChange(event) {
 function bindLogsPage() {
   const tabList = document.getElementById("logsTabs");
   const routesHost = document.getElementById("dashcamRoutes");
-  const screenHost = document.getElementById("screenrecordVideos");
   bindLogsMenu();
   bindLogsTabs(tabList);
 
@@ -830,16 +807,12 @@ function bindLogsPage() {
       syncLogsMenu();
       syncLogsTabs();
       dashcamState.signature = "";
-      screenrecordState.signature = "";
       dashcamState.routeHeights = Object.create(null);
       const dashcamHost = document.getElementById("dashcamRoutes");
       if (dashcamHost) dashcamHost.dataset.signature = "";
-      const screenHost = document.getElementById("screenrecordVideos");
-      if (screenHost) screenHost.dataset.signature = "";
 
       if (isLogsPageActive()) {
         renderDashcamRoutes({ animate: false });
-        if (typeof renderScreenrecordVideos === "function") renderScreenrecordVideos({ animate: false });
       }
     });
     window.addEventListener("resize", () => {
@@ -858,7 +831,6 @@ function bindLogsPage() {
         const dashcamHost = document.getElementById("dashcamRoutes");
         if (dashcamHost) dashcamHost.dataset.signature = "";
         renderDashcamRoutes({ animate: false });
-        if (typeof renderScreenrecordVideos === "function") renderScreenrecordVideos({ preserve: true, animate: false });
       }, 120);
     }, { passive: true });
   }
@@ -915,29 +887,6 @@ function bindLogsPage() {
     });
   }
 
-  if (screenHost && screenHost.dataset.bound !== "1") {
-    screenHost.dataset.bound = "1";
-    screenHost.addEventListener("scroll", () => {
-      markDashcamScrollBusy();
-      saveLogsScrollTop("screen");
-      scheduleScreenrecordWindowRender();
-      if (screenrecordShouldLoadMore(screenHost)) {
-        loadScreenrecordVideos({ silent: true, append: true }).catch(() => {});
-      }
-    }, { passive: true });
-    screenHost.addEventListener("click", (ev) => {
-      const actionEl = ev.target?.closest?.("[data-action]");
-      if (!actionEl) return;
-      if (actionEl.dataset.action === "download-screenrecord") {
-        const id = actionEl.dataset.id || "";
-        if (id) window.open(screenrecordApiPath("download", id), "_blank", "noopener");
-      } else if (actionEl.dataset.action === "screenrecord-menu") {
-        showScreenrecordMenu(actionEl.dataset.id || "", actionEl.dataset.name || "").catch(() => {});
-      } else if (actionEl.dataset.action === "play-screenrecord") {
-        openScreenrecordPlayer(actionEl.dataset.id || "", actionEl.dataset.name || "");
-      }
-    });
-  }
 }
 
 function initLogsPage() {
@@ -946,15 +895,7 @@ function initLogsPage() {
   startDashcamAutoRefresh();
   loadDashcamReadState().catch(() => {});
   resumeDashcamUploadJobIfNeeded().catch(() => {});
-  if (logsActiveTab === "screen") {
-    if (!screenrecordState.initialized) {
-      screenrecordState.initialized = true;
-      loadScreenrecordVideos().catch(() => {});
-    } else {
-      renderScreenrecordVideos({ preserve: true });
-      loadScreenrecordVideos({ silent: true }).catch(() => {});
-    }
-  } else if (!dashcamState.initialized) {
+  if (!dashcamState.initialized) {
     dashcamState.initialized = true;
     loadDashcamRoutes().catch(() => {});
   } else {
@@ -969,10 +910,6 @@ const CarrotLogsRuntime = Object.freeze({
   dashcam: Object.freeze({
     load: loadDashcamRoutes,
     render: renderDashcamRoutes,
-  }),
-  screenrecord: Object.freeze({
-    load: loadScreenrecordVideos,
-    render: renderScreenrecordVideos,
   }),
 });
 

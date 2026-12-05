@@ -11,7 +11,6 @@ async/sync variants, so keep behavior changes small and deliberate.
 from __future__ import annotations
 
 import asyncio
-import glob
 import json
 import os
 import re
@@ -783,23 +782,6 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       finally:
         await jobs.capture_exec(["git", "update-ref", "-d", temp_ref], cwd=repo_dir, timeout=15)
 
-    if action == "delete_all_videos":
-      jobs.progress(job, message="delete videos", current=1, total=1)
-      deleted = 0
-      for path in ["/data/media/0/videos"]:
-        if not os.path.isdir(path):
-          continue
-        for fn in glob.glob(os.path.join(path, "*")):
-          try:
-            os.remove(fn)
-            deleted += 1
-            jobs.append(job, f"deleted: {os.path.basename(fn)}")
-          except Exception as e:
-            jobs.append(job, f"delete error: {e}")
-      result = {"ok": True, "out": f"deleted files: {deleted}"}
-      jobs.finish(job, ok=True, result=result)
-      return
-
     if action == "delete_all_logs":
       jobs.progress(job, message="delete logs", current=1, total=1)
       deleted = 0
@@ -1329,20 +1311,6 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         })
       finally:
         run(["git", "update-ref", "-d", temp_ref], cwd=REPO_DIR)
-
-    if action == "delete_all_videos":
-      paths = ["/data/media/0/videos"]
-      deleted = 0
-      for pth in paths:
-        if not os.path.isdir(pth):
-          continue
-        for fn in glob.glob(os.path.join(pth, "*")):
-          try:
-            os.remove(fn)
-            deleted += 1
-          except Exception:
-            pass
-      return web.json_response({"ok": True, "out": f"deleted files: {deleted}"})
 
     if action == "delete_all_logs":
       paths = ["/data/media/0/realdata"]

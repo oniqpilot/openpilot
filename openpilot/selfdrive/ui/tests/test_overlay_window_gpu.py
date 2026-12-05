@@ -7,9 +7,7 @@ import ast
 import importlib.util
 import os
 from pathlib import Path
-import queue
 import sys
-import time
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
@@ -20,8 +18,8 @@ LIB = Path(__file__).parents[3] / 'system/ui/lib'
 
 
 @pytest.mark.parametrize('width,height', ((2160, 1080), (536, 240)))
-@pytest.mark.parametrize('recording', (False, True))
-def test_camera_and_both_layers_survive_every_window_frame(monkeypatch, width, height, recording):
+@pytest.mark.parametrize('offscreen_target', (False, True))
+def test_camera_and_both_layers_survive_every_window_frame(monkeypatch, width, height, offscreen_target):
   import pyray as rl
 
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
@@ -46,18 +44,18 @@ def test_camera_and_both_layers_survive_every_window_frame(monkeypatch, width, h
   monkeypatch.setattr(rl, 'begin_drawing', comma_begin)
   monkeypatch.setattr(rl, 'end_drawing', comma_end)
   # Use the production frame loop without importing native messaging/Params.
-  scope = {'rl': rl, 'PC': False, 'RECORD': False, 'BURN_IN_MODE': False, 'time': time, 'queue': queue}
+  scope = {'rl': rl, 'PC': False, 'RECORD': False, 'BURN_IN_MODE': False}
   tree = ast.parse((LIB / 'application.py').read_text(encoding='utf8'))
   cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GuiApplication')
-  cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ('render', '_release_unused_render_texture', 'frame')]
+  cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ('render', 'frame')]
   exec(compile(ast.Module(body=[cls], type_ignores=[]), 'application.py', 'exec'), scope)
   app = scope['GuiApplication']()
   app.__dict__.update(
     _profile_render_frames=0, _window_close_requested=False, _mouse=SimpleNamespace(get_events=list),
-    _should_render=True, _render_texture=rl.load_render_texture(width, height) if recording else None,
-    _record_enabled=recording, _scale=1., _nav_stack_ticks=[], _nav_stack=[], _nav_stack_widgets_to_render=1,
-    _show_fps=False, _show_touches=False, _grid_size=0, _record_frame_idx=0, _record_every_n=1000,
-    _ffmpeg_queue=queue.Queue(maxsize=1), _record_t0=time.monotonic(), _record_max_sec=600, _frame=0,
+    _should_render=True, _render_texture=rl.load_render_texture(width, height) if offscreen_target else None,
+    _scale=1., _nav_stack_ticks=[], _nav_stack=[], _nav_stack_widgets_to_render=1,
+    _show_fps=False, _show_touches=False, _grid_size=0,
+    _frame=0,
     width=width, height=height, _scaled_width=width, _scaled_height=height, _monitor_fps=lambda: None,
     _read_framebuffer=rl.rl_get_active_framebuffer, render_framebuffer=0)
   stub = ModuleType('openpilot.system.ui.lib.application')
@@ -92,7 +90,7 @@ def test_camera_and_both_layers_survive_every_window_frame(monkeypatch, width, h
       now[0] = 100 + i * .04
       assert next(frames)
       rl.rl_draw_render_batch_active()
-      target = app._render_texture if recording else rotated
+      target = app._render_texture if offscreen_target else rotated
       assert app.render_framebuffer == target.id
       image = rl.load_image_from_texture(target.texture)
       try:

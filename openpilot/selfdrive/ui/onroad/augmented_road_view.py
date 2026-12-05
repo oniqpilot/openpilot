@@ -164,7 +164,6 @@ class AugmentedRoadView(CameraView):
     ud.alertTimeMillis = alert_ms
     ud.extrasTimeMillis = extras_ms
     ud.plotMode = self._plot_mode
-    ud.recording = gui_app.is_recording()
     self._pm.send('uiDebug', msg)
     timing.finish()
 

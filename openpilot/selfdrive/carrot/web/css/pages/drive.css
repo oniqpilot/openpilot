@@ -850,7 +850,7 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   opacity: 1;
 }
 
-/* Record / display-mode controls stay visible and usable even while the
+/* Display-mode controls stay visible and usable even while the
    stage is connecting/waiting (record works regardless of the video). */
 .carrot-stage.is-loading .carrot-stage__controls {
   opacity: 1;

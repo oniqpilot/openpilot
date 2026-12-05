@@ -254,7 +254,6 @@ function renderUIText() {
   setText("btnResetCalib", "Reset Calib");
   setText("btnSendTmuxLog", "capture tmux");
   setText("btnSendTmuxServerLog", "send tmux");
-  setText("btnDeleteVideos", "delete all videos");
   setText("btnDeleteLogs", "delete all logs");
   setText("btnRebuildAll", "Rebuild All");
   setText("btnReboot", "Reboot");
@@ -273,9 +272,7 @@ function renderUIText() {
   setText("btnTerminalClear", s.terminal_clear);
   setText("btnTerminalReconnect", s.terminal_reconnect);
   setText("logsDashcamTitle", s.logs_dashcam || "Dashcam");
-  setText("logsScreenTitle", s.logs_screenrecord || "Screen Record");
   setText("btnVisionStop", s.vision_stop || "Stop");
-  if (typeof applyRecordFabState === "function") applyRecordFabState();
   window.DriveVisionFacade?.lifecycle?.renderText?.();
   setText("settingSearchTitle", s.setting_search);
   if (settingSearchInput) settingSearchInput.placeholder = s.setting_search_placeholder || "";
@@ -343,7 +340,6 @@ function setWebLanguage(lang, options = {}) {
   if (!render) return true;
 
   renderUIText();
-  if (typeof loadRecordState === "function") loadRecordState().catch(() => {});
   if (typeof rerenderPageLangUi === "function") rerenderPageLangUi();
 
   if (SETTINGS && !(typeof getCurrentSettingTab === "function" && getCurrentSettingTab() === "device")) {

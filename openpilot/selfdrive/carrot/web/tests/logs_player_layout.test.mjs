@@ -52,7 +52,7 @@ test("player segment metadata is de-duplicated and normalized before rendering",
   }]);
 });
 
-test("dashcam player uses a modular adaptive dialog while screen recordings stay single-pane", () => {
+test("dashcam player uses a modular adaptive dialog", () => {
   const components = read("src/features/logs/player/components.js");
   const dashcam = read("src/features/logs/dashcam.js");
   const runtime = read("src/features/logs/runtime.js");

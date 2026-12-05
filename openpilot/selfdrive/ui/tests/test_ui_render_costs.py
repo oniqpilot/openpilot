@@ -1,4 +1,4 @@
-"""Cache freshness and recording target lifetime without a GPU or device Params."""
+"""Cache freshness, framebuffer binding and desktop video capture without a GPU or device Params."""
 import ast
 import importlib.util
 from pathlib import Path
@@ -20,7 +20,7 @@ def methods(filename, class_name, names, scope):
 
 
 @pytest.fixture
-def recording():
+def renderer():
   calls = []
   class Raylib:
     BLACK, WHITE = 0, 1
@@ -36,53 +36,20 @@ def recording():
       return fn
   scope = {'rl': Raylib(), 'PC': False, 'RECORD': False, 'BURN_IN_MODE': False,
            'time': SimpleNamespace(monotonic=lambda: 0), 'queue': queue}
-  cls = methods('application.py', 'GuiApplication', ['render', '_release_unused_render_texture'], scope)
+  cls = methods('application.py', 'GuiApplication', ['render'], scope)
   app = cls()
   app.__dict__.update(_profile_render_frames=0, _window_close_requested=False, _mouse=SimpleNamespace(get_events=list),
-    _should_render=True, _render_texture=None, _record_enabled=False, _scale=1., _nav_stack_ticks=[], _nav_stack=[],
+    _should_render=True, _render_texture=None, _scale=1., _nav_stack_ticks=[], _nav_stack=[],
     _nav_stack_widgets_to_render=1, _show_fps=False, _show_touches=False, _grid_size=0, _record_frame_idx=2,
-    _record_every_n=3, _ffmpeg_queue=queue.Queue(maxsize=1), _record_t0=0, _record_max_sec=60, _frame=0,
+    _record_every_n=3, _ffmpeg_queue=queue.Queue(maxsize=1), _frame=0,
     width=100, height=50, _scaled_width=100, _scaled_height=50, _monitor_fps=lambda: None,
     _read_framebuffer=lambda: 73)
   return app, calls, scope
 
 
-@pytest.mark.parametrize('keep', ['record', 'cli_record', 'scale', 'burn_in', 'none'])
-def test_recording_target_released_only_when_unused(recording, keep):
-  app, calls, scope = recording
-  app._render_texture = target = SimpleNamespace(id=7, texture=9)
-  app._record_enabled = keep == 'record'
-  app._scale = .75 if keep == 'scale' else 1.
-  scope['RECORD'] = keep == 'cli_record'
-  scope['BURN_IN_MODE'] = keep == 'burn_in'
-  app._release_unused_render_texture()
-  if keep == 'none':
-    assert app._render_texture is None
-    assert calls == [('unload_render_texture', (target,))]
-  else:
-    assert app._render_texture is target
-    assert calls == []
-
-
-def test_start_recording_midframe_does_not_end_or_capture_an_unbegun_target(recording):
-  app, calls, _ = recording
-  frames = app.render()
-  assert next(frames)
-  assert app.render_framebuffer == 73
-  app._record_enabled = True
-  app._render_texture = SimpleNamespace(id=7, texture=9)
-  app._window_close_requested = True
-  assert list(frames) == []
-  assert app.render_framebuffer == 73
-  names = [c[0] for c in calls]
-  assert 'begin_drawing' in names and 'end_drawing' in names
-  assert 'end_texture_mode' not in names
-  assert 'load_image_from_texture' not in names
-
-
 @pytest.mark.parametrize('window_target', (0, 31, 92))
-def test_window_target_is_captured_after_begin_before_widgets(recording, window_target):
-  app, _, scope = recording
+def test_window_target_is_captured_after_begin_before_widgets(renderer, window_target):
+  app, _, scope = renderer
   active = [-1]
   scope['rl'].begin_drawing = lambda: active.__setitem__(0, window_target)
   app._read_framebuffer = lambda: active[0]
@@ -120,28 +87,10 @@ def test_es2_framebuffer_reader_does_not_use_zero_returning_raylib_stub():
   assert scope['_make_framebuffer_reader']() is scope['rl'].rl_get_active_framebuffer
 
 
-def test_stop_recording_midframe_releases_after_matching_end(recording):
-  app, calls, _ = recording
-  app._record_enabled = True
-  app._render_texture = SimpleNamespace(id=7, texture=9)
-  frames = app.render()
-  assert next(frames)
-  assert app.render_framebuffer == 7
-  app._record_enabled = False
-  assert next(frames)
-  assert app.render_framebuffer == 73
-  names = [c[0] for c in calls]
-  assert names.index('end_texture_mode') < names.index('unload_render_texture')
-  assert app._render_texture is None
-  assert 'load_image_from_texture' not in names
-  app._window_close_requested = True
-  assert list(frames) == []
-
-
 @pytest.mark.parametrize('full', [False, True])
-def test_encoder_backpressure_skips_gpu_readback(recording, full):
-  app, calls, _ = recording
-  app._record_enabled = True
+def test_encoder_backpressure_skips_gpu_readback(renderer, full):
+  app, calls, scope = renderer
+  scope['RECORD'] = True
   app._render_texture = SimpleNamespace(id=7, texture=9)
   if full:
     app._ffmpeg_queue.put_nowait(b'previous')

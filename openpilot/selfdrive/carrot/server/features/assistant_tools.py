@@ -17,7 +17,6 @@ def make_service():
   # Lazy imports keep the API testable without starting a device job dispatcher.
   from .tools.routes import start_job
   from .tools import jobs
-  from ..services.params import Params
 
   def begin(body, guard):
     if any(job.get('status') == 'running' for job in jobs.jobs().values()):
@@ -33,14 +32,8 @@ def make_service():
       return {'status': 'failed'}
     return job
 
-  def record(enabled):
-    params = Params()
-    params.put_bool('ScreenRecord', enabled)
-    if params.get_bool('ScreenRecord') != enabled:
-      raise ValueError('화면 녹화 설정 저장을 확인하지 못했습니다.')
-
   return AssistantTools(Path(CARROT_STATE_DIR) / 'assistant_tools_grants.json',
-                        lambda: runtime()['stationary'], begin, snapshot, record)
+                        lambda: runtime()['stationary'], begin, snapshot)
 
 
 async def handle(request):

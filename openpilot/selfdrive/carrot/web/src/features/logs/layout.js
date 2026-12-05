@@ -3,17 +3,14 @@
 (() => {
   const shell = document.querySelector(".logs-shell");
   const dashcamPanel = document.getElementById("logsDashcamPanel");
-  const screenPanel = document.getElementById("logsScreenPanel");
   const dashcamScroller = document.getElementById("dashcamRoutes");
-  const screenScroller = document.getElementById("screenrecordVideos");
-  const scrollers = [dashcamScroller, screenScroller].filter(Boolean);
+  const scrollers = [dashcamScroller].filter(Boolean);
   if (!shell || !scrollers.length) return;
 
   let syncFrame = 0;
 
   function activeScroller() {
     if (dashcamPanel && !dashcamPanel.hidden) return dashcamScroller;
-    if (screenPanel && !screenPanel.hidden) return screenScroller;
     return scrollers.find((scroller) => scroller.offsetWidth > 0) || null;
   }
 
@@ -44,7 +41,6 @@
   if (typeof MutationObserver === "function") {
     const tabObserver = new MutationObserver(scheduleSync);
     if (dashcamPanel) tabObserver.observe(dashcamPanel, { attributes: true, attributeFilter: ["hidden"] });
-    if (screenPanel) tabObserver.observe(screenPanel, { attributes: true, attributeFilter: ["hidden"] });
   }
 
   window.addEventListener("resize", scheduleSync, { passive: true });

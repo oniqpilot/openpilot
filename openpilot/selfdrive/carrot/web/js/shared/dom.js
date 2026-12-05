@@ -10,7 +10,6 @@ const btnSetting = document.getElementById("btnSetting");
 const btnLogs = document.getElementById("btnLogs");
 const btnTerminal = document.getElementById("btnTerminal");
 const btnTools = document.getElementById("btnTools");
-const btnRecordToggle = document.getElementById("btnRecordToggle");
 
 // Language toggle
 const btnLang = document.getElementById("btnLang");

@@ -7,7 +7,7 @@ from openpilot.selfdrive.carrot.server.services.assistant_tools import Assistant
 
 @pytest.fixture
 def env(tmp_path):
-  state = {'parked': True, 'now': 0, 'jobs': {}, 'starts': [], 'records': []}
+  state = {'parked': True, 'now': 0, 'jobs': {}, 'starts': []}
   def start(body, guard):
     guard()
     state['starts'].append(body)
@@ -16,7 +16,7 @@ def env(tmp_path):
     return identity
   def make():
     return AssistantTools(tmp_path / 'tools.json', lambda: state['parked'], start,
-                          state['jobs'].get, state['records'].append, lambda: state['now'])
+                          state['jobs'].get, lambda: state['now'])
   service = make()
   origin = 'http://192.168.0.1:4561'
   token = service.enable(origin)
@@ -114,12 +114,8 @@ def test_truthful_private_job_status(env, action, expected):
   assert execute('status', job_id=job_id)['status'] == 'unknown'
 
 
-def test_recording_uses_explicit_target_and_reports_only_request(env):
-  _, state, execute, *_ = env
-  state['parked'] = False
-  for action in ['record_start', 'record_start', 'record_stop']:
-    p = execute('prepare', action=action)
-    assert execute('commit', proposal_id=p['proposal_id'])['status'] == 'requested'
-  assert state['records'] == [True, True, False]
-  assert execute('open', action='restore_settings')['status'] == 'open_requested'
-  assert not state['starts']
+@pytest.mark.parametrize('action', ['record_start', 'record_stop', 'delete_all_videos'])
+def test_removed_actions_are_rejected(env, action):
+  with pytest.raises(ValueError, match='Unsupported Tools action'):
+    env[2]('prepare', action=action)
+  assert not env[1]['starts']

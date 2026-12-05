@@ -34,7 +34,7 @@ export async function revokeToolsAccess() {
 }
 export function mountToolsAccess(container) {
   const section = document.createElement('section'), help = document.createElement('p');
-  help.textContent = t('tools_help', 'Optional: allow Tools panels, confirmed Git updates, restart, reset, deletion, backups, recording and diagnostic upload requests. Maintenance requires parking and disengaging. Diagnostics are sent only if an upload server is configured; ChatGPT receives the action and status. Also select Tools access when reconnecting ChatGPT.');
+  help.textContent = t('tools_help', 'Optional: allow Tools panels, confirmed Git updates, restart, reset, deletion, backups and diagnostic upload requests. Maintenance requires parking and disengaging. Diagnostics are sent only if an upload server is configured; ChatGPT receives the action and status. Also select Tools access when reconnecting ChatGPT.');
   const button = document.createElement('button'), result = document.createElement('p');
   button.type = 'button'; button.className = 'btn'; result.setAttribute('role', 'status');
   const render = () => { button.textContent = credential ? t('tools_disable', 'Revoke Tools access') : t('tools_enable', 'Allow Tools panels and actions'); };

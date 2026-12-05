@@ -14,7 +14,6 @@ from . import (
   mapbox_tokens,
   navigation,
   params,
-  screenrecord,
   settings,
   setting_favorites,
   setting_popular_values,
@@ -59,7 +58,6 @@ def register_all(app: web.Application) -> None:
   terminal.register(app)
   dashcam.register(app)
   egpu_model.register(app)
-  screenrecord.register(app)
   tools.register(app)
   xiaoge.register(app)
   mapbox_tokens.register(app)

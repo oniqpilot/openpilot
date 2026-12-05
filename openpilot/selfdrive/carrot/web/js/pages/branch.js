@@ -366,5 +366,5 @@ async function onSelectBranch(item) {
   }
 }
 
-// Logs page state and helpers moved to js/pages/logs/{shared,dashcam,screenrecord}.js
+// Logs page state and helpers moved to js/pages/logs/{shared,dashcam}.js
 

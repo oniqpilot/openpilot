@@ -160,7 +160,7 @@ local grant. Existing refresh grants never acquire it. Fixed action/panel enums
 exclude arbitrary shell commands, paths, commits and URLs. Prepare returns a
 60-second owner-bound proposal; commit consumes it before dispatch and requires
 a follow-up user confirmation. Maintenance rechecks parked/disengaged state at
-dispatch. Screen recording uses explicit on/off targets, not a toggle.
+dispatch.
 
 Existing Tools jobs provide execution and history. Relay results contain only
 action/status, never job logs or backup content. Reboot, rebuild, calibration reset

@@ -198,8 +198,7 @@
   gap: 10px;
 }
 
-.dashcam-routes:has(.logs-empty-state),
-.screenrecord-list:has(.logs-empty-state) {
+.dashcam-routes:has(.logs-empty-state) {
   align-items: center;
   justify-content: center;
 }
@@ -1022,134 +1021,7 @@
   cursor: default;
 }
 
-.screenrecord-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 10px var(--logs-content-inline) calc(var(--app-nav-bottom-gap, var(--nav-bar-height)) + 16px + env(safe-area-inset-bottom, 0px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
-.dashcam-routes.is-loading-more::after,
-.screenrecord-list.is-loading-more::after {
-  content: "";
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  margin: 10px auto 2px;
-  border: 2px solid color-mix(in srgb, var(--md-outline-var) 48%, transparent);
-  border-top-color: var(--md-primary);
-  border-radius: 999px;
-  animation: screenrecord-loading-spin .78s linear infinite;
-}
-
-@keyframes screenrecord-loading-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.screenrecord-row {
-  flex: 0 0 auto;
-  min-height: 64px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 44%, transparent);
-  background: var(--md-surface-cont-h);
-  color: var(--md-on-surface);
-  cursor: pointer;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
-
-.screenrecord-list .screenrecord-row.ui-stagger-item {
-  animation: none;
-}
-
-.screenrecord-virtual-spacer {
-  flex: 0 0 auto;
-  width: 100%;
-  min-height: 0;
-  pointer-events: none;
-}
-
-.screenrecord-row:hover {
-  border-color: color-mix(in srgb, var(--md-primary) 38%, var(--md-outline-var));
-  background: color-mix(in srgb, var(--md-surface-cont-h) 88%, var(--md-primary));
-}
-
-.screenrecord-row__icon {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--md-primary) 12%, var(--md-surface-cont));
-  color: var(--md-primary);
-  overflow: hidden;
-}
-
-.screenrecord-row__thumb {
-  width: 76px;
-  height: 48px;
-  flex: 0 0 76px;
-  display: block;
-  border-radius: 6px;
-  background: var(--md-surface-cont);
-  overflow: hidden;
-}
-
-.screenrecord-row__thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.screenrecord-row__icon svg,
-.screenrecord-download svg {
-  width: 21px;
-  height: 21px;
-}
-
-.screenrecord-row__main {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.screenrecord-row__name {
-  font-size: 14px;
-  line-height: 1.25;
-  font-weight: 750;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.screenrecord-row__meta {
-  margin-top: 6px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  color: var(--md-on-surface-var);
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.screenrecord-menu-btn {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border-radius: 8px;
-}
 
 @media (min-width: 900px) {
   .logs-shell {
@@ -1366,10 +1238,6 @@
   }
 
   .dashcam-routes,
-  .screenrecord-list {
-    gap: 8px;
-    padding-top: 4px;
-  }
 
   .dashcam-route-card {
     display: grid;

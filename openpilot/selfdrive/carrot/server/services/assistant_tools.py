@@ -15,7 +15,6 @@ JOBS = {
   'reboot': ('기기 재시작', '기기를 재시작하며 연결이 잠시 끊깁니다.', {'action': 'reboot'}),
   'rebuild_all': ('전체 재빌드', '재시작 후 전체 빌드를 진행합니다. 완료까지 기기를 사용할 수 없습니다.', {'action': 'rebuild_all'}),
   'reset_calib': ('캘리브레이션 초기화', '보정값을 지우고 자동 재시작합니다. 다시 보정해야 합니다.', {'action': 'reset_calib'}),
-  'delete_all_videos': ('모든 화면 녹화 삭제', '기기의 화면 녹화 파일 전체를 삭제합니다. 되돌릴 수 없습니다.', {'action': 'delete_all_videos'}),
   'delete_all_logs': ('모든 주행 로그 삭제', '기기의 주행 로그 전체를 삭제합니다. 되돌릴 수 없습니다.', {'action': 'delete_all_logs'}),
   'send_tmux_log': ('진단 로그 저장', 'tmux 진단 로그를 기기에 저장합니다. 서버 업로드와는 다릅니다.', {'action': 'send_tmux_log'}),
   'server_tmux_log': ('진단 로그 서버 전송', 'tmux 진단 로그를 설정해 둔 업로드 서버로 전송 요청합니다(미설정이면 보내지 않음). 차량 식별정보와 진단 내용이 포함될 수 있습니다.',
@@ -27,14 +26,13 @@ PANELS = {
   'git_branch', 'git_log', 'git_reset_repo', 'restore_settings', 'qr_backup_settings',
   'qr_restore_settings', 'copy_settings', 'view_settings', 'egpu', 'naver_map',
 }
-RECORD = {'record_start': True, 'record_stop': False}
 REQUESTED = {'reboot', 'rebuild_all', 'reset_calib', 'server_tmux_log'}
 
 
 class AssistantTools:
-  def __init__(self, path, stationary, start, snapshot, record, clock=time.monotonic):
+  def __init__(self, path, stationary, start, snapshot, clock=time.monotonic):
     self.permissions = AssistantSettings(path, dict, lambda _: None, lambda *_: None, stationary, lambda *_: None, clock)
-    self.stationary, self.start, self.snapshot, self.record, self.clock = stationary, start, snapshot, record, clock
+    self.stationary, self.start, self.snapshot, self.clock = stationary, start, snapshot, clock
     self.proposals, self.results, self.owned_jobs = {}, {}, {}
 
   def enable(self, origin):
@@ -69,15 +67,14 @@ class AssistantTools:
         raise ValueError('Unknown Tools panel')
       result = {'status': 'open_requested', 'action': action}
     elif operation == 'prepare':
-      if action not in JOBS and action not in RECORD:
+      if action not in JOBS:
         raise ValueError('Unsupported Tools action; choose a listed action')
       self.guard(token, origin, action)
       # One outstanding proposal per local permission. Corrections replace it.
       self.proposals = {k: v for k, v in self.proposals.items() if v['owner'] != owner}
       proposal_id = secrets.token_urlsafe(32)
       self.proposals[proposal_id] = {'owner': owner, 'action': action, 'until': now + 60}
-      title, effect = JOBS[action][:2] if action in JOBS else (
-        '화면 녹화 켜기' if RECORD[action] else '화면 녹화 끄기', '화면 녹화 설정을 변경합니다. 주행 로그 기록과는 별개입니다.')
+      title, effect = JOBS[action][:2]
       result = {'status': 'prepared', 'action': action, 'title': title, 'effect': effect,
                 'proposal_id': proposal_id, 'confirmation_required': True, 'expires_in_seconds': 60}
     elif operation == 'commit':
@@ -89,16 +86,12 @@ class AssistantTools:
       del self.proposals[command['proposal_id']]
       # Consume before side effects; an uncertain delivery is never replayed.
       self.results[key] = (now + 120, {'status': 'unknown', 'action': action})
-      if action in RECORD:
-        self.record(RECORD[action])
-        result = {'status': 'requested', 'action': action}
-      else:
-        self.owned_jobs = {k: v for k, v in self.owned_jobs.items() if self.snapshot(k) is not None}
-        if len(self.owned_jobs) >= 1000:
-          raise ValueError('Too many jobs')
-        job_id = self.start(dict(JOBS[action][2]), lambda: self.guard(token, origin, action))
-        self.owned_jobs[job_id] = (owner, action)
-        result = {'status': 'running', 'action': action, 'job_id': job_id}
+      self.owned_jobs = {k: v for k, v in self.owned_jobs.items() if self.snapshot(k) is not None}
+      if len(self.owned_jobs) >= 1000:
+        raise ValueError('Too many jobs')
+      job_id = self.start(dict(JOBS[action][2]), lambda: self.guard(token, origin, action))
+      self.owned_jobs[job_id] = (owner, action)
+      result = {'status': 'running', 'action': action, 'job_id': job_id}
     elif operation == 'status':
       job_id = command.get('job_id')
       owned = self.owned_jobs.get(job_id)

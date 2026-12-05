@@ -1,13 +1,10 @@
 (function initNavStatusBadges() {
   "use strict";
 
-  const homeButton = document.getElementById("btnHome");
   const terminalButton = document.getElementById("btnTerminal");
-  const badgeGroup = document.getElementById("navHomeStatusBadges");
   const terminalBadgeGroup = document.getElementById("navTerminalStatusBadges");
-  const recordBadge = document.getElementById("navRecordStatusBadge");
   const remoteBadge = document.getElementById("navRemoteStatusBadge");
-  if (!homeButton || !terminalButton || !badgeGroup || !terminalBadgeGroup || !recordBadge || !remoteBadge) return;
+  if (!terminalButton || !terminalBadgeGroup || !remoteBadge) return;
 
   const POLL_INTERVAL_MS = 2000;
   const STALE_AFTER_MS = 8000;
@@ -17,10 +14,6 @@
   let pollTimer = null;
 
   function syncBadges() {
-    const recording = homeButton.classList.contains("recording")
-      && homeButton.dataset.recordBadge === "REC";
-    recordBadge.hidden = !recording;
-    badgeGroup.classList.toggle("is-visible", recording);
 
     terminalButton.classList.toggle("remote-support", remoteSupport);
     remoteBadge.hidden = !remoteSupport;
@@ -57,10 +50,6 @@
     pollTimer = null;
   }
 
-  new MutationObserver(syncBadges).observe(homeButton, {
-    attributes: true,
-    attributeFilter: ["class", "data-record-badge"],
-  });
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopPolling();

@@ -315,10 +315,6 @@ class AugmentedRoadView(CameraView):
       rl.draw_rectangle(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height), rl.Color(0, 0, 0, 175))
       self._offroad_label.render(self._content_rect)
 
-    if gui_app.is_recording():
-      x = int(self._content_rect.x + 16)
-      y = int(self._content_rect.y + self._content_rect.height - 16)
-      rl.draw_circle(x, y, 6, rl.Color(255, 0, 0, 220))
     extras_ms += (time.monotonic() - _t) * 1000.0
 
     # publish uiDebug
@@ -332,7 +328,6 @@ class AugmentedRoadView(CameraView):
     ud.alertTimeMillis = alert_ms
     ud.extrasTimeMillis = extras_ms
     ud.plotMode = self._plot_mode
-    ud.recording = gui_app.is_recording()
     self._pm.send('uiDebug', msg)
     timing.values['native_draw'] = float(native_draw.active())
     timing.values['native_geometry'] = float(native_geometry.active())

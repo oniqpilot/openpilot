@@ -35,7 +35,7 @@ EXPECTED_UI_DEBUG_FIELDS = [
   ("modelBlindSpotStateValidDEPRECATED", 23, "Bool"),
 ]
 
-EXPECTED_UI_DEBUG_PUBLISH_FIELDS = {name for name, ordinal, _ in EXPECTED_UI_DEBUG_FIELDS if ordinal <= 8}
+EXPECTED_UI_DEBUG_PUBLISH_FIELDS = {name for name, ordinal, _ in EXPECTED_UI_DEBUG_FIELDS if ordinal < 8}
 
 
 def test_ui_debug_schema_reserves_detailed_profiling_ordinals():

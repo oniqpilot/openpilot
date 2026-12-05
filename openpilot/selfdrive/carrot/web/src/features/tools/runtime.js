@@ -380,7 +380,6 @@ function getToolCommandPreview(action, payload = {}) {
     case "git_remote_add": return `git remote add/set-url ${payload.name || ""}`.trim();
     case "send_tmux_log": return "capture tmux";
     case "server_tmux_log": return "send tmux";
-    case "delete_all_videos": return "delete all videos";
     case "delete_all_logs": return "delete all logs";
     case "rebuild_all": return "rebuild all";
     case "backup_settings": return "backup settings";
@@ -690,7 +689,6 @@ function rerenderPageLangUi() {
   refreshToolsMetaInfo().catch(() => {});
   if (CURRENT_PAGE === "logs") {
     globalThis.CarrotLogsRuntime?.dashcam.render?.({ animate: false });
-    globalThis.CarrotLogsRuntime?.screenrecord.render?.({ animate: false });
   }
 
   const terminalMetaEl = document.getElementById("terminalMeta");
@@ -751,7 +749,6 @@ async function refreshToolsMetaInfo(options = {}) {
 function runUiWarmup() {
   return Promise.allSettled([
     loadCurrentCar({ resetRetry: false, ttlMs: PAGE_DATA_TTL_MS }),
-    loadRecordState({ ttlMs: PAGE_DATA_TTL_MS }),
     refreshToolsMetaInfo({ silent: true, ttlMs: PAGE_DATA_TTL_MS }),
     refreshGitPullStatus({ ttlMs: 600000 }),
     typeof updateQuickLink === "function" ? updateQuickLink({ silent: true, ttlMs: PAGE_DATA_TTL_MS }) : Promise.resolve(),
@@ -1324,14 +1321,6 @@ function initToolsPage() {
     }
   });
 
-  bindOnce("btnDeleteVideos", async () => {
-    if (!await appConfirm(UI_STRINGS[LANG].delete_videos_confirm || "Delete ALL videos?", { title: "delete videos" })) return;
-    try {
-      await runTool("delete_all_videos");
-    } catch (e) {
-      showError("delete_all_videos", e);
-    }
-  });
 
   bindOnce("btnDeleteLogs", async () => {
     if (!await appConfirm(UI_STRINGS[LANG].delete_logs_confirm || "Delete ALL logs?", { title: "delete logs" })) return;

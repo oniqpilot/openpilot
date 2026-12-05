@@ -365,12 +365,10 @@
           </button>
           <div id="toolsGroupBodySystem" class="tools-group__body">
             <div class="tools-group__bodyInner ui-action-grid">
-              <button id="btnRecordToggle" class="btn" type="button" aria-label="Record">Record</button>
               <button type="button" id="btnDeviceLang" class="btn" hidden style="display:none;">Device Lang</button>
               <button type="button" id="btnResetCalib" class="btn btn--danger">Reset Calib</button>
               <button type="button" id="btnSendTmuxLog" class="btn">capture tmux</button>
               <button type="button" id="btnSendTmuxServerLog" class="btn">send tmux</button>
-              <button type="button" id="btnDeleteVideos" class="btn btn--danger">delete all videos</button>
               <button type="button" id="btnDeleteLogs" class="btn btn--danger">delete all logs</button>
               <button type="button" id="btnRebuildAll" class="smallBtn btn--danger">Rebuild All</button>
               <button type="button" id="btnReboot" class="btn">reboot</button>
@@ -489,11 +487,6 @@
                     data-logs-tab="dashcam">
               <span id="logsDashcamTitle" class="c-segmented-control__label">대시캠</span>
             </button>
-            <button id="logsTabScreen" class="c-segmented-control__item" type="button"
-                    role="tab" aria-selected="false" aria-controls="logsScreenPanel" tabindex="-1"
-                    data-logs-tab="screen">
-              <span id="logsScreenTitle" class="c-segmented-control__label">화면녹화</span>
-            </button>
           </div>
           <!-- Menu contents live in the shared choice dialog (see logs runtime),
                so only the trigger is markup here. -->
@@ -514,10 +507,6 @@
           <div id="dashcamRoutes" class="dashcam-routes"></div>
         </section>
 
-        <section id="logsScreenPanel" class="logs-panel" role="tabpanel" hidden aria-labelledby="logsTabScreen">
-          <div id="screenrecordStatus" class="dashcam-status" hidden></div>
-          <div id="screenrecordVideos" class="screenrecord-list"></div>
-        </section>
       </div>
     </div>
 
@@ -866,9 +855,6 @@
 
   <nav class="topbar" aria-label="Main navigation">
     <button type="button" id="btnHome" class="nav-btn" hidden aria-hidden="true" tabindex="-1">
-      <span id="navHomeStatusBadges" class="nav-status-badges" aria-hidden="true">
-        <span id="navRecordStatusBadge" class="nav-status-badge nav-status-badge--record" hidden>REC</span>
-      </span>
       <span class="nav-icon">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
       </span>

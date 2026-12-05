@@ -2479,7 +2479,7 @@ struct UIDebug {
   alertTimeMillis       @5 :Float32;
   extrasTimeMillis      @6 :Float32;
   plotMode              @7 :UInt8;   # ShowPlotMode (~2초 스로틀 캐시, 0=off)
-  recording             @8 :Bool;    # 화면 녹화 중 여부
+  recording             @8 :Bool;    # Legacy field retained for historical logs.
   # 상세 프로파일링 필드는 과거 로그와의 호환성을 위해 번호와 타입만 보존한다.
   modelPathTimeMillisDEPRECATED       @9 :Float32;
   modelLaneTimeMillisDEPRECATED       @10 :Float32;
