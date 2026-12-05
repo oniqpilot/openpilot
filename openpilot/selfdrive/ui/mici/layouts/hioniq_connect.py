@@ -53,7 +53,9 @@ class HioniqConnectPanel(Widget):
     self._qr.set_data(view.url)
 
     if self._driving_overlay is not None:
-      qr_rect = rl.Rectangle(rect.x + rect.width - 181, rect.y + 25, 110, 110)
+      # The badge column starts at x=396, and driver monitoring starts at y=144.
+      qr_size = 94
+      qr_rect = rl.Rectangle(rect.x + rect.width - 253, rect.y + 48, qr_size, qr_size)
       x, width = rect.x + 109, qr_rect.x - rect.x - 119
       hint_y, brand_y, brand_size = 66, 88, 36
     else:
@@ -69,7 +71,7 @@ class HioniqConnectPanel(Widget):
         return
       self._unavailable.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
 
-    gui_label(rl.Rectangle(x, rect.y + hint_y, width, 32), tr("Scan with the Hioniq app"), 20 if self._driving_overlay else 24, rl.LIGHTGRAY,
+    gui_label(rl.Rectangle(x, rect.y + hint_y, width, 32), tr("Scan with the Hioniq app"), 16 if self._driving_overlay else 24, rl.LIGHTGRAY,
               font_weight=FontWeight.SEMI_BOLD, alignment=TextAlignment.LEFT)
     gui_label(rl.Rectangle(x, rect.y + brand_y, width, brand_size + 8), "Hioniq", brand_size, rl.WHITE,
               font_weight=FontWeight.BOLD, alignment=TextAlignment.LEFT)

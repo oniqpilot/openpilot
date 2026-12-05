@@ -40,7 +40,15 @@ def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
 
 def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
   result = drive("mici_clock")
-  assert {"72", "90"} <= set(result["speed_text"])
+  assert {"72", "92"} <= set(result["steady_speed_text"])
+  assert result["steady_animation"] == []
+  for animation in (result["first_animation"], result["seconds_animation"]):
+    assert len(animation) == 1
+    x, y, size = animation[0]
+    assert 490 <= x <= 516 and y - size / 2 >= 145 and size <= 24
+  egpu_x, egpu_y, egpu_size = result["badges"]["eGPU"]
+  s3_x, s3_y, _ = next(pos for label, pos in result["badges"].items() if label.startswith("S3"))
+  assert egpu_x < s3_x and egpu_y + egpu_size + 5 <= s3_y
   assert result["dm_labels"]
   assert result["wheel"] and result["exclamation"]
   assert result["safety_text"] == "pay attention" and result["alert_over_clock"]

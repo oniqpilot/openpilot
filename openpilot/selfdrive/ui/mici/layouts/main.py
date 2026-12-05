@@ -110,8 +110,11 @@ class MiciMainLayout(Scroller):
     # Keep the S3 link clear of the digit cards on the active QR/clock panel.
     panel = self._onroad_layout if ui_state.started else self._connect_layout
     panel_centered = abs(panel.rect.x - self._rect.x) < self._rect.width / 2
-    top = (0 if ui_state.started else 201) if panel_centered else 52
-    draw_b1_badge(self._rect, top=top, right_margin=SIDE_PANEL_WIDTH + 24)
+    if ui_state.started and panel_centered:
+      # The eGPU status owns the upper row of the driving HUD.
+      draw_b1_badge(self._rect, top=54, right_margin=12)
+    else:
+      draw_b1_badge(self._rect, top=201 if panel_centered else 52, right_margin=SIDE_PANEL_WIDTH + 24)
 
   def _handle_transitions(self):
     # Don't pop if onboarding

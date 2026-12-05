@@ -197,6 +197,7 @@ def drive_mici_clock(params):
   from pytest import MonkeyPatch
 
   from openpilot.cereal import messaging
+  from openpilot.selfdrive.ui import b1_badge
   from openpilot.selfdrive.ui.mici.layouts.flip_clock import UPPER
   from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
   from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
@@ -212,6 +213,9 @@ def drive_mici_clock(params):
   ui_state.lat_active = True
   screen = MiciMainLayout()
   panel = screen._onroad_layout
+  screen._setup = True
+  screen._scroller.scroll_panel.set_offset(-2 * gui_app.width)
+  ui_state.usbgpu_present = ui_state.usbgpu_active = True
 
   car_state = messaging.new_message("carState", valid=True)
   car_state.carState.vEgo = 20
@@ -243,7 +247,7 @@ def drive_mici_clock(params):
     feed()
     rl.begin_drawing()
     rl.clear_background(rl.BLACK)
-    panel.render(rect)
+    screen.render(rect)
     if folder and name:
       rl.rl_draw_render_batch_active()
       image = rl.load_image_from_screen()
@@ -258,37 +262,64 @@ def drive_mici_clock(params):
   labels = overlay._alerts._alert_text1_label
   draws = []
   text = []
-  speed_text = []
+  speed_draws = []
+  badges = {}
   wheel_tints = []
   extra_textures = []
   alert_text = []
 
   with MonkeyPatch.context() as patch:
+    patch.setattr(b1_badge, "status", lambda now: "ready")
+
     def observe(obj, name, record):
       original = getattr(obj, name)
 
       def render(*args, **kwargs):
-        record(args)
+        record(args, kwargs)
         return original(*args, **kwargs)
 
       patch.setattr(obj, name, render)
 
-    observe(rl, "draw_text_ex", lambda args: text.append(args[1]))
-    observe(hud_renderer, "draw_text_ui_style", lambda args: speed_text.append(args[0]))
-    observe(rl, "draw_texture_pro", lambda args: wheel_tints.append(args[5]) if args[0].id == overlay._hud._txt_wheel.id else None)
-    observe(rl, "draw_texture_ex", lambda args: extra_textures.append(args[0].id))
-    observe(rl, "draw_rectangle_rec", lambda args: draws.append("clock") if args[1] == UPPER else None)
+    def record_text(args, _):
+      label = args[1]
+      text.append(label)
+      if label == "eGPU" or label.startswith("S3"):
+        badges[label] = (args[2].x, args[2].y, args[3])
 
-    def record_alert(_):
+    observe(rl, "draw_text_ex", record_text)
+    observe(hud_renderer, "draw_text_ui_style", lambda args, kw: speed_draws.append((*args[:4], kw["align"])))
+    observe(rl, "draw_texture_pro", lambda args, _: wheel_tints.append(args[5]) if args[0].id == overlay._hud._txt_wheel.id else None)
+    observe(rl, "draw_texture_ex", lambda args, _: extra_textures.append(args[0].id))
+    observe(rl, "draw_rectangle_rec", lambda args, _: draws.append("clock") if args[1] == UPPER else None)
+
+    def record_alert(_, __):
       draws.append("alert")
       alert_text.append(labels.text)
 
     observe(labels, "render", record_alert)
-    draw()
-    if folder:
-      time.sleep(0.55)  # Let the real set-speed animation settle in the capture.
-      draw("onroad-hud")
+    draw("onroad-cruise-badges")
+    first_animation = [item[1:4] for item in speed_draws if item[0] == "90" and item[-1] == "center"]
+    params.put_bool("MiciClockShowSeconds", True)
+    car_state.carState.vCruiseCluster = 92
+    speed_draws.clear()
+    draw("onroad-cruise-seconds")
+    seconds_animation = [item[1:4] for item in speed_draws if item[0] == "92" and item[-1] == "center"]
+
+    time.sleep(0.55)  # Sample a new frame after the transient animation has expired.
+    speed_draws.clear()
+    draw("onroad-hud")
+    steady_speed_text = [item[0] for item in speed_draws if item[-1] == "left_top"]
+    steady_animation = [item[0] for item in speed_draws if item[-1] == "center" and item[0] == "92"]
     dm_labels = [label for label in text if label.startswith("DM ")]
+    if folder:
+      params.put_bool("IonviewBridgeEnabled", True)
+      params.put("IonviewBridgeToken", TOKEN)
+      with MonkeyPatch.context() as qr_capture:
+        qr_capture.setattr(panel, "_setup_done", lambda: False)
+        qr_capture.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
+        panel._next_setup_check = 0
+        draw("onroad-qr-badges")
+      panel._next_setup_check = 0
     state.selfdriveState.alertText1 = "Pay Attention"
     state.selfdriveState.alertText2 = "Driver Distracted"
     state.selfdriveState.alertType = "driverDistracted2/permanent"
@@ -310,6 +341,7 @@ def drive_mici_clock(params):
     alert_over_clock = "clock" in draws and draws[-1] == "alert"
     dm_during_alert = any(label.startswith("DM ") for label in text)
 
+  params.put_bool("MiciClockShowSeconds", False)
   toggles = TogglesLayoutMici()
   toggle = next(item for item in toggles._scroller.items if getattr(item, "param", None) == "MiciClockShowSeconds")
   rl.begin_drawing()
@@ -321,7 +353,9 @@ def drive_mici_clock(params):
   toggle._handle_mouse_release(tap)
   after_tap = Params().get_bool("MiciClockShowSeconds")
   toggle._handle_mouse_release(tap)
-  return {"dm_labels": dm_labels, "speed_text": speed_text, "wheel": wheel, "exclamation": exclamation,
+  return {"dm_labels": dm_labels, "steady_speed_text": steady_speed_text, "steady_animation": steady_animation,
+          "first_animation": first_animation, "seconds_animation": seconds_animation, "badges": badges,
+          "wheel": wheel, "exclamation": exclamation,
           "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
           "toggle_on": after_tap, "toggle_off": not Params().get_bool("MiciClockShowSeconds")}
 

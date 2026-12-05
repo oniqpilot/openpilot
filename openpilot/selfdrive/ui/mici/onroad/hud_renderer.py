@@ -12,6 +12,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   navigation_status_presentation,
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -175,9 +176,10 @@ class TurnIntent(Widget):
 
 
 class HudRenderer(Widget):
-  def __init__(self, show_date_time: bool = True):
+  def __init__(self, show_date_time: bool = True, compact_cruise_animation: bool = False):
     super().__init__()
     self._show_date_time = show_date_time
+    self._compact_cruise_animation = compact_cruise_animation
     self._overlay = OverlayLayer(1)
     self._overlay_state = None
     self._traffic_light_info = None
@@ -401,12 +403,19 @@ class HudRenderer(Widget):
     target_x = panel_x + self._txt_speed_bg.width * 0.76
     target_y = panel_y + self._txt_speed_bg.height * 0.33
 
+    start_size, target_size = CRUISE_SPEED_ANIMATION_START_SIZE, CRUISE_SPEED_ANIMATION_TARGET_SIZE
+    if self._compact_cruise_animation:
+      # This lower strip is to the right of the clock, QR, speed panel and DM.
+      start_x = target_x = rect.x + rect.width + SIDE_PANEL_WIDTH / 2
+      start_y, target_y = rect.y + rect.height - 79, rect.y + rect.height - 48
+      start_size, target_size = 24, 18
+
     x = int((start_x * interpolation_time + target_x * (CRUISE_SPEED_ANIMATION_MAX - interpolation_time)) /
             CRUISE_SPEED_ANIMATION_MAX)
     y = int((start_y * interpolation_time + target_y * (CRUISE_SPEED_ANIMATION_MAX - interpolation_time)) /
             CRUISE_SPEED_ANIMATION_MAX)
-    font_size = int((CRUISE_SPEED_ANIMATION_START_SIZE * interpolation_time +
-                     CRUISE_SPEED_ANIMATION_TARGET_SIZE * (CRUISE_SPEED_ANIMATION_MAX - interpolation_time)) /
+    font_size = int((start_size * interpolation_time +
+                     target_size * (CRUISE_SPEED_ANIMATION_MAX - interpolation_time)) /
                     CRUISE_SPEED_ANIMATION_MAX)
 
     if animation_time >= CRUISE_SPEED_ANIMATION_MAX:

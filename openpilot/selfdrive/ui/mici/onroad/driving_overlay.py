@@ -13,7 +13,7 @@ class DrivingOverlay(Widget):
 
   def __init__(self):
     super().__init__()
-    self._hud = HudRenderer(show_date_time=False)
+    self._hud = HudRenderer(show_date_time=False, compact_cruise_animation=True)
     self._alerts = AlertRenderer()
     self._driver_preview = DriverPreview(compact=True)
 

@@ -24,6 +24,7 @@ def panel(monkeypatch, mocker):
   labels = mocker.patch.object(hioniq_connect, "gui_label")
   unavailable = mocker.patch.object(hioniq_connect, "UnifiedLabel").return_value
   mocker.patch.object(rl, "draw_rectangle_rounded")
+  mocker.patch.object(rl, "draw_rectangle_rec")
   clock = mocker.patch.object(rl, "get_time", return_value=10.0)
   widget = HioniqConnectPanel(state, setup_done=lambda: False, show_seconds=lambda: False)
   texture.assert_called_once_with(light_on_dark=True)
@@ -73,3 +74,32 @@ def test_qr_refreshes_after_token_rotation(panel):
   widget._render(rect)
   assert lookup.call_count == 2
   assert parse_qs(urlsplit(qr.set_data.call_args.args[0]).query)["t"] == ["rotated-token"]
+
+
+@pytest.mark.parametrize("has_network", [True, False])
+def test_unconfigured_driving_panel_draws_qr_or_unavailable_guidance(panel, mocker, has_network):
+  widget, _, lookup, qr, labels, unavailable, _ = panel
+  overlay = mocker.Mock()
+  widget._driving_overlay = overlay
+  if not has_network:
+    lookup.return_value = None
+
+  rect = rl.Rectangle(0, 0, 536, 240)
+  widget._render(rect)
+  overlay.render.assert_called_once_with(rect)
+  qr.render.assert_called_once()
+  qr_rect = qr.render.call_args.args[0]
+  assert qr_rect.width == qr_rect.height == 94
+  assert qr_rect.x + qr_rect.width <= 396
+  assert qr_rect.y + qr_rect.height <= 144
+
+  if has_network:
+    link = urlsplit(qr.set_data.call_args.args[0])
+    assert parse_qs(link.query) == {"u": ["ws://192.0.2.10:8765/"], "t": ["first-token"]}
+    assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "Hioniq"]
+    assert all(call.args[0].x + call.args[0].width < qr_rect.x for call in labels.call_args_list)
+    unavailable.render.assert_not_called()
+  else:
+    qr.set_data.assert_called_once_with(None)
+    unavailable.set_text.assert_called_once_with("Wi-Fi에 연결하면 QR이 나와요")
+    unavailable.render.assert_called_once()
