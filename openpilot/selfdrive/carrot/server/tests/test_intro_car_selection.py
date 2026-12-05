@@ -37,16 +37,87 @@ def test_car_prompt_survives_existing_install(monkeypatch, selected, expected, c
   assert len(writes) == (0 if completed else 1)
 
 
-@pytest.mark.parametrize('offroad,onroad,car,allowed', [
-  (True, False, {}, True),
-  (False, False, {}, False),
-  (True, True, {}, False),
-  (True, False, {'vEgo': 1, 'gearShifter': 'park'}, False),
-  (True, False, {'vEgo': 0, 'gearShifter': 'drive'}, False),
-  (True, False, {'vEgo': 0, 'gearShifter': 'park'}, True),
+class VehicleState:
+  def __init__(self):
+    import time
+    self.now = time.monotonic_ns()
+    boot_now = time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+    self.logMonoTime = dict.fromkeys(('carState', 'selfdriveState', 'controlsState'), self.now)
+    self.logMonoTime['pandaStates'] = boot_now
+    self.valid = dict.fromkeys(self.logMonoTime, True)
+    self.values = {
+      'pandaStates': [SimpleNamespace(pandaType='tres', ignitionLine=False, ignitionCan=False)],
+      'carState': SimpleNamespace(vEgo=0, gearShifter='park'),
+      'selfdriveState': SimpleNamespace(enabled=False),
+      'controlsState': SimpleNamespace(enabled=False),
+    }
+    self.polls = 0
+
+  def __getitem__(self, name):
+    return self.values[name]
+
+  def update(self, timeout):
+    self.polls += 1
+
+
+@pytest.fixture
+def vehicle(monkeypatch):
+  # Only native I/O is replaced. The shared production ignition predicate runs intact.
+  native_params = ModuleType('openpilot.common.params')
+  native_params.Params = object
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', native_params)
+  logger = ModuleType('openpilot.common.swaglog')
+  logger.cloudlog = SimpleNamespace(exception=lambda *args: None)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', logger)
+  helper_name = 'openpilot.selfdrive.ionview.parked_update'
+  helper_path = Path(__file__).resolve().parents[3] / 'ionview' / 'parked_update.py'
+  spec = importlib.util.spec_from_file_location(helper_name, helper_path)
+  helper = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(helper)
+  monkeypatch.setitem(sys.modules, helper_name, helper)
+  sm = VehicleState()
+  cereal = importlib.import_module('openpilot.cereal')
+  monkeypatch.setattr(cereal, 'messaging', SimpleNamespace(SubMaster=lambda names: sm), raising=False)
+  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: key == 'IsOffroad'))
+  return sm
+
+
+@pytest.mark.parametrize('condition,allowed', [
+  ('off', True), ('ignition_line', False), ('ignition_can', False), ('unknown', False),
+  ('empty', False), ('invalid', False), ('stale', False), ('missing', False),
+  ('moving', False), ('nonpark', False), ('engaged', False), ('onroad', False),
+  ('stale_car', True), ('stale_engaged', True),
 ])
-def test_car_write_requires_offroad_and_park(monkeypatch, offroad, onroad, car, allowed):
-  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: {'IsOffroad': offroad, 'IsOnroad': onroad}[key]))
+def test_car_write_requires_current_ignition_off(monkeypatch, vehicle, condition, allowed):
+  sm = vehicle
+  panda = sm['pandaStates'][0]
+  if condition == 'ignition_line':
+    panda.ignitionLine = True
+  elif condition == 'ignition_can':
+    panda.ignitionCan = True
+  elif condition == 'unknown':
+    panda.pandaType = 'unknown'
+  elif condition == 'empty':
+    sm.values['pandaStates'] = []
+  elif condition == 'invalid':
+    sm.valid['pandaStates'] = False
+  elif condition == 'stale':
+    sm.logMonoTime['pandaStates'] -= 20_000_000_000
+  elif condition == 'missing':
+    sm.logMonoTime['pandaStates'] = 0
+  elif condition == 'moving':
+    sm['carState'].vEgo = 1
+  elif condition == 'nonpark':
+    sm['carState'].gearShifter = 'drive'
+  elif condition in ('engaged', 'stale_engaged'):
+    sm['selfdriveState'].enabled = True
+    if condition == 'stale_engaged':
+      sm.logMonoTime['selfdriveState'] -= 2_000_000_000
+  elif condition == 'stale_car':
+    sm['carState'].vEgo = 20
+    sm.logMonoTime['carState'] -= 2_000_000_000
+  elif condition == 'onroad':
+    monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: True))
   monkeypatch.setattr(params, 'get_settings_cached', lambda: ({}, {}, {}, []))
   monkeypatch.setattr(params, 'get_param_values', lambda *args: {})
   monkeypatch.setattr(params, 'append_param_change', lambda *args, **kwargs: None)
@@ -58,25 +129,13 @@ def test_car_write_requires_offroad_and_park(monkeypatch, offroad, onroad, car, 
   async def body():
     return {'name': 'CarSelected3', 'value': 'Hyundai Ioniq 9'}
 
-  broker = SimpleNamespace(
-    last_snapshot={'services': {'carState': car}, 'runtime': {'serviceAlive': {'carState': True}}},
-    snapshot_age_ms=lambda: 0,
-  )
-  request = SimpleNamespace(json=body, app={'realtime_broker': broker})
-  response = asyncio.run(params.api_param_set(request))
+  app = {}
+  params.init_car_selection_vehicle_state(app)
+  assert app['car_selection_vehicle_state'] is sm
+  response = asyncio.run(params.api_param_set(SimpleNamespace(json=body, app=app)))
   assert response.status == (200 if allowed else 409)
   assert json.loads(response.body)['ok'] is allowed
   assert len(writes) == int(allowed)
-
-
-@pytest.mark.parametrize('alive,age', [(False, 0), (True, 2000)])
-def test_offroad_ignores_retained_last_drive(monkeypatch, alive, age):
-  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: key == 'IsOffroad'))
-  broker = SimpleNamespace(last_snapshot={
-    'services': {'carState': {'vEgo': 20, 'gearShifter': 'drive'}},
-    'runtime': {'serviceAlive': {'carState': alive}},
-  }, snapshot_age_ms=lambda: age)
-  assert params._car_selection_allowed(SimpleNamespace(app={'realtime_broker': broker}))
 
 
 def test_supported_cars_omits_unresolvable_names(monkeypatch, tmp_path):
@@ -102,11 +161,18 @@ def test_unresolvable_car_is_rejected_without_writes(monkeypatch):
   assert not writes
 
 
-@pytest.mark.parametrize('age,allowed', [(0, False), (2000, True)])
-def test_engaged_veto_uses_fresh_observations(monkeypatch, age, allowed):
-  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: key == 'IsOffroad'))
-  broker = SimpleNamespace(last_snapshot={
-    'services': {'selfdriveState': {'enabled': True}},
-    'runtime': {'serviceAlive': {'selfdriveState': True}},
-  }, snapshot_age_ms=lambda: age)
-  assert params._car_selection_allowed(SimpleNamespace(app={'realtime_broker': broker})) is allowed
+def test_missing_vehicle_subscriber_fails_closed(monkeypatch, vehicle):
+  assert not params._car_selection_allowed(SimpleNamespace(app={}))
+
+
+def test_subscriber_failure_isolated_from_startup(monkeypatch, vehicle):
+  from openpilot.cereal import messaging
+
+  def unavailable(names):
+    raise RuntimeError('publisher unavailable')
+
+  monkeypatch.setattr(messaging, 'SubMaster', unavailable)
+  app = {}
+  params.init_car_selection_vehicle_state(app)
+  assert app['car_selection_vehicle_state'] is None
+  assert not params._car_selection_allowed(SimpleNamespace(app=app))

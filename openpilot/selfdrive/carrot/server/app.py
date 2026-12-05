@@ -87,6 +87,7 @@ async def _warm_settings_cache() -> None:
 async def on_startup(app: web.Application) -> None:
   app["http"] = ClientSession()
   app["params"] = Params() if HAS_PARAMS and Params is not None else None
+  features.params.init_car_selection_vehicle_state(app)
   app["hb_last"] = {"ok": None, "msg": "not yet", "ts": 0}
   # Keep only route metadata plus the server-side engagement safety signal
   # outside the compact HUD/overlay relay.

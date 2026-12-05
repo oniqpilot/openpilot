@@ -41,22 +41,159 @@ test("the Tools shortcut opens the standalone car step for a selected car", () =
   assert.deepEqual(opened, [{ carOnly: true }]);
 });
 
-test("the car write updates the displayed label only after the device accepts it", async () => {
+function pickerFixture({ blocked = false } = {}) {
   const calls = [];
-  let blocked = true;
+  const animations = [];
+  const timers = [];
+
+  class Element {
+    constructor(tag) {
+      this.tag = tag;
+      this.children = [];
+      this.listeners = new Map();
+      this.dataset = {};
+      this.classes = new Set();
+      this.classList = {
+        add: name => this.classes.add(name),
+        remove: name => this.classes.delete(name),
+      };
+    }
+
+    set className(value) { this.classes = new Set(value.split(/\s+/)); }
+
+    set innerHTML(html) {
+      this.children = [];
+      for (const [, tag, attributes] of html.matchAll(/<([a-z\d]+)([^<>]*)>/g)) {
+        const element = new Element(tag);
+        const classes = attributes.match(/\bclass="([^"]+)"/)?.[1];
+        if (classes) element.className = classes;
+        for (const [, property, value] of attributes.matchAll(/\bdata-([\w-]+)(?:="([^"]*)")?/g)) {
+          const key = property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+          element.dataset[key] = value ?? "";
+        }
+        this.appendChild(element);
+      }
+    }
+
+    appendChild(element) { element.parent = this; this.children.push(element); }
+
+    remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
+
+    querySelectorAll(selector) {
+      const dataKey = selector.match(/^\[data-([\w-]+)\]$/)?.[1]
+        .replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+      const predicate = dataKey ? element => dataKey in element.dataset
+        : selector.startsWith(".") ? element => element.classes.has(selector.slice(1))
+          : element => element.tag === selector;
+      return this.children.flatMap(child => [
+        ...(predicate(child) ? [child] : []), ...child.querySelectorAll(selector),
+      ]);
+    }
+
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+
+    addEventListener(name, callback) { this.listeners.set(name, callback); }
+
+    click() { return this.listeners.get("click")({ currentTarget: this }); }
+
+    setAttribute() {}
+
+    animate() { return { finished: new Promise(resolve => animations.push(resolve)) }; }
+  }
+
+  const deck = new Element("div");
+  deck.hidden = true;
+  const curtain = new Element("div");
   const context = {
-    CarrotIntro: { ctx: {} },
+    document: {
+      getElementById: id => id === "introDeck" ? deck : curtain,
+      createElement: tag => new Element(tag),
+      addEventListener() {},
+      documentElement: {},
+      body: { dataset: {} },
+    },
+    navigator: { language: "ko" },
+    CARS: { makers: { Hyundai: ["Hyundai Ioniq 9"] } },
+    ensureCarsLoaded: async () => {},
+    escapeHtml: value => value,
+    stripMaker: (full, maker) => full.slice(maker.length + 1),
     setParam: async (name, value) => {
       calls.push([name, value]);
-      if (blocked) throw new Error("park first");
+      if (blocked) throw Object.assign(new Error("주차 후 시동을 꺼 주세요."), { status: 409 });
     },
     applyCurrentCarLabel: label => calls.push(["label", label]),
+    setTimeout: callback => timers.push(callback),
   };
-  runInNewContext(readSource("src/features/intro/api.js"), context);
-  const { setCar } = context.CarrotIntroApi;
-  await assert.rejects(setCar("Hyundai Ioniq 9", "Ioniq 9"), /park first/);
-  assert.deepEqual(calls, [["CarSelected3", "Hyundai Ioniq 9"]]);
-  blocked = false;
-  await setCar("Hyundai Ioniq 9", "Ioniq 9");
-  assert.deepEqual(calls.slice(1), [["CarSelected3", "Hyundai Ioniq 9"], ["label", "Ioniq 9"]]);
+  context.window = context;
+  for (const file of ["i18n", "registry", "api", "steps/car", "shell"]) {
+    runInNewContext(readSource(`src/features/intro/${file}.js`), context);
+  }
+  for (const id of ["welcome", "hda", "control"]) {
+    context.CarrotIntro.register({ id, render() {} });
+  }
+
+  async function settle() {
+    await new Promise(resolve => setImmediate(resolve));
+    while (timers.length || animations.length) {
+      if (timers.length) timers.shift()();
+      else animations.shift()();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+
+  return {
+    deck, context, calls, settle,
+    screen: () => deck.children[0]?.dataset.introStep,
+    click: selector => deck.querySelector(selector).click(),
+  };
+}
+
+test("a second setup click during the prompt exit cannot change the car-only flow", async () => {
+  const picker = pickerFixture();
+  picker.context.CarrotIntroShell.open({ carOnly: true, prompt: true, offerSetup: true });
+  picker.click("[data-select-car]");
+  picker.click("[data-full-setup]");
+  await picker.settle();
+  assert.equal(picker.screen(), "car");
+  assert.ok(picker.deck.querySelector(".intro-close"));
+  picker.click("[data-maker]");
+  await picker.click("[data-car]");
+  await picker.settle();
+  assert.equal(picker.screen(), "carSaved");
+});
+
+test("saving from the actual picker opens carSaved and leaves full setup reachable from Tools", async () => {
+  const picker = pickerFixture();
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  picker.click("[data-maker]");
+  await picker.click("[data-car]");
+  await picker.settle();
+  assert.equal(picker.screen(), "carSaved");
+  assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"], ["label", "Ioniq 9"]]);
+
+  picker.click("[data-car-done]");
+  await picker.settle();
+  picker.context.window.__CARROT_BOOTSTRAP__ = { intro: { shouldSelectCar: false, shouldShow: false } };
+  const tools = readSource("src/features/tools/runtime.js");
+  const binding = tools.match(/bindOnce\("btnToolsRestartSetup", [^\n]+/)[0];
+  const bindOnce = (id, click) => {
+    assert.match(readSource("index.html"), new RegExp(`id="${id}"[^>]*>처음 설정 다시 시작<`));
+    click();
+  };
+  runInNewContext(binding, { window: picker.context.window, bindOnce });
+  assert.equal(picker.screen(), "welcome");
+});
+
+test("a rejected model click stays on the model list and allows retry", async () => {
+  const picker = pickerFixture({ blocked: true });
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  picker.click("[data-maker]");
+  await picker.click("[data-car]");
+  await picker.settle();
+  assert.equal(picker.screen(), "car");
+  assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "주차 후 시동을 꺼 주세요.");
+  assert.equal(picker.deck.querySelector("[data-car]")?.disabled, false);
+  assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"]]);
 });

@@ -208,6 +208,7 @@ globalThis.CarrotIntroShell = (() => {
   }
 
   function startFullSetup() {
+    if (busy || closing) return;
     CarrotIntro.reset();
     history = [];
     transition("welcome", { push: false });

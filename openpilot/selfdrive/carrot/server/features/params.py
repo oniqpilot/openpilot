@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 
 from aiohttp import web
 
@@ -40,26 +41,34 @@ from ..services.settings import get_settings_cached
 from .system import is_drive_engaged
 
 
-def _car_selection_allowed(request: web.Request) -> bool:
-  # Manager owns these flags. Missing/unknown state cannot authorize a write.
+def init_car_selection_vehicle_state(app: web.Application) -> None:
   try:
+    from openpilot.cereal import messaging
+    app["car_selection_vehicle_state"] = messaging.SubMaster(["pandaStates", "carState", "selfdriveState", "controlsState"])
+  except Exception:
+    app["car_selection_vehicle_state"] = None
+
+
+def _car_selection_allowed(request: web.Request) -> bool:
+  # This subscriber is server-only: the console's compact broker omits carState.
+  # Requests poll it on the event-loop thread, so SubMaster is never concurrent.
+  try:
+    from openpilot.common.vehicle_parked import car_state_park_status
+    from openpilot.selfdrive.ionview.parked_update import ignition_is_off
+
     params = Params()
     if not params.get_bool("IsOffroad") or params.get_bool("IsOnroad"):
       return False
-    broker = request.app.get("realtime_broker")
-    snapshot = broker.last_snapshot if broker is not None else {}
-    age = broker.snapshot_age_ms() if broker is not None else None
-    alive = snapshot.get("runtime", {}).get("serviceAlive", {})
-    services = snapshot.get("services", {})
-    fresh = age is not None and age <= 1500
-    if fresh and any(alive.get(name) and services.get(name, {}).get("enabled")
-                     for name in ("selfdriveState", "controlsState")):
+    sm = request.app.get("car_selection_vehicle_state")
+    if sm is None:
       return False
-    car = services.get("carState", {})
-    # Ignore retained last-drive values once the service has stopped or aged out.
-    if car and alive.get("carState") and fresh:
-      from ..services.auto_update import _is_park
-      if float(car.get("vEgo", 0)) > 0.01 or not _is_park(car.get("gearShifter")):
+    sm.update(0)
+    if not ignition_is_off(sm) or car_state_park_status(sm) is False:
+      return False
+    now = time.monotonic_ns()
+    for name in ("selfdriveState", "controlsState"):
+      stamp = sm.logMonoTime[name]
+      if stamp and 0 <= now - stamp <= 1_500_000_000 and sm.valid[name] and sm[name].enabled:
         return False
     return True
   except Exception:
@@ -115,10 +124,6 @@ async def api_param_set(request: web.Request) -> web.Response:
   if not name:
     return web.json_response({"ok": False, "error": "missing name"}, status=400)
   if name == "CarSelected3":
-    if not _car_selection_allowed(request):
-      return web.json_response(
-        {"ok": False, "error": "차량 선택은 주차 후 시동을 끈 상태에서만 변경할 수 있습니다."}, status=409,
-      )
     try:
       selectable = isinstance(value, str) and resolves(value)
     except Exception:
@@ -159,6 +164,13 @@ async def api_param_set(request: web.Request) -> web.Response:
         value = fv
   except Exception:
     pass
+
+  # Resolve/catalog reads may import cold modules. Refresh the vehicle evidence
+  # immediately before the synchronous identity write.
+  if name == "CarSelected3" and not _car_selection_allowed(request):
+    return web.json_response(
+      {"ok": False, "error": "차량 선택은 주차 후 시동을 끈 상태에서만 변경할 수 있습니다."}, status=409,
+    )
 
   try:
     set_param_value(name, value, p)

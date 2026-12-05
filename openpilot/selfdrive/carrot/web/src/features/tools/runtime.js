@@ -1082,6 +1082,8 @@ function initToolsPage() {
     else if (typeof showPage === "function") showPage("car", true);
   });
 
+  bindOnce("btnToolsRestartSetup", () => window.CarrotIntroShell?.open());
+
   bindOnce("btnToolsLanguage", () => {
     openToolsLanguageDialog().catch((e) => showError("language", e));
   });
