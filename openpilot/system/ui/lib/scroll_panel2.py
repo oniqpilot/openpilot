@@ -56,6 +56,11 @@ class GuiScrollPanel2:
     self._velocity_buffer: deque[float] = deque(maxlen=12 if TICI else 6)
     self._enabled: bool | Callable[[], bool] = True
 
+  def stop_scroll(self) -> None:
+    self._state = ScrollState.STEADY
+    self._velocity = 0.0
+    self._velocity_buffer.clear()
+
   def set_enabled(self, enabled: bool | Callable[[], bool]) -> None:
     self._enabled = enabled
 
@@ -135,10 +140,7 @@ class GuiScrollPanel2:
     mouse_pos = self._get_mouse_pos(mouse_event)
 
     if not self.enabled:
-      # Reset state if not enabled
-      self._state = ScrollState.STEADY
-      self._velocity = 0.0
-      self._velocity_buffer.clear()
+      self.stop_scroll()
 
     elif self._state == ScrollState.STEADY:
       if rl.check_collision_point_rec(mouse_event.pos, bounds):

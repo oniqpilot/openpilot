@@ -4,6 +4,7 @@ import pyray as rl
 import pytest
 
 from openpilot.selfdrive.ui.mici.layouts import main
+from openpilot.system.ui.lib.scroll_panel2 import ScrollState
 from openpilot.system.ui.widgets import Widget
 
 
@@ -151,3 +152,23 @@ def test_late_settings_dismissal_cannot_scroll_to_hidden_road(layout):
   callback()
   assert not scroller.is_auto_scrolling
   assert scroller.scroll_panel.get_offset() == -app.width
+
+
+def test_ignition_off_settles_on_home_during_fling(layout, monkeypatch):
+  screen, scroller, state, app = layout
+  monkeypatch.setattr(rl, "get_frame_time", lambda: 1 / app.target_fps)
+  state.params.get_int.return_value = 1
+  state.params.get_bool.return_value = False
+  state.started = True
+  screen._handle_transitions()
+  scroller.scroll_panel.set_offset(-3 * app.width)
+  scroller._layout()
+
+  scroller.scroll_panel._state = ScrollState.AUTO_SCROLL
+  scroller.scroll_panel._velocity = 9000.0
+  state.started = False
+  screen._handle_transitions()
+  for _ in range(120):
+    scroller._update_state()
+    scroller._layout()
+  assert abs(screen._home_layout.rect.x) < 1
