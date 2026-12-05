@@ -24,10 +24,11 @@ INK = rl.Color(*brand.INK, 255)
 INK_2 = rl.Color(*brand.INK_2, 255)
 TRACK = rl.Color(26, 41, 57, 255)
 FILL = rl.Color(101, 159, 255, 255)
-CAPTION = rl.Color(185, 201, 223, 255)
-CLOCK = rl.Color(143, 167, 196, 255)
+CAPTION = rl.Color(235, 243, 255, 255)
+CLOCK = rl.Color(194, 214, 240, 255)
 MARK_X, MARK_Y, MARK_W, MARK_H = 170, 45, 196, 140
 TILE_SIZE = 12
+CAPTION_MARGIN = 16
 FONT_ASCENT = 1950 / 2048  # Pretendard SemiBold hhea ascent / units per em
 ERROR_INK = rl.Color(*brand.ERROR, 255)
 
@@ -122,6 +123,15 @@ class Spinner(Widget):
     draw_text_ex(self._font, text, rl.Vector2(round(x - width / 2 if center else x), round(y)), size, 0.0, color)
     return y + size
 
+  def _caption(self, text: str, rect: rl.Rectangle, baseline: int, size: int, color: rl.Color) -> None:
+    height_scale = rect.height / HEIGHT
+    size_px = size * height_scale
+    max_width = rect.width * (WIDTH - 2 * CAPTION_MARGIN) / WIDTH
+    width = rl.measure_text_ex(self._font, text, size_px, 0.0).x  # noqa: TID251
+    if width > max_width:
+      size_px *= max_width / width
+    self._text(text, rect.x + rect.width / 2, rect.y + baseline * height_scale - size_px * FONT_ASCENT, size_px, color)
+
   def _draw_symbol(self, size: float, center_x: float, center_y: float, t: float, animate: bool) -> None:
     scale = size / brand.PIXEL_CANVAS
     left, top = center_x - size / 2, center_y - size / 2
@@ -204,7 +214,8 @@ class Spinner(Widget):
       top = math.floor(127 + (y - 127) * scale + 0.5)
       right = math.floor(268 + (x + width - 268) * scale + 0.5)
       bottom = math.floor(127 + (y + height - 127) * scale + 0.5)
-      return screen(left, top, right - left, bottom - top)
+      # The 1.5× frame still shows captions. Leave space below the enlarged mark.
+      return screen(left, top - (14 if scale == 1.5 else 0), right - left, bottom - top)
 
     rl.draw_rectangle_rec(rect, rl.Color(*background, 255))
     rl.draw_texture_pro(texture, rl.Rectangle(0, 0, MARK_W, MARK_H),
@@ -222,12 +233,10 @@ class Spinner(Widget):
         motto = BOOT_MOTTOS[-1] if finish is not None else BOOT_MOTTOS[self.status.boot_rank]
       else:
         motto = self.status.build_caption(finished=finish is not None)
-      center_x = rect.x + rect.width / 2
-      size = rect.height / HEIGHT
-      self._text(motto, center_x, rect.y + (210 - 12 * FONT_ASCENT) * size, 12 * size, CAPTION)
+      self._caption(motto, rect, 208, 24, CAPTION)
       if self.show_elapsed:
         minutes, seconds = divmod((now if finish is None else finish) // 1000, 60)
-        self._text(f"{minutes:02d}:{seconds:02d}", center_x, rect.y + (225 - 10 * FONT_ASCENT) * size, 10 * size, CLOCK)
+        self._caption(f"{minutes:02d}:{seconds:02d}", rect, 231, 18, CLOCK)
 
     if stage is Stage.FADE:
       rl.draw_rectangle_rec(rect, rl.Color(0, 0, 0, 64 * (level + 1)))

@@ -26,10 +26,14 @@ def main() -> dict:
   rect = rl.Rectangle(0, 0, WIDTH, HEIGHT)
   samples = []
   texts = []
+  typography = []
   real_text = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
 
   def spy_text(font, text, position, size, spacing, tint):
     texts.append(text)
+    width = rl.measure_text_ex(font, text, size, spacing).x  # noqa: TID251
+    typography.append({"x": position.x, "y": position.y, "width": width, "size": size,
+                       "rgb": [tint.r, tint.g, tint.b]})
     return real_text(font, text, position, size, spacing, tint)
 
   rl._orig_draw_text_ex = spy_text
@@ -37,6 +41,7 @@ def main() -> dict:
 
   def draw(ms, name=None):
     texts.clear()
+    typography.clear()
     spinner.time = ms / 1000
     start = time.perf_counter_ns()
     rl.begin_texture_mode(target)
@@ -69,6 +74,8 @@ def main() -> dict:
     draw(ms)
   out["fill"] = draw(1040, "fill")
   spinner.show_elapsed = True
+  draw(1040, "fill-clock")
+  out["fill-type"] = typography.copy()
   for ms in range(1080, 2040, 40):
     draw(ms)
   out["scan"] = draw(2040, "scan")
@@ -120,6 +127,13 @@ def main() -> dict:
     spinner.set_text(sp.FINISH)
     draw(14000)
     out[f"{language}-ready"] = texts.copy()
+  out["motto-widths"] = [rl.measure_text_ex(spinner._font, motto, 24, 0.0).x  # noqa: TID251
+                         for motto in MOTTOS + MOTTOS_EN + BOOT_MOTTOS]
+  spinner = sp.Spinner()
+  spinner.show_elapsed = False
+  spinner.set_text(f"Compiling · {'1' * 48}:59 · keep ignition on")
+  draw(0, "wide-caption")
+  out["wide-type"] = typography[0]
   out["perf"] = {"samples": len(samples), "median_ms": statistics.median(samples), "max_ms": max(samples)}
   return out
 

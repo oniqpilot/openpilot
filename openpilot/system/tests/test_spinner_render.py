@@ -77,3 +77,22 @@ def test_compile_instructions_and_build_mottos_render_in_selected_language(drawn
   for second in (12, 13):
     assert drawn[f"{language}-compile-{second}"] == [instruction.format(second)]
   assert drawn[f"{language}-ready"] == [ready]
+
+
+def test_caption_and_clock_are_large_high_contrast_and_fit(drawn):
+  def luminance(rgb):
+    linear = [(channel / 255 / 12.92 if channel <= 10 else ((channel / 255 + 0.055) / 1.055) ** 2.4)
+              for channel in rgb]
+    return sum(weight * channel for weight, channel in zip((0.2126, 0.7152, 0.0722), linear, strict=True))
+
+  motto, clock = drawn["fill-type"]
+  assert (motto["size"], clock["size"]) == (24, 18)
+  assert motto["y"] + motto["size"] < clock["y"]
+  assert clock["y"] + clock["size"] < 239
+  assert max(drawn["motto-widths"]) <= 504
+  for line in (motto, clock):
+    assert (luminance(line["rgb"]) + 0.05) / (luminance(drawn["fill"]["corner"]) + 0.05) >= 7
+
+  wide = drawn["wide-type"]
+  assert wide["size"] < 24
+  assert wide["x"] >= 15.5 and wide["x"] + wide["width"] <= 520.5
