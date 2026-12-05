@@ -23,12 +23,12 @@ def drawn() -> dict:
   return json.loads(lines[-1][len("RESULT "):])
 
 
-def test_progress_motto_and_optional_clock_while_stalled(drawn):
+def test_progress_and_motto_while_stalled(drawn):
   fill, scan, lit = (drawn[name] for name in ("fill", "scan", "lit"))
   assert fill["bar"] == scan["bar"] == lit["bar"] == [[101, 159, 255]] * 2 + [[26, 41, 57]] * 2
   assert fill["texts"] == ["품질 검사 중"]
-  assert scan["texts"] == ["품질 검사 중", "00:02"]
-  assert lit["texts"] == ["품질 검사 중", "00:03"]
+  assert scan["texts"] == ["품질 검사 중"]
+  assert lit["texts"] == ["품질 검사 중"]
   assert not drawn["missing"]
 
 
@@ -41,7 +41,7 @@ def test_scan_and_lit_pixels(drawn):
 def test_drive_off_hides_captions_and_ends_black(drawn):
   for frame in range(6):
     capture = drawn[f"zoom-{frame}"]
-    assert capture["texts"] == (["조립 완료, 출발!", "00:03"] if frame < 2 else [])
+    assert capture["texts"] == (["조립 완료, 출발!"] if frame < 2 else [])
   assert drawn["zoom-0"]["bar"] == [[101, 159, 255]] * 4
   assert drawn["zoom-1"]["bar"] == [[5, 7, 11]] * 4
   assert drawn["black"] == {"texts": [], "bar": [[0, 0, 0]] * 4, "eyes": [[0, 0, 0]] * 6,
@@ -60,10 +60,10 @@ def test_boot_starts_with_complete_body_and_hands_over_without_zoom(drawn):
   start, camera, lit, fade, black = (drawn[f"boot-{name}"] for name in ("start", "camera", "lit", "fade", "black"))
   assert start["body"] == camera["body"] == lit["body"] == [174, 189, 211]
   assert start["bar"] == camera["bar"] == [[5, 7, 11]] * 4
-  assert start["texts"] == ["전원 켜는 중", "00:00"]
-  assert camera["texts"] == ["카메라를 확인하는 중", "00:00"]
+  assert start["texts"] == ["전원 켜는 중"]
+  assert camera["texts"] == ["카메라를 확인하는 중"]
   assert lit["eyes"] == [[114, 165, 249]] * 6
-  assert fade["texts"] == ["준비 완료", "00:00"]
+  assert fade["texts"] == ["준비 완료"]
   assert 0 < fade["body"][0] < lit["body"][0]
   assert black == drawn["black"]
 
@@ -79,19 +79,20 @@ def test_compile_instructions_and_build_mottos_render_in_selected_language(drawn
   assert drawn[f"{language}-ready"] == [ready]
 
 
-def test_caption_and_clock_are_large_high_contrast_and_fit(drawn):
+def test_longest_mottos_are_large_high_contrast_and_fit(drawn):
   def luminance(rgb):
     linear = [(channel / 255 / 12.92 if channel <= 10 else ((channel / 255 + 0.055) / 1.055) ** 2.4)
               for channel in rgb]
     return sum(weight * channel for weight, channel in zip((0.2126, 0.7152, 0.0722), linear, strict=True))
 
-  motto, clock = drawn["fill-type"]
-  assert (motto["size"], clock["size"]) == (24, 18)
-  assert motto["y"] + motto["size"] < clock["y"]
-  assert clock["y"] + clock["size"] < 239
-  assert max(drawn["motto-widths"]) <= 504
-  for line in (motto, clock):
-    assert (luminance(line["rgb"]) + 0.05) / (luminance(drawn["fill"]["corner"]) + 0.05) >= 7
+  for language in ("main_ko", "main_en"):
+    capture = drawn[f"{language}-widest"]
+    line, = drawn[f"{language}-widest-type"]
+    assert len(capture["texts"]) == 1
+    assert line["size"] == 24
+    assert line["x"] >= 16 and line["x"] + line["width"] <= 520
+    assert 175 < line["y"] < line["y"] + line["size"] < 239
+    assert (luminance(line["rgb"]) + 0.05) / (luminance(capture["corner"]) + 0.05) >= 7
 
   wide = drawn["wide-type"]
   assert wide["size"] < 24

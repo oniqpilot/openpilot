@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from openpilot.system.ui.spinner import _show_elapsed, _stdin_lines
+from openpilot.system.ui.spinner import _stdin_lines
 from openpilot.system.ui.spinner_animation import BODY, FADE_COLORS, SCAN_COLOR, SCAN_PAIRS, Stage, WelcomeLight
 from openpilot.system.ui.spinner_status import GLYPHS, MOTTOS, SpinnerStatus
 
@@ -56,24 +56,6 @@ def test_build_motto_does_not_regress_on_retry_or_change_to_optional_download():
   assert status.progress == 10
   assert status.motto == MOTTOS[5]
   assert set("".join(MOTTOS)) <= GLYPHS
-
-
-def test_elapsed_prefers_saved_params_and_accepts_only_explicit_opt_in(monkeypatch, tmp_path):
-  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
-  monkeypatch.delenv("OPENPILOT_PREFIX", raising=False)
-  monkeypatch.delenv("BOOT_SPINNER_SHOW_ELAPSED", raising=False)
-  assert not _show_elapsed()
-  monkeypatch.setenv("BOOT_SPINNER_SHOW_ELAPSED", "bad")
-  assert not _show_elapsed()
-  monkeypatch.setenv("BOOT_SPINNER_SHOW_ELAPSED", "1")
-  assert _show_elapsed()
-  saved = tmp_path / "d" / "BootSpinnerShowElapsed"
-  saved.parent.mkdir()
-  saved.write_bytes(b"0")
-  assert not _show_elapsed()
-  saved.write_bytes(b"1")
-  monkeypatch.delenv("BOOT_SPINNER_SHOW_ELAPSED")
-  assert _show_elapsed()
 
 
 def test_input_does_not_leave_completion_behind_buffered_status():

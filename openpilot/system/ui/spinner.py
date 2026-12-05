@@ -4,14 +4,11 @@ import math
 import os
 import sys
 import time
-from pathlib import Path
 
 import pyray as rl
 
 from openpilot.common.spinner import FINISH
 from openpilot.common.network_info import start_ip_monitor, label_with_port
-from openpilot.system.hardware import PC
-from openpilot.system.hardware.hw import Paths
 from openpilot.system.ui.lib import ionpilot_brand as brand, ionpilot_lang as lang
 from openpilot.system.ui.lib.application import FONT_DIR, FontWeight, gui_app
 from openpilot.system.ui.spinner_animation import (BACKGROUND, BODY, BODY_COLOR, EYES, HEIGHT, WIDTH,
@@ -25,7 +22,6 @@ INK_2 = rl.Color(*brand.INK_2, 255)
 TRACK = rl.Color(26, 41, 57, 255)
 FILL = rl.Color(101, 159, 255, 255)
 CAPTION = rl.Color(235, 243, 255, 255)
-CLOCK = rl.Color(194, 214, 240, 255)
 MARK_X, MARK_Y, MARK_W, MARK_H = 170, 45, 196, 140
 TILE_SIZE = 12
 CAPTION_MARGIN = 16
@@ -75,26 +71,12 @@ def _read_language() -> str:
     return lang.KO
 
 
-def _show_elapsed() -> bool:
-  # Read the saved boolean before SCons has built the Params extension.
-  default_root = Path(Paths.comma_home()) / "params" if PC else Path("/data/params")
-  root = Path(os.environ.get("PARAMS_ROOT", default_root))
-  prefix = os.environ.get("OPENPILOT_PREFIX", "d")
-  try:
-    return (root / prefix / "BootSpinnerShowElapsed").read_bytes() == b"1"
-  except FileNotFoundError:
-    return os.environ.get("BOOT_SPINNER_SHOW_ELAPSED") == "1"
-  except OSError:
-    return False
-
-
 class Spinner(Widget):
   def __init__(self, *, boot: bool = False):
     super().__init__()
     self._font = load_font()
     self.status = SpinnerStatus(language=_read_language())
     self._started = time.monotonic()
-    self.show_elapsed = _show_elapsed()
     self.time: float | None = None  # fixed time for screenshots; None follows the clock
     self.animation = WelcomeLight(boot=boot)
     self._mark = None
@@ -234,9 +216,6 @@ class Spinner(Widget):
       else:
         motto = self.status.build_caption(finished=finish is not None)
       self._caption(motto, rect, 208, 24, CAPTION)
-      if self.show_elapsed:
-        minutes, seconds = divmod((now if finish is None else finish) // 1000, 60)
-        self._caption(f"{minutes:02d}:{seconds:02d}", rect, 231, 18, CLOCK)
 
     if stage is Stage.FADE:
       rl.draw_rectangle_rec(rect, rl.Color(0, 0, 0, 64 * (level + 1)))

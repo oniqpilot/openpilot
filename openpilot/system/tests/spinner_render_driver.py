@@ -68,13 +68,10 @@ def main() -> dict:
   glyphs = {char for phrase in MOTTOS + MOTTOS_EN + BOOT_MOTTOS for char in phrase}
   missing = sorted(char for char in glyphs if rl.get_glyph_info(spinner._font, ord(char)).value != ord(char))
   spinner.set_text("93")
-  spinner.show_elapsed = False
   out = {"missing": missing}
   for ms in range(0, 1040, 40):
     draw(ms)
   out["fill"] = draw(1040, "fill")
-  spinner.show_elapsed = True
-  draw(1040, "fill-clock")
   out["fill-type"] = typography.copy()
   for ms in range(1080, 2040, 40):
     draw(ms)
@@ -100,7 +97,6 @@ def main() -> dict:
   spinner.set_text(CACHE_LOCK)
   out["error"] = draw(0, "error")
   spinner = sp.Spinner(boot=True)
-  spinner.show_elapsed = True
   out["boot-start"] = draw(0, "boot-scan")
   spinner.set_text("spinner:camera")
   spinner.set_text("spinner:sensors")
@@ -116,7 +112,6 @@ def main() -> dict:
   for language in (sp.lang.KO, sp.lang.EN):
     sp._read_language = lambda language=language: language
     spinner = sp.Spinner()
-    spinner.show_elapsed = False
     spinner.set_text("93")
     draw(0)
     out[f"{language}-motto"] = texts.copy()
@@ -127,10 +122,16 @@ def main() -> dict:
     spinner.set_text(sp.FINISH)
     draw(14000)
     out[f"{language}-ready"] = texts.copy()
-  out["motto-widths"] = [rl.measure_text_ex(spinner._font, motto, 24, 0.0).x  # noqa: TID251
-                         for motto in MOTTOS + MOTTOS_EN + BOOT_MOTTOS]
+  for language, mottos in ((sp.lang.KO, MOTTOS), (sp.lang.EN, MOTTOS_EN)):
+    sp._read_language = lambda language=language: language
+    spinner = sp.Spinner()
+    rank = max(range(len(mottos)), key=lambda i: rl.measure_text_ex(spinner._font, mottos[i], 24, 0.0).x)  # noqa: TID251
+    spinner.status.motto_rank = rank
+    for ms in range(0, 2040, 40):
+      draw(ms)
+    out[f"{language}-widest"] = draw(2040, f"widest-{language}")
+    out[f"{language}-widest-type"] = typography.copy()
   spinner = sp.Spinner()
-  spinner.show_elapsed = False
   spinner.set_text(f"Compiling · {'1' * 48}:59 · keep ignition on")
   draw(0, "wide-caption")
   out["wide-type"] = typography[0]
