@@ -50,6 +50,12 @@ def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
   s3_x, s3_y, _ = next(pos for label, pos in result["badges"].items() if label.startswith("S3"))
   assert egpu_x < s3_x and egpu_y + egpu_size + 5 <= s3_y
   assert result["dm_labels"]
+  qr_x, qr_y, qr_w, qr_h = result["dragged_qr"]
+  badge_x, badge_y, badge_w, badge_h = result["centered_badge"]
+  assert qr_x - result["centered_qr"][0] == pytest.approx(120, abs=1)
+  assert qr_x < badge_x + badge_w and badge_x < qr_x + qr_w
+  assert qr_y < badge_y + badge_h and badge_y < qr_y + qr_h
+  assert result["dragged_badges"] == []
   assert result["wheel"] and result["exclamation"]
   assert result["safety_text"] == "pay attention" and result["alert_over_clock"]
   assert not result["dm_during_alert"]

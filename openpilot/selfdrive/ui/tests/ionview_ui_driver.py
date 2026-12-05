@@ -264,6 +264,8 @@ def drive_mici_clock(params):
   text = []
   speed_draws = []
   badges = {}
+  qr_rects = []
+  s3_rects = []
   wheel_tints = []
   extra_textures = []
   alert_text = []
@@ -288,7 +290,21 @@ def drive_mici_clock(params):
 
     observe(rl, "draw_text_ex", record_text)
     observe(hud_renderer, "draw_text_ui_style", lambda args, kw: speed_draws.append((*args[:4], kw["align"])))
-    observe(rl, "draw_texture_pro", lambda args, _: wheel_tints.append(args[5]) if args[0].id == overlay._hud._txt_wheel.id else None)
+    def record_texture(args, _):
+      texture, _, destination, _, _, color = args
+      if texture.id == overlay._hud._txt_wheel.id:
+        wheel_tints.append(color)
+      if panel._qr.available and texture.id == panel._qr._texture.id:
+        qr_rects.append((destination.x, destination.y, destination.width, destination.height))
+
+    def record_rounded(args, _):
+      color = args[3]
+      if (color.r, color.g, color.b, color.a) == (10, 18, 25, 220):
+        box = args[0]
+        s3_rects.append((box.x, box.y, box.width, box.height))
+
+    observe(rl, "draw_texture_pro", record_texture)
+    observe(rl, "draw_rectangle_rounded", record_rounded)
     observe(rl, "draw_texture_ex", lambda args, _: extra_textures.append(args[0].id))
     observe(rl, "draw_rectangle_rec", lambda args, _: draws.append("clock") if args[1] == UPPER else None)
 
@@ -311,15 +327,28 @@ def drive_mici_clock(params):
     steady_speed_text = [item[0] for item in speed_draws if item[-1] == "left_top"]
     steady_animation = [item[0] for item in speed_draws if item[-1] == "center" and item[0] == "92"]
     dm_labels = [label for label in text if label.startswith("DM ")]
-    if folder:
-      params.put_bool("IonviewBridgeEnabled", True)
-      params.put("IonviewBridgeToken", TOKEN)
-      with MonkeyPatch.context() as qr_capture:
-        qr_capture.setattr(panel, "_setup_done", lambda: False)
-        qr_capture.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
-        panel._next_setup_check = 0
-        draw("onroad-qr-badges")
+    params.put_bool("IonviewBridgeEnabled", True)
+    params.put("IonviewBridgeToken", TOKEN)
+    with MonkeyPatch.context() as qr_capture:
+      qr_capture.setattr(panel, "_setup_done", lambda: False)
+      qr_capture.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
       panel._next_setup_check = 0
+      qr_rects.clear()
+      s3_rects.clear()
+      draw("onroad-qr-badges")
+      centered_qr, = qr_rects
+      centered_badge, = s3_rects
+
+      qr_rects.clear()
+      s3_rects.clear()
+      screen._scroller.scroll_panel.set_offset(-2 * gui_app.width + 120)
+      draw()
+      dragged_qr, = qr_rects
+      dragged_badges = s3_rects.copy()
+
+    screen._scroller.scroll_panel.set_offset(-2 * gui_app.width)
+    panel.set_position(rect.x, rect.y)
+    panel._next_setup_check = 0
     state.selfdriveState.alertText1 = "Pay Attention"
     state.selfdriveState.alertText2 = "Driver Distracted"
     state.selfdriveState.alertType = "driverDistracted2/permanent"
@@ -355,6 +384,8 @@ def drive_mici_clock(params):
   toggle._handle_mouse_release(tap)
   return {"dm_labels": dm_labels, "steady_speed_text": steady_speed_text, "steady_animation": steady_animation,
           "first_animation": first_animation, "seconds_animation": seconds_animation, "badges": badges,
+          "centered_qr": centered_qr, "centered_badge": centered_badge,
+          "dragged_qr": dragged_qr, "dragged_badges": dragged_badges,
           "wheel": wheel, "exclamation": exclamation,
           "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
           "toggle_on": after_tap, "toggle_off": not Params().get_bool("MiciClockShowSeconds")}
