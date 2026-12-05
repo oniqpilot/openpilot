@@ -4,6 +4,7 @@ import gc
 from openpilot.system.hardware import HARDWARE, TICI
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.display_scheduling import DisplayScheduler
+from openpilot.selfdrive.ionview.parked_update import SCREEN_KEY, screen_params
 from openpilot.selfdrive.ui.carrot_ui_sched import ensure_ui_sched_other
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
@@ -19,6 +20,7 @@ BIG_UI = gui_app.big_ui()
 
 def main():
   ui_state.params.put_bool("IsDriverViewEnabled", False)
+  screen_params().remove(SCREEN_KEY)
   # C3/C3X can use core7 as well as little cores and core6.
   # C4 retains core6; all onroad UI workers remain SCHED_OTHER/nice19.
   c3 = TICI and HARDWARE.get_device_type() in ('tici', 'tizi')

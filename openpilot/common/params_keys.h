@@ -473,6 +473,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // the adopted pick: the last UpdaterTargetBranch any chooser wrote (update_policy.adopt_target), kept across boots
     {"IonpilotTargetBranch", {PERSISTENT, STRING}},
     {"IonpilotCheckedPick", {PERSISTENT, STRING}},  // the pick of updated's last successful check (a new pick checks first)
+    {"IonpilotParkedUpdate", {CLEAR_ON_MANAGER_START, INT}},  // update screen lease in tmpfs, monotonic milliseconds
+    {"IonpilotUpdateApplyRequest", {CLEAR_ON_MANAGER_START, JSON}},  // {time, branch, commit}, consumed by manager
     {"IonpilotUpdateRequest", {CLEAR_ON_MANAGER_START, JSON}},  // {id, kind: check|fetch, pick} from the update screen
     {"IonpilotUpdateTaken", {CLEAR_ON_MANAGER_START, INT}},  // the request id updated's pass took, written before it checks
     {"IonpilotNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // {branch, commit, version, notes} of the pending remote release

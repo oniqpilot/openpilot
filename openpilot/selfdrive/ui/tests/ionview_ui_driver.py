@@ -76,7 +76,7 @@ def main(scenario: str) -> dict:
 
   if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
                   "update_stays_open", "update_prompt", "update_settings_visibility", "update_settings_long_version", "update_settings_elided",
-                  "update_settings_note_displacement"):
+                  "update_settings_note_displacement", "update_parked"):
     return drive_update(scenario, params, run, top, tap)
 
   from openpilot.selfdrive.ui.ionview_pairing import connect_url
@@ -392,7 +392,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   finalized.mkdir()
   marker = finalized / ".overlay_consistent"
   os.sync = lambda: None  # set_consistent_flag syncs the whole disk, which can take minutes on a dev machine
-  from openpilot.selfdrive.ionview import staged_record
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.ionview import parked_update, staged_record
   from openpilot.selfdrive.ionview.update_policy import adopt_target, resolve_pick
   from openpilot.selfdrive.ui import ionpilot_update as upd
   from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as screen
@@ -430,9 +431,30 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     marker.touch()
     staged_record.write_record(str(finalized), branch, commit, version, notes)
 
+  vehicle = {"gear": "park", "speed": 0.0, "age_ns": 0}
+
+  def publish_car_state():
+    sample = messaging.new_message("carState", valid=True)
+    sample.logMonoTime -= vehicle["age_ns"]
+    sample.carState.gearShifter = vehicle["gear"]
+    sample.carState.vEgo = vehicle["speed"]
+    ui_state.sm.update_msgs(time.monotonic(), [sample])
+
+  gui_app.add_nav_stack_tick(publish_car_state)
+  publish_car_state()
+
+  def set_vehicle(gear="park", speed=0.0, age_ns=0):
+    vehicle.update(gear=gear, speed=speed, age_ns=age_ns)
+    publish_car_state()
+
+  def take_apply():
+    return parked_update.accept_apply(params, screen.update_allowed, str(finalized),
+                                      lambda: screen.staged_check.fresh(screen.pick_now()))
+
   def tap_update(button):
     button._handle_mouse_press(tap)
     button._handle_mouse_release(tap)
+    take_apply()
 
   def scroll_to_update_button(layout, button):
     layout._scroller.scroll_to(button.rect.x - 24)
@@ -461,6 +483,78 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
         gui_app._mouse._events.extend(events)
       run(count=1)
     assert releases == 1, f"queued touch did not reach {button.text}: {hit}"
+    take_apply()
+
+  if scenario == "update_parked":
+    from openpilot.system.ui.widgets import Widget
+
+    branch = "ionpilot"
+    ui_state.started = True
+    stage(branch, remote_c)
+    publish(branch, remote=remote_d)
+    release(branch, "2026.12.2", ["펼쳐 보기 개선"], commit=remote_d)
+    params.put("UpdaterState", "idle")
+    class Parent(Widget):
+      def _render(self, rect):
+        pass
+
+    gui_app.push_widget(Parent())
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    buttons = (layout._check_btn, layout._fetch_btn, layout._reboot_btn, layout._mode_toggle, layout._channel_btn)
+    lease = parked_update.screen_params()
+
+    def status():
+      return [button.enabled for button in buttons], lease.get(parked_update.SCREEN_KEY) is not None
+
+    run(0.5)
+    out["parked"] = status()
+    if capture := os.getenv("PARKED_UPDATE_CAPTURE"):
+      for name, button in zip(("actions", "download", "apply", "settings", "channel"), buttons, strict=True):
+        scroll_to_update_button(layout, button)
+        rl.rl_draw_render_batch_active()
+        img = rl.load_image_from_screen()
+        try:
+          assert rl.export_image(img, f"{capture}/parked-{name}.png")
+        finally:
+          rl.unload_image(img)
+
+    layout._request("check")
+    out["check"] = params.get("IonpilotUpdateRequest")
+    layout._open_channels()
+    picker = gui_app.get_active_widget()
+    set_vehicle("drive")
+    # Call the handler directly before a disabled frame is drawn.
+    picker._pick("ionpilot-beta")
+    layout._request("fetch")
+    tap_update(layout._mode_toggle)
+    out["blocked_inputs"] = params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateMode"), signals.copy()
+    gui_app.pop_widget()
+    run()
+    out["drive"] = status()
+
+    set_vehicle(speed=0.2)
+    run()
+    out["moving"] = status()
+    set_vehicle(age_ns=1_000_000_000)
+    run()
+    out["stale"] = status()
+    set_vehicle()
+    run()
+    out["back_in_park"] = status()
+
+    # Losing Park between confirmation and the manager decision must not leave approval.
+    out["apply_queued"] = screen.apply_controller.confirm((branch, remote_c))
+    set_vehicle("drive", 0.2)
+    out["reboot_after_shift"] = take_apply(), params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists()
+    set_vehicle()
+    run()
+    out["apply_in_park"] = screen.apply_controller.confirm((branch, remote_c)) and take_apply()
+
+    layout.dismiss()
+    run(0.6)
+    out["closed"] = lease.get(parked_update.SCREEN_KEY) is None
+    return out
 
   if scenario in ("update_settings_elided", "update_settings_note_displacement"):
     from pytest import MonkeyPatch
@@ -763,9 +857,11 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["buttons"] = (prompt()._now_btn.text, prompt()._later_btn.text) if prompt() else None
 
     ui_state.started = True  # driving off with the question open: it closes, and that is not 「나중에」
+    set_vehicle("drive", 1.0)
     run(1.5)
     out["onroad"] = top()
     ui_state.started = False
+    set_vehicle()
     run(1.5)
     out["parked_again"] = top()
 
@@ -852,10 +948,12 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
                                   screen.current_view().can_reboot)
     os.utime(overlay_init, ns=(newer, newer))
     run(1.5)
-    ui_state.started = True  # the button is offroad only, even if the prompt is still on screen
+    ui_state.started = True
+    set_vehicle("drive", 1.0)
     tap_prompt("_now_btn")
     out["onroad_tap"] = params.get_bool("DoReboot")
     ui_state.started = False
+    set_vehicle()
     run(1.5)
     tap_prompt("_now_btn")
     out["confirmed"] = params.get_bool("DoReboot")
@@ -1089,7 +1187,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   run(1.5)
   out["staged_after_pick_back"] = (marker.exists(), params.get("IonpilotTargetBranch"), launcher_installs())
 
-  ui_state.started = True  # onroad: everything but the metered toggle is locked
+  ui_state.started = True  # in Drive, only the metered toggle stays enabled
+  set_vehicle("drive")
   run(0.5)
   out["onroad_enabled"] = {name: getattr(layout, name).enabled for name in
                            ("_check_btn", "_reboot_btn", "_mode_toggle", "_channel_btn", "_metered_toggle")}

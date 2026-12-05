@@ -11,6 +11,7 @@ from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 import openpilot.system.sentry as sentry
 from openpilot.common.utils import atomic_write
+from openpilot.common.vehicle_parked import car_state_park_status, car_state_parked
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.atc_params import migrate_atc_params
@@ -21,14 +22,17 @@ from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
-from openpilot.selfdrive.ionview.update_policy import adopt_target, reseed_target
+from openpilot.selfdrive.ionview.parked_update import SCREEN_KEY, accept_apply, parked_screen_active, screen_params
+from openpilot.selfdrive.ionview.staged_record import git_out, installable_record, overlay_fresh
+from openpilot.selfdrive.ionview.update_policy import adopt_target, reseed_target, resolve_pick
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
-from openpilot.system.manager.process_config import managed_processes
+from openpilot.system.manager.process_config import enable_updated, managed_processes
 from openpilot.system.manager.update_status import UpdateStatus
 from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
+from openpilot.system.updated.updated import FINALIZED
 from openpilot.system.version import get_build_metadata
 from openpilot.system.hardware.hw import Paths
 
@@ -200,14 +204,26 @@ def manager_thread(update_status: UpdateStatus) -> None:
   sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates', 'selfdriveState', 'modelV2', 'carState'], poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
   xiaoge_startup = XiaogeStartupGate()
+  update_screen = screen_params()
+  update_screen.remove(SCREEN_KEY)
+
+  def parked_now() -> bool:
+    sm.update(0)
+    return car_state_parked(sm)
+
+  def check_staged_update() -> dict | None:
+    pick = resolve_pick(params.get("IonpilotTargetBranch"), params.get("GitBranch"), HARDWARE.get_device_type())
+    record = installable_record(FINALIZED, pick, head=lambda: git_out(FINALIZED, "rev-parse", "HEAD", timeout=1))
+    return record if record is not None and overlay_fresh(BASEDIR) else None
 
   write_onroad_params(False, params)
-  ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
+  ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=[*ignore, 'updated'])
 
   print_timer = 0
 
   started_prev = False
   ignition_prev = False
+  last_parked: bool | None = None
 
   while True:
     sm.update(1000)
@@ -236,7 +252,14 @@ def manager_thread(update_status: UpdateStatus) -> None:
 
     xiaoge_ready = xiaoge_startup.update(started, sm, sm['carParams'], params.get_bool('ControlsReady'), now)
     not_run = ignore if xiaoge_ready else [*ignore, 'xiaoge_data']
-    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run)
+    ui = managed_processes["ui"].proc
+    parked_status = car_state_park_status(sm)
+    if parked_status is not None:
+      last_parked = parked_status
+    parked_session = parked_screen_active(update_screen, ui is not None and ui.is_alive(), parked_status is True)
+    should_run_updated = enable_updated(started, params, sm['carParams'], parked_session=parked_session, last_parked=last_parked)
+    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
+                   should_run={"updated": should_run_updated})
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)
@@ -261,6 +284,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
       pass
 
     # Exit main loop when uninstall/shutdown/reboot is needed
+    accept_apply(params, parked_now, FINALIZED, check_staged_update)
     shutdown = False
     for param in ("DoUninstall", "DoShutdown", "DoReboot"):
       if params.get_bool(param):

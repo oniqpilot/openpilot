@@ -20,7 +20,7 @@ from pathlib import Path
 # English msgids stay ASCII: a device left in English draws them with the Latin atlas, which has no ·, → or …
 # (assets/fonts/process.py puts app_ko.po's characters only into the Korean atlas). The Korean msgstrs use them.
 
-from openpilot.selfdrive.ionview.staged_record import MARKER, RECORD, approve, installable_record, overlay_fresh
+from openpilot.selfdrive.ionview.staged_record import MARKER, RECORD, installable_record, overlay_fresh
 from openpilot.selfdrive.ionview.channels import channel_name
 from openpilot.selfdrive.ionview.update_apply import Staged, estimate
 from openpilot.selfdrive.ionview.update_policy import request_id, resolve_pick
@@ -201,9 +201,6 @@ class StagedCheck:
       except OSError:
         stats.append(None)
     return (pick, *stats)
-
-  def approve(self, staged: Staged) -> None:
-    approve(self._finalized, staged.branch, staged.commit)
 
   def _can_swap(self, *, fresh: bool = False) -> bool:
     if self._install_dir is None:

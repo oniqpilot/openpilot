@@ -198,6 +198,20 @@ def test_picker_writes_slot_request_then_wakes():
   assert r["staged_after_pick_back"] == [True, "ionpilot", True], "back on Release the staged build installs again"
 
 
+def test_powered_parked_update_and_live_revocation():
+  r = drive("update_parked")
+  assert r["parked"] == [[True] * 5, True]
+  assert r["check"] == {"id": 1, "kind": "check", "pick": "ionpilot"}
+  assert r["blocked_inputs"] == [None, None, ["check"]]
+  for state in ("drive", "moving", "stale"):
+    assert r[state] == [[False] * 5, False]
+  assert r["back_in_park"] == [[True] * 5, True]
+  assert r["apply_queued"] is True
+  assert r["reboot_after_shift"] == [False, False, False]
+  assert r["apply_in_park"] is True
+  assert r["closed"] is True
+
+
 def test_onroad_only_the_metered_toggle_stays_enabled():
   r = drive("update_screen")
   assert r["onroad_enabled"] == {"_check_btn": False, "_reboot_btn": False, "_mode_toggle": False, "_channel_btn": False,
@@ -391,7 +405,7 @@ def test_modified_installed_git_blocks_update_offer_and_confirmation(prompt_run)
   assert prompt_run["dirty_installed_git"] == [False, False, False, False]
 
 
-def test_update_now_rechecks_the_build_and_is_offroad_only(prompt_run):
+def test_update_now_rechecks_the_build_and_requires_park(prompt_run):
   r = prompt_run
   assert r["stale_tap"] is False, "the launcher's check failed on the tap: no reboot into nothing"
   assert r["stale_closed"] == "Main"

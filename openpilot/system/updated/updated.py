@@ -73,9 +73,9 @@ class WaitTimeHelper:
     """ionpilot: also ends early once wake() holds, checked every SLEEP_SLICE_S (the pick moved, a request waits)."""
     end = time.monotonic() + t
     while (remaining := end - time.monotonic()) > 0:
-      if self.ready_event.wait(timeout=min(remaining, SLEEP_SLICE_S) if wake is not None else remaining):
-        return
       if wake is not None and wake():
+        return
+      if self.ready_event.wait(timeout=min(remaining, SLEEP_SLICE_S) if wake is not None else remaining):
         return
 
 def write_time_to_param(params, param) -> None:
@@ -135,10 +135,14 @@ def dismount_overlay() -> None:
     run(["sudo", "umount", "-l", OVERLAY_MERGED])
 
 
+def fetch_marker() -> Path:
+  return Path(OVERLAY_MERGED).with_name(".fetch_in_progress")
+
+
 def init_overlay() -> None:
 
   # Re-create the overlay if BASEDIR/.git has changed since we created the overlay
-  if OVERLAY_INIT.is_file() and os.path.ismount(OVERLAY_MERGED):
+  if not fetch_marker().exists() and OVERLAY_INIT.is_file() and os.path.ismount(OVERLAY_MERGED):
     git_dir_path = os.path.join(BASEDIR, ".git")
     new_files = run(["find", git_dir_path, "-newer", str(OVERLAY_INIT)])
     if not len(new_files.splitlines()):
@@ -249,8 +253,10 @@ source launch_env.sh && printf '%s\n%s' "$AGNOS_VERSION" "$AGNOS_MANIFEST_PATH"
   manifest_path = os.path.join(OVERLAY_MERGED, staged_manifest)
   print(f"[agnos] manifest_path: {manifest_path}", flush=True)
   target_slot_number = get_target_slot_number()
-  flash_agnos_update(manifest_path, target_slot_number, cloudlog)
-  set_offroad_alert("Offroad_NeosUpdate", False)
+  try:
+    flash_agnos_update(manifest_path, target_slot_number, cloudlog)
+  finally:
+    set_offroad_alert("Offroad_NeosUpdate", False)
 
 
 
@@ -442,9 +448,11 @@ class Updater:
 
     self.params.put("UpdaterState", "downloading...")
 
-    # TODO: cleanly interrupt this and invalidate old update
     set_consistent_flag(False)
     self.params.put_bool("UpdateAvailable", False)
+    # A killed Git command can leave locks or an incomplete worktree. Rebuild that overlay on restart.
+    in_progress = fetch_marker()
+    in_progress.touch()
 
     setup_git_options(OVERLAY_MERGED)
 
@@ -474,6 +482,7 @@ class Updater:
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...")
     finalize_update()
+    in_progress.unlink()
     self.record_staged(branch)  # ionpilot: last, atomically: what is staged and for which pick
     cloudlog.info("finalize success!")
 
@@ -508,9 +517,6 @@ def main() -> None:
     update_failed_count = 0 # TODO: Load from param?
     wait_helper = WaitTimeHelper()
 
-    # invalidate old finalized update
-    set_consistent_flag(False)
-
     # set initial state
     params.put("UpdaterState", "idle")
 
@@ -538,8 +544,11 @@ def main() -> None:
 
         if not system_time_valid() or first_run:
           first_run = False
-          # ionpilot: requests wait for the first real pass and do not end this wait (nothing would serve them)
-          wait_helper.sleep(60, wake=lambda adopted=adopted: pick_moved(params, adopted))
+          def wake_startup(adopted=adopted, done=last_done) -> bool:
+            return pick_moved(params, adopted) or (
+              system_time_valid() and new_request(params.get("IonpilotUpdateRequest"), done) is not None
+            )
+          wait_helper.sleep(60, wake=wake_startup)
           continue
 
         update_failed_count += 1

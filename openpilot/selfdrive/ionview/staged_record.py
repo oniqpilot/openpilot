@@ -132,9 +132,9 @@ def read_record(finalized: str) -> dict | None:
   return record
 
 
-def git_out(repo: str, *args: str) -> str | None:
+def git_out(repo: str, *args: str, timeout: float = 30) -> str | None:
   try:
-    out = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
   except (OSError, subprocess.SubprocessError):
     return None
   return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None

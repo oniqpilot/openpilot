@@ -321,11 +321,10 @@ def test_the_real_sleep_returns_when_woken_or_after_its_time(monkeypatch):
   assert time.monotonic() - start < 5, "a signal still ends the sleep at once"
 
 
-def test_first_run_wait_does_not_consume_or_spin_on_requests(monkeypatch, tmp_path):
-  """The first loop only waits (stock): a request made then waits for the first real pass and does not end that wait."""
+def test_first_run_wait_wakes_for_a_request(monkeypatch, tmp_path):
   set_rules(1, False, True)
   fake = run_main(monkeypatch, tmp_path, during_sleep=lambda n, wait: n == 1 and request("fetch", LTS))
-  assert fake.wait.wakes[0] is False, "the first-run wait ignores requests"
+  assert fake.wait.wakes[0] is True
   assert fake.fetched_in == [1] and fake.published == [(True, 1)]
 
 

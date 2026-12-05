@@ -5,6 +5,7 @@ import pyray as rl
 from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
+from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, view_frame_from_device_frame
 from openpilot.common.transformations.transformations import euler2rot_single
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS, RPY_INIT, is_calibration_valid
@@ -14,12 +15,6 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignme
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
-
-
-def preview_allowed(ignition, fresh, valid, speed, gear):
-  if fresh:
-    return valid and speed <= 0 and gear == "park"
-  return not ignition
 
 
 def horizon_y(center_y, focal_length, pitch):

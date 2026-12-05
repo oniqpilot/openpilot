@@ -13,7 +13,7 @@ import pyray as rl
 from openpilot.selfdrive.ionview.update_apply import Phase
 from openpilot.selfdrive.ui.ionpilot_update import prompt_text
 from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as update_screen
-from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import GREY, WHITE, StagedUpdateButton, offroad
+from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import GREY, WHITE, StagedUpdateButton, offroad, update_allowed
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
@@ -66,7 +66,7 @@ class UpdatePrompt(NavScroller):
                                        icon=gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
     self._later_btn = StagedUpdateButton(tr("later"), self._actionable_key, self._later)
     for button in (self._now_btn, self._later_btn):
-      button.set_enabled(lambda: offroad() and _controller().state.applying is False)
+      button.set_enabled(lambda: offroad() and update_allowed() and not _controller().state.applying)
     self._next_poll = 0.0
     self._scroller.add_widgets([self._card, self._now_btn, self._later_btn])
 
@@ -84,7 +84,7 @@ class UpdatePrompt(NavScroller):
     staged = update_screen.ready_now()
     if _controller().state.applying:
       return True
-    if staged is None or not offroad():
+    if staged is None or not (offroad() and update_allowed()):
       self._card.polled_key = None
       return False
     ready = tr("Your update is ready")
@@ -134,7 +134,7 @@ _prompt: UpdatePrompt | None = None
 def open_prompt() -> None:
   """Show the question (the notice's tap, or PromptTick). Offroad with a ready build only."""
   global _prompt
-  if not offroad() or update_screen.ready_now() is None:
+  if not (offroad() and update_allowed()) or update_screen.ready_now() is None:
     return
   if _prompt is None:
     _prompt = UpdatePrompt()

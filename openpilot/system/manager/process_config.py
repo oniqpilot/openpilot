@@ -71,8 +71,10 @@ def signal_color_observer(started: bool, params: Params, CP: car.CarParams) -> b
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
-def enable_updated(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return not started and params.get_bool("SoftwareMenu")
+def enable_updated(started: bool, params: Params, CP: car.CarParams, *, parked_session: bool = False,
+                   last_parked: bool | None = None) -> bool:
+  # An offroad transition can be caused by a fault even while the car is moving.
+  return (parked_session or (not started and last_parked is not False)) and params.get_bool("SoftwareMenu")
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)

@@ -258,7 +258,7 @@ class DaemonProcess(ManagerProcess):
 
 
 def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None, CP: car.CarParams=None,
-                   not_run: list[str] | None=None) -> list[ManagerProcess]:
+                   not_run: list[str] | None=None, *, should_run: dict[str, bool] | None = None) -> list[ManagerProcess]:
   flush_crash_reports()
   if not_run is None:
     not_run = []
@@ -268,7 +268,8 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
     if p.proc is not None and p.proc.exitcode is not None:
       p.stop(block=False)
 
-    if p.enabled and p.name not in not_run and p.should_run(started, params, CP):
+    if p.enabled and p.name not in not_run and (
+        should_run[p.name] if should_run is not None and p.name in should_run else p.should_run(started, params, CP)):
       if p.restart_if_crash and p.proc is not None and not p.proc.is_alive():
         cloudlog.error(f'Restarting {p.name} (exitcode {p.proc.exitcode})')
         p.restart()

@@ -4,13 +4,10 @@ it read, so the table is testable without params, files or a window.
   not-ready  nothing to install: no staged build the launcher would take, or it is what runs
   ready      a staged build (the update card's S: staged_record.installable() for the one sampled pick, and not the
              running commit) - the notice 「업데이트 준비됐어요」 shows
-  prompted   ready, offroad, and the user has not chosen 「나중에」 for this staged build - 「지금 업데이트할까요?」
-  applying   the user confirmed offroad and the launcher's check passed once more on the tap; the caller writes DoReboot
-             (manager reboots, launch_chffrplus.sh swaps the build in and builds it)
+  prompted   eligible for the automatic question and the user has not chosen 「나중에」 for this build
+  applying   the user confirmed in Park and the launcher check passed on the tap; the manager still has to accept it
 
-Nothing here reboots by itself, applies onroad, or waits for ignition-off: only confirm() reaches applying.
-「나중에」 is kept per UI process (about one boot), keyed by the staged build (branch, commit): updated invalidates the
-staged build at each start (every park) and stages the same commit again, which must not ask again.
+「나중에」 is kept per UI process, keyed by the staged build (branch, commit), including across restaging.
 """
 from dataclasses import dataclass, replace
 from enum import StrEnum
