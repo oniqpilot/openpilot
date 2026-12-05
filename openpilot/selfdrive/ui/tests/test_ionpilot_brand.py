@@ -10,6 +10,7 @@ from PIL import Image
 
 from openpilot.selfdrive.ui.layouts.home import HomeLayout
 from openpilot.system.ui.lib import ionpilot_brand as brand
+from openpilot.system.ui.lib.multilang import multilang
 
 OPENPILOT = Path(__file__).resolve().parents[3]
 ASSETS = OPENPILOT / "selfdrive/assets"
@@ -32,12 +33,15 @@ class FakeParams:
     return self.values.get(key)
 
 
-def test_big_home_header_names_ionpilot_and_keeps_the_version():
+@pytest.mark.parametrize("language, name", [("ko", "오닉파일럿"), ("en", "ONIQPILOT")])
+def test_big_home_header_names_ionpilot_and_keeps_the_version(monkeypatch, language, name):
+  monkeypatch.setattr(multilang, "_language", language)
   layout = object.__new__(HomeLayout)
-  layout.params = FakeParams({"UpdaterCurrentDescription": "0.11.1 / ionpilot / 14e868f / Nov 28"})
-  assert layout._get_version_text() == "오닉파일럿 0.11.1 / ionpilot / 14e868f / Nov 28"
+  description = "0.11.1 / release / 14e868f / Nov 28"
+  layout.params = FakeParams({"UpdaterCurrentDescription": description})
+  assert layout._get_version_text() == f"{name} {description}"
   layout.params = FakeParams({})
-  assert layout._get_version_text() == "오닉파일럿"
+  assert layout._get_version_text() == name
 
 
 def test_device_and_web_do_not_load_carrot_logos():
