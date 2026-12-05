@@ -1,3 +1,5 @@
+import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +33,30 @@ def test_launch_selects_expected_agnos(tmp_path, model, version, manifest):
     "bash", "-c", 'unset AGNOS_VERSION; source launch_env.sh; printf "%s\n%s" "$AGNOS_VERSION" "$AGNOS_MANIFEST_PATH"',
   ], cwd=tmp_path, text=True)
   assert config == f"{version}\n{manifest}"
+
+
+def test_mici_stock_manifest_loads(tmp_path):
+  from openpilot.system.hardware.tici.agnos import manifest_download_urls
+
+  copy_launch_env(tmp_path, b"comma mici\0")
+  selected = subprocess.check_output(
+    ["bash", "-c", 'source launch_env.sh && printf "%s" "$AGNOS_MANIFEST_PATH"'],
+    cwd=tmp_path, text=True,
+  )
+  repo = Path(BASEDIR).resolve()
+  manifest = repo / selected
+  assert manifest.resolve() == repo / "openpilot/common/hardware/comma/agnos.json"
+  assert manifest_download_urls(manifest)
+
+  partitions = json.loads(manifest.read_text(encoding="utf-8"))
+  for partition in partitions:
+    assets = [partition]
+    if "alt" in partition:
+      assets.append(partition["alt"])
+    for asset in assets:
+      assert asset["url"].startswith("https://")
+      assert re.fullmatch(r"[0-9a-f]{64}", asset["hash"])
+      assert isinstance(asset["size"], int) and asset["size"] > 0
 
 
 @pytest.mark.parametrize("version", ["19.9", "19.8"])
