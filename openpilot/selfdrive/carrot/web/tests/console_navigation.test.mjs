@@ -167,7 +167,7 @@ function terminalBootstrapContext() {
   context.commitPageChange = (...args) => { calls.push(args[0]); commitPageChange(...args); };
   for (const name of ["requestedWebStartPage", "applyTerminalNavigationPermission",
     "refreshTerminalNavigationPermission", "getPageHistoryState", "markWebStartPageBootstrapped",
-    "shouldGateOnIntro", "bootstrapWebStartPage"]) {
+    "openFirstVisitIntro", "bootstrapWebStartPage"]) {
     vm.runInContext(functionSource(source, name), context);
   }
   return { context, calls, historyStates, grant: () => finishPermission({ IonpilotWebTerminalAllowed: true }) };

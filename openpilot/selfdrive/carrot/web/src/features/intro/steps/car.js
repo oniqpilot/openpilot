@@ -36,6 +36,35 @@ globalThis.prefetchCarrotIntroCars = () => {
 };
 
 CarrotIntro.register({
+  id: "carPrompt",
+  render(el) {
+    el.innerHTML = `
+      ${CarrotIntroIcons.car}
+      <h2 class="intro-title">차량을 선택하세요</h2>
+      <p class="intro-sub">제조사와 모델을 선택해 차량 정보를 등록하세요.</p>
+      <button class="intro-cta" type="button" data-select-car>차량 선택</button>
+      <button class="intro-ghost" type="button" data-select-later>나중에</button>
+      ${CarrotIntro.ctx.offerSetup ? '<button class="intro-ghost" type="button" data-full-setup>처음 설정 시작</button>' : ""}`;
+    el.querySelector("[data-select-car]").addEventListener("click", () => CarrotIntroShell.goTo("car"));
+    el.querySelector("[data-select-later]").addEventListener("click", CarrotIntroShell.finish);
+    el.querySelector("[data-full-setup]")?.addEventListener("click", CarrotIntroShell.startFullSetup);
+  },
+});
+
+CarrotIntro.register({
+  id: "carSaved",
+  render(el) {
+    el.innerHTML = `
+      ${CarrotIntroIcons.car}
+      <h2 class="intro-title">차량을 저장했어요</h2>
+      <p class="intro-sub">${escapeHtml(CarrotIntro.ctx.car)}</p>
+      <p class="intro-sub">기기를 재부팅하면 선택한 차량이 적용됩니다.</p>
+      <button class="intro-cta" type="button" data-car-done>확인</button>`;
+    el.querySelector("[data-car-done]").addEventListener("click", CarrotIntroShell.finish);
+  },
+});
+
+CarrotIntro.register({
   id: "car",
   file: "step2_car.js",
   flow: true,
@@ -63,6 +92,7 @@ CarrotIntro.register({
 
     function drawMakers() {
       mode = "makers";
+      el.querySelector(".intro-error")?.remove();
       title.textContent = t("carTitle");
       hint.hidden = false;
       list.classList.add("intro-list--makers");
@@ -106,17 +136,32 @@ CarrotIntro.register({
       list.querySelector("[data-up]").addEventListener("click", drawMakers);
 
       list.querySelectorAll("[data-car]").forEach((opt) => {
-        opt.addEventListener("click", () => {
+        opt.addEventListener("click", async () => {
           const full = opt.dataset.car;
+          const buttons = list.querySelectorAll("button");
+          if (ctx.savingCar) return;
+          ctx.savingCar = true;
+          buttons.forEach((button) => { button.disabled = true; });
+          el.querySelector(".intro-error")?.remove();
+          try {
+            await CarrotIntroApi.setCar(full, stripMaker(full, mk));
+          } catch (error) {
+            if (alive) {
+              const selectionRejected = error.status === 400 || error.status === 409;
+              CarrotIntroShell.error(ctx.carOnly && !selectionRejected
+                ? "차량을 저장하지 못했어요. 기기 연결을 확인하고 다시 시도해 주세요."
+                : error.message);
+              buttons.forEach((button) => { button.disabled = false; });
+            }
+            return;
+          } finally {
+            ctx.savingCar = false;
+          }
+          if (!alive) return;
           ctx.car = full;
           ctx.maker = mk;
-          if (!isHkg()) ctx.hda = null;   // 비HKG 는 CanfdHDA2 를 건드리지 않는다
-
-          /* 정상 설치에서는 기존 공용 setParam/라벨 갱신을 그대로 쓰고,
-             터미널 프리뷰에서는 같은 API 파사드가 장치 쓰기를 차단한다. */
-          CarrotIntroApi.setCar(full, stripMaker(full, mk)).catch(() => {});
-
-          CarrotIntroShell.pick(opt, isHkg() ? "hda" : "control");
+          if (!isHkg()) ctx.hda = null;
+          CarrotIntroShell.pick(opt, ctx.carOnly ? "carSaved" : (isHkg() ? "hda" : "control"));
         });
       });
       list.scrollTop = 0;
@@ -148,6 +193,7 @@ CarrotIntro.register({
       /* 모델 목록에서는 제조사 목록으로 돌아간다.
          true 를 돌려주면 셸이 단계 이동을 하지 않는다. */
       onBack: () => {
+        if (ctx.savingCar) return true;
         if (mode === "models") { drawMakers(); return true; }
         return false;
       },

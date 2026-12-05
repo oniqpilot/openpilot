@@ -4,6 +4,8 @@ import os
 
 from aiohttp import web
 
+from openpilot.selfdrive.ionview_setup.cars import resolves
+
 from ..config import PARAMS_BACKUP_PATH
 from ..services.param_changes import (
   append_param_change,
@@ -20,6 +22,7 @@ from ..services.params import (
   HAS_PARAMS,
   INTERNAL_SESSION_PARAMS,
   ParamKeyType,
+  Params,
   build_params_qr_payload,
   clamp_numeric,
   ensure_qr_dependency,
@@ -35,6 +38,32 @@ from ..services.params import (
 )
 from ..services.settings import get_settings_cached
 from .system import is_drive_engaged
+
+
+def _car_selection_allowed(request: web.Request) -> bool:
+  # Manager owns these flags. Missing/unknown state cannot authorize a write.
+  try:
+    params = Params()
+    if not params.get_bool("IsOffroad") or params.get_bool("IsOnroad"):
+      return False
+    broker = request.app.get("realtime_broker")
+    snapshot = broker.last_snapshot if broker is not None else {}
+    age = broker.snapshot_age_ms() if broker is not None else None
+    alive = snapshot.get("runtime", {}).get("serviceAlive", {})
+    services = snapshot.get("services", {})
+    fresh = age is not None and age <= 1500
+    if fresh and any(alive.get(name) and services.get(name, {}).get("enabled")
+                     for name in ("selfdriveState", "controlsState")):
+      return False
+    car = services.get("carState", {})
+    # Ignore retained last-drive values once the service has stopped or aged out.
+    if car and alive.get("carState") and fresh:
+      from ..services.auto_update import _is_park
+      if float(car.get("vEgo", 0)) > 0.01 or not _is_park(car.get("gearShifter")):
+        return False
+    return True
+  except Exception:
+    return False
 
 
 async def api_params_bulk(request: web.Request) -> web.Response:
@@ -85,6 +114,17 @@ async def api_param_set(request: web.Request) -> web.Response:
 
   if not name:
     return web.json_response({"ok": False, "error": "missing name"}, status=400)
+  if name == "CarSelected3":
+    if not _car_selection_allowed(request):
+      return web.json_response(
+        {"ok": False, "error": "차량 선택은 주차 후 시동을 끈 상태에서만 변경할 수 있습니다."}, status=409,
+      )
+    try:
+      selectable = isinstance(value, str) and resolves(value)
+    except Exception:
+      selectable = False
+    if not selectable:
+      return web.json_response({"ok": False, "error": "지원하는 차량 목록에서 차량을 선택하세요."}, status=400)
   if name in DEVICE_ONLY_PARAMS:
     return web.json_response({"ok": False, "error": f"{name} can only be changed on the device"}, status=403)
   if name in INTERNAL_SESSION_PARAMS:

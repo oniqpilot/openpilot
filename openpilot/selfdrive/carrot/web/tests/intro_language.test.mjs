@@ -57,7 +57,9 @@ test("retry fetches manufacturers again after an empty car list", async () => {
     querySelector: () => ({ addEventListener: (_event, click) => { retry = click; } }),
     querySelectorAll: () => [],
   };
-  const element = { querySelector: selector => selector === "[data-list]" ? list : {} };
+  const element = {
+    querySelector: selector => ({ "[data-list]": list, "[data-title]": {}, "[data-maker-hint]": {} })[selector] ?? null,
+  };
   const context = {
     CarrotIntro: intro, CarrotIntroIcons: { car: "" }, escapeHtml: value => value,
     CARS: null, carsLoadPromise: null,

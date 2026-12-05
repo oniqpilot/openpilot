@@ -5,6 +5,8 @@ from typing import Dict, List, Tuple
 
 from aiohttp import web
 
+from openpilot.selfdrive.ionview_setup.cars import resolves
+
 
 SUPPORTED_CAR_GLOB = "/data/params/d/SupportedCars*"
 SUPPORTED_CAR_BRANDS = (
@@ -54,7 +56,9 @@ def load_supported_cars() -> Tuple[List[str], Dict[str, List[str]]]:
 
   makers_sorted: Dict[str, List[str]] = {}
   for mk, s in makers.items():
-    makers_sorted[mk] = sorted(s)
+    selectable = sorted(name for name in s if resolves(name))
+    if selectable:
+      makers_sorted[mk] = selectable
 
   return [os.path.basename(x) for x in files], makers_sorted
 

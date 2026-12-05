@@ -41,9 +41,8 @@ globalThis.CarrotIntroApi = (() => {
      localStorage/설정 화면 라벨을 모두 그대로 둔다. */
   async function setCar(fullName, label) {
     if (isPreview()) return previewResult("set_car");
-    const write = setParam("CarSelected3", fullName);
+    await setParam("CarSelected3", fullName);
     applyCurrentCarLabel(label);
-    await write;
     return { ok: true };
   }
 

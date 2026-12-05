@@ -79,7 +79,9 @@ globalThis.CarrotIntroShell = (() => {
       note.className = "intro-preview-note";
       note.textContent = CarrotIntro.t("preview");
       p.appendChild(note);
+    }
 
+    if (CarrotIntro.ctx.preview || CarrotIntro.ctx.carOnly) {
       const close = document.createElement("button");
       close.type = "button";
       close.className = "intro-close";
@@ -98,7 +100,9 @@ globalThis.CarrotIntroShell = (() => {
     }
 
     /* 첫 화면에서는 돌아갈 데가 없다 */
-    back.hidden = history.length === 0 && !backHandler;
+    back.hidden = currentId === "carSaved" || (history.length === 0 && !backHandler);
+
+    if (CarrotIntro.ctx.carOnly) p.lang = CarrotIntro.ctx.lang;
 
     deck.appendChild(p);
     pane = p;
@@ -122,6 +126,7 @@ globalThis.CarrotIntroShell = (() => {
       if (push) history.push(currentId);
       currentId = nextId;
       const next = build();
+      next.inert = true;
 
       next.animate(
         [{ opacity: 0, transform: `translateY(${reverse ? -14 : 14}px)` },
@@ -129,7 +134,10 @@ globalThis.CarrotIntroShell = (() => {
         { duration: IN_MS, easing: EASE_IN, fill: "both" },
       ).finished.then(release).catch(release);
     };
-    const release = () => { busy = false; };
+    const release = () => {
+      if (pane) pane.inert = false;
+      busy = false;
+    };
 
     if (!old) { swap(); return; }
 
@@ -145,7 +153,7 @@ globalThis.CarrotIntroShell = (() => {
 
   /* 뒤로 — step 이 자기 안에서 먼저 처리할 기회를 준다 */
   function goBack() {
-    if (busy) return;
+    if (busy || closing || currentId === "carSaved") return;
     if (backHandler && backHandler() === true) return;  // step 이 삼켰다
     if (!history.length) return;
     const prev = history.pop();
@@ -162,7 +170,7 @@ globalThis.CarrotIntroShell = (() => {
   }
 
   /* ── 개막 / 폐막 ──────────────────────────────────────── */
-  function open({ preview = false } = {}) {
+  function open({ preview = false, carOnly = false, prompt = false, offerSetup = false } = {}) {
     if (!deck.hidden) return false;
 
     deck.hidden = false;
@@ -170,6 +178,9 @@ globalThis.CarrotIntroShell = (() => {
 
     CarrotIntro.reset();
     CarrotIntro.ctx.preview = preview === true;
+    CarrotIntro.ctx.carOnly = carOnly;
+    CarrotIntro.ctx.offerSetup = offerSetup;
+    if (carOnly) CarrotIntro.ctx.lang = "ko";
     if (CarrotIntro.ctx.preview) {
       previewDocumentLang = document.documentElement.lang || "";
       document.body.dataset.introPreview = "1";
@@ -177,7 +188,7 @@ globalThis.CarrotIntroShell = (() => {
       previewDocumentLang = null;
       delete document.body.dataset.introPreview;
     }
-    currentId = "welcome";
+    currentId = carOnly ? (prompt ? "carPrompt" : "car") : "welcome";
     history = [];
     deck.innerHTML = "";
     pane = null;
@@ -196,8 +207,14 @@ globalThis.CarrotIntroShell = (() => {
     return true;
   }
 
+  function startFullSetup() {
+    CarrotIntro.reset();
+    history = [];
+    transition("welcome", { push: false });
+  }
+
   function finish() {
-    if (closing || deck.hidden) return;
+    if (closing || busy || deck.hidden || CarrotIntro.ctx.savingCar) return;
     closing = true;
     const wasPreview = CarrotIntro.ctx.preview === true;
     if (cleanup) { cleanup(); cleanup = null; }
@@ -231,7 +248,8 @@ globalThis.CarrotIntroShell = (() => {
      앞으로 가는 키는 없다 (임의 전진 금지). */
   document.addEventListener("keydown", (e) => {
     if (deck.hidden) return;
-    if (e.key === "Escape" && CarrotIntro.ctx.preview && history.length === 0 && !backHandler) {
+    if (e.key === "Escape" && (CarrotIntro.ctx.carOnly ||
+      (CarrotIntro.ctx.preview && history.length === 0 && !backHandler))) {
       e.preventDefault();
       finish();
       return;
@@ -255,7 +273,7 @@ globalThis.CarrotIntroShell = (() => {
     box.textContent = message;
   }
 
-  return { goTo, goBack, pick, open, finish, error };
+  return { goTo, goBack, pick, open, finish, error, startFullSetup };
 })();
 
 /* 여기서 열지 않는다. 게이트는 shared/ui/navigation.js 의

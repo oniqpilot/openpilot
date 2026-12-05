@@ -1077,7 +1077,8 @@ function initToolsPage() {
   globalThis.CarrotBluetooth?.init?.();
 
   bindOnce("btnToolsCarSelect", () => {
-    if (typeof window.openCarPickerFlow === "function") window.openCarPickerFlow();
+    if (window.CarrotIntroShell) window.CarrotIntroShell.open({ carOnly: true });
+    else if (typeof window.openCarPickerFlow === "function") window.openCarPickerFlow();
     else if (typeof showPage === "function") showPage("car", true);
   });
 
