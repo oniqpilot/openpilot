@@ -44,17 +44,16 @@ def test_the_mode_values_match_the_catalog():
   assert (AUTO, MANUAL) == (0, 1)
 
 
-# The channel picker writes UpdaterTargetBranch, and only these two.
-def test_the_channels_are_lts_then_beta():
-  assert CHANNEL_BRANCHES == ("ionpilot", "ionpilot-beta")
+# Only published update channels are selectable.
+def test_release_is_the_only_selectable_channel():
+  assert CHANNEL_BRANCHES == ("release",)
 
 
-@pytest.mark.parametrize("choice", ["ionpilot", "ionpilot-beta"])
-def test_an_allowed_channel_is_its_branch(choice):
-  assert channel_branch(choice) == choice
+def test_release_maps_to_its_remote_branch():
+  assert channel_branch("release") == "release"
 
 
-@pytest.mark.parametrize("choice", [None, "", "ionpilot-staging", "carrot-wip", "master", "release3", " ionpilot",
+@pytest.mark.parametrize("choice", [None, "", "ionpilot", "ionpilot-beta", "ionpilot-staging", "carrot-wip", "master", "release3", " ionpilot",
                                     "ionpilot ", "IONPILOT", "ionpilot-beta\n", "origin/ionpilot", "ionpilot;reboot", 1])
 def test_anything_else_is_rejected(choice):
   assert channel_branch(choice) is None
@@ -64,10 +63,10 @@ def test_anything_else_is_rejected(choice):
 
 
 @pytest.mark.parametrize("adopted,checked_out,pick", [
-  ("ionpilot-beta", "ionpilot", "ionpilot-beta"),
+  ("ionpilot-beta", "ionpilot", "release"),
   ("master", "ionpilot", "master"),                 # any branch the stock selector or carrot web chose
-  (None, "ionpilot-staging", "ionpilot-staging"),   # never picked: the checked-out branch (a fresh install)
-  ("", "ionpilot-staging", "ionpilot-staging"),
+  (None, "ionpilot-staging", "release"),   # never picked: the checked-out branch (a fresh install)
+  ("", "ionpilot-staging", "release"),
   (None, "HEAD", None),                             # detached and never picked: nothing names a branch
   (None, None, None),
 ])
@@ -79,7 +78,7 @@ def test_resolver_adopted_else_checked_out(adopted, checked_out, pick):
   (None, "release3", "tizi", "release-tizi"),
   ("release3", "ionpilot", "tizi", "release-tizi"),
   ("release3", "ionpilot", "mici", "release3"),
-  ("ionpilot", "release3", "tizi", "ionpilot"),
+  ("ionpilot", "release3", "tizi", "release"),
 ])
 def test_resolver_maps_release3_on_tizi(adopted, checked_out, device, pick):
   assert resolve_pick(adopted, checked_out, device) == pick

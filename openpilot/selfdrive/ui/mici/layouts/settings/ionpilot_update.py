@@ -1,4 +1,4 @@
-"""「오닉파일럿 업데이트」: the update card (current → new version, notes, state) with 지금 확인 / 받기 / 재부팅해서 적용,
+"""Version details with installed and available builds, followed by 지금 확인 / 받기 / 재부팅해서 적용,
 then 업데이트 방식, the mobile-data toggle and 업데이트 채널. Opened from the device panel.
 
 A tap writes IonpilotUpdateRequest, then wakes system/updated (SIGUSR1); a pick writes the stock slot
@@ -25,7 +25,7 @@ from openpilot.selfdrive.ionview import update_apply
 from openpilot.selfdrive.ionview.update_apply import ApplyState, Phase, Staged
 from openpilot.selfdrive.ionview.update_policy import AUTO, CHANNEL_BRANCHES, MANUAL, channel_branch
 from openpilot.selfdrive.ui.ionpilot_update import (MODE_LABELS, PendingRequest, StagedCheck, UpdateView, channel_value,
-                                                    check_blocker, effective_pick, follow_request, read_snapshot, ready_build,
+                                                    check_blocker, effective_pick, follow_request, installed_build_text, read_snapshot, ready_build,
                                                     shown_pick, signal_updater, update_view, write_request)
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
@@ -33,7 +33,8 @@ from openpilot.system.updated import updated as updater
 from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HANGUL_LINE_HEIGHT, HangulParamControl
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.ionpilot_lang import brand_name, read
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -45,6 +46,7 @@ REFRESH_S = 0.5  # updated and carrot web change these while the screen is open
 WHITE = rl.Color(255, 255, 255, int(255 * 0.9))
 GREY = rl.Color(0xAA, 0xAA, 0xAA, 255)
 NOTE_GREY = rl.Color(200, 200, 200, 255)
+UPDATE_DOT = rl.Color(83, 190, 255, 255)
 
 
 def update_allowed() -> bool:
@@ -119,7 +121,7 @@ def current_view(pending: PendingRequest | None = None) -> UpdateView:
   record = staged_check(pick)
   staged = ready_build(ui_state.params, record, pick)
   view = update_view(read_snapshot(ui_state.params, record, DEVICE_TYPE, pick=pick),
-                     release.version if release else None, pending=pending, now=time.monotonic())
+                     release.version if release else ui_state.params.get("Version"), pending=pending, now=time.monotonic())
   return replace(view, pick=pick, staged_key=staged.key if staged is not None else None)
 
 
@@ -147,32 +149,44 @@ class _UpdateCard(Widget):
     super().__init__()
     self.set_rect(rl.Rectangle(0, 0, gui_app.width - 40, gui_app.height))
     self._view = current_view()
+    self._installed_build = UnifiedLabel(installed_build_text(ui_state.params), font_size=19, text_color=GREY,
+                                         wrap_text=False, scroll=True)
     self.rendered_build: tuple[tuple[str, str] | None, str] = (None, "")
     self._rendered_version = ""
     self._rendered_notes: tuple[str, ...] = ()
     self._rendered_notes_complete = False
-    self._status = UnifiedLabel("", font_size=32, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.1)
+    self._status = UnifiedLabel("", font_size=24, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.1)
 
   def refresh(self, view: UpdateView):
     self._view = view
+    self._installed_build.set_text(installed_build_text(ui_state.params))
 
   def _update_state(self):
-    self._status.set_text(self._view.status)
+    status = self._view.status
+    if self._view.summary == tr("New version available") and status.startswith(self._view.summary):
+      status = self._view.summary
+    self._status.set_text(status)
+
+  def _version_font_size(self, width: float) -> int:
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    return next((size for size in (26, 22, 19) if measure_text_cached(font, self._view.versions, size).x <= width), 16)
 
   def _render(self, rect: rl.Rectangle):
     x, width = rect.x + 8, rect.width - 16
-    self._status.render(rl.Rectangle(x, rect.y + 12, width, 80))  # up to two lines
-    version_rect = rl.Rectangle(x, rect.y + 98, width, 30)
-    version = gui_label(version_rect, self._view.versions, 26, GREY, font_weight=FontWeight.SEMI_BOLD,
+    gui_label(rl.Rectangle(x, rect.y + 19, width, 32), tr("Version details"), 28, WHITE, font_weight=FontWeight.BOLD)
+    version_rect = rl.Rectangle(x, rect.y + 53, width, 30)
+    version = gui_label(version_rect, self._view.versions, self._version_font_size(width), WHITE, font_weight=FontWeight.SEMI_BOLD,
                         alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP)
+    self._installed_build.render(rl.Rectangle(x, rect.y + 83, width, 24))
+    self._status.render(rl.Rectangle(x, rect.y + 108, width, 52))
     viewport = self._hit_rect
     rendered_notes = []
     for i, note in enumerate(self._view.notes):
-      note_rect = rl.Rectangle(x, rect.y + 138 + i * 32, width, 30)
-      displayed = gui_label(note_rect, tr("- {}").format(note), 24, NOTE_GREY, font_weight=FontWeight.MEDIUM,
+      note_rect = rl.Rectangle(x, rect.y + 156 + i * 27, width, 27)
+      displayed = gui_label(note_rect, tr("- {}").format(note), 22, NOTE_GREY, font_weight=FontWeight.MEDIUM,
                             alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP, elide_right=True)
       if i < self._view.shown_staged_note_count:
-        size = measure_text_cached(gui_app.font(FontWeight.MEDIUM), displayed, 24)
+        size = measure_text_cached(gui_app.font(FontWeight.MEDIUM), displayed, 22)
         if note_rect.y >= viewport.y and note_rect.y + size.y <= viewport.y + viewport.height:
           rendered_notes.append(displayed)
 
@@ -315,7 +329,7 @@ class NoAutoOnMeteredToggle(HangulParamControl):
 
 
 class _ChannelPicker(NavScroller):
-  """Two choices; a tap writes UpdaterTargetBranch (allow-list only), asks updated to check, and goes back."""
+  """A tap writes UpdaterTargetBranch (allow-list only), asks updated to check, and goes back."""
 
   def __init__(self, current: str, on_pick):
     super().__init__()
@@ -355,7 +369,7 @@ class IonpilotUpdateLayout(NavScroller):
     self._mode_toggle = UpdateModeToggle()
     self._metered_toggle = NoAutoOnMeteredToggle()
     self._channel_btn = _HangulButton(tr("update channel"))
-    self._channel_btn._sub_label.set_font_size(28)  # a branch name such as ionpilot-staging in one line
+    self._channel_btn._sub_label.set_font_size(28)
     self._channel_btn.set_click_callback(self._open_channels)
 
     for item in (self._check_btn, self._fetch_btn, self._reboot_btn, self._mode_toggle, self._channel_btn):
@@ -454,23 +468,37 @@ class IonpilotUpdateLayout(NavScroller):
 
 
 class IonpilotUpdateBigButton(BigButton):
-  """The device panel's entry, in the stock update button's place: the state in one line, a tap opens the screen."""
+  """The installed version in device settings, with a dot when an update is detected."""
 
   def __init__(self):
-    super().__init__(tr("ionpilot update"), "", gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
+    super().__init__(brand_name(read(ui_state.params)), "", gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
     self._label.set_line_height(HANGUL_LINE_HEIGHT)
+    self._sub_label.set_font_size(26)
     self._poll = _Poll(1.0)
     self._screen: IonpilotUpdateLayout | None = None
+    self._has_update = False
     self.set_click_callback(self._open)
     self._refresh()
 
   def _get_label_font_size(self):
-    return 36  # two lines of Hangul above the state line
+    return 34
 
   def _refresh(self):
-    summary = current_view().summary
-    if summary != self.value:
-      self.set_value(summary)
+    view = current_view()
+    value = tr("Version {}").format(view.installed_version)
+    if value != self.value:
+      self.set_value(value)
+    self._has_update = view.has_update
+
+  def _draw_content(self, btn_y: float):
+    super()._draw_content(btn_y)
+    if self._has_update and self._sub_label.rendered_lines:
+      label = self._sub_label
+      rect = label.rect
+      width = measure_text_cached(label._font, label.rendered_lines[-1], label.font_size, label._spacing_pixels).x
+      x = min(rect.x + width + 13, rect.x + rect.width + 10)
+      y = rect.y + rect.height - label.font_size * FONT_SCALE / 2
+      rl.draw_circle(int(x), int(y), 5, UPDATE_DOT)
 
   def _update_state(self):
     super()._update_state()

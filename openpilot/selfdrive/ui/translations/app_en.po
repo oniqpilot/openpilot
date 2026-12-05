@@ -1522,3 +1522,9 @@ msgstr "ONIQPILOT update"
 #: openpilot/selfdrive/ui/widgets/carrot_web_dialog.py:51
 msgid "ONIQPILOT Web"
 msgstr "ONIQPILOT Web"
+
+msgid "Version details"
+msgstr "Version details"
+
+msgid "Version {}"
+msgstr "Version {}"

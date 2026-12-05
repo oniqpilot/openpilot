@@ -4,15 +4,13 @@ The names are the same English words in every language (user, 2026-12-04). Any o
 is shown as is.
 """
 
-CHANNEL_NAMES = {
-  "ionpilot": "Release",
-  "ionpilot-beta": "Beta",
-  "ionpilot-staging": "Test",
-}
+from openpilot.selfdrive.ionview.update_policy import CHANNEL_NAMES
+
+INSTALLED_CHANNEL_NAMES = {**CHANNEL_NAMES, "ionpilot": "Release", "ionpilot-beta": "Beta", "ionpilot-staging": "Test"}
 
 
 def channel_name(branch: str | None) -> str:
-  return CHANNEL_NAMES.get(branch or "", branch or "")
+  return INSTALLED_CHANNEL_NAMES.get(branch or "", branch or "")
 
 
 def version_line(branch: str | None, version: str | None) -> str:

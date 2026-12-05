@@ -29,7 +29,7 @@ def boot(params: Params) -> None:
 def test_stock_selector_pick_after_ionpilot_pick_wins():
   """Gate r3 finding 4: a saved ionpilot pick no longer outranks a later stock selection."""
   params = Params()
-  params.put(SLOT, "ionpilot")       # the ionpilot picker
+  params.put(SLOT, "release")       # the ionpilot picker
   adopt_target(params)
   params.put(SLOT, "master")         # then the stock Software selector
   assert adopt_target(params) is True
@@ -38,17 +38,17 @@ def test_stock_selector_pick_after_ionpilot_pick_wins():
 
 def test_carrot_web_pick_wins_and_persists_across_boot():
   params = Params()
-  params.put(SLOT, "ionpilot-beta")  # /api/param_set, no signal
+  params.put(SLOT, "agnos-stock-test")  # /api/param_set, no signal
   adopt_target(params)
   boot(params)
-  assert params.get(ADOPTED) == "ionpilot-beta"
-  assert params.get(SLOT) == "ionpilot-beta", "re-seeded for the stock and carrot displays"
+  assert params.get(ADOPTED) == "agnos-stock-test"
+  assert params.get(SLOT) == "agnos-stock-test", "re-seeded for the stock and carrot displays"
 
 
 @pytest.mark.parametrize("writes", [
-  ["ionpilot", "master", "ionpilot-beta"],
-  ["master", "ionpilot", "ionpilot"],
-  ["ionpilot-beta", "master", "ionpilot-beta"],
+  ["release", "master", "agnos-stock-test"],
+  ["master", "release", "release"],
+  ["agnos-stock-test", "master", "agnos-stock-test"],
 ])
 def test_latest_of_three_writers_wins(writes):
   params = Params()
@@ -60,22 +60,22 @@ def test_latest_of_three_writers_wins(writes):
 
 def test_writes_between_two_adoptions_leave_the_last_one():
   params = Params()
-  params.put(SLOT, "ionpilot")
+  params.put(SLOT, "release")
   adopt_target(params)
-  params.put(SLOT, "ionpilot-beta")
-  params.put(SLOT, "ionpilot")       # back again before the next adoption
+  params.put(SLOT, "agnos-stock-test")
+  params.put(SLOT, "release")       # back again before the next adoption
   assert adopt_target(params) is False
-  assert params.get(ADOPTED) == "ionpilot"
+  assert params.get(ADOPTED) == "release"
 
 
 @pytest.mark.parametrize("slot", [None, ""])
 def test_an_empty_slot_is_not_a_choice(slot):
   params = Params()
-  params.put(ADOPTED, "ionpilot-beta")
+  params.put(ADOPTED, "agnos-stock-test")
   if slot is not None:
     params.put(SLOT, slot)
   assert adopt_target(params) is False
-  assert params.get(ADOPTED) == "ionpilot-beta"
+  assert params.get(ADOPTED) == "agnos-stock-test"
 
 
 def test_adoption_runs_onroad_without_updated():
@@ -92,13 +92,13 @@ def test_adoption_runs_onroad_without_updated():
 def test_interleaved_stale_adoption_converges():
   """updated and the manager both adopt; one that read the slot before a newer write is corrected by the next run."""
   params = Params()
-  params.put(SLOT, "ionpilot")
+  params.put(SLOT, "release")
   stale = params.get(SLOT)           # the manager read the slot ...
-  params.put(SLOT, "ionpilot-beta")
+  params.put(SLOT, "agnos-stock-test")
   adopt_target(params)               # ... updated adopted the newer write ...
   params.put(ADOPTED, stale)         # ... and the manager's write landed last
   assert adopt_target(params) is True
-  assert params.get(ADOPTED) == "ionpilot-beta"
+  assert params.get(ADOPTED) == "agnos-stock-test"
 
 
 def test_manager_init_reseeds_slot_from_adopted():
@@ -123,11 +123,11 @@ def test_launcher_ignores_a_leftover_slot_from_another_fork(tmp_path, monkeypatc
   params_d = tmp_path / "params"
   params_d.mkdir()
   (params_d / SLOT).write_text("carrot-wip")
-  monkeypatch.setattr(staged_record, "git_out", lambda repo, *args: "ionpilot")
+  monkeypatch.setattr(staged_record, "git_out", lambda repo, *args: "release")
   monkeypatch.setattr(staged_record, "device_type", lambda: "mici")
-  assert staged_record.launcher_pick(str(tmp_path), str(params_d)) == "ionpilot"
-  (params_d / ADOPTED).write_text("ionpilot-beta")
-  assert staged_record.launcher_pick(str(tmp_path), str(params_d)) == "ionpilot-beta"
+  assert staged_record.launcher_pick(str(tmp_path), str(params_d)) == "release"
+  (params_d / ADOPTED).write_text("agnos-stock-test")
+  assert staged_record.launcher_pick(str(tmp_path), str(params_d)) == "agnos-stock-test"
 
 
 def test_default_reset_keeps_update_state():
@@ -137,3 +137,19 @@ def test_default_reset_keeps_update_state():
   _, _, by_name, _ = get_settings_cached()
   for key in (SLOT, ADOPTED, "IonpilotCheckedPick", "IonpilotUpdateRequest", "IonpilotUpdaterPass"):
     assert not _is_carrot_default_reset_param(key, by_name.get(key)), key
+
+
+@pytest.mark.parametrize("legacy", ["ionpilot", "ionpilot-beta", "ionpilot-staging"])
+def test_retired_channels_migrate_at_boot_and_when_adopted(legacy):
+  params = Params()
+  params.put(ADOPTED, legacy)
+  boot(params)
+  assert (params.get(ADOPTED), params.get(SLOT)) == ("release", "release")
+
+  params.put(ADOPTED, "master")
+  params.put(SLOT, legacy)
+  assert adopt_target(params)
+  assert params.get(ADOPTED) == "release"
+  assert not adopt_target(params)
+  boot(params)
+  assert params.get(SLOT) == "release"

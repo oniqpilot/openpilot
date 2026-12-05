@@ -1,4 +1,3 @@
-import datetime
 import os
 import threading
 import pyray as rl
@@ -8,7 +7,6 @@ from collections.abc import Callable
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
-from openpilot.selfdrive.ionview.channels import channel_name, version_line
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
@@ -24,7 +22,6 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.widgets.label import UnifiedLabel
-from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets.html_render import HtmlModal, HtmlRenderer
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
 
@@ -127,70 +124,6 @@ class DeviceInfoLayoutMici(Widget):
 
     self._serial_number_text_label.set_position(self._rect.x + 20, self._rect.y + 161 - 25)
     self._serial_number_text_label.render()
-
-
-def software_info_lines(params) -> list[str]:
-  """Version (channel name), raw branch, and date (commit): what support asks for. The home screen shows only the first.
-
-  ASCII only: a device left in English draws it with Inter, which has no middle dot.
-  """
-  version, branch, commit = params.get("Version"), params.get("GitBranch"), params.get("GitCommit")
-  try:
-    unix_ts = int(params.get("GitCommitDate").strip("'").split()[0])
-    date = datetime.datetime.fromtimestamp(unix_ts).strftime("%Y/%m/%d")
-  except (ValueError, IndexError, TypeError, AttributeError):
-    date = ""
-  commit = (commit or "")[:7]
-  build = f"{date} ({commit})" if date and commit else (date or commit)
-  # The branch has its own line, so the version line names only a known channel (never the branch twice).
-  first = version_line(branch if channel_name(branch) != branch else None, version)
-  return [first or "-", branch or "-", build or "-"]
-
-
-class SoftwareInfoLayoutMici(Widget):
-  """The device info card for this build: version, branch, commit and date.
-
-  Support needs the exact branch, so nothing is elided. The rows use the largest font that keeps every line whole in
-  one column; otherwise the floor font, wrapped (inside a word if needed), flowing into more columns. The card grows
-  in width, the direction its horizontal scroller scrolls, so every row stays inside it and reachable.
-  """
-  HEIGHT = 180
-  COLUMN_WIDTH = 360
-  MARGIN_X = 20
-  LINES_TOP = 45
-  FONT_SIZES = (28, 24, 20)
-
-  def __init__(self):
-    super().__init__()
-    subheader_color = rl.Color(255, 255, 255, int(255 * 0.9 * 0.65))
-    text_width = self.COLUMN_WIDTH - self.MARGIN_X
-    self._title_label = UnifiedLabel(lambda: tr("Software"), 48, max_width=text_width, font_weight=FontWeight.DISPLAY, wrap_text=False)
-    font = gui_app.font(FontWeight.ROMAN)
-    lines = software_info_lines(Params())
-
-    def rows_per_column(size: int) -> int:
-      return (self.HEIGHT - self.LINES_TOP - size) // round(size * 1.29) + 1
-
-    def whole(size: int) -> bool:
-      return all(len(wrap_text(font, line, size, text_width)) <= 1 for line in lines) and len(lines) <= rows_per_column(size)
-
-    size = next((s for s in self.FONT_SIZES if whole(s)), self.FONT_SIZES[-1])
-    pieces = [piece for line in lines for piece in wrap_text(font, line, size, text_width)]
-    self._line_step = round(size * 1.29)
-    self._rows_per_column = rows_per_column(size)
-    columns = -(-len(pieces) // self._rows_per_column)
-    self.set_rect(rl.Rectangle(0, 0, self.COLUMN_WIDTH * columns, self.HEIGHT))
-    self._lines = [UnifiedLabel(piece, size, max_width=text_width, text_color=subheader_color, font_weight=FontWeight.ROMAN,
-                                wrap_text=False, elide=False) for piece in pieces]
-
-  def _render(self, _):
-    self._title_label.set_position(self._rect.x + self.MARGIN_X, self._rect.y - 10)
-    self._title_label.render()
-    for i, label in enumerate(self._lines):
-      column, row = divmod(i, self._rows_per_column)
-      label.set_position(self._rect.x + self.MARGIN_X + column * self.COLUMN_WIDTH,
-                         self._rect.y + self.LINES_TOP + row * self._line_step)
-      label.render()
 
 
 class UpdaterState(IntEnum):
@@ -415,7 +348,6 @@ class DeviceLayoutMici(NavScroller):
     self._scroller.add_widgets([
       DeviceInfoLayoutMici(),
       IonpilotUpdateBigButton(),  # ionpilot: the update screen replaces the stock update button (same signals)
-      SoftwareInfoLayoutMici(),  # version, branch, commit and date: beside the update button, off the home screen
       IonpilotLanguageBigButton(),  # ionpilot: 한국어 / English
       PhoneSetupButton(),
       PairBigButton(),

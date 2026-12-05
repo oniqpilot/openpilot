@@ -42,7 +42,7 @@ def git_repo(path: Path, branch: str, files: tuple[str, ...] = ()) -> str:
 @pytest.fixture
 def device(tmp_path):
   """An installed tree checked out on `installed`, a finalized build on `staged`, and the params directory."""
-  def make(installed: str = "ionpilot", staged: str = "ionpilot", record: dict | str | None = "auto", marker: bool = True,
+  def make(installed: str = "release", staged: str = "release", record: dict | str | None = "auto", marker: bool = True,
            adopted: str | None = None, slot: str | None = None, approved: bool = True):
     install = tmp_path / "openpilot"
     git_repo(install, installed, PACKAGE)
@@ -84,14 +84,14 @@ def installs(device, tmp_path, **kw) -> bool:
 # --- r2 scenario 1: the marker is visible before the record, or the record is partial
 
 
-@pytest.mark.parametrize("record", [None, '{"branch": "ionpilot", "comm', "", "[]", {"branch": "ionpilot"},
+@pytest.mark.parametrize("record", [None, '{"branch": "release", "comm', "", "[]", {"branch": "release"},
                                     {"commit": "x" * 40}, {"branch": "", "commit": "x" * 40}],
                          ids=["no record", "partial", "empty", "not an object", "no commit", "no branch", "empty branch"])
 def test_a_marker_without_a_whole_record_never_installs(device, tmp_path, record):
   assert installs(device, tmp_path, record=record) is False
 
 
-@pytest.mark.parametrize("record", ['{"branch": "ionpilot", "comm', "", "[]", {"branch": "ionpilot"},
+@pytest.mark.parametrize("record", ['{"branch": "release", "comm', "", "[]", {"branch": "release"},
                                     {"commit": "x" * 40}, {"branch": "", "commit": "x" * 40}, {"branch": 1, "commit": "x"}])
 def test_a_partial_record_reads_as_none(tmp_path, record):
   (tmp_path / RECORD).write_text(record if isinstance(record, str) else json.dumps(record))
@@ -117,30 +117,30 @@ def test_the_record_is_written_atomically(tmp_path, monkeypatch):
     raise OSError("power cut")
   monkeypatch.setattr(staged_record.os, "replace", crash)
   with pytest.raises(OSError):
-    write_record(str(tmp_path), "ionpilot", "a" * 40, "2026.12.1", [])
+    write_record(str(tmp_path), "release", "a" * 40, "2026.12.1", [])
   assert not (tmp_path / RECORD).exists() and read_record(str(tmp_path)) is None
 
 
 def test_optional_fields_may_be_missing(device, tmp_path):
   """A rollback target without RELEASE.json still installs: only branch and commit are required."""
   install, finalized, params, commit = device(record=None)
-  (finalized / RECORD).write_text(json.dumps({"branch": "ionpilot", "commit": commit}))
-  staged_record.approve(str(finalized), "ionpilot", commit)
+  (finalized / RECORD).write_text(json.dumps({"branch": "release", "commit": commit}))
+  staged_record.approve(str(finalized), "release", commit)
   assert launcher_check(install, finalized, params, cwd=tmp_path) is True
-  assert read_record(str(finalized)) == {"branch": "ionpilot", "commit": commit, "version": None, "notes": []}
+  assert read_record(str(finalized)) == {"branch": "release", "commit": commit, "version": None, "notes": []}
 
 
 # --- the one resolver (replan after gate r3): the adopted pick, else the checked-out branch; the slot file is ignored
 
 
 @pytest.mark.parametrize("staged,adopted,slot,installed,expected", [
-  ("ionpilot-beta", "ionpilot-beta", None, "ionpilot", True),
-  ("ionpilot", "ionpilot-beta", None, "ionpilot", False),
-  ("master", "master", "master", "ionpilot", True),          # a stock-selector pick, adopted
-  ("ionpilot", None, "carrot-wip", "ionpilot", True),        # another fork's leftover slot: ignored
-  ("carrot-wip", None, "carrot-wip", "ionpilot", False),
-  ("ionpilot-staging", None, None, "ionpilot-staging", True),
-  ("ionpilot", None, None, "ionpilot-staging", False),
+  ("agnos-stock-test", "agnos-stock-test", None, "release", True),
+  ("release", "agnos-stock-test", None, "release", False),
+  ("master", "master", "master", "release", True),          # a stock-selector pick, adopted
+  ("release", None, "carrot-wip", "release", True),        # another fork's leftover slot: ignored
+  ("carrot-wip", None, "carrot-wip", "release", False),
+  ("feature/staging", None, None, "feature/staging", True),
+  ("release", None, None, "feature/staging", False),
 ])
 def test_launcher_and_updated_use_the_same_pick(device, tmp_path, monkeypatch, staged, adopted, slot, installed, expected):
   from openpilot.common.params import Params
@@ -155,8 +155,8 @@ def test_launcher_and_updated_use_the_same_pick(device, tmp_path, monkeypatch, s
 
 
 def test_a_fresh_staging_install_with_no_pick_installs_its_own_updates(device, tmp_path):
-  """Installed from the installer URL on ionpilot-staging, never picked: staging updates stage and install."""
-  assert installs(device, tmp_path, installed="ionpilot-staging", staged="ionpilot-staging") is True
+  """Installed from the installer URL on feature/staging, never picked: staging updates stage and install."""
+  assert installs(device, tmp_path, installed="feature/staging", staged="feature/staging") is True
 
 
 # --- the launcher's own install block, cut out of launch_chffrplus.sh
@@ -187,7 +187,7 @@ def run_launcher(device, tmp_path, *, existing_backup=False, **kw) -> tuple[str,
 
 
 def test_the_launcher_installs_the_picked_channels_build(device, tmp_path):
-  out, swapped = run_launcher(device, tmp_path, staged="ionpilot-beta", adopted="ionpilot-beta")
+  out, swapped = run_launcher(device, tmp_path, staged="agnos-stock-test", adopted="agnos-stock-test")
   assert "Valid overlay update found, installing" in out and "EXEC" in out and swapped
 
 
@@ -218,8 +218,8 @@ def test_approval_is_removed_if_directory_sync_fails(device, monkeypatch):
 
   monkeypatch.setattr(staged_record.os, "fsync", fail_directory_sync)
   with pytest.raises(OSError, match="directory sync failed"):
-    staged_record.approve(str(finalized), "ionpilot", commit)
-  assert not staged_record.consume_approval(str(finalized), "ionpilot", commit)
+    staged_record.approve(str(finalized), "release", commit)
+  assert not staged_record.consume_approval(str(finalized), "release", commit)
 
 
 def test_reapproving_same_build_preserves_existing_approval(device, monkeypatch):
@@ -230,9 +230,9 @@ def test_reapproving_same_build_preserves_existing_approval(device, monkeypatch)
     pytest.fail("an existing approval should not be rewritten or synced")
 
   monkeypatch.setattr(staged_record.os, "fsync", unexpected_fsync)
-  staged_record.approve(str(finalized), "ionpilot", commit)
+  staged_record.approve(str(finalized), "release", commit)
   assert (finalized / staged_record.APPROVAL).stat().st_ino == original_inode
-  assert staged_record.consume_approval(str(finalized), "ionpilot", commit)
+  assert staged_record.consume_approval(str(finalized), "release", commit)
 
 
 def test_approval_is_consumed_on_install(device, tmp_path):
@@ -244,19 +244,19 @@ def test_approval_is_consumed_on_install(device, tmp_path):
 def test_approval_does_not_survive_invalidating_a_staged_build(device):
   _, finalized, _, commit = device()
   staged_record.clear_record(str(finalized))
-  write_record(str(finalized), "ionpilot", commit, None, [])
-  assert not staged_record.consume_approval(str(finalized), "ionpilot", commit)
+  write_record(str(finalized), "release", commit, None, [])
+  assert not staged_record.consume_approval(str(finalized), "release", commit)
 
 
 def test_approval_only_applies_to_the_confirmed_build(device):
   _, finalized, _, commit = device()
-  assert not staged_record.consume_approval(str(finalized), "ionpilot", "b" * 40)
-  assert staged_record.consume_approval(str(finalized), "ionpilot", commit)
-  assert not staged_record.consume_approval(str(finalized), "ionpilot", commit)
+  assert not staged_record.consume_approval(str(finalized), "release", "b" * 40)
+  assert staged_record.consume_approval(str(finalized), "release", commit)
+  assert not staged_record.consume_approval(str(finalized), "release", commit)
 
 
 def test_the_launcher_skips_a_build_for_another_pick(device, tmp_path):
-  out, swapped = run_launcher(device, tmp_path, staged="ionpilot", adopted="ionpilot-beta", slot="ionpilot")
+  out, swapped = run_launcher(device, tmp_path, staged="release", adopted="agnos-stock-test", slot="release")
   assert "Valid overlay update found" not in out and "EXEC" not in out and not swapped
 
 
@@ -276,15 +276,15 @@ def test_updater_preserves_both_note_languages_in_the_finalized_record(device, m
   manifest.write_text(json.dumps({"version": "2026.12.1", "channel": "lts", "carrot": "0.11.1",
                                   "notes_ko": ["바뀐 점"], "notes_en": ["What changed"]}))
   monkeypatch.setattr(updated, "FINALIZED", str(finalized))
-  updated.Updater().record_staged("ionpilot")
-  assert read_record(str(finalized)) == {"branch": "ionpilot", "commit": commit, "version": "2026.12.1",
+  updated.Updater().record_staged("release")
+  assert read_record(str(finalized)) == {"branch": "release", "commit": commit, "version": "2026.12.1",
                                           "notes": ["바뀐 점"], "notes_en": ["What changed"]}
 
 
 def test_invalidation_removes_the_record_before_the_marker(monkeypatch, tmp_path):
   from openpilot.system.updated import updated
   (tmp_path / MARKER).touch()
-  write_record(str(tmp_path), "ionpilot", "a" * 40, None, [])
+  write_record(str(tmp_path), "release", "a" * 40, None, [])
   monkeypatch.setattr(updated, "FINALIZED", str(tmp_path))
   monkeypatch.setattr(updated.os, "sync", lambda: None)
   seen = []
@@ -311,13 +311,13 @@ def test_a_download_records_the_branch_of_its_pass_after_finalize(monkeypatch, t
     finalized.mkdir(exist_ok=True)
     order.append("finalized")
   monkeypatch.setattr(updated, "finalize_update", finalize)
-  Params().put("IonpilotTargetBranch", "ionpilot")
+  Params().put("IonpilotTargetBranch", "release")
   updater = updated.Updater()
 
   def run(cmd, cwd=None):
     if cmd[:2] == ["git", "fetch"]:
-      Params().put("UpdaterTargetBranch", "ionpilot-beta")  # picked mid-download ...
-      Params().put("IonpilotTargetBranch", "ionpilot-beta")  # ... and adopted by the manager
+      Params().put("UpdaterTargetBranch", "agnos-stock-test")  # picked mid-download ...
+      Params().put("IonpilotTargetBranch", "agnos-stock-test")  # ... and adopted by the manager
     if cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]:
       return "ionpilot\n"
     if cmd == ["git", "rev-parse", "HEAD"]:
@@ -327,7 +327,7 @@ def test_a_download_records_the_branch_of_its_pass_after_finalize(monkeypatch, t
   updater.begin_pass()
   updater.fetch_update()
   assert order == ["finalized"]
-  assert read_record(str(finalized)) == {"branch": "ionpilot", "commit": "f" * 40, "version": None, "notes": []}
+  assert read_record(str(finalized)) == {"branch": "release", "commit": "f" * 40, "version": None, "notes": []}
 
 
 # --- gate r3 finding 1: the writer and the reader measure the same bytes
@@ -345,26 +345,26 @@ def test_largest_valid_release_fits_the_record(tmp_path):
     notes[-1] = notes[-1][:-1]  # trim to the largest document release_info accepts
   release = parse_release(raw)
   assert release is not None and sum(len(n) for n in release.notes_ko) > 1900
-  write_record(str(tmp_path), "ionpilot-beta", "a" * 40, release.version, release.notes_ko)
+  write_record(str(tmp_path), "agnos-stock-test", "a" * 40, release.version, release.notes_ko)
   assert read_record(str(tmp_path))["notes"] == list(release.notes_ko)
 
 
 def _filled(size: int) -> bytes:
-  base = len(encode_record("ionpilot", "a" * 40, "v", [""]))
-  return encode_record("ionpilot", "a" * 40, "v", ["a" * (size - base)])
+  base = len(encode_record("release", "a" * 40, "v", [""]))
+  return encode_record("release", "a" * 40, "v", ["a" * (size - base)])
 
 
 def test_writer_and_reader_measure_the_same_bytes(tmp_path):
   exact = _filled(MAX_BYTES)
   assert len(exact) == MAX_BYTES
   note = json.loads(exact)["notes"][0]
-  write_record(str(tmp_path), "ionpilot", "a" * 40, "v", [note])
+  write_record(str(tmp_path), "release", "a" * 40, "v", [note])
   assert (tmp_path / RECORD).read_bytes() == exact, "the bytes measured are the bytes written"
   assert read_record(str(tmp_path)) is not None
   with pytest.raises(RecordTooLarge):
-    write_record(str(tmp_path / "x"), "ionpilot", "a" * 40, "v", [note + "a"])
-  expected = '{"branch":"ionpilot","commit":"%s","version":"v","notes":["가"]}' % ("a" * 40)
-  assert encode_record("ionpilot", "a" * 40, "v", ["가"]) == expected.encode(), "UTF-8, not ASCII escapes: 3 bytes per syllable, not 6"
+    write_record(str(tmp_path / "x"), "release", "a" * 40, "v", [note + "a"])
+  expected = '{"branch":"release","commit":"%s","version":"v","notes":["가"]}' % ("a" * 40)
+  assert encode_record("release", "a" * 40, "v", ["가"]) == expected.encode(), "UTF-8, not ASCII escapes: 3 bytes per syllable, not 6"
 
 
 def test_oversize_record_fails_the_pass_visibly(monkeypatch, tmp_path):
@@ -410,5 +410,5 @@ def test_a_lone_surrogate_in_the_notes_still_stages_and_installs(device, tmp_pat
   updater.fetch_update()
   record = read_record(str(finalized))
   assert record is not None and record["notes"] == ["?"]
-  staged_record.approve(str(finalized), "ionpilot", head)
+  staged_record.approve(str(finalized), "release", head)
   assert launcher_check(install, finalized, params, cwd=tmp_path) is True

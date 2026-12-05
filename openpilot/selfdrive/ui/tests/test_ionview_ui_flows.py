@@ -83,12 +83,12 @@ def test_cancelling_the_dialog_keeps_the_token():
 def test_the_update_screen_follows_updated_and_sends_its_signals():
   r = drive("update_screen")
   assert r["new"] == {"status": "새 버전 있음 · 2026.12.1 · 후방 차량을 더 빨리 보여줘요", "check": True, "fetch": True, "reboot": False}
-  assert r["versions"] == "0.0.0-dev → 2026.12.1"
+  assert r["versions"] == "0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)"
   assert r["downloading"] == {"status": "받는 중…", "check": False, "fetch": False, "reboot": False}
   assert r["ready"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": False, "reboot": True}
-  assert r["ready_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항"], "2026.12.1"], "the finalized build's own RELEASE.json"
+  assert r["ready_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)", ["준비된 빌드의 변경 사항"], "2026.12.1"], "the finalized build's own RELEASE.json"
   assert r["ready_and_newer"] == {"status": "업데이트 준비됨 · 재부팅하면 적용돼요", "check": True, "fetch": True, "reboot": True}
-  assert r["ready_and_newer_card"] == ["0.0.0-dev → 2026.12.1", ["준비된 빌드의 변경 사항", "더 새 버전 있음 · 2026.12.2"],
+  assert r["ready_and_newer_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)", ["준비된 빌드의 변경 사항", "더 새 버전 있음 · 2026.12.2"],
                                        "2026.12.1", "2026.12.2"]
   assert r["reboot_param"] is True
 
@@ -96,7 +96,7 @@ def test_the_update_screen_follows_updated_and_sends_its_signals():
 def test_taps_write_request_then_signal():
   r = drive("update_screen")
   assert r["signals"] == ["check", "fetch"], "each wake finds its request already written"
-  assert r["fetch_request"] == {"id": 2, "kind": "fetch", "pick": "ionpilot-staging"}, "받기 names the pick it was shown for"
+  assert r["fetch_request"] == {"id": 2, "kind": "fetch", "pick": "feature/staging"}, "받기 names the pick it was shown for"
 
 
 def test_reboot_tap_rechecks_and_refreshes():
@@ -106,34 +106,34 @@ def test_reboot_tap_rechecks_and_refreshes():
 
 def test_settings_reboot_rejects_a_replacement_before_tap_or_during_press():
   r = drive("update_screen")
-  assert r["reboot_replaced"] == [False, False, ["ionpilot-staging", "d" * 40]]
+  assert r["reboot_replaced"] == [False, False, ["feature/staging", "d" * 40]]
   assert r["settings_card_offscreen"] is True
-  assert r["reboot_before_draw"] == [False, False, ["ionpilot-staging", "d" * 40], "2026.12.2"]
+  assert r["reboot_before_draw"] == [False, False, ["feature/staging", "d" * 40], "2026.12.2"]
   assert r["reboot_after_draw"] == [True, True]
-  assert r["reboot_replaced_during_press"] == [False, False, ["ionpilot-staging", "c" * 40]]
+  assert r["reboot_replaced_during_press"] == [False, False, ["feature/staging", "c" * 40]]
 
 
 def test_settings_reboot_accepts_a_clipped_label_but_requires_the_card_for_the_same_version():
   r = drive("update_settings_visibility")
   assert r["card_offscreen"] and r["trailing_space_clipped"]
   assert r["clipped_label_approved"] == [True, True]
-  assert r["same_version_rejected"] == [False, False, ["ionpilot", "c" * 40], "2026.12.1"]
-  assert r["card_after_return"] == [["ionpilot", "d" * 40], "2026.12.1"]
+  assert r["same_version_rejected"] == [False, False, ["release", "c" * 40], "2026.12.1"]
+  assert r["card_after_return"] == [["release", "d" * 40], "2026.12.1"]
   assert r["after_card_approved"] == [True, True]
 
 
 def test_settings_reboot_rejects_a_clipped_version_until_the_full_text_is_visible():
   r = drive("update_settings_visibility")
   assert 0 < r["version_sliver_width"] <= 4.1
-  assert r["version_sliver_rejected"] == [False, False, ["ionpilot", "c" * 40]]
+  assert r["version_sliver_rejected"] == [False, False, ["release", "c" * 40]]
   assert r["full_version_approved"] == [True, True]
 
 
 def test_settings_card_does_not_record_the_staged_build_when_showing_a_download():
   r = drive("update_settings_visibility")
-  assert r["downloading_card"] == ["0.0.0-dev → 2026.12.3", ["받는 중인 빌드의 변경 사항"],
-                                   [["ionpilot", "c" * 40], "2026.12.1"]]
-  assert r["card_after_return"] == [["ionpilot", "d" * 40], "2026.12.1"]
+  assert r["downloading_card"] == ["0.0.0-dev (aaaaaaa) → 2026.12.3 (eeeeeee)", ["받는 중인 빌드의 변경 사항"],
+                                   [["release", "c" * 40], "2026.12.1"]]
+  assert r["card_after_return"] == [["release", "d" * 40], "2026.12.1"]
 
 
 def test_settings_reboot_accepts_a_long_version_already_shown_on_the_card():
@@ -142,7 +142,7 @@ def test_settings_reboot_accepts_a_long_version_already_shown_on_the_card():
   button_text, button_box = r["button_widths"]
   assert 0 < card_text <= card_box
   assert button_text > 248 >= button_box > 0
-  assert r["rendered_card"] == [["ionpilot", "d" * 40], "2026.12.4-rc.1234"]
+  assert r["rendered_card"] == [["release", "d" * 40], "2026.12.4-rc.1234"]
   assert r["card_offscreen"]
   assert r["approved"] == [True, True]
 
@@ -151,16 +151,16 @@ def test_settings_rejects_indistinguishable_elided_versions_until_a_visible_note
   r = drive("update_settings_elided")
   assert r["card_text_a"] == r["card_text_b"] and r["card_text_a"].endswith("...")
   assert r["button_text_a"] and r["button_text_a"] == r["button_text_b"]
-  assert r["card_after_replacement"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["card_after_replacement"] == [["release", "c" * 40], "W" * 39 + "A"]
   assert r["indistinguishable_rejected"] == [False, False]
-  assert r["card_after_note_change"] == [["ionpilot", "d" * 40], "W" * 39 + "B"]
+  assert r["card_after_note_change"] == [["release", "d" * 40], "W" * 39 + "B"]
   assert r["visible_note_approved"] == [True, True]
 
 
 def test_settings_check_warning_does_not_identify_an_indistinguishable_replacement():
   r = drive("update_settings_elided")
   assert r["warning_notes"] == ["준비된 빌드의 변경 사항", "업데이트를 확인하지 못했어요"]
-  assert r["card_after_warning"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["card_after_warning"] == [["release", "c" * 40], "W" * 39 + "A"]
   assert r["indistinguishable_with_warning_rejected"] == [False, False]
   assert r["visible_note_approved"] == [True, True]
 
@@ -171,7 +171,7 @@ def test_settings_rejects_indistinguishable_replacement_when_warning_displaces_t
   assert r["all_initial_notes_visible"]
   assert r["initial_rendered_notes"] == ["· 첫 번째 변경 사항", "· 두 번째 변경 사항", "· 세 번째 변경 사항"]
   assert r["replacement_card_notes"] == ["첫 번째 변경 사항", "두 번째 변경 사항", "업데이트를 확인하지 못했어요"]
-  assert r["card_after_replacement"] == [["ionpilot", "c" * 40], "W" * 39 + "A"]
+  assert r["card_after_replacement"] == [["release", "c" * 40], "W" * 39 + "A"]
   assert r["indistinguishable_rejected"] == [False, False]
 
 
@@ -186,24 +186,25 @@ def test_the_update_settings_write_their_params_and_follow_the_web():
 
 def test_the_channel_keeps_an_unlisted_branch_until_the_user_picks():
   r = drive("update_screen")
-  assert r["channel_start"] == "Test"  # the channel-name table names it; it is still not pickable
+  assert r["channel_start"] == "feature/staging"
   assert r["picker"] == "_ChannelPicker"
-  assert r["picker_kept"] == ["ionpilot-staging", "ionpilot-staging"], "opening the picker writes nothing"
+  assert r["picker_kept"] == ["feature/staging", "feature/staging"], "opening the picker writes nothing"
 
 
 def test_picker_writes_slot_request_then_wakes():
   r = drive("update_screen")
-  assert r["picked"] == ["ionpilot-beta", ["check"], "IonpilotUpdateLayout", "Beta",
-                         {"id": 3, "kind": "check", "pick": "ionpilot-beta"}], "the stock slot, a check request, then the wake"
+  assert r["picked"] == ["release", ["check"], "IonpilotUpdateLayout", "Release",
+                         {"id": 3, "kind": "check", "pick": "release"}], "the stock slot, a check request, then the wake"
+  assert r["picker_branches"] == ["release"]
   assert r["picked_pending"] == ["확인하는 중…", False], "until the pick is adopted, no button acts on the old one"
-  assert r["staged_after_pick"] == [True, False, False], "kept, not ready, and the launcher refuses it while beta is picked"
-  assert r["staged_after_pick_back"] == [True, "ionpilot", True], "back on Release the staged build installs again"
+  assert r["staged_after_pick"] == [True, True, True], "the staged Release build is offered after adoption"
+  assert r["staged_after_pick_back"] == [True, "feature/staging", False], "another branch cannot install the staged Release build"
 
 
 def test_powered_parked_update_and_live_revocation():
   r = drive("update_parked")
   assert r["parked"] == [[True] * 5, True]
-  assert r["check"] == {"id": 1, "kind": "check", "pick": "ionpilot"}
+  assert r["check"] == {"id": 1, "kind": "check", "pick": "release"}
   assert r["blocked_inputs"] == [None, None, ["check"]]
   for state in ("drive", "moving", "stale"):
     assert r[state] == [[False] * 5, False]
@@ -228,7 +229,8 @@ def test_the_device_panel_opens_the_update_screen():
   r = drive("update_entry")
   assert "IonpilotUpdateBigButton" in r["items"] and "UpdateOpenpilotBigButton" not in r["items"]
   assert r["items"].index("IonpilotUpdateBigButton") == 1, "where the stock update button was"
-  assert r["entry"] == ["오닉파일럿\n업데이트", "새 버전 있음"]
+  assert r["unchecked_entry"] == ["오닉파일럿", "버전 2026.12.1", False]
+  assert r["entry"] == ["오닉파일럿", "버전 2026.12.1", True]
   assert r["opened"] == "IonpilotUpdateLayout"
 
 
@@ -238,7 +240,7 @@ def test_check_now_says_why_it_cannot_run_and_when_updated_does_not_answer():
   assert r["disabled"] == ["BigDialog", "이 기기에서는 업데이트가 꺼져 있어요", []]
   assert r["no_clock"] == ["BigDialog", "인터넷에 연결하면 업데이트를 확인할 수 있어요", []]
   assert r["tapped"] == ["IonpilotUpdateLayout", None, ["check"]]
-  assert r["request"] == {"id": 1, "kind": "check", "pick": "ionpilot"}
+  assert r["request"] == {"id": 1, "kind": "check", "pick": "release"}
   assert r["waiting"] == ["확인하는 중…", False]
   assert r["no_answer"] == ["업데이트 프로그램이 응답하지 않아요", True]
   assert r["answered"] == "확인하는 중…"
@@ -250,9 +252,9 @@ def test_check_now_says_why_it_cannot_run_and_when_updated_does_not_answer():
 
 def test_pending_pick_times_out_with_blocker_text():
   r = drive("update_feedback")
-  assert r["pick_blocked"] == ["ionpilot-beta", "이 기기에서는 업데이트가 꺼져 있어요", [], True], \
+  assert r["pick_blocked"] == ["release", "이 기기에서는 업데이트가 꺼져 있어요", [], True], \
     "the choice is kept, no request is sent, and the screen says why"
-  assert r["pick_sent"] == ["ionpilot", None, ["check"]]
+  assert r["pick_sent"] == ["release", None, ["check"]]
   assert r["pick_pending"] == ["확인하는 중…", False]
   assert r["pick_no_answer"] == ["업데이트 프로그램이 응답하지 않아요", False, False]
 
@@ -262,7 +264,7 @@ def test_download_asks_for_the_branch_of_the_offer_on_screen():
   is tapped. The request names LTS, so updated (whose pick is now beta) only checks: no beta download unseen."""
   r = drive("update_offer")
   assert r["offer"] == ["새 버전 있음", True]
-  assert r["request"] == {"id": 1, "kind": "fetch", "pick": "ionpilot"}
+  assert r["request"] == {"id": 1, "kind": "fetch", "pick": "release"}
   assert r["signals"] == ["fetch"]
 
 
@@ -270,7 +272,7 @@ def test_one_pick_sample_per_render():
   """Gate r4 open item a: the manager adopts beta between the screen's pick sample and the rest of the render. The card
   is LTS's offer and 받기 names LTS: one sample, never a card for one branch and a 받기 for another."""
   r = drive("update_one_sample")
-  assert r["view"] == ["새 버전 있음", True, "ionpilot"]
+  assert r["view"] == ["새 버전 있음", True, "release"]
 
 
 def test_reopened_after_an_interrupted_download_it_never_saw_offers_download_again():
@@ -331,18 +333,10 @@ def test_mici_driving_buttons_fit_english_labels_in_korean_ui():
   assert r["experimental"] == ["experimental", "mode"]
 
 
-@pytest.mark.parametrize("branch", ["ionpilot", "feature/ionpilot-onboarding", "feature/ionpilot-onboarding-wizard-and-car-picker-r2",
-                                    "feature/" + "W" * 180])
-def test_device_info_shows_the_whole_branch_for_any_length(branch):
-  r = drive("software_card", CARD_BRANCH=branch)
-  rows = r["rows"]
-  assert not [t for t in rows if "..." in t or "…" in t], "support needs the exact branch: never elided"
-  assert branch in "".join(rows), "the branch is drawn in full, wrapped onto more lines if needed"
-  assert rows[-1].endswith("(14e868f)"), "the build line still comes last"
-  # Row 0 is the 「소프트웨어」 title, placed like the device ID card's title beside it; the rows below carry the data.
-  assert all(r["inside_card"][1:]), "every data row lies inside the card the scroller lays out"
-  assert all(r["seen_fully"]), "every row, the build line included, is fully on screen at some scroll offset"
-  assert r["card_height"] <= r["screen_height"], "the horizontal scroller cannot scroll a taller card"
+def test_device_settings_shows_the_update_entry_without_a_software_card():
+  cards = drive("device_cards")["cards"]
+  assert "IonpilotUpdateBigButton" in cards
+  assert "SoftwareInfoLayoutMici" not in cards
 
 
 # --- Item 7: 「업데이트 준비됐어요」 and 「지금 업데이트할까요?」 when parked
@@ -395,17 +389,17 @@ def test_later_holds_across_restaging_and_a_new_build_asks_again(prompt_run):
 
 def test_prompt_buttons_do_not_act_on_a_replacement_build(prompt_run):
   assert prompt_run["replaced_now"] == [False, False]
-  assert prompt_run["replaced_later"] == ["UpdatePrompt", ["ionpilot", "c" * 40]]
+  assert prompt_run["replaced_later"] == ["UpdatePrompt", ["release", "c" * 40]]
 
 
 def test_prompt_buttons_reject_replacement_when_poll_refreshes_during_press(prompt_run):
-  assert prompt_run["replaced_during_now_press"] == [["ionpilot", "c" * 40], False, False]
-  assert prompt_run["replaced_during_later_press"] == [["ionpilot", "d" * 40], "UpdatePrompt", ["ionpilot", "c" * 40]]
+  assert prompt_run["replaced_during_now_press"] == [["release", "c" * 40], False, False]
+  assert prompt_run["replaced_during_later_press"] == [["release", "d" * 40], "UpdatePrompt", ["release", "c" * 40]]
 
 
 def test_prompt_buttons_reject_a_polled_build_before_it_is_drawn(prompt_run):
-  assert prompt_run["now_before_draw"] == [False, False, ["ionpilot", "c" * 40]]
-  assert prompt_run["later_before_draw"] == ["UpdatePrompt", ["ionpilot", "c" * 40], ["ionpilot", "d" * 40]]
+  assert prompt_run["now_before_draw"] == [False, False, ["release", "c" * 40]]
+  assert prompt_run["later_before_draw"] == ["UpdatePrompt", ["release", "c" * 40], ["release", "d" * 40]]
 
 
 def test_modified_installed_git_blocks_update_offer_and_confirmation(prompt_run):
@@ -431,7 +425,7 @@ def test_the_main_layout_runs_the_prompt():
 
 def test_the_language_picker_writes_the_choice_and_restarts_the_screen_only_when_it_changes():
   r = drive("language_picker")
-  assert r["order"] == ["IonpilotUpdateBigButton", "SoftwareInfoLayoutMici", "IonpilotLanguageBigButton"], "update, software, then language"
+  assert r["order"] == ["IonpilotUpdateBigButton", "IonpilotLanguageBigButton"], "update then language"
   assert r["entry"] == ["언어", "한국어"]
   assert r["opened"] == "_LanguagePicker"
   assert r["choices"] == [["한국어", "지금 언어"], ["English", ""]], "each in its own words; the one in use says so"

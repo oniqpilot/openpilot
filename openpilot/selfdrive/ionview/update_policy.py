@@ -22,8 +22,16 @@ def auto_fetch_skip_reason(mode, metered: bool, no_auto_on_metered: bool) -> str
   return None
 
 
-# 「업데이트 채널」 may write UpdaterTargetBranch with these only: LTS, then beta.
-CHANNEL_BRANCHES = ("ionpilot", "ionpilot-beta")
+CHANNEL_NAMES = {"release": "Release"}
+CHANNEL_BRANCHES = tuple(CHANNEL_NAMES)
+LEGACY_CHANNEL_BRANCHES = {"ionpilot": "release", "ionpilot-beta": "release", "ionpilot-staging": "release"}
+
+
+def migrate_target(branch) -> str | None:
+  """Normalize retired channel picks while leaving other Git branches available to the stock selector."""
+  if not isinstance(branch, str) or not branch or branch == "HEAD":
+    return None
+  return LEGACY_CHANNEL_BRANCHES.get(branch, branch)
 
 
 def channel_branch(choice) -> str | None:
@@ -38,8 +46,7 @@ DEVICE_BRANCHES = {("tizi", "release3"): "release-tizi"}
 def resolve_pick(adopted, checked_out, device_type: str | None = None) -> str | None:
   """The branch updates follow, shared by system/updated, the launcher's install check and the update screen: the
   adopted pick (IonpilotTargetBranch), else the checked-out branch. None when nothing names a branch (detached HEAD)."""
-  branch = (adopted if isinstance(adopted, str) and adopted else None) or \
-    (checked_out if checked_out and checked_out != "HEAD" else None)
+  branch = migrate_target(adopted) or migrate_target(checked_out)
   return DEVICE_BRANCHES.get((device_type, branch), branch) if branch else None
 
 
@@ -51,8 +58,8 @@ def resolve_pick(adopted, checked_out, device_type: str | None = None) -> str | 
 def adopt_target(params) -> bool:
   """Copy a non-empty slot that differs into the adopted pick. Called by updated at every pass start and by the manager
   loop; idempotent, so the two callers converge (a stale copy is corrected by the next call). True if it changed."""
-  slot = params.get("UpdaterTargetBranch")
-  if not isinstance(slot, str) or not slot or slot == params.get("IonpilotTargetBranch"):
+  slot = migrate_target(params.get("UpdaterTargetBranch"))
+  if slot is None or slot == params.get("IonpilotTargetBranch"):
     return False
   params.put("IonpilotTargetBranch", slot)
   return True
@@ -61,8 +68,11 @@ def adopt_target(params) -> bool:
 def reseed_target(params) -> None:
   """manager_init, right after the stock clear: the slot shows the adopted pick again (the stock and carrot rows)."""
   adopted = params.get("IonpilotTargetBranch")
-  if isinstance(adopted, str) and adopted:
-    params.put("UpdaterTargetBranch", adopted)
+  branch = migrate_target(adopted)
+  if branch is not None:
+    if branch != adopted:
+      params.put("IonpilotTargetBranch", branch)
+    params.put("UpdaterTargetBranch", branch)
 
 
 # --- the request handshake. The update screen writes IonpilotUpdateRequest {id, kind, pick}, then wakes updated with
@@ -109,5 +119,5 @@ def pass_kind(request: dict | None, stock: str | None, pick: str, adopted, check
 def pick_moved(params, adopted_at_start) -> bool:
   """The pick changed since the pass started: adopted since, or written and not adopted yet."""
   adopted = params.get("IonpilotTargetBranch")
-  slot = params.get("UpdaterTargetBranch")
-  return adopted != adopted_at_start or (isinstance(slot, str) and bool(slot) and slot != adopted)
+  slot = migrate_target(params.get("UpdaterTargetBranch"))
+  return adopted != adopted_at_start or (slot is not None and slot != migrate_target(adopted))

@@ -10,6 +10,7 @@ the pass that took it publishes its id as done. The current version comes from t
 """
 from __future__ import annotations
 
+import datetime
 import os
 import threading
 import time
@@ -23,7 +24,7 @@ from pathlib import Path
 from openpilot.selfdrive.ionview.staged_record import MARKER, RECORD, installable_record, overlay_fresh
 from openpilot.selfdrive.ionview.channels import channel_name
 from openpilot.selfdrive.ionview.update_apply import Staged, estimate
-from openpilot.selfdrive.ionview.update_policy import request_id, resolve_pick
+from openpilot.selfdrive.ionview.update_policy import migrate_target, request_id, resolve_pick
 from openpilot.system.ui.lib import ionpilot_lang
 from openpilot.system.ui.lib.multilang import tr as _tr, tr_noop
 
@@ -53,6 +54,9 @@ class UpdateSnapshot:
   channel_missing: bool = False  # this pick's last successful check found no such branch on the remote
   done: int = 0  # the last request updated took (IonpilotUpdaterPass.done)
   pending_pick: bool = False  # a pick written and not adopted yet: no button acts on the old one
+  installed_commit: str = ""
+  new_commit: str = ""
+  ready_commit: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,8 @@ class UpdateView:
   shows_staged_build: bool = False
   staged_note_count: int = 0
   shown_staged_note_count: int = 0
+  installed_version: str = ""
+  has_update: bool = False
 
 
 def _notes(raw) -> tuple[str, ...]:
@@ -94,8 +100,9 @@ def effective_pick(params, device_type: str | None = None) -> str | None:
 def pending_pick(params) -> str | None:
   """A branch written into the slot (any chooser) that is not adopted yet: at most one manager loop, or until updated's
   next pass start."""
-  slot = params.get("UpdaterTargetBranch")
-  return slot if isinstance(slot, str) and slot and slot != params.get("IonpilotTargetBranch") else None
+  slot = migrate_target(params.get("UpdaterTargetBranch"))
+  adopted = migrate_target(params.get("IonpilotTargetBranch"))
+  return slot if slot != adopted else None
 
 
 def shown_pick(params, device_type: str | None = None) -> str | None:
@@ -148,6 +155,9 @@ def read_snapshot(params, staged: dict | None, device_type: str | None = None, p
     channel_missing=ok and remote is None,  # this pick's successful pass only
     done=last["done"] if last is not None else 0,  # any pass acknowledges a request, whatever its pick
     pending_pick=pending_pick(params) is not None,
+    installed_commit=installed_commit or "",
+    new_commit=remote or "",
+    ready_commit=staged["commit"] if staged else "",
   )
 
 
@@ -166,7 +176,9 @@ def notice_text(staged: Staged, current_version: str | None, tr: Callable[[str],
   """The notice (the offroad alert's title and body)."""
   body = tr("Tap to update")
   if staged.version:
-    body = tr("{} -> {}").format(current_version or "-", staged.version) + "\n" + body
+    version = f"{staged.version} ({staged.commit[:7]})" if staged.version == current_version else \
+      tr("{} -> {}").format(current_version or "-", staged.version)
+    body = version + "\n" + body
   return tr("Your update is ready"), body
 
 
@@ -259,12 +271,32 @@ def follow_request(pending: PendingRequest | None, updater_state: str, done: int
   return None if pending.responded else pending  # back to idle after working: done
 
 
+def installed_build_text(params) -> str:
+  branch = params.get("GitBranch") or ""
+  channel = channel_name(branch)
+  branch_text = f"{channel} ({branch})" if channel != branch else branch
+  commit = (params.get("GitCommit") or "")[:7]
+  try:
+    timestamp = int((params.get("GitCommitDate") or "").strip("'").split()[0])
+    date = datetime.datetime.fromtimestamp(timestamp).strftime("%Y/%m/%d")
+  except (IndexError, ValueError, OverflowError, OSError):
+    date = ""
+  return " | ".join(part for part in (branch_text, commit, date) if part)
+
+
 def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[str], str] = _tr,
                 pending: PendingRequest | None = None, now: float = 0.0) -> UpdateView:
   current = current_version or "-"
 
-  def arrow(version: str | None) -> str:
-    return tr("{} -> {}").format(current, version) if version else current
+  def arrow(version: str | None, commit: str) -> str:
+    source = current
+    if current == version or "0.0.0-dev" in (current, version):
+      if s.installed_commit:
+        source = f"{current} ({s.installed_commit[:7]})"
+    target = f"{version} ({commit[:7]})" if version and commit else (version or commit[:7])
+    if target and source != target:
+      return tr("{} -> {}").format(source, target)
+    return source
 
   # What a reboot installs: the finalized build. The remote info describes it only when the remote is that build.
   if s.ready_version:
@@ -284,7 +316,7 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
     notes = (*release_notes, *extra)
     staged_notes = bool(s.ready_version)
     status, summary = tr("Update ready - reboot to apply"), tr("Update ready")
-    view = UpdateView(status, summary, arrow(ready_version), notes, True, s.fetch_available, True,
+    view = UpdateView(status, summary, arrow(ready_version, s.ready_commit), notes, True, s.fetch_available, True,
                       (s.new_version or "") if s.fetch_available else "", ready_version or "", shows_staged_build=True,
                       staged_note_count=min(MAX_NOTES, len(ready_notes)) if staged_notes else 0,
                       shown_staged_note_count=len(release_notes) if staged_notes else 0)
@@ -293,14 +325,15 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
     view = UpdateView(text, text, current, (), True, False, False)
   elif s.failed:  # before 「새 버전 있음」: updated keeps the last branches it saw, so a failed check leaves that flag on
     text = tr("Couldn't check for updates")
-    view = UpdateView(text, text, current, (s.error,) if s.error else (), True, s.fetch_available, False,
+    versions = arrow(s.new_version, s.new_commit) if s.fetch_available else current
+    view = UpdateView(text, text, versions, (s.error,) if s.error else (), True, s.fetch_available, False,
                       (s.new_version or "") if s.fetch_available else "")
   elif s.fetch_available:
     status = tr("New version available")
     for detail in (s.new_version, s.new_notes[0] if s.new_notes else None):
       if detail:
         status = tr("{} - {}").format(status, detail)
-    view = UpdateView(status, tr("New version available"), arrow(s.new_version), s.new_notes[:MAX_NOTES], True, True, False,
+    view = UpdateView(status, tr("New version available"), arrow(s.new_version, s.new_commit), s.new_notes[:MAX_NOTES], True, True, False,
                       s.new_version or "")
   elif not s.checked:
     text = tr("Not checked yet")
@@ -309,6 +342,7 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
     text = tr("Up to date")
     view = UpdateView(text, text, current, (), True, False, False)
 
+  view = replace(view, installed_version=current, has_update=(s.fetch_available or s.update_ready) and not s.pending_pick)
   busy = s.updater_state in BUSY_STATES
   waiting = pending is not None and not pending.responded and not busy
   if waiting and now - pending.since >= UPDATER_TIMEOUT:
@@ -319,8 +353,8 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
   if busy or waiting or s.pending_pick:
     checking = s.updater_state == "checking..." if busy else pending is None or pending.kind == "check"
     text = tr("Checking...") if checking else tr("Downloading...")
-    if busy and not checking and s.new_version:  # downloading the remote commit
-      return replace(view, status=text, summary=text, versions=arrow(s.new_version), notes=s.new_notes[:MAX_NOTES],
+    if busy and not checking and (s.new_version or s.new_commit):  # downloading the remote commit
+      return replace(view, status=text, summary=text, versions=arrow(s.new_version, s.new_commit), notes=s.new_notes[:MAX_NOTES],
                      can_check=False, can_fetch=False, can_reboot=False, shows_staged_build=False)
     return replace(view, status=text, summary=text, can_check=False, can_fetch=False, can_reboot=False)
   return view

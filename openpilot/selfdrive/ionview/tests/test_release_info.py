@@ -207,10 +207,14 @@ def test_parse_accepts_the_published_shape_and_extra_keys():
     Release(GOOD["version"], GOOD["channel"], GOOD["carrot"], tuple(GOOD["notes_ko"]))
 
 
-def test_the_local_placeholder_is_a_valid_dev_release():
+def test_the_local_manifest_has_a_calendar_release_version():
   release = local_release()
   assert release is not None
-  assert (release.version, release.channel) == ("0.0.0-dev", "dev")
+  year, month, sequence = release.version.split(".")
+  assert len(year) == 4 and year.isascii() and year.isdecimal()
+  assert month in {str(month) for month in range(1, 13)}
+  assert sequence == str(int(sequence)) and int(sequence) > 0
+  assert release.channel == "release"
 
 
 def test_parse_rejects_a_valid_document_over_the_cap():

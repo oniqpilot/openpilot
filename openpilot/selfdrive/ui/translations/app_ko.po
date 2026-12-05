@@ -1855,3 +1855,9 @@ msgstr "가운데선은 차 중앙 · 노란선은 수평선 기준"
 
 msgid "Blue: calibrated horizon"
 msgstr "파란선은 보정된 수평선"
+
+msgid "Version details"
+msgstr "버전 상세"
+
+msgid "Version {}"
+msgstr "버전 {}"

@@ -5,6 +5,7 @@ from openpilot.selfdrive.ionview.update_policy import CHANNEL_BRANCHES
 
 
 @pytest.mark.parametrize("branch,name", [
+  ("release", "Release"),
   ("ionpilot", "Release"),
   ("ionpilot-beta", "Beta"),
   ("ionpilot-staging", "Test"),
@@ -17,6 +18,7 @@ def test_channel_name(branch, name):
 
 
 @pytest.mark.parametrize("branch,version,line", [
+  ("release", "2026.12.1", "Release v2026.12.1"),
   ("ionpilot", "1.4.5", "Release v1.4.5"),
   ("ionpilot-beta", "1.4.5", "Beta v1.4.5"),
   ("ionpilot-staging", "1.4.5", "Test v1.4.5"),

@@ -4,6 +4,7 @@
 
 The language is read when the UI starts, so each language is its own process (hidden window, throwaway params prefix).
 Spinner shots are taken by `spinner` mode because the spinner loads only two font weights.
+Use `update-versions` for the update version comparisons and the device settings capture.
 """
 import json
 import os
@@ -66,40 +67,62 @@ def main(language: str, out_dir: Path, mode: str) -> None:
   os.environ["UPDATER_STAGING_ROOT"] = str(staging)
   os.sync = lambda: None
   from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  from openpilot.selfdrive.ionview.release_info import Release
+  from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as update_screen
   from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_language import IonpilotLanguageBigButton
-  from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import IonpilotUpdateLayout
   from openpilot.selfdrive.ui.mici.layouts.settings.ionview import IonviewConnectLayout
 
-  home = MiciHomeLayout()
   for key, value in (("Version", "0.11.1"), ("GitBranch", "ionpilot"), ("GitCommit", "14e868f0"),
                      ("GitCommitDate", "'1764288000 2026-11-28'")):
     params.put(key, value)
-  home.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
-  gui_app.push_widget(home)
-  home.show_event()
-  run()
-  shot("home")
-  gui_app.pop_widget()
+  if mode != "update-versions":
+    home = MiciHomeLayout()
+    home.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+    gui_app.push_widget(home)
+    home.show_event()
+    run()
+    shot("home")
+    gui_app.pop_widget()
 
-  params.put("GitBranch", "ionpilot")
-  params.put("IonpilotUpdaterPass", {"done": 1, "pick": "ionpilot", "ok": True, "remote": "c" * 40})
-  params.put("IonpilotNewRelease", {"branch": "ionpilot", "commit": "c" * 40, "version": "2026.12.1",
-                                    "notes": ["후방 차량을 더 빨리 보여줘요", "핫스팟에서는 자동으로 받지 않아요"],
-                                    "notes_en": ["Rear vehicles appear sooner", "No automatic downloads on a hotspot"]})
-  card = IonpilotUpdateLayout()
-  gui_app.push_widget(card)
-  run()
-  shot("update-card")
-  gui_app.pop_widget()
-
+  params.put("GitBranch", "release")
+  params.put("IonpilotUpdaterPass", {"done": 1, "pick": "release", "ok": True, "remote": "c" * 40})
   panel = DeviceLayoutMici()
   gui_app.push_widget(panel)
   run()
-  software = next(w for w in panel._scroller.items if type(w).__name__ == "SoftwareInfoLayoutMici")
-  panel._scroller.scroll_to(software.rect.x - 20)
-  run(1.2)
+  update_entry = next(w for w in panel._scroller.items if isinstance(w, update_screen.IonpilotUpdateBigButton))
+  panel._scroller.scroll_to(update_entry.rect.x - 20)
+  run(0.8)
   shot("device-info")
+
+  original_release = update_screen.local_release
+  original_update_allowed = update_screen.update_allowed
+  if mode == "update-versions":
+    update_screen.update_allowed = lambda: True  # the captured actions page models a parked device
+  cases = (("update-normal", "2026.12.1", "2026.12.2"),
+           ("update-equal", "2026.12.1", "2026.12.1"),
+           ("update-dev", "0.0.0-dev", "0.0.0-dev")) if mode == "update-versions" else (("update-card", None, "2026.12.2"),)
+  for name, installed, target in cases:
+    if installed is not None:
+      update_screen.local_release = lambda installed=installed: Release(installed, "release", "0.11.1", ())
+    params.put("IonpilotNewRelease", {"branch": "release", "commit": "c" * 40, "version": target,
+                                      "notes": ["후방 차량을 더 빨리 보여줘요", "핫스팟에서는 자동으로 받지 않아요"],
+                                      "notes_en": ["Rear vehicles appear sooner", "No automatic downloads on a hotspot"]})
+    card = update_screen.IonpilotUpdateLayout()
+    gui_app.push_widget(card)
+    run()
+    shot(name)
+    if name == "update-normal":
+      card._scroller.scroll_to(card._card.rect.width + 4)
+      run(0.8)
+      shot("update-actions")
+    gui_app.pop_widget()
+    run()
+  update_screen.local_release = original_release
+  update_screen.update_allowed = original_update_allowed
+  if mode == "update-versions":
+    return
+
   entry = next(w for w in panel._scroller.items if isinstance(w, IonpilotLanguageBigButton))
   panel._scroller.scroll_to(entry.rect.x - 20) if hasattr(panel._scroller, "scroll_to") else None
   run(1.2)

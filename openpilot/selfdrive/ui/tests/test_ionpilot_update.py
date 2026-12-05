@@ -180,15 +180,15 @@ def test_no_local_release_file():
 INSTALLED, STAGED, REMOTE, NEWER = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
 
-def pass_record(pick="ionpilot", done=0, ok=True, remote=REMOTE) -> dict:
+def pass_record(pick="release", done=0, ok=True, remote=REMOTE) -> dict:
   return {"done": done, "pick": pick, "ok": ok, "remote": remote if ok else None}
 
 
-def staged_record(branch="ionpilot", commit=STAGED, version="2026.12.1", notes=READY_NOTES) -> dict:
+def staged_record(branch="release", commit=STAGED, version="2026.12.1", notes=READY_NOTES) -> dict:
   return {"branch": branch, "commit": commit, "version": version, "notes": list(notes)}
 
 
-def device(branch="ionpilot", commit=INSTALLED, adopted=None, slot=None) -> Params:
+def device(branch="release", commit=INSTALLED, adopted=None, slot=None) -> Params:
   params = Params()
   params.put("GitBranch", branch)
   params.put("GitCommit", commit)
@@ -214,7 +214,7 @@ def test_the_update_card_reads_release_notes_in_the_device_language(language, tr
   params.put("LanguageSetting", language)
   params.put("IonpilotUpdaterPass", pass_record())
   staged = staged_record(notes=("준비",))
-  release = {"branch": "ionpilot", "commit": REMOTE, "version": "2026.12.2", "notes": ["새 버전"]}
+  release = {"branch": "release", "commit": REMOTE, "version": "2026.12.2", "notes": ["새 버전"]}
   if translated:
     staged["notes_en"] = ["Ready"]
     release["notes_en"] = ["New version"]
@@ -232,7 +232,7 @@ S_OLDER = staged_record(commit=STAGED)  # staged B while the remote has C
 
 
 @pytest.mark.parametrize("name,setup,staged,status,buttons_", [
-  ("pending pick", {"slot": "ionpilot-beta", "adopted": "ionpilot"}, None, "확인하는 중…", (False, False, False)),
+  ("pending pick", {"slot": "agnos-stock-test", "adopted": "release"}, None, "확인하는 중…", (False, False, False)),
   ("no pass", {}, None, "확인 전", (True, False, False)),
   ("no pass, staged", {}, S_SAME, "업데이트 준비됨 · 재부팅하면 적용돼요", (True, False, True)),
   ("failed", {"record": pass_record(ok=False), "failed": True}, None, "업데이트를 확인하지 못했어요", (True, False, False)),
@@ -243,12 +243,12 @@ S_OLDER = staged_record(commit=STAGED)  # staged B while the remote has C
   ("staged B, remote C", {"record": pass_record()}, S_OLDER, "업데이트 준비됨 · 재부팅하면 적용돼요", (True, True, True)),
   ("remote is new", {"record": pass_record()}, None, "새 버전 있음", (True, True, False)),
   ("up to date", {"record": pass_record(remote=INSTALLED)}, None, "최신 버전이에요", (True, False, False)),
-  ("same commit, another branch", {"adopted": "ionpilot-beta", "record": pass_record(pick="ionpilot-beta", remote=INSTALLED)}, None,
+  ("same commit, another branch", {"adopted": "agnos-stock-test", "record": pass_record(pick="agnos-stock-test", remote=INSTALLED)}, None,
    "새 버전 있음", (True, True, False)),
   ("staged is what runs", {"record": pass_record(remote=INSTALLED)}, staged_record(commit=INSTALLED), "최신 버전이에요",
    (True, False, False)),
-  ("another pick's pass", {"adopted": "ionpilot-beta", "record": pass_record(pick="ionpilot")}, None, "확인 전", (True, False, False)),
-  ("another pick's build", {"adopted": "ionpilot-beta", "record": pass_record(pick="ionpilot-beta")}, S_SAME, "새 버전 있음",
+  ("another pick's pass", {"adopted": "agnos-stock-test", "record": pass_record(pick="release")}, None, "확인 전", (True, False, False)),
+  ("another pick's build", {"adopted": "agnos-stock-test", "record": pass_record(pick="agnos-stock-test")}, S_SAME, "새 버전 있음",
    (True, True, False)),
   ("busy", {"record": pass_record(), "state": "checking..."}, S_OLDER, "확인하는 중…", (False, False, False)),
 ])
@@ -266,15 +266,16 @@ def test_truth_table(name, setup, staged, status, buttons_):
 
 def test_the_snapshot_reads_the_records_for_the_current_pick():
   params = device()
-  assert read_snapshot(params, None) == snap(updater_state="idle", checked=False)
+  assert read_snapshot(params, None) == snap(updater_state="idle", checked=False, installed_commit=INSTALLED)
   params.put("UpdaterState", "downloading...")
   params.put("UpdateFailedCount", 2)
   params.put("IonpilotUpdaterPass", pass_record(done=5, remote=NEWER))
-  params.put("IonpilotNewRelease", {"branch": "ionpilot", "commit": NEWER, "version": "2026.12.2", "notes": list(NOTES)})
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": NEWER, "version": "2026.12.2", "notes": list(NOTES)})
   params.put("LastUpdateException", "command failed: ['git', 'fetch']\nfatal: unable to access")
   assert read_snapshot(params, S_OLDER) == UpdateSnapshot("downloading...", True, True, True, True, "2026.12.2", NOTES,
                                                           "2026.12.1", READY_NOTES, "command failed: ['git', 'fetch']",
-                                                          channel_missing=False, done=5, pending_pick=False)
+                                                          channel_missing=False, done=5, pending_pick=False,
+                                                          installed_commit=INSTALLED, new_commit=NEWER, ready_commit=STAGED)
 
 
 def test_the_stock_flags_are_not_read():
@@ -287,9 +288,9 @@ def test_the_stock_flags_are_not_read():
 
 
 def test_records_for_another_pick_are_ignored_but_still_acknowledge_requests():
-  params = device(adopted="ionpilot-beta")
-  params.put("IonpilotUpdaterPass", pass_record(pick="ionpilot", done=7, remote=NEWER))
-  params.put("IonpilotNewRelease", {"branch": "ionpilot", "commit": NEWER, "version": "2026.12.2", "notes": []})
+  params = device(adopted="agnos-stock-test")
+  params.put("IonpilotUpdaterPass", pass_record(pick="release", done=7, remote=NEWER))
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": NEWER, "version": "2026.12.2", "notes": []})
   s = read_snapshot(params, None)
   assert (s.fetch_available, s.update_ready, s.checked, s.new_version, s.ready_version) == (False, False, False, None, None)
   assert s.done == 7, "acknowledging a request does not depend on the pick"
@@ -297,13 +298,13 @@ def test_records_for_another_pick_are_ignored_but_still_acknowledge_requests():
 
 def test_release_info_only_for_pick_and_remote_commit():
   """r2 scenario 5, and the release of a remote commit that moved on: neither is this pick's pending version."""
-  params = device(adopted="ionpilot-beta")
-  params.put("IonpilotUpdaterPass", pass_record(pick="ionpilot-beta", remote=NEWER))
-  params.put("IonpilotNewRelease", {"branch": "ionpilot", "commit": NEWER, "version": "LTS", "notes": ["LTS 변경"]})
+  params = device(adopted="agnos-stock-test")
+  params.put("IonpilotUpdaterPass", pass_record(pick="agnos-stock-test", remote=NEWER))
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": NEWER, "version": "LTS", "notes": ["LTS 변경"]})
   assert (read_snapshot(params, None).new_version, read_snapshot(params, None).new_notes) == (None, ())
-  params.put("IonpilotNewRelease", {"branch": "ionpilot-beta", "commit": REMOTE, "version": "OLD", "notes": []})
+  params.put("IonpilotNewRelease", {"branch": "agnos-stock-test", "commit": REMOTE, "version": "OLD", "notes": []})
   assert read_snapshot(params, None).new_version is None
-  params.put("IonpilotNewRelease", {"branch": "ionpilot-beta", "commit": NEWER, "version": "BETA", "notes": []})
+  params.put("IonpilotNewRelease", {"branch": "agnos-stock-test", "commit": NEWER, "version": "BETA", "notes": []})
   assert read_snapshot(params, None).new_version == "BETA"
 
 
@@ -311,13 +312,13 @@ def test_release_info_only_for_pick_and_remote_commit():
 def test_odd_notes_are_ignored(notes):
   params = device()
   params.put("IonpilotUpdaterPass", pass_record())
-  params.put("IonpilotNewRelease", {"branch": "ionpilot", "commit": REMOTE, "version": "2026.12.2", "notes": notes})
+  params.put("IonpilotNewRelease", {"branch": "release", "commit": REMOTE, "version": "2026.12.2", "notes": notes})
   assert read_snapshot(params, None).new_notes == ()
 
 
-@pytest.mark.parametrize("record", [["ionpilot"], {"pick": "ionpilot"}, {"done": "x", "pick": "ionpilot", "ok": True},
-                                    {"done": 3, "ok": True}, {"done": 3, "pick": "ionpilot", "ok": "yes"},
-                                    {"done": 3, "pick": "ionpilot", "ok": True, "remote": 5}])
+@pytest.mark.parametrize("record", [["release"], {"pick": "release"}, {"done": "x", "pick": "release", "ok": True},
+                                    {"done": 3, "ok": True}, {"done": 3, "pick": "release", "ok": "yes"},
+                                    {"done": 3, "pick": "release", "ok": True, "remote": 5}])
 def test_an_odd_pass_record_is_no_record(record):
   params = device()
   params.put("IonpilotUpdaterPass", record)
@@ -327,11 +328,11 @@ def test_an_odd_pass_record_is_no_record(record):
 
 # The names come from the channel-name table (selfdrive/ionview/channels.py): the same English word in every language.
 @pytest.mark.parametrize("adopted,slot,git_branch,value", [
-  ("ionpilot", None, "ionpilot", "Release"),
-  ("ionpilot-beta", "ionpilot-beta", "ionpilot", "Beta"),
-  ("ionpilot", "ionpilot-beta", "ionpilot", "Beta"),          # just picked, not adopted yet: the user's choice
-  ("master", None, "ionpilot", "master"),                     # a stock-selector pick, shown as is
-  (None, None, "ionpilot-staging", "Test"),                   # never picked: the checked-out branch, named but not pickable
+  ("release", None, "release", "Release"),
+  ("agnos-stock-test", "agnos-stock-test", "release", "agnos-stock-test"),
+  ("release", "agnos-stock-test", "release", "agnos-stock-test"),          # just picked, not adopted yet: the user's choice
+  ("master", None, "release", "master"),                     # a stock-selector pick, shown as is
+  (None, None, "feature/staging", "feature/staging"),                   # never picked: show the checked-out branch
   (None, None, "local/dev", "local/dev"),
 ])
 def test_the_channel_row_shows_the_adopted_or_the_pending_pick(adopted, slot, git_branch, value):
@@ -340,7 +341,7 @@ def test_the_channel_row_shows_the_adopted_or_the_pending_pick(adopted, slot, gi
 
 
 def test_ui_resolver_passes_device_type():
-  params = device(branch="ionpilot", adopted="release3")
+  params = device(branch="release", adopted="release3")
   assert effective_pick(params, "tizi") == "release-tizi"
   assert effective_pick(params, "mici") == "release3"
   params.put("IonpilotUpdaterPass", pass_record(pick="release-tizi"))
@@ -353,11 +354,11 @@ def test_ui_resolver_passes_device_type():
 
 def test_write_request_counts_up():
   params = device()
-  assert write_request(params, "check", "ionpilot") == 1
-  assert write_request(params, "fetch", "ionpilot-beta") == 2
-  assert params.get("IonpilotUpdateRequest") == {"id": 2, "kind": "fetch", "pick": "ionpilot-beta"}
+  assert write_request(params, "check", "release") == 1
+  assert write_request(params, "fetch", "agnos-stock-test") == 2
+  assert params.get("IonpilotUpdateRequest") == {"id": 2, "kind": "fetch", "pick": "agnos-stock-test"}
   params.put("IonpilotUpdateRequest", ["odd"])
-  assert write_request(params, "check", "ionpilot") == 1
+  assert write_request(params, "check", "release") == 1
 
 
 def test_request_pending_until_done_id():
@@ -368,7 +369,7 @@ def test_request_pending_until_done_id():
 
 
 def test_pending_pick_shows_checking_and_no_buttons():
-  params = device(adopted="ionpilot", slot="ionpilot-beta")
+  params = device(adopted="release", slot="agnos-stock-test")
   params.put("IonpilotUpdaterPass", pass_record())
   v = card(params, S_OLDER, now=1000.0)
   assert (v.status, buttons(v)) == ("확인하는 중…", (False, False, False)), "no button acts on a pick being adopted"
@@ -382,20 +383,20 @@ def finalized(tmp_path):
   path = tmp_path / "finalized"
   path.mkdir()
   (path / MARKER).touch()
-  write_record(str(path), "ionpilot", STAGED, "2026.12.1", list(READY_NOTES))
+  write_record(str(path), "release", STAGED, "2026.12.1", list(READY_NOTES))
   return path
 
 
 def test_reboot_only_when_installable_on_disk(finalized):
   check = StagedCheck(str(finalized), head=lambda: STAGED)
   params = device()
-  assert buttons(card(params, check("ionpilot")))[2] is True
-  assert check("ionpilot-beta") is None, "a build for another pick"
+  assert buttons(card(params, check("release")))[2] is True
+  assert check("agnos-stock-test") is None, "a build for another pick"
   (finalized / MARKER).unlink()
-  assert check("ionpilot") is None, "no marker"
+  assert check("release") is None, "no marker"
   (finalized / MARKER).touch()
   stale = StagedCheck(str(finalized), head=lambda: NEWER)
-  assert stale("ionpilot") is None, "the record names another commit than the staged tree"
+  assert stale("release") is None, "the record names another commit than the staged tree"
 
 
 def test_reboot_hidden_after_record_removed_even_with_old_pass(finalized):
@@ -404,20 +405,20 @@ def test_reboot_hidden_after_record_removed_even_with_old_pass(finalized):
   check = StagedCheck(str(finalized), head=lambda: STAGED)
   params = device()
   params.put("IonpilotUpdaterPass", pass_record(remote=STAGED))
-  assert buttons(card(params, check("ionpilot"))) == (True, False, True)
+  assert buttons(card(params, check("release"))) == (True, False, True)
   clear_record(str(finalized))
-  assert buttons(card(params, check("ionpilot"))) == (True, True, False), "받기 again: the remote is not what runs"
+  assert buttons(card(params, check("release"))) == (True, True, False), "받기 again: the remote is not what runs"
 
 
 def test_the_check_runs_git_only_when_the_files_change(finalized):
   heads = []
   check = StagedCheck(str(finalized), head=lambda: heads.append(1) or STAGED)
   for _ in range(5):
-    assert check("ionpilot") is not None
+    assert check("release") is not None
   assert len(heads) == 1
-  write_record(str(finalized), "ionpilot", STAGED, "2026.12.2", [])
-  assert check("ionpilot")["version"] == "2026.12.2" and len(heads) == 2
-  assert check.fresh("ionpilot") is not None and len(heads) == 3, "fresh() never uses the cache (the reboot tap)"
+  write_record(str(finalized), "release", STAGED, "2026.12.2", [])
+  assert check("release")["version"] == "2026.12.2" and len(heads) == 2
+  assert check.fresh("release") is not None and len(heads) == 3, "fresh() never uses the cache (the reboot tap)"
 
 
 def test_fetch_offered_after_invalidation_in_manual_mode(finalized):
@@ -429,7 +430,7 @@ def test_fetch_offered_after_invalidation_in_manual_mode(finalized):
   params.put("IonpilotUpdaterPass", pass_record(remote=STAGED))
   clear_record(str(finalized))
   (finalized / MARKER).unlink()
-  v = card(params, StagedCheck(str(finalized), head=lambda: STAGED)("ionpilot"))
+  v = card(params, StagedCheck(str(finalized), head=lambda: STAGED)("release"))
   assert buttons(v) == (True, True, False)
 
 
@@ -498,15 +499,15 @@ def test_the_picker_marks_the_current_channel_in_korean():
 
 
 @pytest.mark.parametrize("record,missing", [
-  (pass_record(pick="ionpilot-beta", remote=None), True),
-  (pass_record(pick="ionpilot-beta"), False),
-  (pass_record(pick="ionpilot-beta", ok=False), False),   # a failed check knows nothing about the remote
-  (pass_record(pick="ionpilot", remote=None), False),     # another pick's pass
+  (pass_record(pick="agnos-stock-test", remote=None), True),
+  (pass_record(pick="agnos-stock-test"), False),
+  (pass_record(pick="agnos-stock-test", ok=False), False),   # a failed check knows nothing about the remote
+  (pass_record(pick="release", remote=None), False),     # another pick's pass
   (None, False),
 ])
 def test_a_channel_the_remote_lacks(record, missing):
-  params = device(adopted="ionpilot-beta")
-  params.put("UpdaterAvailableBranches", "ionpilot")  # the stock list is never read
+  params = device(adopted="agnos-stock-test")
+  params.put("UpdaterAvailableBranches", "release")  # the stock list is never read
   if record is not None:
     params.put("IonpilotUpdaterPass", record)
   assert read_snapshot(params, None).channel_missing is missing
@@ -514,10 +515,10 @@ def test_a_channel_the_remote_lacks(record, missing):
 
 def test_r2_scenario_6_a_failed_check_shows_the_connection_error_not_a_cached_missing_channel():
   """beta was missing on an earlier pass; beta is published; the device is offline and the check fails."""
-  params = device(adopted="ionpilot-beta")
-  params.put("IonpilotUpdaterPass", pass_record(pick="ionpilot-beta", done=1, remote=None))
+  params = device(adopted="agnos-stock-test")
+  params.put("IonpilotUpdaterPass", pass_record(pick="agnos-stock-test", done=1, remote=None))
   assert card(params).status == "이 채널에는 아직 버전이 없어요"
-  params.put("IonpilotUpdaterPass", pass_record(pick="ionpilot-beta", done=2, ok=False))
+  params.put("IonpilotUpdaterPass", pass_record(pick="agnos-stock-test", done=2, ok=False))
   params.put("UpdateFailedCount", 1)
   params.put("LastUpdateException", "command failed: git ls-remote")
   v = card(params)
@@ -536,9 +537,9 @@ def test_a_missing_channel_is_in_korean():
 
 def test_the_snapshot_uses_the_pick_it_is_given():
   """One pick sample per render: the card and 받기's branch come from the same read (gate r4 open item a)."""
-  params = device(adopted="ionpilot-beta")
-  params.put("IonpilotUpdaterPass", pass_record(pick="ionpilot", remote=NEWER))
-  s = read_snapshot(params, None, pick="ionpilot")
+  params = device(adopted="agnos-stock-test")
+  params.put("IonpilotUpdaterPass", pass_record(pick="release", remote=NEWER))
+  s = read_snapshot(params, None, pick="release")
   assert (s.checked, s.fetch_available) == (True, True), "the card for the sampled pick, not a second read (beta)"
 
 
@@ -563,32 +564,32 @@ def test_a_taken_then_interrupted_download_clears_and_offers_download_again():
 def test_ready_is_the_cards_staged_build():
   """Ready (the notice, the prompt) is exactly the card's S: the launcher would install it and it is not what runs."""
   params = device()
-  for record, pick, ready in ((staged_record(), "ionpilot", True),
-                              (None, "ionpilot", False),
-                              (staged_record(commit=INSTALLED), "ionpilot", False),  # what runs: nothing to install
-                              (staged_record(branch="ionpilot-beta"), "ionpilot", False),
-                              (staged_record(branch="ionpilot-beta", commit=INSTALLED), "ionpilot-beta", True)):
+  for record, pick, ready in ((staged_record(), "release", True),
+                              (None, "release", False),
+                              (staged_record(commit=INSTALLED), "release", False),  # what runs: nothing to install
+                              (staged_record(branch="agnos-stock-test"), "release", False),
+                              (staged_record(branch="agnos-stock-test", commit=INSTALLED), "agnos-stock-test", True)):
     staged = upd.ready_build(params, record, pick)
     assert (staged is not None) is ready, (record, pick)
     assert read_snapshot(params, record, pick=pick).update_ready is ready, "one definition for the card and the prompt"
-  staged = upd.ready_build(params, staged_record(), "ionpilot")
-  assert (staged.branch, staged.commit, staged.version) == ("ionpilot", STAGED, "2026.12.1")
+  staged = upd.ready_build(params, staged_record(), "release")
+  assert (staged.branch, staged.commit, staged.version) == ("release", STAGED, "2026.12.1")
 
 
 def test_ready_needs_a_build_unless_the_staged_tree_is_prebuilt(finalized):
   """The launcher builds after the swap when the tree has no `prebuilt` file (launch_chffrplus.sh)."""
   params = device()
   check = StagedCheck(str(finalized), head=lambda: STAGED)
-  assert upd.ready_build(params, check.fresh("ionpilot"), "ionpilot").needs_build is True
+  assert upd.ready_build(params, check.fresh("release"), "release").needs_build is True
   (finalized / "prebuilt").touch()
-  assert upd.ready_build(params, check.fresh("ionpilot"), "ionpilot").needs_build is False
-  assert upd.ready_build(params, staged_record(), "ionpilot").needs_build is True, "unknown: the longer estimate"
+  assert upd.ready_build(params, check.fresh("release"), "release").needs_build is False
+  assert upd.ready_build(params, staged_record(), "release").needs_build is True, "unknown: the longer estimate"
 
 
 def test_the_prompt_says_how_long_from_the_one_estimate():
   from openpilot.selfdrive.ionview.update_apply import APPLY_MINUTES, Staged
   (blo, bhi), (lo, hi) = APPLY_MINUTES[False], APPLY_MINUTES[True]
-  prebuilt, source = Staged("ionpilot", STAGED, needs_build=False), Staged("ionpilot", STAGED, needs_build=True)
+  prebuilt, source = Staged("release", STAGED, needs_build=False), Staged("release", STAGED, needs_build=True)
   assert upd.prompt_text(prebuilt, tr=ko_tr) == f"지금 업데이트할까요?\n약 {blo}–{bhi}분 걸려요"
   assert upd.prompt_text(source, tr=ko_tr) == f"지금 업데이트할까요?\n약 {lo}–{hi}분 걸려요\n(재부팅 후 빌드 포함)"
   for staged in (prebuilt, source):
@@ -597,10 +598,10 @@ def test_the_prompt_says_how_long_from_the_one_estimate():
 
 def test_the_notice_names_the_staged_build():
   from openpilot.selfdrive.ionview.update_apply import Staged
-  assert upd.notice_text(Staged("ionpilot", STAGED, "2026.12.1"), "0.0.0-dev", tr=ko_tr) == \
+  assert upd.notice_text(Staged("release", STAGED, "2026.12.1"), "0.0.0-dev", tr=ko_tr) == \
     ("업데이트 준비됐어요", "0.0.0-dev → 2026.12.1\n눌러서 업데이트")
-  assert upd.notice_text(Staged("ionpilot", STAGED), "0.0.0-dev", tr=ko_tr) == ("업데이트 준비됐어요", "눌러서 업데이트")
-  title, body = upd.notice_text(Staged("ionpilot", STAGED, "2026.12.1"), "0.0.0-dev", tr=lambda text: text)
+  assert upd.notice_text(Staged("release", STAGED), "0.0.0-dev", tr=ko_tr) == ("업데이트 준비됐어요", "눌러서 업데이트")
+  title, body = upd.notice_text(Staged("release", STAGED, "2026.12.1"), "0.0.0-dev", tr=lambda text: text)
   assert title.isascii() and body.isascii()
 
 
@@ -625,3 +626,34 @@ def test_every_atlas_has_the_en_dash():
   """「약 1–3분」: U+2013 goes into every atlas the build generates (assets/fonts/process.py), Latin and Korean."""
   from openpilot.selfdrive.assets.fonts import process
   assert "–" in process.EXTRA_CHARS
+
+
+@pytest.mark.parametrize("current,target,expected", [
+  ("2026.12.1", "2026.12.2", "2026.12.1 → 2026.12.2 (ccccccc)"),
+  ("2026.12.1", "2026.12.1", "2026.12.1 (aaaaaaa) → 2026.12.1 (ccccccc)"),
+  ("0.0.0-dev", "0.0.0-dev", "0.0.0-dev (aaaaaaa) → 0.0.0-dev (ccccccc)"),
+  ("0.0.0-dev", "2026.12.1", "0.0.0-dev (aaaaaaa) → 2026.12.1 (ccccccc)"),
+  ("2026.12.1", "0.0.0-dev", "2026.12.1 (aaaaaaa) → 0.0.0-dev (ccccccc)"),
+  ("2026.12.1", None, "2026.12.1 → ccccccc"),
+])
+def test_the_card_identifies_the_current_and_target_builds(current, target, expected):
+  for fields in (
+    {"fetch_available": True, "new_version": target, "new_commit": "c" * 40},
+    {"update_ready": True, "ready_version": target, "ready_commit": "c" * 40},
+  ):
+    assert update_view(snap(installed_commit="a" * 40, **fields), current, tr=ko_tr).versions == expected
+
+
+@pytest.mark.parametrize("legacy", ["ionpilot", "ionpilot-beta", "ionpilot-staging"])
+def test_legacy_slot_has_release_label_before_adoption(legacy):
+  params = Params()
+  params.put("GitBranch", "local/dev")
+  params.put("UpdaterTargetBranch", legacy)
+  assert channel_value(shown_pick(params)) == "Release"
+
+
+def test_notice_distinguishes_an_equal_version():
+  from openpilot.selfdrive.ionview.update_apply import Staged
+
+  staged = Staged("release", STAGED, "0.0.0-dev")
+  assert upd.notice_text(staged, "0.0.0-dev", tr=ko_tr)[1] == "0.0.0-dev (bbbbbbb)\n눌러서 업데이트"
