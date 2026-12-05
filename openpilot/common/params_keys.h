@@ -463,6 +463,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IonviewBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"IonviewBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
     {"IonviewBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
+    {"WebRoadCameraPairing", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
+    {"WebRoadCameraPairingFailures", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"IonpilotWebTerminalAllowed", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // device screen only; off after every boot
     // ionpilot: phone setup window (selfdrive/ionview_setup/setupd.py), opened by the device guide, closed by setupd
     {"IonviewSetupOpen", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},

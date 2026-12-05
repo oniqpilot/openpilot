@@ -13,12 +13,16 @@
     <p class="instruction">차량을 P에 놓고 정차한 뒤, 차량 중심과 수평선에 맞춰 기기를 조정하세요.</p>
     <div class="camera" id="camera">
       <canvas id="frame" aria-label="앞 카메라 실시간 영상과 정렬 안내선"></canvas>
-      <p id="placeholder">카메라 연결 중…</p>
+      <p id="placeholder">기기에서 웹 앞 카메라 허용을 켜고 PIN을 입력하세요.</p>
     </div>
-    <div class="controls">
-      <p id="status" role="status" aria-live="polite">카메라 연결 중…</p>
-      <button id="toggle" type="button">영상 중지</button>
-    </div>
+    <form id="pairing" class="pairing" autocomplete="off">
+      <label for="pin">기기에 표시된 PIN</label>
+      <div class="controls">
+        <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" placeholder="4자리 숫자" required aria-describedby="status">
+        <button id="toggle" type="submit">영상 시작</button>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite">기기에서 웹 앞 카메라 허용을 켜고 PIN을 입력하세요.</p>
     <ul class="legend" aria-label="안내선 설명">
       <li><span class="line center"></span>차량 중심</li>
       <li><span class="line target"></span>목표 수평선 · 허용 범위</li>

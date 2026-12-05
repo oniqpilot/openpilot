@@ -1,13 +1,21 @@
 import asyncio
+from dataclasses import asdict
+import math
 import struct
 import time
 from types import SimpleNamespace
 
+import cv2
+import numpy as np
 import pytest
-from aiohttp import WSMsgType, web
+from aiohttp import WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
+from openpilot.common.road_camera_pairing import FAILURES_PARAM, PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
+from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.carrot.server.features import road_camera
+from openpilot.selfdrive.carrot.server.services.params import set_param_value
+from openpilot.selfdrive.carrot.server.services.road_camera_jpeg import encode_frame
 
 
 class VehicleState:
@@ -67,6 +75,90 @@ def test_idle_needs_current_device_and_ignition_evidence():
   assert not road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
 
 
+@pytest.mark.parametrize("fault", ["device-stale", "device-invalid", "panda-unknown", "panda-invalid"])
+def test_vehicle_evidence_rejects_unsafe_state(fault):
+  sm = VehicleState()
+  now = sm.logMonoTime["deviceState"]
+  boot = sm.logMonoTime["pandaStates"]
+  assert road_camera.can_stream(sm, now, boot)
+  if fault == "device-stale":
+    sm.logMonoTime["deviceState"] -= 1_600_000_000
+  elif fault == "device-invalid":
+    sm.valid["deviceState"] = False
+  elif fault == "panda-unknown":
+    sm["pandaStates"][0].pandaType = "unknown"
+  else:
+    sm.valid["pandaStates"] = False
+  assert not road_camera.can_stream(sm, now, boot)
+
+
+def test_encode_padded_nv12():
+  width, height, stride = 1344, 760, 1408
+  uv_offset = stride * 768
+  pixels = bytearray(uv_offset + stride * (height // 2))
+  y = np.ndarray((height, stride), dtype=np.uint8, buffer=pixels)
+  y[:, :width // 2] = 64
+  y[:, width // 2:width] = 192
+  uv = np.ndarray((height // 2, stride), dtype=np.uint8, buffer=pixels, offset=uv_offset)
+  uv[:, :width] = 128
+  jpeg = encode_frame(SimpleNamespace(width=width, height=height, stride=stride, uv_offset=uv_offset, data=pixels))
+  img = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+  assert img.shape == (434, 768, 3)
+  assert np.allclose(img[217, 100], 56, atol=4)
+  assert np.allclose(img[217, 700], 205, atol=4)
+
+
+class MemoryParams(dict):
+  def put(self, key, value):
+    self[key] = value
+
+
+@pytest.fixture
+def pairing_store(monkeypatch):
+  params = MemoryParams()
+  monkeypatch.setattr(road_camera, "pairing_params", lambda: params)
+  return params
+
+
+def enable_pairing(params, now_ns=None):
+  now_ns = pairing_time_ns() if now_ns is None else now_ns
+  pairing = RoadCameraPairing.issue(now_ns, True)
+  params.put(PAIRING_PARAM, asdict(pairing))
+  return road_camera.PROTOCOL, f"pin-{pairing.pin}"
+
+
+def test_no_opt_in_expiry_wrong_pin_and_lockout(pairing_store, monkeypatch):
+  async def exercise():
+    app = web.Application()
+    road_camera.register(app)
+    async with TestClient(TestServer(app)) as client:
+      async def forbidden(protocols=(), path="/ws/road-camera"):
+        with pytest.raises(WSServerHandshakeError) as exc:
+          await client.ws_connect(path, protocols=protocols)
+        assert exc.value.status == 403
+
+      await forbidden((road_camera.PROTOCOL, "pin-0000"))
+      await forbidden(path="/ws/camera/road")
+      expired = enable_pairing(pairing_store, now_ns=pairing_time_ns() - 601_000_000_000)
+      await forbidden(expired)
+      correct = enable_pairing(pairing_store)
+      with monkeypatch.context() as patch:
+        patch.setattr(RoadCameraPairing, "owner_alive", lambda _: False)
+        await forbidden(correct)
+      await forbidden((road_camera.PROTOCOL,))
+      assert FAILURES_PARAM not in pairing_store
+      wrong = (road_camera.PROTOCOL, "pin-0001" if correct[1] == "pin-0000" else "pin-0000")
+      for attempt in range(1, 6):
+        await forbidden(wrong)
+        assert pairing_store[FAILURES_PARAM]["count"] == attempt
+      await forbidden(correct)
+      assert pairing_store[FAILURES_PARAM]["count"] == 5
+      new_credentials = enable_pairing(pairing_store)
+      assert road_camera.authorize(pairing_store, new_credentials).pin == new_credentials[1][4:]
+
+  asyncio.run(exercise())
+
+
 class CameraProcess:
   def __init__(self):
     self.stdout = asyncio.StreamReader()
@@ -81,10 +173,13 @@ class CameraProcess:
     assert self.stopped.is_set()
 
 
-@pytest.mark.parametrize("action", ["denied", "shift", "stale", "close", "shutdown"])
-def test_camera_websocket_lifecycle(monkeypatch, action):
+@pytest.mark.parametrize("action", ["denied", "shift", "stale", "ignition", "revoked", "expiry", "close", "shutdown"])
+def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action):
   async def exercise():
     sm = VehicleState()
+    sm.valid["liveCalibration"] = sm.alive["liveCalibration"] = True
+    sm.values["liveCalibration"] = SimpleNamespace(calStatus="calibrated", rpyCalib=(0, 0.08, 0))
+    protocols = enable_pairing(pairing_store)
     monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
     workers = []
 
@@ -99,7 +194,7 @@ def test_camera_websocket_lifecycle(monkeypatch, action):
 
     app = web.Application()
     road_camera.register(app)
-    async with TestClient(TestServer(app)) as client, client.ws_connect("/ws/road-camera") as ws:
+    async with TestClient(TestServer(app)) as client, client.ws_connect("/ws/road-camera", protocols=protocols) as ws:
       assert (await ws.receive_json(timeout=2))["type"] == "status"
       if action == "denied":
         assert (await ws.receive_json(timeout=2))["message"] == road_camera.PARK_REQUIRED
@@ -108,16 +203,29 @@ def test_camera_websocket_lifecycle(monkeypatch, action):
         return
 
       assert (await ws.receive_json(timeout=2))["type"] == "status"
-      assert (await ws.receive_json(timeout=2))["type"] == "guide"
+      guide = await ws.receive_json(timeout=2)
+      assert guide["type"] == "guide"
+      assert guide["top"] < guide["target"] < guide["bottom"]
+      camera = DEVICE_CAMERAS["mici", "os04c10"].fcam
+      horizon = 0.5 - (camera.focal_length / camera.height) * math.tan(0.08)
+      assert guide["horizon"] == pytest.approx([horizon, horizon])
       assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
       assert len(workers) == 1
       assert not workers[0].stopped.is_set()
-      if action in ("shift", "stale"):
+      if action in ("shift", "stale", "ignition", "revoked", "expiry"):
         if action == "shift":
           sm["carState"].gearShifter = "drive"
-        else:
+        elif action == "stale":
           sm.car_age_ns = 300_000_000
-        assert (await ws.receive_json(timeout=2))["message"] == road_camera.PARK_REQUIRED
+        elif action == "ignition":
+          sm["pandaStates"][0].ignitionLine = False
+        elif action == "revoked":
+          pairing_store.pop(PAIRING_PARAM)
+        else:
+          current_clock = pairing_time_ns()
+          monkeypatch.setattr(road_camera, "pairing_time_ns", lambda: current_clock + 601_000_000_000)
+        expected = road_camera.PAIRING_REQUIRED if action in ("revoked", "expiry") else road_camera.PARK_REQUIRED
+        assert (await ws.receive_json(timeout=2))["message"] == expected
         assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
       elif action == "close":
         await ws.close()
@@ -127,3 +235,9 @@ def test_camera_websocket_lifecycle(monkeypatch, action):
       assert not app[road_camera.ACTIVE]
 
   asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("key", [PAIRING_PARAM, FAILURES_PARAM])
+def test_generic_web_params_cannot_write_pairing(key):
+  with pytest.raises(ValueError, match="controlled internally"):
+    set_param_value(key, {})

@@ -1,11 +1,15 @@
+from dataclasses import asdict
+
 import capnp
 import pyray as rl
 from msgq.visionipc import VisionStreamType
 
 from openpilot.cereal import log
+from openpilot.common.road_camera_pairing import PAIRING_PARAM, RoadCameraPairing, pairing_time_ns
 from openpilot.common.road_camera_preview import calibrated_rpy, camera_guide_geometry
 from openpilot.common.road_camera_preview import horizon_y as horizon_y
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.common.vehicle_parked import car_state_park_status
 from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
@@ -56,6 +60,29 @@ def draw_guide(rect, camera, rpy, pitch_limits=PITCH_LIMITS):
 
 
 class RoadCameraDialog(NavWidget):
+  _web_pairing: RoadCameraPairing | None = None
+
+  @staticmethod
+  def can_pair():
+    parked = car_state_park_status(ui_state.sm)
+    return parked is True or (parked is None and not ui_state.ignition and not ui_state.started)
+
+  def _stop_web_pairing(self):
+    if self._web_pairing is not None:
+      ui_state.params_memory.remove(PAIRING_PARAM)
+      self._web_pairing = None
+
+  def _toggle_web_pairing(self):
+    if self._web_pairing is not None:
+      self._stop_web_pairing()
+    elif self.can_pair():
+      pairing = RoadCameraPairing.issue(pairing_time_ns(), ui_state.ignition)
+      ui_state.params_memory.put(PAIRING_PARAM, asdict(pairing))
+      self._web_pairing = pairing
+
+  def _pairing_rect(self):
+    return rl.Rectangle(self._rect.x + 4, self._rect.y + 2, 210, 40)
+
   @staticmethod
   def can_open():
     sm = ui_state.sm
@@ -83,6 +110,7 @@ class RoadCameraDialog(NavWidget):
 
   def show_event(self):
     super().show_event()
+    ui_state.params_memory.remove(PAIRING_PARAM)
     ui_state.params.put_bool("IsDriverViewEnabled", True)
     device.set_override_interactive_timeout(300)
     self._active = True
@@ -92,6 +120,7 @@ class RoadCameraDialog(NavWidget):
     self._stop_preview()
 
   def _stop_preview(self):
+    self._stop_web_pairing()
     if self._active:
       self._active = False
       ui_state.params.put_bool("IsDriverViewEnabled", False)
@@ -99,6 +128,8 @@ class RoadCameraDialog(NavWidget):
       self._camera.close()
 
   def _update_state(self):
+    if self._web_pairing is not None and (not self.can_pair() or not self._web_pairing.valid(pairing_time_ns(), ui_state.ignition)):
+      self._stop_web_pairing()
     if not self.can_open():
       self._stop_preview()
     if not self._active:
@@ -113,6 +144,8 @@ class RoadCameraDialog(NavWidget):
     if mouse_pos.x >= self._rect.x + self._rect.width - 72 and mouse_pos.y <= self._rect.y + 44:
       if gui_app.get_active_widget() is self:
         self._finish_dismissal()
+    elif rl.check_collision_point_rec(mouse_pos, self._pairing_rect()):
+      self._toggle_web_pairing()
     else:
       self._guide_visible = not self._guide_visible
 
@@ -135,6 +168,11 @@ class RoadCameraDialog(NavWidget):
         rl.end_scissor_mode()
     else:
       gui_label(rect, tr("camera starting"), font_size=28, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+
+    pairing_rect = self._pairing_rect()
+    rl.draw_rectangle_rounded(pairing_rect, 0.45, 8, rl.Color(0, 0, 0, 220))
+    pairing_label = f"PIN {self._web_pairing.pin} · 끄기" if self._web_pairing else "웹 앞 카메라 허용"
+    gui_label(pairing_rect, pairing_label, font_size=16, alignment=TextAlignment.CENTER)
 
     close = rl.Rectangle(rect.x + rect.width - 72, rect.y + 2, 68, 40)
     rl.draw_rectangle_rounded(close, 0.45, 8, rl.Color(0, 0, 0, 200))

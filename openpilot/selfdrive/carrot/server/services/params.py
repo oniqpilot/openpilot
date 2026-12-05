@@ -12,6 +12,8 @@ import threading
 import zlib
 from typing import Any, Dict, List, Optional
 
+from openpilot.common.road_camera_pairing import FAILURES_PARAM, PAIRING_PARAM
+
 try:
   import brotli
 except Exception:
@@ -404,8 +406,8 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
     params.put(key, str(value))
 
 
-# Only the device screen turns these on: the web must not grant itself the web terminal.
-DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed"})
+# Keep these session permissions outside generic web parameter writes.
+DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAILURES_PARAM})
 INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "IonviewSetupOpen"}) | DEVICE_ONLY_PARAMS
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
 

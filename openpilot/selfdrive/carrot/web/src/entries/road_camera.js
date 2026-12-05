@@ -3,6 +3,9 @@ const context = canvas.getContext("2d");
 const status = document.getElementById("status");
 const placeholder = document.getElementById("placeholder");
 const toggle = document.getElementById("toggle");
+const pairingForm = document.getElementById("pairing");
+const pin = document.getElementById("pin");
+const readyMessage = "기기에서 ‘웹 앞 카메라 허용’을 켠 뒤 표시된 PIN 4자리를 입력하세요.";
 let socket = null;
 let guide = null;
 let generation = 0;
@@ -23,7 +26,9 @@ function stop(message) {
   const previous = socket;
   socket = null;
   if (previous) previous.close();
-  toggle.textContent = "영상 다시 시작";
+  toggle.textContent = "영상 시작";
+  pin.disabled = false;
+  toggle.disabled = document.hidden;
   clearFrame(message);
 }
 
@@ -59,14 +64,20 @@ function drawGuide() {
 
 function start() {
   if (document.hidden || socket) return;
+  if (!/^[0-9]{4}$/.test(pin.value)) {
+    clearFrame("기기에 표시된 PIN 4자리를 입력하세요.");
+    pin.focus();
+    return;
+  }
   guide = null;
   const current = ++generation;
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/road-camera`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/road-camera`, ["road-camera-v1", `pin-${pin.value}`]);
   socket = ws;
   ws.binaryType = "blob";
   lastFrameAt = performance.now();
   clearFrame("카메라 연결 중…");
   toggle.textContent = "영상 중지";
+  pin.disabled = true;
   ws.onmessage = async ({ data }) => {
     if (current !== generation) return;
     if (typeof data === "string") {
@@ -101,16 +112,21 @@ function start() {
     if (current === generation) stop(placeholder.hidden ? "연결이 종료되었습니다. 정차 상태를 확인하고 다시 시작해 주세요." : status.textContent);
   };
   ws.onerror = () => {
-    if (current === generation) stop("카메라에 연결할 수 없습니다. 정차 상태와 네트워크를 확인해 주세요.");
+    if (current === generation) stop("연결할 수 없습니다. 기기의 웹 앞 카메라 허용과 PIN, 정차 상태를 확인하세요. PIN을 5회 틀리면 기기에서 다시 허용해야 합니다.");
   };
 }
 
-toggle.addEventListener("click", () => socket ? stop("영상이 중지되었습니다.") : start());
+pairingForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (socket) stop("영상이 중지되었습니다.");
+  else start();
+});
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stop("화면을 벗어나 영상이 중지되었습니다. 다시 시작해 주세요.");
+  if (document.hidden) stop("화면을 벗어나 영상이 중지되었습니다. PIN을 확인하고 영상을 시작하세요.");
+  else toggle.disabled = false;
 });
 window.addEventListener("pagehide", () => stop("영상이 중지되었습니다."));
 setInterval(() => {
   if (socket && performance.now() - lastFrameAt > 5000) stop("영상 수신이 지연되어 중지되었습니다. 다시 시작해 주세요.");
 }, 1000);
-start();
+stop(readyMessage);

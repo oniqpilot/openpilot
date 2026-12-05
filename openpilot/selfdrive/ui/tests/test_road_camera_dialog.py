@@ -1,4 +1,5 @@
 import math
+import time
 from types import SimpleNamespace
 
 import pyray as rl
@@ -87,6 +88,7 @@ class Telemetry(dict):
     )
     self.alive = {"carState": True, "liveCalibration": True}
     self.valid = self.alive.copy()
+    self.logMonoTime = {"carState": time.monotonic_ns()}
 
 
 @pytest.fixture
@@ -100,6 +102,7 @@ def preview(monkeypatch, mocker):
   monkeypatch.setattr(road, "device", mocker.Mock())
   monkeypatch.setattr(road.ui_state, "params", mocker.Mock(get=lambda _: None))
   monkeypatch.setattr(road.ui_state, "sm", Telemetry())
+  monkeypatch.setattr(road.ui_state, "params_memory", mocker.Mock())
   monkeypatch.setattr(road.ui_state, "ignition", True)
   monkeypatch.setattr(road.ui_state, "_offroad_transition_callbacks", [])
   dialog = road.RoadCameraDialog()
@@ -214,3 +217,26 @@ def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
   preview._render(preview.rect)
   draw_line.assert_not_called()
   assert video_draw.call_count == 3
+
+
+def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
+  memory = road.ui_state.params_memory
+  assert preview._web_pairing is None
+  memory.remove.assert_called_once_with(road.PAIRING_PARAM)
+  monkeypatch.setattr(road.NavWidget, "_update_state", mocker.Mock())
+
+  preview._handle_mouse_release(rl.Vector2(30, 20))
+  first = memory.put.call_args.args[1]
+  assert first["pin"].isascii() and first["pin"].isdecimal() and len(first["pin"]) == 4
+
+  preview._handle_mouse_release(rl.Vector2(30, 20))
+  assert preview._web_pairing is None
+
+  road.ui_state.sm.logMonoTime["carState"] = time.monotonic_ns()
+  preview._handle_mouse_release(rl.Vector2(30, 20))
+  assert memory.put.call_args.args[1]["generation"] != first["generation"]
+  road.ui_state.sm["carState"].gearShifter = "drive"
+  mocker.patch.object(preview, "_finish_dismissal")
+  preview._update_state()
+  memory.remove.assert_called_with(road.PAIRING_PARAM)
+  assert preview._web_pairing is None
