@@ -22,7 +22,7 @@ from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
-from openpilot.selfdrive.ionview.parked_update import (SCREEN_KEY, accept_apply, ignition_is_off, parked_screen_active, screen_params,
+from openpilot.selfdrive.ionview.parked_update import (SCREEN_KEY, accept_apply, offroad_source_ready, parked_screen_active, screen_params,
                                                       update_allowed)
 from openpilot.selfdrive.ionview.staged_record import git_out, installable_record, overlay_fresh
 from openpilot.selfdrive.ionview.update_policy import adopt_target, reseed_target, resolve_pick
@@ -256,7 +256,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
     parked_status = car_state_park_status(sm)
     parked_session = parked_screen_active(update_screen, ui is not None and ui.is_alive(), parked_status is True)
     should_run_updated = enable_updated(started, params, sm["carParams"], parked_session=parked_session,
-                                        parked_status=parked_status, ignition_off=ignition_is_off(sm))
+                                        parked_status=parked_status, offroad_source_ok=offroad_source_ready(sm))
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
                    should_run={"updated": should_run_updated})
 

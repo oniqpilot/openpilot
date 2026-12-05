@@ -433,13 +433,13 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
 
   vehicle = {"gear": "park", "speed": 0.0, "age_ns": 1_000_000_000}
 
-  def publish_car_state(*, started=None):
+  def publish_car_state():
     sample = messaging.new_message("carState", valid=True)
     sample.logMonoTime -= vehicle["age_ns"]
     sample.carState.gearShifter = vehicle["gear"]
     sample.carState.vEgo = vehicle["speed"]
     device = messaging.new_message("deviceState", valid=True)
-    device.deviceState.started = ui_state.started if started is None else started
+    device.deviceState.started = ui_state.started
     panda = messaging.new_message("pandaStates", 1, valid=True)
     panda.logMonoTime = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
     panda.pandaStates[0].pandaType = "cuatro"
@@ -582,11 +582,13 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     params.remove("DoReboot")
     screen.apply_controller = screen.ApplyController()
     with MonkeyPatch.context() as patch:
-      def publish_started_drive(_timeout):
-        vehicle.update(age_ns=0)
-        publish_car_state(started=True)
+      def publish_started_only(_timeout):
+        # Keep the stale carState and ignition-off Panda message from the last offroad frame.
+        device = messaging.new_message("deviceState", valid=True)
+        device.deviceState.started = True
+        ui_state.sm.update_msgs(time.monotonic(), [device])
 
-      patch.setattr(ui_state.sm, "update", publish_started_drive)
+      patch.setattr(ui_state.sm, "update", publish_started_only)
       out["apply_during_start_transition"] = screen.apply_controller.confirm((branch, remote_c))
     assert ui_state.is_offroad(), "the UI's derived state has not caught up to deviceState"
 

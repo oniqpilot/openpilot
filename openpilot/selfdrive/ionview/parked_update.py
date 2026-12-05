@@ -1,4 +1,5 @@
 """Short-lived update-screen permission and a one-shot apply request."""
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -29,13 +30,20 @@ def ignition_is_off(sm) -> bool:
   )
 
 
-def offroad_update_allowed(started: bool, parked_status: bool | None, ignition_off: bool) -> bool:
-  return not started and parked_status is not False and ignition_off
+def offroad_source_ready(sm) -> bool:
+  # NOBOARD deliberately lacks both publishers. A previously observed source can never use this exception.
+  if os.getenv("NOBOARD") is not None and not (sm.seen["pandaStates"] or sm.seen["carState"]):
+    return True
+  return ignition_is_off(sm)
+
+
+def offroad_update_allowed(started: bool, parked_status: bool | None, offroad_source_ok: bool) -> bool:
+  return not started and parked_status is not False and offroad_source_ok
 
 
 def update_allowed(sm) -> bool:
   parked_status = car_state_park_status(sm)
-  return parked_status is True or offroad_update_allowed(sm["deviceState"].started, parked_status, ignition_is_off(sm))
+  return parked_status is True or offroad_update_allowed(sm["deviceState"].started, parked_status, offroad_source_ready(sm))
 
 
 def screen_params() -> Params:

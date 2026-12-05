@@ -73,8 +73,8 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 def enable_updated(started: bool, params: Params, CP: car.CarParams, *, parked_session: bool = False,
-                   parked_status: bool | None = None, ignition_off: bool = False) -> bool:
-  return (parked_session or offroad_update_allowed(started, parked_status, ignition_off)) and params.get_bool("SoftwareMenu")
+                   parked_status: bool | None = None, offroad_source_ok: bool = False) -> bool:
+  return (parked_session or offroad_update_allowed(started, parked_status, offroad_source_ok)) and params.get_bool("SoftwareMenu")
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)

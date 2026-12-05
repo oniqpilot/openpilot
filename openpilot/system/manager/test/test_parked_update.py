@@ -56,17 +56,17 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   parked = car_state()
   moving = car_state("drive", 1.)
 
-  def may_run(sm, ui_running=True, started=True, ignition_off=False):
+  def may_run(sm, ui_running=True, started=True, offroad_source_ok=False):
     status = car_state_park_status(sm)
     active = parked_update.parked_screen_active(params, ui_running, status is True)
-    return enable_updated(started, params, cp, parked_session=active, parked_status=status, ignition_off=ignition_off)
+    return enable_updated(started, params, cp, parked_session=active, parked_status=status, offroad_source_ok=offroad_source_ok)
 
-  assert may_run(parked, started=False, ignition_off=True)
+  assert may_run(parked, started=False, offroad_source_ok=True)
   unsafe = car_state("drive", valid=False)
-  assert not may_run(unsafe, started=False, ignition_off=True)
-  assert not may_run(moving, started=False, ignition_off=True)
+  assert not may_run(unsafe, started=False, offroad_source_ok=True)
+  assert not may_run(moving, started=False, offroad_source_ok=True)
   unsafe.logMonoTime["carState"] = 1
-  assert may_run(unsafe, started=False, ignition_off=True)
+  assert may_run(unsafe, started=False, offroad_source_ok=True)
   assert not may_run(unsafe, started=False)
   assert not may_run(unsafe)
   assert not may_run(parked)
@@ -81,7 +81,7 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   assert params.get(parked_update.SCREEN_KEY) == now
   params.put("SoftwareMenu", 0)
   assert not may_run(parked)
-  assert not may_run(parked, started=False, ignition_off=True)
+  assert not may_run(parked, started=False, offroad_source_ok=True)
   params.put("SoftwareMenu", 1)
   screen.update(False, now)
   assert params.get(parked_update.SCREEN_KEY) is None
@@ -123,15 +123,19 @@ def test_stale_apply_is_consumed_without_reboot(tmp_path):
   assert params.get(parked_update.APPLY_KEY) is None
 
 
-def device_snapshot(*, started=False, ignition_on=False, panda_stamp=None, gear="drive", speed=2.0,
-                    car_valid=True, car_stamp=None, danger=False):
+def device_snapshot(*, started=False, ignition_on=False, ignition_line=False, panda_stamp=None, gear="drive", speed=2.0,
+                    car_valid=True, car_stamp=None, danger=False, no_sources=False):
   device = messaging.new_message("deviceState", valid=True)
   device.deviceState.started = started
   if danger:
     device.deviceState.thermalStatus = "danger"
 
+  if no_sources:
+    return [device]
+
   panda = messaging.new_message("pandaStates", 1, valid=True)
   panda.pandaStates[0].pandaType = "cuatro"
+  panda.pandaStates[0].ignitionLine = ignition_line
   panda.pandaStates[0].ignitionCan = ignition_on
   panda.logMonoTime = (time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
                        if panda_stamp is None else panda_stamp)
@@ -186,13 +190,22 @@ def run_manager(monkeypatch, tmp_path):
   return run
 
 
-@pytest.mark.parametrize("ignition_on,car_stamp,approved", [
-  (True, None, False),
-  (True, 1, False),
-  (False, None, False),
-  (False, 1, True),
+@pytest.mark.parametrize("snapshot,noboard,approved", [
+  pytest.param({"ignition_on": True}, False, False, id="fresh-drive-ignition-on"),
+  pytest.param({"ignition_on": True, "car_stamp": 1}, False, False, id="stale-drive-can-ignition"),
+  pytest.param({"ignition_line": True, "car_stamp": 1}, False, False, id="stale-drive-line-ignition"),
+  pytest.param({}, False, False, id="fresh-drive-ignition-off"),
+  pytest.param({"car_stamp": 1}, False, True, id="stale-drive-ignition-off"),
+  pytest.param({"no_sources": True}, False, False, id="missing-sources"),
+  pytest.param({"no_sources": True}, True, True, id="noboard-no-sources"),
+  pytest.param({"ignition_line": True, "car_stamp": 1}, True, False, id="noboard-with-ignition-source"),
+  pytest.param({"started": True, "no_sources": True}, True, False, id="noboard-started"),
 ])
-def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path, ignition_on, car_stamp, approved):
+def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path, snapshot, noboard, approved):
+  if noboard:
+    monkeypatch.setenv("NOBOARD", "1")
+  else:
+    monkeypatch.delenv("NOBOARD", raising=False)
   finalized = tmp_path / "finalized"
   finalized.mkdir()
   (finalized / staged_record.MARKER).touch()
@@ -203,9 +216,10 @@ def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path
   monkeypatch.setattr(manager, "overlay_fresh", lambda _: True)
   params = Params()
   params.put("GitBranch", branch)
+  params.put("SoftwareMenu", 1)
   params.put(parked_update.APPLY_KEY, {"time": parked_update.monotonic_ms(), "branch": branch, "commit": commit})
 
-  run_manager(lambda: device_snapshot(ignition_on=ignition_on, car_stamp=car_stamp))
+  assert run_manager(lambda: device_snapshot(**snapshot)) == [approved]
 
   assert params.get(parked_update.APPLY_KEY) is None
   assert params.get_bool("DoReboot") is approved
