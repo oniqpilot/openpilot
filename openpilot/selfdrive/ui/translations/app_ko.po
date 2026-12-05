@@ -1846,3 +1846,12 @@ msgstr "아이온뷰에서 첫 설정을 이어가세요. 시작하면 아이온
 #: openpilot/selfdrive/ui/widgets/carrot_web_dialog.py:51
 msgid "ONIQPILOT Web"
 msgstr "오닉파일럿 웹"
+
+msgid "road camera preview"
+msgstr "앞 카메라"
+
+msgid "Center: vehicle center   ·   Yellow: target horizon"
+msgstr "가운데선은 차 중앙 · 노란선은 수평선 기준"
+
+msgid "Blue: calibrated horizon"
+msgstr "파란선은 보정된 수평선"

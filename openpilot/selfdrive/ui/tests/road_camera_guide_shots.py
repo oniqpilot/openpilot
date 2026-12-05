@@ -1,0 +1,67 @@
+"""Render a synthetic C4 road-camera preview. Run with an output directory as the only argument."""
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pyray as rl
+from pytest import MonkeyPatch
+
+os.environ["SCALE"] = "1"
+os.environ["BIG"] = "0"
+
+
+def main(output: Path):
+  from openpilot.common.prefix import OpenpilotPrefix
+
+  with OpenpilotPrefix():
+    from openpilot.system.hardware import HARDWARE
+
+    with MonkeyPatch.context() as patch:
+      patch.setattr(HARDWARE, "get_device_type", lambda: "mici")
+      from openpilot.selfdrive.ui.mici.onroad import road_camera_dialog as road
+    from openpilot.system.ui.lib.multilang import multilang
+
+    class SampleCamera:
+      frame = SimpleNamespace(width=1344, height=760)
+
+      def _render(self, rect):
+        r = road.video_rect(rect, self.frame.width, self.frame.height)
+        rl.draw_rectangle_gradient_v(int(r.x), int(r.y), int(r.width), 118, rl.Color(38, 69, 107, 255),
+                                     rl.Color(126, 155, 170, 255))
+        rl.draw_rectangle_gradient_v(int(r.x), int(r.y + 118), int(r.width), 122, rl.Color(85, 92, 80, 255),
+                                     rl.Color(30, 33, 38, 255))
+        road.gui_label(rl.Rectangle(r.x + 12, 12, 145, 28), "합성 영상", font_size=16)
+
+    output.mkdir(parents=True, exist_ok=True)
+    multilang.change_language("main_ko", persist=False)
+    rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+    road.gui_app.init_window("Road camera guide")
+    try:
+      dialog = road.RoadCameraDialog()
+      dialog._camera.close()
+      dialog._camera = SampleCamera()
+      rect = rl.Rectangle(0, 0, road.gui_app.width, road.gui_app.height)
+      dialog.set_rect(rect)
+      dialog._active = True
+      for name, rpy in (("guide-on-target", None), ("guide-on-calibrated", (0, 0.09, 0)), ("guide-off", None)):
+        dialog._saved_rpy = rpy
+        if name == "guide-off":
+          dialog._handle_mouse_release(rl.Vector2(268, 120))
+        rl.begin_drawing()
+        rl.clear_background(rl.BLACK)
+        dialog._render(rect)
+        rl.rl_draw_render_batch_active()
+        image = rl.load_image_from_screen()
+        rl.end_drawing()
+        try:
+          if not rl.export_image(image, str(output / f"{name}.png")):
+            raise RuntimeError(f"Could not export {name}")
+        finally:
+          rl.unload_image(image)
+    finally:
+      rl.close_window()
+
+
+if __name__ == "__main__":
+  main(Path(sys.argv[1]).resolve())

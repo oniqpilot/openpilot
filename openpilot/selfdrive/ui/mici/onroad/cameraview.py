@@ -105,7 +105,7 @@ else:
 
 
 class CameraView(Widget):
-  def __init__(self, name: str, stream_type: VisionStreamType):
+  def __init__(self, name: str, stream_type: VisionStreamType, *, track_offroad_transition: bool = True):
     super().__init__()
     self._name = name
     # Primary stream
@@ -147,7 +147,8 @@ class CameraView(Widget):
       self.egl_texture = rl.load_texture_from_image(temp_image)
       rl.unload_image(temp_image)
 
-    ui_state.add_offroad_transition_callback(self._offroad_transition)
+    if track_offroad_transition:
+      ui_state.add_offroad_transition_callback(self._offroad_transition)
 
   def _offroad_transition(self):
     # Reconnect if not first time going onroad

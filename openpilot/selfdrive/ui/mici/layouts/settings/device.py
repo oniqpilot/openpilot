@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButto
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.pairing_dialog import PairingDialog
 from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
+from openpilot.selfdrive.ui.mici.onroad.road_camera_dialog import RoadCameraDialog
 from openpilot.selfdrive.ui.mici.layouts.ionpilot_firstrun import PhoneSetupButton
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_language import IonpilotLanguageBigButton
@@ -400,6 +401,10 @@ class DeviceLayoutMici(NavScroller):
     driver_cam_btn.set_click_callback(lambda: gui_app.push_widget(DriverCameraDialog()))
     driver_cam_btn.set_enabled(lambda: ui_state.is_offroad())
 
+    road_cam_btn = BigButton(tr("road camera preview"), "", gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64))
+    road_cam_btn.set_click_callback(RoadCameraDialog.open)
+    road_cam_btn.set_enabled(RoadCameraDialog.can_open)
+
     review_training_guide_btn = BigButton("review\ntraining guide", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     review_training_guide_btn.set_click_callback(lambda: gui_app.push_widget(ReviewTrainingGuide(completed_callback=lambda: gui_app.pop_widgets_to(self))))
     review_training_guide_btn.set_enabled(lambda: ui_state.is_offroad())
@@ -416,6 +421,7 @@ class DeviceLayoutMici(NavScroller):
       PairBigButton(),
       review_training_guide_btn,
       driver_cam_btn,
+      road_cam_btn,
       terms_btn,
       regulatory_btn,
       reset_calibration_btn,

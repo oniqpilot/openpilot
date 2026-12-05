@@ -18,6 +18,7 @@ BIG_UI = gui_app.big_ui()
 
 
 def main():
+  ui_state.params.put_bool("IsDriverViewEnabled", False)
   # C3/C3X can use core7 as well as little cores and core6.
   # C4 retains core6; all onroad UI workers remain SCHED_OTHER/nice19.
   c3 = TICI and HARDWARE.get_device_type() in ('tici', 'tizi')
