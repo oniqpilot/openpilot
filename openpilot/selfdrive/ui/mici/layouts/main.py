@@ -36,6 +36,8 @@ class MiciMainLayout(Scroller):
     self._settings_layout = SettingsLayout()
     self._onroad_layout = AugmentedRoadView(bookmark_callback=self._on_bookmark_clicked)
     self._debug_layout = DebugPlot()
+    self._onroad_layout.set_visible(ui_state.is_onroad)
+    self._debug_layout.set_visible(ui_state.is_onroad)
     self._show_plot_mode = 0
     self._in_plot_mode = False
 
@@ -128,8 +130,8 @@ class MiciMainLayout(Scroller):
     device.add_interactive_timeout_callback(self._on_interactive_timeout)
 
   def _scroll_to(self, layout: Widget):
-    target_is_plot  = (layout is self._debug_layout)
-    if not target_is_plot  and self._in_plot_mode:
+    target_is_plot = layout is self._debug_layout
+    if not layout.is_visible or (self._in_plot_mode and not target_is_plot):
       return
     self._in_plot_mode = target_is_plot
     layout_x = int(layout.rect.x)
@@ -164,6 +166,9 @@ class MiciMainLayout(Scroller):
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
       else:
+        self._onroad_time_delay = None
+        self._show_plot_mode = 0
+        self._in_plot_mode = False
         self._scroll_to(self._home_layout)
 
     # FIXME: these two pops can interrupt user interacting in the settings
@@ -189,7 +194,7 @@ class MiciMainLayout(Scroller):
 
     # When car leaves standstill, pop nav stack and scroll to onroad
     CS = ui_state.sm["carState"]
-    if not CS.standstill and self._prev_standstill:
+    if ui_state.started and not CS.standstill and self._prev_standstill:
       gui_app.pop_widgets_to(self, lambda: self._scroll_to(self._onroad_layout))
     self._prev_standstill = CS.standstill
 

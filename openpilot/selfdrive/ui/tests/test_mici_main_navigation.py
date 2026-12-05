@@ -1,0 +1,108 @@
+from types import SimpleNamespace
+
+import pyray as rl
+import pytest
+
+from openpilot.selfdrive.ui.mici.layouts import main
+from openpilot.system.ui.widgets import Widget
+
+
+class Panel(Widget):
+  def _render(self, _):
+    pass
+
+
+@pytest.fixture
+def layout(monkeypatch, mocker):
+  app = mocker.Mock(width=536, height=240, target_fps=60, mouse_events=[])
+  app.widget_in_stack.return_value = False
+  app.pop_widgets_to.side_effect = lambda widget, callback: callback()
+  monkeypatch.setattr(main, "gui_app", app)
+  monkeypatch.setattr("openpilot.system.ui.widgets.scroller.gui_app", app)
+  monkeypatch.setattr("openpilot.system.ui.lib.scroll_panel2.gui_app", app)
+  monkeypatch.setattr(main, "messaging", mocker.Mock())
+  monkeypatch.setattr(main, "device", mocker.Mock())
+
+  state = SimpleNamespace(started=False, show_camera_with_cluster=False, params=mocker.Mock(), sm={"carState": SimpleNamespace(standstill=False)})
+  state.is_onroad = lambda: state.started
+  monkeypatch.setattr(main, "ui_state", state)
+  monkeypatch.setattr(rl, "get_time", lambda: state.time)
+  state.time = 0.0
+
+  home = Panel()
+  home.set_callbacks = mocker.Mock()
+  road = Panel()
+  road.is_swiping_left = lambda: False
+  road.set_cluster_hud_connected = mocker.Mock()
+  monkeypatch.setattr(main, "MiciHomeLayout", lambda: home)
+  monkeypatch.setattr(main, "AugmentedRoadView", lambda **kwargs: road)
+  monkeypatch.setattr(main, "MiciOffroadAlerts", Panel)
+  monkeypatch.setattr(main, "SettingsLayout", Panel)
+  monkeypatch.setattr(main, "DebugPlot", Panel)
+  for name in ("FirstRunTick", "PromptTick", "OnboardingWindow", "CarrotWebDialog"):
+    monkeypatch.setattr(main, name, mocker.Mock())
+  main.OnboardingWindow.return_value.completed = True
+
+  screen = main.MiciMainLayout()
+  scroller = screen._scroller
+  scroller.set_rect(rl.Rectangle(0, 0, app.width, app.height))
+  scroller.scroll_panel.set_offset(-app.width)
+  return screen, scroller, state, app
+
+
+def test_parked_swipe_panels_and_home_shortcuts(layout):
+  screen, scroller, _, app = layout
+  scroller._layout()
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout]
+  assert scroller.content_size == 2 * app.width
+  assert screen._home_layout.rect.x == 0
+  assert screen._alerts_layout.rect.x == -app.width
+
+  callbacks = screen._home_layout.set_callbacks.call_args.kwargs
+  callbacks["on_settings"]()
+  app.push_widget.assert_called_with(screen._settings_layout)
+  callbacks["on_carrot_web"]()
+  app.push_widget.assert_called_with(main.CarrotWebDialog.return_value)
+
+
+def test_road_view_opens_on_start_and_returns_home_from_debug(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  screen._handle_transitions()
+  scroller._layout()
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._onroad_layout, screen._debug_layout]
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_called_once()
+  assert scroller._scrolling_to[0] == -2 * app.width
+
+  state.params.get_int.return_value = 1
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -3 * app.width
+  scroller.scroll_panel.set_offset(-3 * app.width)
+  scroller._layout()
+
+  state.started = False
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -app.width
+  scroller._layout()
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout]
+
+
+def test_ignition_off_cancels_pending_onroad_navigation(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  state.sm["carState"].standstill = True
+  screen._handle_transitions()
+  scroller._layout()
+
+  state.started = False
+  state.sm["carState"].standstill = False
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_not_called()
+  assert screen._onroad_time_delay is None
