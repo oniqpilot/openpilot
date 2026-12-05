@@ -433,12 +433,18 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
 
   vehicle = {"gear": "park", "speed": 0.0, "age_ns": 1_000_000_000}
 
-  def publish_car_state():
+  def publish_car_state(*, started=None):
     sample = messaging.new_message("carState", valid=True)
     sample.logMonoTime -= vehicle["age_ns"]
     sample.carState.gearShifter = vehicle["gear"]
     sample.carState.vEgo = vehicle["speed"]
-    ui_state.sm.update_msgs(time.monotonic(), [sample])
+    device = messaging.new_message("deviceState", valid=True)
+    device.deviceState.started = ui_state.started if started is None else started
+    panda = messaging.new_message("pandaStates", 1, valid=True)
+    panda.logMonoTime = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+    panda.pandaStates[0].pandaType = "cuatro"
+    panda.pandaStates[0].ignitionCan = device.deviceState.started
+    ui_state.sm.update_msgs(time.monotonic(), [sample, device, panda])
 
   gui_app.add_nav_stack_tick(publish_car_state)
   publish_car_state()
@@ -573,6 +579,16 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     set_vehicle("drive", age_ns=1_000_000_000)
     run()
     out["offroad"] = status()
+    params.remove("DoReboot")
+    screen.apply_controller = screen.ApplyController()
+    with MonkeyPatch.context() as patch:
+      def publish_started_drive(_timeout):
+        vehicle.update(age_ns=0)
+        publish_car_state(started=True)
+
+      patch.setattr(ui_state.sm, "update", publish_started_drive)
+      out["apply_during_start_transition"] = screen.apply_controller.confirm((branch, remote_c))
+    assert ui_state.is_offroad(), "the UI's derived state has not caught up to deviceState"
 
     layout.dismiss()
     run(0.6)

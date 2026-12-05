@@ -17,6 +17,7 @@ import pyray as rl
 
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.vehicle_parked import car_state_parked
+from openpilot.selfdrive.ionview import parked_update
 from openpilot.selfdrive.ionview.parked_update import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
 from openpilot.selfdrive.ionview.release_info import local_release
 from openpilot.selfdrive.ionview.channels import channel_name
@@ -47,7 +48,7 @@ NOTE_GREY = rl.Color(200, 200, 200, 255)
 
 
 def update_allowed() -> bool:
-  return ui_state.is_offroad() or car_state_parked(ui_state.sm)
+  return parked_update.update_allowed(ui_state.sm)
 
 
 def update_allowed_now() -> bool:

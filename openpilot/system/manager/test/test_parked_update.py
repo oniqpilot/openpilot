@@ -1,12 +1,16 @@
+import io
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from openpilot.cereal import car, messaging
+from openpilot.cereal import car, log, messaging
 from openpilot.common.params import Params
 from openpilot.common.vehicle_parked import car_state_park_status, car_state_parked
 from openpilot.selfdrive.ionview import parked_update, staged_record
+from openpilot.system.manager import manager
 from openpilot.system.manager.process_config import enable_updated
 
 
@@ -52,17 +56,18 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   parked = car_state()
   moving = car_state("drive", 1.)
 
-  def may_run(sm, ui_running=True, started=True):
+  def may_run(sm, ui_running=True, started=True, ignition_off=False):
     status = car_state_park_status(sm)
     active = parked_update.parked_screen_active(params, ui_running, status is True)
-    return enable_updated(started, params, cp, parked_session=active, parked_status=status)
+    return enable_updated(started, params, cp, parked_session=active, parked_status=status, ignition_off=ignition_off)
 
-  assert may_run(parked, started=False)
+  assert may_run(parked, started=False, ignition_off=True)
   unsafe = car_state("drive", valid=False)
-  assert not may_run(unsafe, started=False)
-  assert not may_run(moving, started=False)
+  assert not may_run(unsafe, started=False, ignition_off=True)
+  assert not may_run(moving, started=False, ignition_off=True)
   unsafe.logMonoTime["carState"] = 1
-  assert may_run(unsafe, started=False)
+  assert may_run(unsafe, started=False, ignition_off=True)
+  assert not may_run(unsafe, started=False)
   assert not may_run(unsafe)
   assert not may_run(parked)
   screen.update(True, now)
@@ -76,7 +81,7 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   assert params.get(parked_update.SCREEN_KEY) == now
   params.put("SoftwareMenu", 0)
   assert not may_run(parked)
-  assert not may_run(parked, started=False)
+  assert not may_run(parked, started=False, ignition_off=True)
   params.put("SoftwareMenu", 1)
   screen.update(False, now)
   assert params.get(parked_update.SCREEN_KEY) is None
@@ -116,3 +121,105 @@ def test_stale_apply_is_consumed_without_reboot(tmp_path):
   params.put(parked_update.APPLY_KEY, {"time": 0, "branch": "ionpilot", "commit": "a" * 40})
   assert not parked_update.accept_apply(params, lambda: pytest.fail("expired request"), str(tmp_path), lambda: None)
   assert params.get(parked_update.APPLY_KEY) is None
+
+
+def device_snapshot(*, started=False, ignition_on=False, panda_stamp=None, gear="drive", speed=2.0,
+                    car_valid=True, car_stamp=None, danger=False):
+  device = messaging.new_message("deviceState", valid=True)
+  device.deviceState.started = started
+  if danger:
+    device.deviceState.thermalStatus = "danger"
+
+  panda = messaging.new_message("pandaStates", 1, valid=True)
+  panda.pandaStates[0].pandaType = "cuatro"
+  panda.pandaStates[0].ignitionCan = ignition_on
+  panda.logMonoTime = (time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+                       if panda_stamp is None else panda_stamp)
+
+  state = messaging.new_message("carState", valid=car_valid)
+  state.carState.gearShifter = gear
+  state.carState.vEgo = speed
+  if car_stamp is not None:
+    state.logMonoTime = car_stamp
+  return [device, panda, state]
+
+
+@pytest.fixture
+def run_manager(monkeypatch, tmp_path):
+  class EndSnapshots(Exception):
+    pass
+
+  sm = messaging.SubMaster(["deviceState", "pandaStates", "carState", "carParams", "selfdriveState", "modelV2"])
+  process = SimpleNamespace(proc=None, get_process_state_msg=log.ManagerState.ProcessState.new_message)
+  monkeypatch.setattr(manager, "managed_processes", {"ui": process})
+  monkeypatch.setattr(manager.messaging, "SubMaster", lambda *args, **kwargs: sm)
+  monkeypatch.setattr(manager.messaging, "PubMaster", lambda _: SimpleNamespace(send=lambda *_: None))
+  monkeypatch.setattr(manager, "screen_params", lambda: Params(str(tmp_path / "shm")))
+  monkeypatch.setattr(manager, "atomic_write", lambda *args, **kwargs: nullcontext(io.StringIO()))
+  monkeypatch.setattr(manager, "write_onroad_params", lambda *_: None)
+  monkeypatch.setattr(manager, "clear_ignition_on_params", lambda _: None)
+  # The started-to-offroad transition also clears the navigation key in shared memory.
+  monkeypatch.setattr(manager, "Params", lambda path=None: Params(str(tmp_path / "shm")) if path else Params())
+
+  def run(*snapshots):
+    snapshots = iter(snapshots)
+    decisions = []
+
+    def poll(timeout):
+      if timeout:
+        if (snapshot := next(snapshots, None)) is None:
+          raise EndSnapshots
+        sm.update_msgs(time.monotonic(), snapshot())
+
+    def ensure(*args, should_run=None, **kwargs):
+      if should_run is not None:
+        decisions.append(should_run["updated"])
+
+    monkeypatch.setattr(sm, "update", poll)
+    monkeypatch.setattr(manager, "ensure_running", ensure)
+    try:
+      manager.manager_thread(SimpleNamespace(update=lambda _: False))
+    except EndSnapshots:
+      pass
+    return decisions
+
+  return run
+
+
+@pytest.mark.parametrize("ignition_on,car_stamp,approved", [
+  (True, None, False),
+  (True, 1, False),
+  (False, None, False),
+  (False, 1, True),
+])
+def test_manager_apply_with_installable_build(run_manager, monkeypatch, tmp_path, ignition_on, car_stamp, approved):
+  finalized = tmp_path / "finalized"
+  finalized.mkdir()
+  (finalized / staged_record.MARKER).touch()
+  branch, commit = "ionpilot", "a" * 40
+  staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
+  monkeypatch.setattr(manager, "FINALIZED", str(finalized))
+  monkeypatch.setattr(manager, "git_out", lambda *_args, **_kwargs: commit)
+  monkeypatch.setattr(manager, "overlay_fresh", lambda _: True)
+  params = Params()
+  params.put("GitBranch", branch)
+  params.put(parked_update.APPLY_KEY, {"time": parked_update.monotonic_ms(), "branch": branch, "commit": commit})
+
+  run_manager(lambda: device_snapshot(ignition_on=ignition_on, car_stamp=car_stamp))
+
+  assert params.get(parked_update.APPLY_KEY) is None
+  assert params.get_bool("DoReboot") is approved
+  assert (finalized / staged_record.APPROVAL).exists() is approved
+
+
+def test_manager_thermal_fault_waits_for_confirmed_ignition_off(run_manager):
+  Params().put("SoftwareMenu", 1)
+  decisions = run_manager(
+    lambda: device_snapshot(started=True, ignition_on=True),
+    lambda: device_snapshot(ignition_on=True, danger=True),
+    lambda: device_snapshot(ignition_on=True, car_stamp=1, danger=True),
+    lambda: device_snapshot(panda_stamp=1, car_stamp=1, danger=True),
+    lambda: device_snapshot(car_valid=False),
+    lambda: device_snapshot(car_valid=False, car_stamp=1),
+  )
+  assert decisions == [False, False, False, False, False, True]

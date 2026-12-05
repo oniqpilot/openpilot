@@ -3,14 +3,39 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.vehicle_parked import car_state_park_status
 from openpilot.selfdrive.ionview.staged_record import MARKER, approve, consume_approval, read_record
 
 SCREEN_KEY = "IonpilotParkedUpdate"
 APPLY_KEY = "IonpilotUpdateApplyRequest"
 LEASE_MS = 2000
 RENEW_MS = 500
+
+
+def ignition_is_off(sm) -> bool:
+  """Require a current Panda report to use the legacy offroad path after card stops."""
+  stamp = sm.logMonoTime["pandaStates"]
+  max_age_ns = int(10e9 / SERVICE_LIST["pandaStates"].frequency)
+  # Pandad stamps cereal events in the boot clock, which includes suspended time on Linux.
+  now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+  if not stamp or not 0 <= now - stamp < max_age_ns or not sm.valid["pandaStates"]:
+    return False
+  states = sm["pandaStates"]
+  return len(states) > 0 and all(
+    ps.pandaType != "unknown" and not ps.ignitionLine and not ps.ignitionCan for ps in states
+  )
+
+
+def offroad_update_allowed(started: bool, parked_status: bool | None, ignition_off: bool) -> bool:
+  return not started and parked_status is not False and ignition_off
+
+
+def update_allowed(sm) -> bool:
+  parked_status = car_state_park_status(sm)
+  return parked_status is True or offroad_update_allowed(sm["deviceState"].started, parked_status, ignition_is_off(sm))
 
 
 def screen_params() -> Params:

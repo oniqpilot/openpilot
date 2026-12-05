@@ -212,6 +212,7 @@ def test_powered_parked_update_and_live_revocation():
   assert r["apply_after_slow_check_in_park"] is True
   assert r["apply_in_park"] is True
   assert r["offroad"] == [[True] * 5, False]
+  assert r["apply_during_start_transition"] is False
   assert r["closed"] is True
 
 

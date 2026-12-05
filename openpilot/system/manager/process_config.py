@@ -5,6 +5,7 @@ import importlib.util
 from openpilot.cereal import car
 from openpilot.common.params import Params
 from openpilot.common.api import comma_connect_enabled
+from openpilot.selfdrive.ionview.parked_update import offroad_update_allowed
 from openpilot.system.hardware import HARDWARE, PC, TICI
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
@@ -72,9 +73,8 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 def enable_updated(started: bool, params: Params, CP: car.CarParams, *, parked_session: bool = False,
-                   parked_status: bool | None = None) -> bool:
-  # Fresh unsafe telemetry can outlive the offroad transition. Resume offroad scheduling once it expires.
-  return (parked_session or (not started and parked_status is not False)) and params.get_bool("SoftwareMenu")
+                   parked_status: bool | None = None, ignition_off: bool = False) -> bool:
+  return (parked_session or offroad_update_allowed(started, parked_status, ignition_off)) and params.get_bool("SoftwareMenu")
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)
