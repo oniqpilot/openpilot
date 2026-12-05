@@ -1,70 +1,112 @@
-"""Renders the real build spinner in a hidden window and prints what it drew as one JSON line (test_spinner_render.py)."""
+"""Render real spinner frames at deterministic times in a hidden window."""
 import json
 import os
+import statistics
+import time
+from pathlib import Path
 
 os.environ.setdefault("SCALE", "1")
 import pyray as rl
 
+from openpilot.system.ui import spinner as sp
 from openpilot.system.ui.lib.application import FontWeight, gui_app
-from openpilot.system.ui.spinner_status import SpinnerStatus
+from openpilot.system.ui.spinner_animation import BODY, EYES, HEIGHT, WIDTH, Stage
+from openpilot.system.ui.spinner_status import BOOT_MOTTOS, MOTTOS
 
 CACHE_LOCK = "SCons cache lock failed; cache preserved. Reboot to let the launcher repair /data/scons_cache, or check for another running build."
 
 
 def main() -> dict:
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
-  gui_app.init_window("Spinner", font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))  # the spinner's real fonts
-  from openpilot.system.ui import spinner as sp
+  gui_app.init_window("Spinner", font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))
+  sp._read_language = lambda: sp.lang.KO
+  sp.label_with_port = lambda port: f"192.0.2.1:{port}"
+  target = rl.load_render_texture(WIDTH, HEIGHT)
+  output = os.environ.get("SPINNER_FRAME_DIR")
+  rect = rl.Rectangle(0, 0, WIDTH, HEIGHT)
+  samples = []
+  texts = []
+  real_text = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
+
+  def spy_text(font, text, position, size, spacing, tint):
+    texts.append(text)
+    return real_text(font, text, position, size, spacing, tint)
+
+  rl._orig_draw_text_ex = spy_text
   spinner = sp.Spinner()
-  spinner.time = 0.3
-  target = rl.load_render_texture(gui_app.width, gui_app.height)
-  out = {}
-  for name, lines in (("progress", ["40"]), ("complete", ["100"]), ("error", ["30", CACHE_LOCK])):
-    spinner.status = SpinnerStatus()
-    for line in lines:
-      spinner.set_text(line)
-    texts: list[str] = []
-    bars: list[float] = []
-    animated = []
-    real_symbol = spinner._draw_symbol
-    real_text, real_bar = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex), rl.draw_rectangle_rounded
 
-    def spy_text(font, text, position, size, spacing, tint, real_text=real_text, texts=texts):
-      texts.append(text)
-      return real_text(font, text, position, size, spacing, tint)
-
-    def spy_bar(rect, roundness, segments, color, real_bar=real_bar, bars=bars):
-      if rect.height == sp.BAR_HEIGHT:
-        bars.append(rect.width)
-      return real_bar(rect, roundness, segments, color)
-    def spy_symbol(size, x, y, seconds, animate, animated=animated, real_symbol=real_symbol):
-      animated.append(animate)
-      return real_symbol(size, x, y, seconds, animate)
-
-    spinner._draw_symbol = spy_symbol
-    rl._orig_draw_text_ex, rl.draw_rectangle_rounded = spy_text, spy_bar
+  def draw(ms, name=None):
+    texts.clear()
+    spinner.time = ms / 1000
+    start = time.perf_counter_ns()
     rl.begin_texture_mode(target)
-    spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+    spinner.render(rect)
     rl.end_texture_mode()
-    rl._orig_draw_text_ex, rl.draw_rectangle_rounded = real_text, real_bar
-    spinner._draw_symbol = real_symbol
-    out[name] = {"texts": texts, "bars": len(bars), "animated": animated}
-  out["pixels"] = {}
-  real_pixel = rl.draw_rectangle_rounded
-  for name, seconds, animate in (("rest", 0.0, True), ("inner", .220, True), ("center", .420, True),
-                                 ("outer", .620, True), ("static", .220, False)):
-    pixels = []
+    samples.append((time.perf_counter_ns() - start) / 1e6)
+    if name is None:
+      return None
+    image = rl.load_image_from_texture(target.texture)
+    rl.image_flip_vertical(image)
+    if output:
+      assert rl.export_image(image, str(Path(output) / f"{name}.png"))
 
-    def spy_pixel(rect, roundness, segments, color, pixels=pixels):
-      pixels.append([rect.x, rect.y, rect.width, rect.height, color.r, color.g, color.b])
-      return real_pixel(rect, roundness, segments, color)
+    def pixel(x, y):
+      color = rl.get_image_color(image, x, y)
+      return (color.r, color.g, color.b)
 
-    rl.draw_rectangle_rounded = spy_pixel
-    rl.begin_texture_mode(target)
-    spinner._draw_symbol(sp.SYMBOL_SIZE, gui_app.width / 2, gui_app.height / 2, seconds, animate)
-    rl.end_texture_mode()
-    rl.draw_rectangle_rounded = real_pixel
-    out["pixels"][name] = pixels
+    result = {"texts": texts.copy(), "bar": [pixel(x, 239) for x in (0, 497, 498, 535)],
+              "eyes": [pixel(x + 6, y + 6) for x, y in EYES], "corner": pixel(0, 0),
+              "center": pixel(WIDTH // 2, HEIGHT // 2), "body": pixel(BODY[0][0] + 6, BODY[0][1] + 6)}
+    rl.unload_image(image)
+    return result
+
+  glyphs = {char for phrase in MOTTOS + BOOT_MOTTOS for char in phrase}
+  missing = sorted(char for char in glyphs if rl.get_glyph_info(spinner._font, ord(char)).value != ord(char))
+  spinner.set_text("93")
+  spinner.show_elapsed = False
+  out = {"missing": missing}
+  for ms in range(0, 1040, 40):
+    draw(ms)
+  out["fill"] = draw(1040, "fill")
+  spinner.show_elapsed = True
+  for ms in range(1080, 2040, 40):
+    draw(ms)
+  out["scan"] = draw(2040, "scan")
+  for ms in range(2080, 3600, 40):
+    draw(ms)
+  out["lit"] = draw(3600, "lit")
+  spinner.set_text("100")
+  assert spinner.animation.finish_ms is None
+  spinner.set_text(sp.FINISH)
+  seen = set()
+  for ms in range(3640, 5200, 40):
+    draw(ms)
+    stage, level = spinner.animation.stage, spinner.animation.level
+    if stage is Stage.BLACK:
+      out["black"] = draw(ms, "black")
+      break
+    if stage is Stage.FINALE and level not in seen:
+      seen.add(level)
+      out[f"zoom-{level}"] = draw(ms, f"zoom-{level}")
+
+  spinner = sp.Spinner()
+  spinner.set_text(CACHE_LOCK)
+  out["error"] = draw(0, "error")
+  spinner = sp.Spinner(boot=True)
+  spinner.show_elapsed = True
+  out["boot-start"] = draw(0, "boot-scan")
+  spinner.set_text("spinner:camera")
+  spinner.set_text("spinner:sensors")
+  out["boot-camera"] = draw(400, "boot-camera")
+  spinner.set_text(sp.FINISH)
+  for ms in range(440, 1450, 40):
+    draw(ms)
+  out["boot-lit"] = draw(1440, "boot-lit")
+  out["boot-fade"] = draw(1520, "boot-fade")
+  for ms in (1600, 1680):
+    draw(ms)
+  out["boot-black"] = draw(1760, "boot-black")
+  out["perf"] = {"samples": len(samples), "median_ms": statistics.median(samples), "max_ms": max(samples)}
   return out
 
 

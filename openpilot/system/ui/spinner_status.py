@@ -1,6 +1,6 @@
 """What the build spinner shows, from the lines its callers write to its stdin. No raylib here.
 
-Wire format (unchanged, see common/spinner.py): one message per line. A bare integer is the
+Status wire format (see common/spinner.py): one message per line. A bare integer is the
 progress in percent. Any other line is text. Only the human-written messages in _RULES are shown,
 as short labels in the language of LanguageSetting (Korean unless main_en); everything else (SCons commands, file names, the "USB eGPU model" header
 line) stays in the build log.
@@ -14,6 +14,24 @@ from openpilot.system.ui.lib import ionpilot_lang as lang
 
 DEFAULT_LABEL = "시작 준비 중"
 DEFAULT_LABEL_EN = "Getting ready"
+MOTTOS = (
+  "부품이 도착하는 중",
+  "상자를 푸는 중",
+  "부품을 제자리에 놓는 중",
+  "회로를 연결하는 중",
+  "용접 마무리 중",
+  "품질 검사 중",
+  "조립 완료, 출발!",
+)
+BUILD_MOTTO = 3
+BOOT_MOTTOS = (
+  "전원 켜는 중",
+  "센서를 깨우는 중",
+  "카메라를 확인하는 중",
+  "주행 준비 중",
+  "준비 완료",
+)
+BOOT_CHECKPOINTS = ("spinner:sensors", "spinner:camera", "spinner:road-ui")
 
 # The wheel swings like steering left and right; sine eases at both ends.
 SWING_DEGREES = 22.0
@@ -56,7 +74,7 @@ _RULES: list[tuple[re.Pattern, str, str, str]] = [(re.compile(p), kind, ko, en) 
 
 # Glyphs the spinner loads from the Pretendard TTF: printable ASCII for numbers, the English labels and verbatim
 # English errors, plus every character of the Korean labels.
-GLYPHS = frozenset(map(chr, range(32, 127))) | frozenset(DEFAULT_LABEL + "".join(ko for _, _, ko, _ in _RULES))
+GLYPHS = frozenset(map(chr, range(32, 127))) | frozenset(DEFAULT_LABEL + "".join(MOTTOS + BOOT_MOTTOS) + "".join(ko for _, _, ko, _ in _RULES))
 
 
 @dataclass
@@ -66,6 +84,12 @@ class SpinnerStatus:
   detail: str = ""
   error: list[str] = field(default_factory=list)
   language: str = lang.KO  # LanguageSetting: main_ko | main_en
+  motto_rank: int = -1
+  boot_rank: int = 0
+
+  @property
+  def motto(self) -> str:
+    return MOTTOS[BUILD_MOTTO if self.motto_rank < 0 else self.motto_rank]
 
   def __post_init__(self):
     self.language = lang.normalize(self.language)
@@ -76,6 +100,7 @@ class SpinnerStatus:
     line = line.strip()
     if line.isdigit():
       self.progress = min(int(line), 100)
+      self.motto_rank = max(self.motto_rank, BUILD_MOTTO + min(2, 3 * self.progress // 100))
       return
 
     for pattern, kind, ko, en in _RULES:
@@ -94,8 +119,11 @@ class SpinnerStatus:
           self.progress = None
       self.label = label
       self.detail = groups.get("detail") or ""
+      if ko == "eGPU 모델 설치 중":
+        self.motto_rank = max(self.motto_rank, 2)
       if groups.get("pct") is not None:
         self.progress = min(int(groups["pct"]), 100)
+        self.motto_rank = max(self.motto_rank, 0)
       return
 
 

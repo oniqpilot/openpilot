@@ -10,7 +10,7 @@ from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.ionview.channels import channel_name, version_line
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigParamControl
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.pairing_dialog import PairingDialog
 from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
@@ -417,6 +417,7 @@ class DeviceLayoutMici(NavScroller):
       IonpilotUpdateBigButton(),  # ionpilot: the update screen replaces the stock update button (same signals)
       SoftwareInfoLayoutMici(),  # version, branch, commit and date: beside the update button, off the home screen
       IonpilotLanguageBigButton(),  # ionpilot: 한국어 / English
+      BigParamControl("부팅 화면에 경과 시간 표시", "BootSpinnerShowElapsed"),
       PhoneSetupButton(),
       PairBigButton(),
       review_training_guide_btn,

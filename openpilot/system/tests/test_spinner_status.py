@@ -6,10 +6,11 @@ import pytest
 from openpilot.system.ui.spinner_status import (DEFAULT_LABEL, GLYPHS, SWING_DEGREES, SWING_PERIOD, SpinnerStatus,
                                                 indeterminate_span, swing_angle, wrap_words)
 
-def test_spinner_starts_with_the_english_label_from_params(monkeypatch):
+def test_spinner_starts_with_the_english_label_from_params(monkeypatch, tmp_path):
   from openpilot.common.params import Params
   from openpilot.system.ui import spinner
 
+  monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
   Params().put("LanguageSetting", "main_en")
   monkeypatch.setattr(spinner.gui_app, "texture", lambda *args: None)
   monkeypatch.setattr(spinner, "load_font", lambda: None)

@@ -5,6 +5,9 @@ import sys
 from openpilot.common.basedir import BASEDIR
 
 
+FINISH = "spinner:complete"
+
+
 class Spinner:
   MAX_START_ATTEMPTS = 2
 
@@ -90,6 +93,19 @@ class Spinner:
 
   def update_progress(self, cur: float, total: float) -> bool:
     return self.update(str(round(100 * cur / total)))
+
+  def finish(self) -> None:
+    """Let the active spinner finish its animation after successful work."""
+    proc = self.spinner_proc
+    if proc is None or proc.poll() is not None or not self._send(FINISH.encode() + b"\n"):
+      self.close()
+      return
+    try:
+      proc.wait(timeout=6.)
+    except subprocess.TimeoutExpired:
+      print("WARNING: build spinner did not finish in time")
+    finally:
+      self.close()
 
   def close(self):
     self._stop_process()

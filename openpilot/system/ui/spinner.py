@@ -1,40 +1,46 @@
 #!/usr/bin/env python3
-import pyray as rl
-import select
+import argparse
+import math
+import os
 import sys
+import time
+from pathlib import Path
 
+import pyray as rl
+
+from openpilot.common.spinner import FINISH
 from openpilot.common.network_info import start_ip_monitor, label_with_port
+from openpilot.system.hardware import PC
+from openpilot.system.hardware.hw import Paths
 from openpilot.system.ui.lib import ionpilot_brand as brand, ionpilot_lang as lang
 from openpilot.system.ui.lib.application import FONT_DIR, FontWeight, gui_app
-from openpilot.system.ui.spinner_status import (GLYPHS, SpinnerStatus, indeterminate_span,
-                                                wrap_words)
+from openpilot.system.ui.spinner_animation import (BACKGROUND, BODY, BODY_COLOR, EYES, HEIGHT, WIDTH,
+                                                  ZOOM_FRAMES, Stage, WelcomeLight)
+from openpilot.system.ui.spinner_status import BOOT_CHECKPOINTS, BOOT_MOTTOS, GLYPHS, MOTTOS, SpinnerStatus, wrap_words
 from openpilot.system.ui.widgets import Widget
 
 BG = rl.Color(*brand.BG, 255)
 INK = rl.Color(*brand.INK, 255)
 INK_2 = rl.Color(*brand.INK_2, 255)
-TRACK = rl.Color(*brand.LINE, 255)
-ACCENT = rl.Color(*brand.ACCENT, 255)
+TRACK = rl.Color(26, 41, 57, 255)
+FILL = rl.Color(101, 159, 255, 255)
+CAPTION = rl.Color(185, 201, 223, 255)
+CLOCK = rl.Color(143, 167, 196, 255)
+MARK_X, MARK_Y, MARK_W, MARK_H = 170, 45, 196, 140
+TILE_SIZE = 12
+FONT_ASCENT = 1950 / 2048  # Pretendard SemiBold hhea ascent / units per em
 ERROR_INK = rl.Color(*brand.ERROR, 255)
 
 if gui_app.big_ui():
-  SYMBOL_SIZE = 360
   ERROR_SYMBOL_SIZE = 160
-  BAR_WIDTH = 1000
-  BAR_HEIGHT = 20
   LABEL_SIZE = 60
-  DETAIL_SIZE = 44
   IP_SIZE = 60
   IP_TOP = 36
   ERROR_SIZES = (52, 44, 38, 32)
   MARGIN = 100
 else:
-  SYMBOL_SIZE = 100
   ERROR_SYMBOL_SIZE = 48
-  BAR_WIDTH = 260
-  BAR_HEIGHT = 8
   LABEL_SIZE = 26
-  DETAIL_SIZE = 18
   IP_SIZE = 26
   IP_TOP = 10
   ERROR_SIZES = (20, 18, 16, 14)
@@ -64,20 +70,50 @@ def _read_language() -> str:
   try:
     from openpilot.common.params import Params
     return lang.read(Params())
-  except Exception:  # noqa: BROAD_EXCEPT_OK - no params library yet
+  except Exception:  # The Params extension may be unavailable before the build.
     return lang.KO
 
 
+def _show_elapsed() -> bool:
+  # Read the saved boolean before SCons has built the Params extension.
+  default_root = Path(Paths.comma_home()) / "params" if PC else Path("/data/params")
+  root = Path(os.environ.get("PARAMS_ROOT", default_root))
+  prefix = os.environ.get("OPENPILOT_PREFIX", "d")
+  try:
+    return (root / prefix / "BootSpinnerShowElapsed").read_bytes() == b"1"
+  except FileNotFoundError:
+    return os.environ.get("BOOT_SPINNER_SHOW_ELAPSED") == "1"
+  except OSError:
+    return False
+
+
 class Spinner(Widget):
-  def __init__(self):
+  def __init__(self, *, boot: bool = False):
     super().__init__()
     self._font = load_font()
     self.status = SpinnerStatus(language=_read_language())
+    self._started = time.monotonic()
+    self.show_elapsed = _show_elapsed()
     self.time: float | None = None  # fixed time for screenshots; None follows the clock
-    start_ip_monitor()
+    self.animation = WelcomeLight(boot=boot)
+    self._mark = None
+    self._revealed = 0
+    self._eyes = (BACKGROUND,) * len(EYES)
+    self._zoom = None
+    self._zoom_level = -1
+    self._tile_pixels = {}
 
   def set_text(self, text: str) -> None:
-    self.status.feed(text)
+    if text == FINISH:
+      if not self.status.error:
+        self.animation.finish(self._elapsed_ms())
+    elif self.animation.boot and text in BOOT_CHECKPOINTS:
+      self.status.boot_rank = max(self.status.boot_rank, BOOT_CHECKPOINTS.index(text) + 1)
+    else:
+      self.status.feed(text)
+
+  def _elapsed_ms(self) -> int:
+    return round(1000 * (time.monotonic() - self._started if self.time is None else self.time))
 
   def _text(self, text: str, x: float, y: float, size: float, color: rl.Color, center: bool = True) -> float:
     draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
@@ -93,45 +129,108 @@ class Spinner(Widget):
       pixel = rl.Rectangle(left + x * scale, top + y * scale, brand.PIXEL_SIZE * scale, brand.PIXEL_SIZE * scale)
       rl.draw_rectangle_rounded(pixel, 0.12, 4, rl.Color(*color, 255))
 
-  def _draw_bar(self, x: float, y: float, t: float) -> None:
-    track = rl.Rectangle(x, y, BAR_WIDTH, BAR_HEIGHT)
-    rl.draw_rectangle_rounded(track, 1.0, 16, TRACK)
-    if self.status.progress is None:
-      start, end = indeterminate_span(t)
+  @staticmethod
+  def _mark_texture(background, body=None, eyes=None, rim=None):
+    image = rl.gen_image_color(MARK_W, MARK_H, rl.Color(*background, 255))
+    if body is not None:
+      for x, y in BODY:
+        rl.image_draw_rectangle(image, x - MARK_X, y - MARK_Y, TILE_SIZE, TILE_SIZE, rl.Color(*body, 255))
+      for x, y in EYES:
+        if rim is not None:
+          rl.image_draw_rectangle(image, x - MARK_X - 1, y - MARK_Y - 1, 14, 14, rl.Color(*rim, 255))
+        rl.image_draw_rectangle(image, x - MARK_X, y - MARK_Y, TILE_SIZE, TILE_SIZE, rl.Color(*eyes, 255))
+    texture = rl.load_texture_from_image(image)
+    rl.unload_image(image)
+    rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_POINT)
+    return texture
+
+  def _paint_tile(self, x: int, y: int, color) -> None:
+    if color not in self._tile_pixels:
+      self._tile_pixels[color] = rl.ffi.new("unsigned char[]", bytes((*color, 255)) * (TILE_SIZE ** 2))
+    rl.update_texture_rec(self._mark, rl.Rectangle(x - MARK_X, y - MARK_Y, TILE_SIZE, TILE_SIZE), self._tile_pixels[color])
+
+  def _cycle_texture(self):
+    if self._mark is None:
+      self._mark = self._mark_texture(BACKGROUND)
+    revealed = self.animation.level if self.animation.stage is Stage.INTRO else len(BODY)
+    if revealed < self._revealed:
+      for x, y in BODY[revealed:self._revealed]:
+        self._paint_tile(x, y, BACKGROUND)
     else:
-      start, end = 0.0, self.status.progress / 100.0
-    width = (end - start) * BAR_WIDTH
-    if width > 0:
-      width = max(width, BAR_HEIGHT)
-      rl.draw_rectangle_rounded(rl.Rectangle(x + start * BAR_WIDTH, y, width, BAR_HEIGHT), 1.0, 16, ACCENT)
+      for x, y in BODY[self._revealed:revealed]:
+        self._paint_tile(x, y, BODY_COLOR)
+    self._revealed = revealed
+    eyes = self.animation.eyes()
+    for (x, y), before, after in zip(EYES, self._eyes, eyes, strict=True):
+      if before != after:
+        self._paint_tile(x, y, after)
+    self._eyes = eyes
+    return self._mark
 
   def _render(self, rect: rl.Rectangle):
-    t = rl.get_time() if self.time is None else self.time
-    rl.draw_rectangle_rec(rect, BG)
-    center_x = rect.x + rect.width / 2
-    ip_bottom = self._text(label_with_port(RECOVERY_PORT), center_x, rect.y + IP_TOP, IP_SIZE, INK_2)
-
+    now = self._elapsed_ms()
     if self.status.error:
+      rl.draw_rectangle_rec(rect, BG)
+      center_x = rect.x + rect.width / 2
+      start_ip_monitor()
+      ip_bottom = self._text(label_with_port(RECOVERY_PORT), center_x, rect.y + IP_TOP, IP_SIZE, INK_2)
       self._render_error(rect, center_x, ip_bottom)
       return
 
-    # Symbol, clear space, bar, label: centred, but never inside the symbol's clear space from the IP line.
-    clear = 0.25 * MARK_HEIGHT * SYMBOL_SIZE
-    label_gap = BAR_HEIGHT + LABEL_SIZE * 0.5
-    group = MARK_HEIGHT * SYMBOL_SIZE + clear + label_gap + LABEL_SIZE + (DETAIL_SIZE * 1.3 if self.status.detail else 0)
-    top = max(rect.y + (rect.height - group) / 2, ip_bottom + clear)
-    wheel_y = top + MARK_TOP * SYMBOL_SIZE
-    self._draw_symbol(SYMBOL_SIZE, center_x, wheel_y, t, self.status.progress != 100)
+    self.animation.advance(now)
+    stage, level = self.animation.stage, self.animation.level
+    if stage is Stage.BLACK:
+      rl.draw_rectangle_rec(rect, rl.BLACK)
+      return
 
-    bar_y = wheel_y + MARK_BOTTOM * SYMBOL_SIZE + clear
-    self._draw_bar(center_x - BAR_WIDTH / 2, bar_y, t)
+    def screen(x, y, width, height):
+      return rl.Rectangle(rect.x + x * rect.width / WIDTH, rect.y + y * rect.height / HEIGHT,
+                          width * rect.width / WIDTH, height * rect.height / HEIGHT)
 
-    label = self.status.label
-    if self.status.progress is not None:
-      label += f" · {self.status.progress}%"
-    y = self._text(label, center_x, bar_y + label_gap, LABEL_SIZE, INK_2)
-    if self.status.detail:
-      self._text(self.status.detail, center_x, y + DETAIL_SIZE * 0.3, DETAIL_SIZE, INK_2)
+    scale, background = 1, BACKGROUND
+    if stage is Stage.FINALE:
+      _, scale, background, body, eyes, rim = ZOOM_FRAMES[level]
+      if level != self._zoom_level:
+        if self._zoom is not None:
+          rl.unload_texture(self._zoom)
+        self._zoom = self._mark_texture(background, body, eyes, rim)
+        self._zoom_level = level
+      texture = self._zoom
+    else:
+      texture = self._cycle_texture()
+
+    def zoomed(x, y, width, height):
+      left = math.floor(268 + (x - 268) * scale + 0.5)
+      top = math.floor(127 + (y - 127) * scale + 0.5)
+      right = math.floor(268 + (x + width - 268) * scale + 0.5)
+      bottom = math.floor(127 + (y + height - 127) * scale + 0.5)
+      return screen(left, top, right - left, bottom - top)
+
+    rl.draw_rectangle_rec(rect, rl.Color(*background, 255))
+    rl.draw_texture_pro(texture, rl.Rectangle(0, 0, MARK_W, MARK_H),
+                        zoomed(MARK_X, MARK_Y, MARK_W, MARK_H), rl.Vector2(0, 0), 0, rl.WHITE)
+
+    finish = self.animation.finish_ms
+    if scale == 1 and not self.animation.boot:
+      rl.draw_rectangle_rec(screen(0, HEIGHT - 1, WIDTH, 1), TRACK)
+      progress = 100 if finish is not None else self.status.progress or 0
+      if progress:
+        rl.draw_rectangle_rec(screen(0, HEIGHT - 1, WIDTH * progress // 100, 1), FILL)
+
+    if scale < 2.5:
+      if self.animation.boot:
+        motto = BOOT_MOTTOS[-1] if finish is not None else BOOT_MOTTOS[self.status.boot_rank]
+      else:
+        motto = MOTTOS[-1] if finish is not None else self.status.motto
+      center_x = rect.x + rect.width / 2
+      size = rect.height / HEIGHT
+      self._text(motto, center_x, rect.y + (210 - 12 * FONT_ASCENT) * size, 12 * size, CAPTION)
+      if self.show_elapsed:
+        minutes, seconds = divmod((now if finish is None else finish) // 1000, 60)
+        self._text(f"{minutes:02d}:{seconds:02d}", center_x, rect.y + (225 - 10 * FONT_ASCENT) * size, 10 * size, CLOCK)
+
+    if stage is Stage.FADE:
+      rl.draw_rectangle_rec(rect, rl.Color(0, 0, 0, 64 * (level + 1)))
 
   def _render_error(self, rect: rl.Rectangle, center_x: float, ip_bottom: float) -> None:
     # Stopped, upright symbol; the error text is shown in full (smaller font if needed), never as a bar.
@@ -154,32 +253,40 @@ class Spinner(Widget):
     for line in lines:
       y = self._text(line, center_x, y, size, INK) + size * 0.15
 
-def _read_stdin():
-  """Non-blocking read of available lines from stdin."""
-  lines = []
+
+def _stdin_lines(fd: int):
+  """Read complete protocol messages even when multiple lines arrive in one write."""
+  os.set_blocking(fd, False)
+  pending = b""
   while True:
-    rlist, _, _ = select.select([sys.stdin], [], [], 0.0)
-    if not rlist:
-      break
-    line = sys.stdin.readline().strip()
-    if line == "":
-      break
-    lines.append(line)
-  return lines
+    try:
+      chunk = os.read(fd, 65536)
+    except BlockingIOError:
+      yield ()
+      continue
+    if not chunk:
+      return
+    *lines, pending = (pending + chunk).split(b"\n")
+    yield tuple(line.decode("utf-8", errors="replace") for line in lines)
 
 
 def main():
+  parser = argparse.ArgumentParser()
+  parser.add_argument("--boot", action="store_true", help="show the normal-boot light sweep and accept UI readiness on stdin")
+  options = parser.parse_args()
   # The source-build spinner starts before SCons has generated every font atlas.
   # Loading only these fonts avoids generating the large CJK atlases in parallel
   # with the build.
-  gui_app.init_window("Spinner", font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))
-  spinner = Spinner()
+  gui_app.init_window("Spinner", fps=25, font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))
+  spinner = Spinner(boot=options.boot)
+  messages = _stdin_lines(sys.stdin.fileno())
   for _ in gui_app.render():
-    text_list = _read_stdin()
-    for text in text_list:
+    for text in next(messages, ()):
       spinner.set_text(text)
 
     spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+    if spinner.animation.stage is Stage.BLACK:
+      gui_app.request_close()
 
 
 if __name__ == "__main__":

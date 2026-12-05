@@ -23,33 +23,46 @@ def drawn() -> dict:
   return json.loads(lines[-1][len("RESULT "):])
 
 
-def test_progress_draws_the_bar_and_the_status(drawn):
-  assert drawn["progress"]["bars"] >= 2, "track and fill"
-  assert "시작 준비 중 · 40%" in drawn["progress"]["texts"]
+def test_progress_motto_and_optional_clock_while_stalled(drawn):
+  fill, scan, lit = (drawn[name] for name in ("fill", "scan", "lit"))
+  assert fill["bar"] == scan["bar"] == lit["bar"] == [[101, 159, 255]] * 2 + [[26, 41, 57]] * 2
+  assert fill["texts"] == ["품질 검사 중"]
+  assert scan["texts"] == ["품질 검사 중", "00:02"]
+  assert lit["texts"] == ["품질 검사 중", "00:03"]
+  assert not drawn["missing"]
+
+
+def test_scan_and_lit_pixels(drawn):
+  assert drawn["fill"]["eyes"] == [[5, 7, 11]] * 6
+  assert drawn["scan"]["eyes"] == [[153, 190, 250]] + [[15, 34, 64]] * 4 + [[153, 190, 250]]
+  assert drawn["lit"]["eyes"] == [[114, 165, 249]] * 6
+
+
+def test_drive_off_hides_captions_and_ends_black(drawn):
+  for frame in range(6):
+    capture = drawn[f"zoom-{frame}"]
+    assert capture["texts"] == (["조립 완료, 출발!", "00:03"] if frame < 2 else [])
+  assert drawn["zoom-0"]["bar"] == [[101, 159, 255]] * 4
+  assert drawn["zoom-1"]["bar"] == [[5, 7, 11]] * 4
+  assert drawn["black"] == {"texts": [], "bar": [[0, 0, 0]] * 4, "eyes": [[0, 0, 0]] * 6,
+                            "corner": [0, 0, 0], "center": [0, 0, 0], "body": [0, 0, 0]}
 
 
 def test_the_cache_lock_error_is_drawn_in_full_instead_of_the_bar(drawn):
   from openpilot.system.tests.spinner_render_driver import CACHE_LOCK
   error = drawn["error"]
-  assert error["bars"] == 0, "no progress bar on the error screen"
-  assert "빌드 캐시를 쓸 수 없어요" in error["texts"]
-  body = error["texts"][error["texts"].index("빌드 캐시를 쓸 수 없어요") + 1:]
-  assert " ".join(body) == CACHE_LOCK, "the message, wrapped but whole"
+  assert error["bar"] == [error["corner"]] * 4
+  assert error["texts"][:2] == ["192.0.2.1:6999", "빌드 캐시를 쓸 수 없어요"]
+  assert " ".join(error["texts"][2:]) == CACHE_LOCK
 
 
-
-def test_pixel_horizon_sweeps_the_lamps_while_the_silhouette_stays_fixed(drawn):
-  pixels = drawn["pixels"]
-  rest = pixels["rest"]
-  assert pixels["static"] == rest
-  for stage in ("inner", "center", "outer"):
-    assert [cell[:4] for cell in pixels[stage]] == [cell[:4] for cell in rest]
-    assert sum(a != b for a, b in zip(pixels[stage], rest, strict=True)) == (6 if stage == "center" else 4)
-  assert pixels["inner"] != pixels["center"] != pixels["outer"]
-
-
-
-def test_the_mark_is_static_after_completion_and_on_error(drawn):
-  assert drawn["progress"]["animated"] == [True]
-  assert drawn["complete"]["animated"] == [False]
-  assert drawn["error"]["animated"] == [False]
+def test_boot_starts_with_complete_body_and_hands_over_without_zoom(drawn):
+  start, camera, lit, fade, black = (drawn[f"boot-{name}"] for name in ("start", "camera", "lit", "fade", "black"))
+  assert start["body"] == camera["body"] == lit["body"] == [174, 189, 211]
+  assert start["bar"] == camera["bar"] == [[5, 7, 11]] * 4
+  assert start["texts"] == ["전원 켜는 중", "00:00"]
+  assert camera["texts"] == ["카메라를 확인하는 중", "00:00"]
+  assert lit["eyes"] == [[114, 165, 249]] * 6
+  assert fade["texts"] == ["준비 완료", "00:00"]
+  assert 0 < fade["body"][0] < lit["body"][0]
+  assert black == drawn["black"]

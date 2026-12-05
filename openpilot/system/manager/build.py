@@ -375,3 +375,4 @@ if __name__ == "__main__":
     build_metadata = get_build_metadata()
     build(spinner, build_metadata.openpilot.is_dirty, minimal = AGNOS)
     build_usbgpu_model(spinner)
+    spinner.finish()

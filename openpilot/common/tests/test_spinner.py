@@ -1,3 +1,4 @@
+import subprocess
 import sys
 
 import openpilot.common.spinner as spinner_module
@@ -85,3 +86,35 @@ def test_restarts_after_broken_pipe(monkeypatch):
 
   assert len(popen.calls) == 2
   assert replacement_process.stdin.writes == [b"recover\n"]
+
+
+def test_finish_sends_explicit_completion_and_waits(monkeypatch):
+  process = FakeProcess()
+
+  def wait(timeout):
+    assert timeout > 0
+    assert process.stdin.writes == [b"93\n", b"spinner:complete\n"]
+    process.returncode = 0
+    return 0
+
+  process.wait = wait
+  monkeypatch.setattr(spinner_module.subprocess, "Popen", PopenFactory(process))
+  spinner = Spinner()
+  assert spinner.update_progress(93, 100)
+  spinner.finish()
+  assert not process.killed
+  assert spinner.spinner_proc is None
+
+
+def test_finish_kills_unresponsive_spinner_after_bounded_wait(monkeypatch):
+  process = FakeProcess()
+
+  def wait(timeout):
+    raise subprocess.TimeoutExpired("spinner.py", timeout)
+
+  process.wait = wait
+  monkeypatch.setattr(spinner_module.subprocess, "Popen", PopenFactory(process))
+  spinner = Spinner()
+  spinner.finish()
+  assert process.killed
+  assert spinner.spinner_proc is None
