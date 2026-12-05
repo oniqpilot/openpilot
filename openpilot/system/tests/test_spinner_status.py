@@ -232,3 +232,17 @@ def test_every_rule_has_an_english_label_with_the_same_fields():
   for pattern, _kind, ko, en in _RULES:
     assert en.isascii() and en.strip() and ko != en, pattern.pattern
     assert _fields(ko) == _fields(en), pattern.pattern
+
+
+@pytest.mark.parametrize("language,heartbeat,motto", [
+  ("main_ko", "eGPU 모델 컴파일 중 · 03:12 · 시동을 켜 두세요", "품질 검사 중"),
+  ("main_en", "Compiling eGPU model - 03:12 - keep the ignition on", "Checking quality"),
+])
+def test_pcie_retry_restores_build_motto_after_compile_heartbeat(language, heartbeat, motto):
+  status = SpinnerStatus(language=language)
+  status.feed("93")
+  feed(status, "USB eGPU big model\nCompiling · 03:12 · keep ignition on")
+  assert status.build_caption() == heartbeat
+
+  status.feed("USB eGPU PCIe link not ready; retrying in 2s (1/6)")
+  assert status.build_caption() == motto
