@@ -726,7 +726,7 @@ function launch {
           unset AGNOS_VERSION
           launch_timing_event overlay_check end
           if [[ -n $launch_timing_log ]]; then
-            export launch_timing_resume_pid=$$ launch_timing_epoch launch_timing_start
+            export launch_timing_resume_pid=$$ launch_timing_epoch launch_timing_start launch_timing_attempt
           fi
           exec "${LAUNCHER_LOCATION}"
         fi

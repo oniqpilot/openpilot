@@ -10,12 +10,14 @@ printf '%-32s %10s %6s\n' 단계 초 종료코드
 # Sum completed instances of each step in the latest launcher attempt. The
 # overlay exec continues that attempt, and an unfinished step stays visible.
 LC_ALL=C awk '
-  $1 == "[launch-timing]" && $3 == "startup" && $4 == "start" {
+  $1 != "[launch-timing]" || $2 !~ /^[0-9]+$/ || $6 !~ /^attempt=.+$/ { next }
+  $3 == "startup" && $4 == "start" {
+    attempt = $6
     for (step in started) delete started[step]
     for (step in elapsed) delete elapsed[step]
     for (step in status) delete status[step]
   }
-  $1 != "[launch-timing]" || $2 !~ /^[0-9]+$/ { next }
+  $6 != attempt { next }
   $4 == "start" { started[$3] = $2 }
   $4 == "end" && $3 in started {
     elapsed[$3] += ($2 - started[$3]) / 1000
@@ -29,4 +31,4 @@ LC_ALL=C awk '
     for (step in started)
       printf "%-32s %10s %6s\n", step, "-", "진행 중"
   }
-' "$log" | LC_ALL=C sort -k2,2nr -k1,1
+' < "$log" | LC_ALL=C sort -k2,2nr -k1,1

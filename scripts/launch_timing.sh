@@ -14,8 +14,8 @@ function launch_timing_now {
 function launch_timing_event {
   [[ -n ${launch_timing_log:-} ]] || return 0
   launch_timing_now 2>/dev/null || return 0
-  printf '[launch-timing] %s %s %s rc=%s\n' \
-    "$((launch_timing_epoch + launch_timing_ms))" "$1" "$2" "${3:-0}" \
+  printf '[launch-timing] %s %s %s rc=%s attempt=%s\n' \
+    "$((launch_timing_epoch + launch_timing_ms))" "$1" "$2" "${3:-0}" "$launch_timing_attempt" \
     2>/dev/null >> "$launch_timing_log" || true
 }
 
@@ -27,13 +27,15 @@ function launch_timing_init {
   [[ ! -L $log && ( ! -e $log || -f $log ) ]] || return 0
   # Overlay installation execs the replacement launcher in the same process.
   if [[ ${launch_timing_resume_pid:-} == "$$" &&
-        ${launch_timing_epoch:-} =~ ^[0-9]+$ && ${launch_timing_start:-} =~ ^[0-9]+$ ]]; then
+        ${launch_timing_epoch:-} =~ ^[0-9]+$ && ${launch_timing_start:-} =~ ^[0-9]+$ &&
+        ${launch_timing_attempt:-} == "$boot_id:$launch_timing_start:$$" ]]; then
     unset launch_timing_resume_pid
     launch_timing_log=$log
     return 0
   fi
 
   launch_timing_start=$launch_timing_ms
+  launch_timing_attempt="$boot_id:$launch_timing_start:$$"
   clock=${EPOCHREALTIME:-}
   if [[ -z $clock ]]; then
     clock=$(date +%s.%N) || return 0
@@ -50,13 +52,27 @@ function launch_timing_init {
     read -r header < "$log" || true
   fi
   if [[ $header != "# boot_id=$boot_id" ]]; then
-    # First launcher invocation on this boot replaces the previous boot's log.
-    (umask 077; printf '# boot_id=%s\n' "$boot_id" > "$log") || return 0
+    # Serialize only boot rotation, then recheck in case another launcher won.
+    (
+      umask 077
+      [[ ! -L $log.rotate.lock && ( ! -e $log.rotate.lock || -f $log.rotate.lock ) ]] || exit 1
+      exec 8>> "$log.rotate.lock" || exit 1
+      flock -w 0.1 8 || exit 1
+      [[ ! -L $log && ( ! -e $log || -f $log ) ]] || exit 1
+      header=
+      if [[ -f $log ]]; then
+        read -r header < "$log" || true
+      fi
+      if [[ $header != "# boot_id=$boot_id" ]]; then
+        printf '# boot_id=%s\n' "$boot_id" > "$log"
+      fi
+    ) || return 0
   fi
   launch_timing_log=$log
-  printf '[launch-timing] %s startup start rc=0\n' "$((launch_timing_epoch + launch_timing_start))" >> "$log" || true
-  printf '[launch-timing] %s kernel_to_launcher start rc=0\n[launch-timing] %s kernel_to_launcher end rc=0\n' \
-    "$launch_timing_epoch" "$((launch_timing_epoch + launch_timing_start))" >> "$log" || true
+  local start_epoch=$((launch_timing_epoch + launch_timing_start))
+  printf '[launch-timing] %s startup start rc=0 attempt=%s\n' "$start_epoch" "$launch_timing_attempt" >> "$log" || true
+  printf '[launch-timing] %s kernel_to_launcher start rc=0 attempt=%s\n[launch-timing] %s kernel_to_launcher end rc=0 attempt=%s\n' \
+    "$launch_timing_epoch" "$launch_timing_attempt" "$start_epoch" "$launch_timing_attempt" >> "$log" || true
 }
 
 function launch_timed {
@@ -76,8 +92,8 @@ function launch_timing_finish {
   [[ -n ${launch_timing_log:-} ]] || return 0
   launch_timing_now 2>/dev/null || return 0
   launch_timing_event startup end "$1"
-  printf '[launch-timing] summary startup_ms=%s kernel_to_launcher_ms=%s kernel_to_end_ms=%s rc=%s\n' \
-    "$((launch_timing_ms - launch_timing_start))" "$launch_timing_start" "$launch_timing_ms" "$1" \
+  printf '[launch-timing] summary startup_ms=%s kernel_to_launcher_ms=%s kernel_to_end_ms=%s rc=%s attempt=%s\n' \
+    "$((launch_timing_ms - launch_timing_start))" "$launch_timing_start" "$launch_timing_ms" "$1" "$launch_timing_attempt" \
     2>/dev/null >> "$launch_timing_log" || true
   launch_timing_log=
 }
