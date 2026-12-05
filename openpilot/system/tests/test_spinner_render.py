@@ -84,6 +84,14 @@ def test_compile_instructions_and_build_mottos_render_in_selected_language(drawn
   assert drawn[f"{language}-ready"] == [ready]
 
 
+@pytest.mark.parametrize("language, caption", [
+  ("main_ko", "카메라를 확인하는 중"),
+  ("main_en", "Checking the cameras"),
+])
+def test_boot_caption_renders_in_selected_language(drawn, language, caption):
+  assert drawn[f"{language}-boot-camera"] == [caption]
+
+
 def test_longest_mottos_are_large_high_contrast_and_fit(drawn):
   def luminance(rgb):
     linear = [(channel / 255 / 12.92 if channel <= 10 else ((channel / 255 + 0.055) / 1.055) ** 2.4)

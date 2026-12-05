@@ -127,6 +127,10 @@ def main() -> dict:
     spinner.set_text(sp.FINISH)
     draw(14000)
     out[f"{language}-ready"] = texts.copy()
+    spinner = sp.Spinner(boot=True)
+    spinner.set_text("spinner:camera")
+    draw(400)
+    out[f"{language}-boot-camera"] = texts.copy()
   for language, mottos in ((sp.lang.KO, MOTTOS), (sp.lang.EN, MOTTOS_EN)):
     sp._read_language = lambda language=language: language
     spinner = sp.Spinner()

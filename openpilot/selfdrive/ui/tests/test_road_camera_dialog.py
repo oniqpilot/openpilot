@@ -1,5 +1,6 @@
 import math
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pyray as rl
@@ -263,6 +264,24 @@ def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide, lan
   labels = {call.args[1] for call in draw_label.call_args_list}
   assert expected <= labels
   assert translations.tr("Wide" if wide else "Main camera") in labels
+
+
+@pytest.mark.parametrize("language, template", [("ko", "PIN {} · 끄기"), ("en", "PIN {} - Turn off")])
+def test_active_web_pairing_draws_the_current_pin(preview, monkeypatch, mocker, language, template):
+  translations = Multilang()
+  translations.change_language(language, persist=False)
+  monkeypatch.setattr(road, "tr", translations.tr)
+  preview._camera.frame = None
+  mocker.patch.object(preview._camera, "_render")
+  mocker.patch.object(rl, "draw_rectangle_rounded")
+  draw_label = mocker.patch.object(road, "gui_label")
+  pairing = road.RoadCameraPairing.issue(road.pairing_time_ns(), ignition=True)
+
+  for pin in ("0042", "7319"):
+    preview._web_pairing = replace(pairing, pin=pin)
+    draw_label.reset_mock()
+    preview._render(preview.rect)
+    assert template.format(pin) in [call.args[1] for call in draw_label.call_args_list]
 
 
 def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
