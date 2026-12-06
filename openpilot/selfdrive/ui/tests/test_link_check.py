@@ -42,7 +42,7 @@ def test_age_and_corrupt_cache(mocker):
   params.get.return_value = b"bad json"
   assert cached_result(params) is None
   snapshot = result(context={"recognition": "recognized", "selectedConnection": "adas", "settings": ADAS_SETTINGS})
-  params.get.side_effect = {RESULT_KEY: json.dumps(snapshot).encode(), "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: None}.__getitem__
+  params.get.side_effect = {RESULT_KEY: json.dumps(snapshot).encode(), "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: "adas"}.__getitem__
   params.get_int.side_effect = ADAS_SETTINGS.__getitem__
   assert cached_result(params) == snapshot
   params.put.assert_not_called()
@@ -80,7 +80,7 @@ TRACKED_SETTINGS = {**ADAS_SETTINGS, "EnableCornerRadar": 0, "CcncClusterDisplay
 def test_cached_status_becomes_stale_after_connection_setting_changes(mocker, changed):
   settings = TRACKED_SETTINGS
   snapshot = result(status="match", context={"recognition": "recognized", "selectedConnection": "adas", "settings": settings})
-  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", **settings}
+  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: "adas", **settings}
   params = mocker.Mock()
   params.get.side_effect = store.get
   params.get_int.side_effect = store.get
@@ -92,7 +92,7 @@ def test_cached_status_becomes_stale_after_connection_setting_changes(mocker, ch
 
 def test_cached_adas_result_is_stale_after_stock_method_selected(mocker):
   snapshot = result(context={"recognition": "recognized", "selectedConnection": "adas", "settings": ADAS_SETTINGS})
-  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", **ADAS_SETTINGS}
+  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: "adas", **ADAS_SETTINGS}
   params = mocker.Mock()
   params.get.side_effect = store.get
   params.get_int.side_effect = store.get

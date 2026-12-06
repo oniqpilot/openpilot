@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.carrot.server.services import param_changes
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
 from openpilot.selfdrive.hioniq_setup.tests.rig import GOOD, Rig
 
 
@@ -110,5 +110,62 @@ def test_history_tail_and_append_are_serialized_across_processes(monkeypatch, tm
 
   _run_in_sequence(phone, web, paused, starting, release)
 
-  assert param_changes.verify_param_changes()["ok"]
+  assert param_changes.verify_param_changes()["valid"]
   assert [entry["source"] for entry in param_changes.read_param_changes()] == ["web_ui", "intro"]
+
+
+def _queued_phone_apply(params_path, waiting):
+  from contextlib import contextmanager
+
+  from openpilot.selfdrive.hioniq_setup import app
+  from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
+
+  real_lock = app.connection_settings_lock
+
+  @contextmanager
+  def signal_lock_attempt():
+    waiting.set()
+    with real_lock():
+      yield
+
+  app.connection_settings_lock = signal_lock_attempt
+  rig = Rig(params=Params(params_path), record=IntroRecord())
+  assert rig.apply({**GOOD, "car": IONIQ9}) == (410, {"error": "done"})
+  assert not rig.window.closed
+
+
+def test_queued_phone_apply_rechecks_setup_completion_under_the_lock(monkeypatch, tmp_path):
+  from openpilot.selfdrive.carrot.server.services import link_check
+  from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
+
+  state_dir = tmp_path / "state"
+  monkeypatch.setenv("CARROT_DATA_DIR", str(tmp_path))
+  monkeypatch.setattr(link_check, "CARROT_STATE_DIR", str(state_dir))
+  path = str(tmp_path / "params")
+  params = Params(path)
+  before = {
+    "SupportedCars": IONIQ9, "CarSelected3": "MOCK", "LanguageSetting": "main_en",
+    "CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3, "EnableRadarTracks": 1,
+  }
+  for key, value in before.items():
+    params.put(key, value)
+
+  ctx = multiprocessing.get_context("spawn")
+  waiting = ctx.Event()
+  phone = ctx.Process(target=_queued_phone_apply, args=(path, waiting))
+  try:
+    with link_check.connection_settings_lock():
+      phone.start()
+      # The phone middleware has already admitted the request. Only the
+      # post-lock check can see the completion record the other writer saves.
+      assert waiting.wait(10)
+      IntroRecord(str(state_dir / "intro.json")).mark()
+  finally:
+    if phone.pid is not None:
+      phone.join(timeout=10)
+      if phone.is_alive():
+        phone.terminate()
+        phone.join()
+  assert phone.exitcode == 0
+  assert {key: params.get(key) for key in before} == before
+  assert params.get(CONNECTION_METHOD_PARAM) is None

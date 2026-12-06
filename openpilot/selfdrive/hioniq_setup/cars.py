@@ -32,10 +32,7 @@ def connection_method(params: Any) -> str | None:
   if params.get("CarSelected3") != IONIQ9:
     return None
   saved = params.get(CONNECTION_METHOD_PARAM)
-  # Older installations have no method record. Keep their ADAS guidance until
-  # the owner explicitly applies a connection preset.
-  if saved in (None, ""):
-    return "adas"
+  # A missing record, including an older backup, leaves the connection unknown.
   return saved if saved in ("adas", "stock") else None
 
 

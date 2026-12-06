@@ -324,3 +324,113 @@ def test_map_param_reader_reads_map_fps_file_while_native_registry_is_stale(tmp_
   reader = carrot_navi.ClusterNaviMapParamReader(stale_params)
 
   assert reader._read_int("ClusterNaviMapFps", 1) == 3
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("saved_method", [None, "adas"])
+def test_ioniq9_stock_backup_preserves_connection_guidance(monkeypatch, tmp_path, legacy, saved_method):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9, IONIQ9_PLATFORM
+  from openpilot.selfdrive.ioniq9_link_check.daemon import RuntimeContext
+  from openpilot.selfdrive.ioniq9_link_check.rules import evaluate
+
+  original = Params(str(tmp_path / "original"))
+  original.put("CarSelected3", IONIQ9)
+  original.put_int("CanfdHDA2", 1)
+  preset, values = routes.resolve_connection_preset(IONIQ9, "stock", allow_stock=True)
+  assert preset == "stock"
+  routes._apply_selection(original, values, None, method="stock")
+  monkeypatch.setattr(params_service, "Params", lambda: original)
+  payload = params_service.get_all_param_values_for_backup()
+  assert payload[CONNECTION_METHOD_PARAM] == "stock"
+  assert CONNECTION_METHOD_PARAM in params_service._backup_param_names()
+  keys = ["CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks", "CanfdHDA2", "SpeedFromPCM", CONNECTION_METHOD_PARAM]
+  payload = {key: payload[key] for key in keys}
+  if legacy:
+    del payload[CONNECTION_METHOD_PARAM]
+  path = tmp_path / "backup.json"
+  path.write_text(json.dumps(payload))
+  backup = params_service.read_param_backup_values(str(path))
+
+  restored = Params(str(tmp_path / "restored"))
+  # Match manager's initialization on a clean device.
+  for key in keys:
+    default = restored.get_default_value(key)
+    if default is not None:
+      params_service.put_typed(restored, key, default)
+  if saved_method is not None:
+    restored.put(CONNECTION_METHOD_PARAM, saved_method)
+  monkeypatch.setattr(params_service, "Params", lambda: restored)
+  result = params_service.restore_param_values_validated(backup)
+  assert result["result"]["fail_cnt"] == 0
+  assert restored.get("HyundaiCameraSCC") == 0
+  assert restored.get(CONNECTION_METHOD_PARAM) == (None if legacy else "stock")
+  context = RuntimeContext(restored)()
+  assert context["platform"] == IONIQ9_PLATFORM
+  assert context["selectedConnection"] == (None if legacy else "stock")
+  findings = evaluate({}, context, 1, "restored")["findings"]
+  assert not any(row["code"] == "adas_setting_mismatch" for row in findings)
+  assert any(row.get("param") == "SpeedFromPCM" for row in findings)
+  with pytest.raises(ValueError, match="controlled internally"):
+    params_service.set_param_value(CONNECTION_METHOD_PARAM, "adas")
+
+
+def test_unknown_connection_method_is_rejected_by_restore(monkeypatch, tmp_path):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
+
+  store = Params(str(tmp_path / "params"))
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  result = params_service.restore_param_values_validated({CONNECTION_METHOD_PARAM: "future-method"})
+  assert result["preview"]["entries"][0]["status"] == "invalid"
+  assert result["result"]["ok_cnt"] == 0
+  assert store.get(CONNECTION_METHOD_PARAM) is None
+
+
+@pytest.mark.parametrize("selected", [None, ["HyundaiCameraSCC"]])
+def test_restore_does_not_reinfer_an_explicit_matching_method(monkeypatch, tmp_path, selected):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
+
+  store = Params(str(tmp_path / "params"))
+  store.put(CONNECTION_METHOD_PARAM, "stock")
+  store.put_int("HyundaiCameraSCC", 1)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  backup = {CONNECTION_METHOD_PARAM: "stock", "HyundaiCameraSCC": 0}
+  result = params_service.restore_param_values_validated(backup, selected_keys=selected)
+  assert result["result"]["fail_cnt"] == 0
+  assert store.get("HyundaiCameraSCC") == 0
+  assert store.get(CONNECTION_METHOD_PARAM) == "stock"
+
+
+@pytest.mark.parametrize("selected,method", [
+  (["SpeedFromPCM"], "adas"),
+  (["HyundaiCameraSCC"], None),
+  (None, None),
+])
+def test_legacy_backup_respects_selected_keys(monkeypatch, tmp_path, selected, method):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
+
+  store = Params(str(tmp_path / "params"))
+  store.put(CONNECTION_METHOD_PARAM, "adas")
+  store.put_int("HyundaiCameraSCC", 1)
+  store.put_int("SpeedFromPCM", 0)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  backup = {"HyundaiCameraSCC": 0, "SpeedFromPCM": 2}
+  result = params_service.restore_param_values_validated(backup, selected_keys=selected)
+  assert result["result"]["fail_cnt"] == 0
+  assert store.get(CONNECTION_METHOD_PARAM) == method
+
+
+def test_connection_method_round_trips_in_qr_backup(monkeypatch, tmp_path):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
+
+  store = Params(str(tmp_path / "params"))
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  payload = params_service.build_params_qr_payload({CONNECTION_METHOD_PARAM: "stock", "HyundaiCameraSCC": 0})
+  restored = params_service.parse_params_qr_payload(payload["payload"])
+  assert restored[CONNECTION_METHOD_PARAM] == "stock"
+  assert restored["HyundaiCameraSCC"] == "0"

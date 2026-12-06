@@ -13,6 +13,7 @@ import zlib
 from typing import Any, Dict, List, Optional
 
 from openpilot.common.road_camera_pairing import FAILURES_PARAM, PAIRING_PARAM
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
 
 try:
   import brotli
@@ -416,8 +417,9 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAILURES_PARAM})
 INTERNAL_SESSION_PARAMS = frozenset({
   "DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen",
-  "Ioniq9LinkCheckResult", "Ioniq9ConnectionMethod",
+  "Ioniq9LinkCheckResult", CONNECTION_METHOD_PARAM,
 }) | DEVICE_ONLY_PARAMS
+BACKUP_INTERNAL_PARAMS = INTERNAL_SESSION_PARAMS - {CONNECTION_METHOD_PARAM}
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
 
 
@@ -425,18 +427,21 @@ def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
   return {
     str(key): value
     for key, value in values.items()
-    if str(key) not in INTERNAL_SESSION_PARAMS and str(key) not in BACKUP_EXCLUDED_PARAMS
+    if str(key) not in BACKUP_INTERNAL_PARAMS and str(key) not in BACKUP_EXCLUDED_PARAMS
     and str(key) not in secret_param_names()
   }
 
 
 def _restore_backup_values(values: dict[str, Any]) -> dict[str, Any]:
   # Prefer the current spelling if both names were included in the same backup.
-  return {
+  restored = {
     BACKUP_PARAM_ALIASES.get(key, key): value
     for key, value in values.items()
     if key not in secret_param_names() and (key not in BACKUP_PARAM_ALIASES or BACKUP_PARAM_ALIASES[key] not in values)
   }
+  if CONNECTION_METHOD_PARAM not in restored and {"CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks"} & restored.keys():
+    restored[CONNECTION_METHOD_PARAM] = ""
+  return restored
 
 
 def read_param_backup_values(path: str) -> dict[str, Any]:
@@ -486,7 +491,7 @@ def get_all_param_values_for_backup() -> Dict[str, str]:
     else:
       key = str(k)
 
-    if key in INTERNAL_SESSION_PARAMS or key in BACKUP_EXCLUDED_PARAMS or key in secret_param_names():
+    if key in BACKUP_INTERNAL_PARAMS or key in BACKUP_EXCLUDED_PARAMS or key in secret_param_names():
       continue
 
     try:
@@ -504,7 +509,9 @@ def get_all_param_values_for_backup() -> Dict[str, str]:
     except Exception:
       continue
     if dv is None:
-      continue
+      if key != CONNECTION_METHOD_PARAM:
+        continue
+      dv = ""
 
     try:
       v = params.get(key, block=False, return_default=False)
@@ -547,7 +554,7 @@ def _backup_param_names() -> List[str]:
       continue
 
     try:
-      if params.get_default_value(key) is None:
+      if params.get_default_value(key) is None and key != CONNECTION_METHOD_PARAM:
         continue
     except Exception:
       continue
@@ -574,8 +581,9 @@ def _backup_param_type_map(names: Optional[List[str]] = None) -> Dict[str, Any]:
 def restore_param_values_from_backup(values: Dict[str, Any], source: str = "restore") -> Dict[str, Any]:
   from .link_check import connection_settings_write
 
-  with connection_settings_write(values):
-    return _restore_param_values_from_backup(values, source)
+  restored = _restore_backup_values(values)
+  with connection_settings_write(restored):
+    return _restore_param_values_from_backup(restored, source)
 
 
 def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> dict[str, Any]:
@@ -592,8 +600,8 @@ def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> di
   fail_cnt = 0
   fails = []
 
-  for key, value in _restore_backup_values(values).items():
-    if key in INTERNAL_SESSION_PARAMS:
+  for key, value in values.items():
+    if key in BACKUP_INTERNAL_PARAMS:
       continue
     if source != "reset_defaults" and key in BACKUP_EXCLUDED_PARAMS:
       continue
@@ -605,7 +613,12 @@ def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> di
         # definition to infer from is left untouched rather than failed.
         continue
 
-      if key == "HioniqBridgeEnabled":
+      if key == CONNECTION_METHOD_PARAM:
+        if value not in ("", "adas", "stock"):
+          raise ValueError("Unknown Ioniq 9 connection method")
+        previous = _read_param_value(params, key, None)
+        put_typed(params, key, value, definition)
+      elif key == "HioniqBridgeEnabled":
         from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, set_bridge_without_setup
         with bridge_state_lock(params):
           previous = _read_param_value(params, key, None)
@@ -1346,6 +1359,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
+  legacy_connection = CONNECTION_METHOD_PARAM not in values
   values = _restore_backup_values(values)
   selected = {BACKUP_PARAM_ALIASES.get(key, key) for key in selected_keys or []}
   params = Params()
@@ -1362,7 +1376,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
     type_name = "unknown"
     normalized_value: Any = raw_value
 
-    if key in INTERNAL_SESSION_PARAMS:
+    if key in BACKUP_INTERNAL_PARAMS:
       status = "invalid"
       reason = "controlled internally"
       can_apply = False
@@ -1387,6 +1401,8 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
             can_apply = False
           else:
             normalized_value = _normalize_param_value(t, raw_value)
+            if key == CONNECTION_METHOD_PARAM and normalized_value not in ("", "adas", "stock"):
+              raise ValueError("Unknown Ioniq 9 connection method")
             current_value = current_values.get(key, "")
             if _values_equal(t, current_value, normalized_value):
               status = "same"
@@ -1411,6 +1427,16 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
       "apply": is_selected,
     })
 
+  # Restoring a connection setting from an older backup also invalidates the
+  # saved method. Keep that dependent change when a caller selects only SCC.
+  restores_connection = any(entry["apply"] and entry["key"] in
+                            ("CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks") for entry in entries)
+  if legacy_connection and restores_connection:
+    for entry in entries:
+      if entry["key"] == CONNECTION_METHOD_PARAM and entry["status"] == "changed" and not entry["apply"]:
+        entry["apply"] = True
+        summary["selected"] += 1
+
   return {
     "count": len(entries),
     "summary": summary,
@@ -1420,18 +1446,24 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
 
 def restore_param_values_validated(values: Dict[str, Any], selected_keys: Optional[List[str]] = None,
                                    source: str = "restore") -> Dict[str, Any]:
-  preview = preview_param_restore_values(values, selected_keys, source=source)
-  apply_values = {
-    entry["key"]: entry["value"]
-    for entry in preview["entries"]
-    if entry.get("apply")
-  }
-  result = restore_param_values_from_backup(apply_values, source=source) if apply_values else {
-    "ok_cnt": 0,
-    "fail_cnt": 0,
-    "fails": [],
-  }
-  return {
-    "preview": preview,
-    "result": result,
-  }
+  from .link_check import connection_settings_write
+
+  with connection_settings_write(values):
+    preview = preview_param_restore_values(values, selected_keys, source=source)
+    apply_values = {
+      entry["key"]: entry["value"]
+      for entry in preview["entries"]
+      if entry.get("apply")
+    }
+    # The preview has already interpreted the original backup, including a
+    # missing connection method. Filtering to selected changes must not infer it
+    # again from a subset that may omit an explicitly saved, matching method.
+    result = _restore_param_values_from_backup(apply_values, source) if apply_values else {
+      "ok_cnt": 0,
+      "fail_cnt": 0,
+      "fails": [],
+    }
+    return {
+      "preview": preview,
+      "result": result,
+    }

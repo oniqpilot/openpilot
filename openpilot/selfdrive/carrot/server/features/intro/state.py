@@ -57,6 +57,8 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Dict
 
 from ...config import (
@@ -65,6 +67,7 @@ from ...config import (
   CARROT_STATE_DIR,
   CARROT_WEB_SETTINGS_PATH,
 )
+from ...services.link_check import connection_settings_lock
 from ...services.param_changes import normalize_source
 from ...services.params import HAS_PARAMS, Params
 from ...services.settings import get_settings_cached
@@ -103,12 +106,14 @@ def _read_raw() -> Dict[str, Any]:
 
 
 def _write_raw(data: Dict[str, Any]) -> None:
-  """Atomic write, same pattern as services/web_settings.py."""
+  _write_state_bytes((json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def _write_state_bytes(data: bytes) -> None:
+  """Atomically replace the shared state while its writer holds the lock."""
   os.makedirs(CARROT_STATE_DIR, exist_ok=True)
-  tmp_path = CARROT_INTRO_STATE_PATH + ".tmp"
-  with open(tmp_path, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
-    f.write("\n")
+  tmp_path = Path(CARROT_INTRO_STATE_PATH + ".tmp")
+  tmp_path.write_bytes(data)
   os.replace(tmp_path, CARROT_INTRO_STATE_PATH)
 
 
@@ -212,19 +217,38 @@ def _looks_already_onboarded() -> str:
   return ""
 
 
-def begin_car_setup(source: Any) -> None:
-  """Record the unfinished flow before CarSelected3 can look like an upgrade."""
+@contextmanager
+def pending_car_setup(source: Any):
+  """Stage the unfinished marker and undo it if vehicle selection fails."""
+  # The caller holds the same connection settings lock as phone setup.
   raw = _read_raw()
+  if raw.get("completed"):
+    yield
+    return
+
+  flow = raw.get("inProgress")
   if normalize_source(source) == "intro":
     flow = "wizard"
-  elif raw.get("inProgress"):
-    return
-  elif raw.get("completed") or _looks_already_onboarded():
-    return
-  else:
+  elif not flow and not _looks_already_onboarded():
     flow = "standalone"
-  if raw.get("inProgress") != flow or raw.get("completed"):
-    _write_raw({"version": STATE_VERSION, "inProgress": flow})
+  if flow == raw.get("inProgress"):
+    yield
+    return
+
+  path = Path(CARROT_INTRO_STATE_PATH)
+  try:
+    previous = path.read_bytes()
+  except FileNotFoundError:
+    previous = None
+  _write_raw({"version": STATE_VERSION, "inProgress": flow})
+  try:
+    yield
+  except Exception:
+    if previous is None:
+      path.unlink(missing_ok=True)
+    else:
+      _write_state_bytes(previous)
+    raise
 
 
 def finish_standalone_intro() -> None:
@@ -251,7 +275,8 @@ def mark_completed(reason: str = REASON_FINISHED) -> Dict[str, Any]:
     "reason": str(reason or REASON_FINISHED)[:64],
   }
   try:
-    _write_raw(data)
+    with connection_settings_lock():
+      _write_raw(data)
   except Exception:
     # A failed write means the intro shows again next time. Annoying, but the
     # caller must not be blocked from entering the app over it.

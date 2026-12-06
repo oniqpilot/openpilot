@@ -218,3 +218,49 @@ async def test_reload_after_saving_car_keeps_fresh_setup_open(monkeypatch, tmp_p
       response = await client.post("/api/intro/complete", json={})
       assert response.status == 200
     assert state.intro_bootstrap() == {"shouldShow": False, "shouldSelectCar": False, "reason": "user_finished"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("previous_record", "fail_write"), [
+  (None, True),
+  (b'{"version": 1, "inProgress": "standalone"}\n', True),
+  (b'{"version": 1, "completed": true, "reason": "hioniq_setup"}\n', True),
+  (b'{"version": 1, "completed": true, "reason": "hioniq_setup"}\n', False),
+])
+async def test_intro_car_save_preserves_the_previous_setup_record(monkeypatch, tmp_path, previous_record, fail_write):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+  from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
+
+  record_path = tmp_path / "intro.json"
+  if previous_record is not None:
+    record_path.write_bytes(previous_record)
+  store = Params(str(tmp_path / "params"))
+  store.put("CarSelected3", "MOCK")
+  store.put_int("CanfdHDA2", 0)
+  store.put_int("SpeedFromPCM", 2)
+  monkeypatch.setattr(params, "Params", lambda: store)
+  monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path))
+  monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(record_path))
+  monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: None)
+
+  real_put = routes.put_typed
+
+  def put_checked(params, key, value, p):
+    real_put(params, key, value, p)
+    if fail_write and key == "CarSelected3" and value == "Hyundai Ioniq 9":
+      raise OSError("injected car write failure")
+
+  monkeypatch.setattr(routes, "put_typed", put_checked)
+  app = web.Application()
+  params.register(app)
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post("/api/param_set", json={"name": "CarSelected3", "value": "Hyundai Ioniq 9", "source": "intro"})
+    if fail_write:
+      assert response.status == 500
+      assert "injected car write failure" in (await response.json())["error"]
+      assert (store.get("CarSelected3"), store.get("CanfdHDA2"), store.get("SpeedFromPCM")) == ("MOCK", 0, 2)
+    else:
+      assert response.status == 200, await response.text()
+  assert (record_path.read_bytes() if record_path.exists() else None) == previous_record
+  assert IntroRecord(str(record_path)).done() == bool(previous_record and b'"completed": true' in previous_record)

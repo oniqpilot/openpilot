@@ -83,8 +83,11 @@ async def api_reset(_request: web.Request) -> web.Response:
   import os
 
   try:
-    if os.path.exists(CARROT_INTRO_STATE_PATH):
-      os.remove(CARROT_INTRO_STATE_PATH)
+    with connection_settings_lock():
+      try:
+        os.remove(CARROT_INTRO_STATE_PATH)
+      except FileNotFoundError:
+        pass
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)
   return web.json_response({"ok": True, **intro_bootstrap()})

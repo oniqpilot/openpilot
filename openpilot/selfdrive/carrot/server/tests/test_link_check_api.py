@@ -30,7 +30,7 @@ def result_fixture():
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
   result = result_fixture()
-  saved = {**result["context"]["settings"], "CarSelected3": "Hyundai Ioniq 9"}
+  saved = {**result["context"]["settings"], "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: "adas"}
   runtime = {"allowed": True, "state": "result", "progress": 0, "retryAfterMs": 0,
              "resultId": result["resultId"], "eligible": [PARAM]}
   calls = []

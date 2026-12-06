@@ -16,5 +16,5 @@ stored values that differ from the vehicle defaults as read-only guidance.
 With the vehicle parked, reselect the Ioniq 9 from Tools → Vehicle Selection
 to reapply them. Select ADAS in the connection step to restore its SCC and
 radar track values as well. Connection check uses the saved connection method
-to decide whether to show ADAS-specific warnings. Older devices with no
-method recorded retain the legacy ADAS guidance.
+to decide whether to show ADAS-specific warnings. The method travels with settings backups. Older backups without a method
+leave the connection unknown until the owner applies a connection preset.
