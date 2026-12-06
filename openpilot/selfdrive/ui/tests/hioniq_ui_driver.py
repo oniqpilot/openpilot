@@ -256,6 +256,7 @@ def drive_mici_traffic_light(params):
     ("pairing-countdown", 0, 0, False, False, False),
     ("green", 2, 0, False, True, True),
     ("mixed", 0, 3, False, False, False),
+    ("wide-brake-hold", 0, 3, False, False, False),
     ("paused", 0, 0, True, False, False),
     ("stop", 1, 0, False, True, True),
     ("stop-uncontrolled", 1, 0, False, False, False),
@@ -333,12 +334,12 @@ def drive_mici_traffic_light(params):
     patch.setattr(rl, "draw_circle", record_circle)
     patch.setattr(confidence_ball, "draw_circle_gradient", record_confidence)
     patch.setattr(hioniq_connect, "gui_label", record_pairing)
-    patch.setattr(panel, "_setup_done", lambda: name not in ("mixed", "pairing-countdown"))
+    patch.setattr(panel, "_setup_done", lambda: name not in ("mixed", "wide-brake-hold", "pairing-countdown"))
     patch.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
     memory = ui_state.params_memory
     patch.setattr(ui_state, "params_memory", SimpleNamespace(
       get=lambda key, *args, **kwargs: json.dumps({"lamp": "red", "remain": 8, "ts": time.monotonic()})
-      if key == "TrafficLight" and name in ("mixed", "pairing-countdown") else memory.get(key, *args, **kwargs)))
+      if key == "TrafficLight" and name in ("mixed", "wide-brake-hold", "pairing-countdown") else memory.get(key, *args, **kwargs)))
     overlay = panel._driving_overlay
     alert_renderers = {"carrot": overlay._alerts, "mici": normal._alert_renderer}
     if folder:
@@ -349,10 +350,11 @@ def drive_mici_traffic_light(params):
       if name == "idle":
         params.put_int("TrafficLightDetectMode", 2)
         time.sleep(0.55)  # exercise the live setting refresh in both widgets
-      ui_state.usbgpu_active = name != "mixed"
-      ui_state.share_data = name == "mixed"
-      car_state.carState.brakeHoldActive = name == "mixed"
-      ui_state.jetlink_badge = (jetson_text, "loading") if name == "mixed" else None
+      wide = name in ("mixed", "wide-brake-hold")
+      ui_state.usbgpu_active = not wide
+      ui_state.share_data = wide
+      car_state.carState.brakeHoldActive = name == "wide-brake-hold"
+      ui_state.jetlink_badge = (jetson_text, "loading") if wide else None
       ui_state.status = UIStatus.ENGAGED if active else UIStatus.DISENGAGED
       panel._next_setup_check = 0
       if name == "red":

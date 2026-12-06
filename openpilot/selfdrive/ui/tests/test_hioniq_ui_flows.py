@@ -80,6 +80,7 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
     "pairing-countdown": "신호 없음",
     "green": "초록",
     "mixed": "신호 혼재",
+    "wide-brake-hold": "신호 혼재",
     "paused": "감지 일시 정지",
     "stop": "정지 요청",
     "stop-uncontrolled": "정지 요청·미제어",
@@ -100,7 +101,7 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
       assert x + width + 8 <= gpu_badge[0] or y + height <= gpu_badge[1]
       assert 0 <= y < y + height < 36  # protected speed and pairing overlay starts at y=36
       positions.add((x, y, width, height))
-      if state == "mixed":
+      if state in ("mixed", "wide-brake-hold"):
         assert 0 <= gpu_badge[0] < gpu_badge[0] + gpu_badge[2] <= 476
         assert gpu_badge[2] > 128
         assert frame["jetson"] == [["Jetson 업데이트 필요 · 인터넷 연결 대기", 22]]
@@ -121,8 +122,16 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
   qr, = wide_carrot["qr"]
   s3, = wide_carrot["s3"]
   assert badge[1] + badge[3] <= min(qr[1], s3[1])
-  assert [label[0] for label in wide_carrot["styled_labels"]] == ["브레이크 홀드"]
-  assert not wide_carrot["countdowns"]  # the count would cover the brake-hold label
+  lamp, = wide_carrot["countdowns"]
+  seconds, = wide_carrot["styled_labels"]
+  assert lamp == [12, 76, 24, 24]
+  assert seconds[0] == "8"
+  assert badge[1] + badge[3] <= min(lamp[1], seconds[2])
+  assert seconds[1] + seconds[3] <= wide_carrot["pairing"][0][0]
+
+  brake_hold = result["wide-brake-hold"]["carrot"]
+  assert [label[0] for label in brake_hold["styled_labels"]] == ["브레이크 홀드"]
+  assert not brake_hold["countdowns"]
 
   wide_mici = result["mixed"]["mici"]
   badge, = wide_mici["badges"]

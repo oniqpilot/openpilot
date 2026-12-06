@@ -196,6 +196,7 @@ class HudRenderer(Widget):
     self._engaged: bool = False
 
     self._can_draw_top_icons = True
+    self.pairing_hint: tuple[float, float, float, float] | None = None
     self._show_wheel_critical = False
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -305,7 +306,9 @@ class HudRenderer(Widget):
     """Render HUD elements to the screen."""
     state = self._overlay_state
     device_badge = self._device_badge()
-    key = (state.key if state else None, self._traffic_light_info, device_badge, self._can_draw_top_icons, self._show_wheel_critical)
+    mode = self._get_driving_mode_text_and_color()[0] if self._compact_cruise_animation else None
+    key = (state.key if state else None, self._traffic_light_info, device_badge,
+           self._can_draw_top_icons, self._show_wheel_critical, self.pairing_hint, mode)
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
                        urgent=state is not None and state.urgent)
     self._draw_cruise_speed_animation(rect)
@@ -319,11 +322,11 @@ class HudRenderer(Widget):
     # self._torque_bar.render(rect) # 아이콘에 토크 적용: 토크바 미사용
 
     # bottom-left panel (speed_bg)
-    self._draw_set_speed(rect)
-
-    self._draw_steering_wheel(rect)
-
-    self._draw_egpu_badge(rect)
+    mode_label = self._draw_set_speed(rect)
+    device_badge = self._draw_egpu_badge(rect)
+    pairing_hint = rl.Rectangle(*self.pairing_hint) if self.pairing_hint is not None else None
+    occupied = tuple(bounds for bounds in (mode_label, device_badge, pairing_hint) if bounds is not None)
+    self._draw_steering_wheel(rect, occupied)
 
 
   def _device_badge(self) -> tuple[str, str] | None:
@@ -359,7 +362,7 @@ class HudRenderer(Widget):
     size = measure_text_cached(font, text, 22)
     return STATUS_BOTTOM + size.y + 4 if size.x + 20 > RIGHT_BADGE_WIDTH else 0
 
-  def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+  def _draw_egpu_badge(self, rect: rl.Rectangle) -> "rl.Rectangle | None":
     value = self._device_badge()
     if value is None:
       return
@@ -388,6 +391,7 @@ class HudRenderer(Widget):
     rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, 150))
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, color)
     rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, color)
+    return badge
 
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
@@ -455,7 +459,7 @@ class HudRenderer(Widget):
       y_offset=0.0,
     )
 
-  def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
+  def _draw_steering_wheel(self, rect: rl.Rectangle, occupied: tuple[rl.Rectangle, ...]) -> None:
     wheel_txt = self._txt_wheel
 
     # Always visible (no hide). We keep filters but drive them to stable values.
@@ -470,9 +474,9 @@ class HudRenderer(Widget):
 
     self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y, compact=compact_wheel)
     if self._can_draw_top_icons:
-      # The compact countdown fits above pairing only without a wide device badge.
-      if self._compact_cruise_animation and not badge_bottom:
-        if self._draw_traffic_light_info(int(rect.x + 95), int(rect.y + 50), lamp_size=12):
+      if self._compact_cruise_animation:
+        lamp_x, lamp_y = (12, 88) if compact_wheel else (95, 50)
+        if self._draw_traffic_light_info(int(rect.x + lamp_x), int(rect.y + lamp_y), lamp_size=12, occupied=occupied):
           return
       self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_top=rect.y + max(STATUS_BOTTOM + 2, badge_bottom + 2),
                                  info_right=rect.x + rect.width - 24 - RIGHT_BADGE_WIDTH - 8, compact=compact_wheel)
@@ -782,7 +786,7 @@ class HudRenderer(Widget):
 
     return gap
 
-  def _draw_set_speed(self, rect: rl.Rectangle) -> None:
+  def _draw_set_speed(self, rect: rl.Rectangle) -> "rl.Rectangle | None":
     """
     Bottom-left speed panel (like your 3rd image)
     - Background: images/speed_bg.png
@@ -824,6 +828,7 @@ class HudRenderer(Widget):
       mode_text = tr("safe")
       mode_color = rl.Color(0, 255, 0, 230)
 
+    mode_label = None
     if mode_text:
       mode_font = 25
       mode_size = measure_text_cached(self._font_semi_bold, mode_text, mode_font)
@@ -831,7 +836,10 @@ class HudRenderer(Widget):
       mode_x = panel_x + 5
       mode_y = int(panel_y + panel_h * 0.05 - mode_size.y * 0.5 - 15)
 
-      draw_text_ui_style(mode_text, mode_x, mode_y, mode_font, mode_color, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
+      text_size = measure_text_cached(self._font_display, mode_text, mode_font)
+      mode_label = rl.Rectangle(mode_x - 1, mode_y - 1, text_size.x + 4, text_size.y + 4)
+      draw_text_ui_style(mode_text, mode_x, mode_y, mode_font, mode_color, font=self._font_display,
+                         border_width=1.0, shadow_offset=3.0, align="left_top", y_offset=0.0)
 
     # ----- set speed (center, smaller) -----
     show_set = self._engaged and self.is_cruise_set
@@ -1009,6 +1017,8 @@ class HudRenderer(Widget):
     draw_text_ui_style(line2, lane_x - s2.x, lane_y2, lane_font, lane_color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
     """
 
+    return mode_label
+
   def _get_driving_mode_text_and_color(self) -> tuple[str, rl.Color]:
     carState = ui_state.sm["carState"]
     if carState.brakeHoldActive:
@@ -1118,7 +1128,8 @@ class HudRenderer(Widget):
     text_size = measure_text_cached(self._font_display, txt, font_size)
     draw_text_ui_style(txt, cx, cy, font_size, color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="center", y_offset=0.0)
 
-  def _draw_traffic_light_info(self, pos_x: int, pos_y: int, lamp_size: int = 24) -> bool:
+  def _draw_traffic_light_info(self, pos_x: int, pos_y: int, lamp_size: int = 24,
+                               occupied: tuple[rl.Rectangle, ...] = ()) -> bool:
     info = self._traffic_light_info
     if not info:
       return False
@@ -1134,12 +1145,23 @@ class HudRenderer(Widget):
     lamp_cx = pos_x + lamp_size
     lamp_cy = int(pos_y)
 
-    self._draw_traffic_light_lamp(lamp, lamp_cx, lamp_cy, lamp_size)
-
     text_x = lamp_cx + lamp_size + gap
     text_y = int(pos_y - remain_size.y / 2)
+    shadow = 3.0 if lamp_size < 24 else 8.0
+    if occupied:
+      text_size = measure_text_cached(self._font_display, remain, remain_font)
+      seconds = rl.Rectangle(text_x - 1, text_y - 1, text_size.x + shadow + 1, text_size.y + shadow + 1)
+      arrow = {"left": "<-", "right": "->", "uturn": "U"}.get(lamp)
+      if arrow is None:
+        lamp_bounds = rl.Rectangle(pos_x - 1, pos_y - lamp_size - 1, lamp_size * 2 + 2, lamp_size * 2 + 2)
+      else:
+        size = measure_text_cached(self._font_display, arrow, lamp_size * 2)
+        lamp_bounds = rl.Rectangle(lamp_cx - size.x / 2 - 1, lamp_cy - size.y / 2 - 1, size.x + 9, size.y + 9)
+      if any(rl.check_collision_recs(part, bounds) for part in (lamp_bounds, seconds) for bounds in occupied):
+        return False
 
+    self._draw_traffic_light_lamp(lamp, lamp_cx, lamp_cy, lamp_size)
     draw_text_ui_style(remain, text_x, text_y, remain_font, rl.Color(255, 255, 255, 235), font=self._font_display,
-                       border_width=1.0, shadow_offset=3.0 if lamp_size < 24 else 8.0, align="left_top", y_offset=0.0)
+                       border_width=1.0, shadow_offset=shadow, align="left_top", y_offset=0.0)
 
     return True

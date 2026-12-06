@@ -22,6 +22,9 @@ class DrivingOverlay(Widget):
   def device_badge_bottom(self) -> float:
     return self._hud.device_badge_bottom()
 
+  def set_pairing_hint(self, rect: "rl.Rectangle | None") -> None:
+    self._hud.pairing_hint = (rect.x, rect.y, rect.width, rect.height) if rect is not None else None
+
   def _render(self, rect: rl.Rectangle):
     alert, fading_out = self._alerts.will_render()
     steer_required = alert is not None and alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired

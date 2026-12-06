@@ -46,15 +46,15 @@ class HioniqConnectPanel(Widget):
     self._last_frame = now
     if self._driving_overlay is not None:
       rl.draw_rectangle_rec(rect, BACKGROUND)
-      if not self._configured:
-        self._render_pairing(rect, now)
+      hint = None if self._configured else self._render_pairing(rect, now)
+      self._driving_overlay.set_pairing_hint(hint)
       self._driving_overlay.render(rect)
     elif self._configured:
       self._clock.draw(rect, now, self._show_seconds(), self._show_date())
     else:
       self._render_pairing(rect, now)
 
-  def _render_pairing(self, rect: rl.Rectangle, now: float):
+  def _render_pairing(self, rect: rl.Rectangle, now: float) -> rl.Rectangle:
     self._state.refresh(now)
     view = self._state.view
     self._qr.set_data(view.url)
@@ -75,11 +75,14 @@ class HioniqConnectPanel(Widget):
       rl.draw_rectangle_rounded(qr_rect, 0.08, 8, rl.Color(38, 38, 38, 255))
       self._unavailable.set_text(view.qr_unavailable_text)
       if self._driving_overlay is not None:
-        self._unavailable.render(rl.Rectangle(x, rect.y + hint_y, width, 54))
-        return
+        hint = rl.Rectangle(x, rect.y + hint_y, width, 54)
+        self._unavailable.render(hint)
+        return hint
       self._unavailable.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
 
-    gui_label(rl.Rectangle(x, rect.y + hint_y, width, 32), tr("Scan with the Hioniq app"), 16 if self._driving_overlay else 24, rl.LIGHTGRAY,
+    hint = rl.Rectangle(x, rect.y + hint_y, width, 32)
+    gui_label(hint, tr("Scan with the Hioniq app"), 16 if self._driving_overlay else 24, rl.LIGHTGRAY,
               font_weight=FontWeight.SEMI_BOLD, alignment=TextAlignment.LEFT)
     gui_label(rl.Rectangle(x, rect.y + brand_y, width, brand_size + 8), tr("Hioniq"), brand_size, rl.WHITE,
               font_weight=FontWeight.BOLD, alignment=TextAlignment.LEFT)
+    return hint
