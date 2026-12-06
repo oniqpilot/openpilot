@@ -291,7 +291,7 @@ def _bootstrap_result(state: dict[str, Any], existing: str = "") -> dict[str, An
       should_select_car = not _car_chosen(Params())
     except Exception:
       pass
-  if state["completed"]:
+  if state["completed"] or existing:
     return {"shouldShow": False, "shouldSelectCar": should_select_car,
             "reason": existing or state["reason"] or "already_completed"}
   if state["inProgress"]:
@@ -300,9 +300,9 @@ def _bootstrap_result(state: dict[str, Any], existing: str = "") -> dict[str, An
 
 
 def intro_bootstrap() -> dict[str, Any]:
-  """Serve recorded state directly and infer existing installs under the setup lock."""
+  """Serve completed state directly and read setup evidence under the lock."""
   state = read_intro_state()
-  if state["completed"] or state["inProgress"]:
+  if state["completed"]:
     return _bootstrap_result(state)
 
   # Phone setup holds this lock through its writes and any rollback. Decide
@@ -315,8 +315,12 @@ def intro_bootstrap() -> dict[str, Any]:
         existing = _looks_already_onboarded()
         if existing:
           mark_completed(REASON_EXISTING)
-          state = read_intro_state()
       return _bootstrap_result(state, existing)
   except OSError:
-    # Without the lock, serve the recorded state without inferring completion.
-    return _bootstrap_result(read_intro_state())
+    # A denied lock gives no reliable view of Params during setup.
+    state = read_intro_state()
+    if state["completed"]:
+      return _bootstrap_result(state)
+    if state["inProgress"]:
+      return {"shouldShow": True, "shouldSelectCar": True, "reason": "setup_in_progress"}
+    return {"shouldShow": False, "reason": "bootstrap_error"}

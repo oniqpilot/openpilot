@@ -4,13 +4,15 @@ import json
 import multiprocessing
 from types import SimpleNamespace
 
+import pytest
+
 from openpilot.common.params import Params
 from openpilot.selfdrive.carrot.server.services import param_changes
 from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
 from openpilot.selfdrive.hioniq_setup.tests.rig import GOOD, Rig
 
 
-def _phone_failure(params_path, paused, release):
+def _phone_failure(params_path, paused, release, write_car_before_pause=False):
   class FailingParams:
     def __init__(self):
       self.params = Params(params_path)
@@ -21,6 +23,8 @@ def _phone_failure(params_path, paused, release):
     def put(self, key, value):
       if key == "CarSelected3" and value == IONIQ9:
         assert self.params.get("SpeedFromPCM") == 0
+        if write_car_before_pause:
+          self.params.put(key, value)
         paused.set()
         assert release.wait(10)
         raise OSError("injected phone write failure")
@@ -231,7 +235,7 @@ def test_backup_snapshot_waits_out_connection_preset_changes(monkeypatch, tmp_pa
   assert params.get("SpeedFromPCM") == 2
 
 
-def _bootstrap_then_phone_retry(params_path, starting):
+def _bootstrap_then_phone_retry(params_path, starting, expected_reason):
   from openpilot.selfdrive.carrot.server.features.intro import routes, state
   from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
 
@@ -241,7 +245,7 @@ def _bootstrap_then_phone_retry(params_path, starting):
   response = asyncio.run(routes.api_state(None))
   bootstrap = json.loads(response.text)
   assert bootstrap["shouldShow"] and bootstrap["shouldSelectCar"]
-  assert bootstrap["reason"] == "fresh_install"
+  assert bootstrap["reason"] == expected_reason
   assert not bootstrap["state"]["completed"]
   record = IntroRecord()
   assert not record.done()
@@ -250,8 +254,13 @@ def _bootstrap_then_phone_retry(params_path, starting):
   assert record.done()
 
 
-def test_bootstrap_waits_for_phone_rollback_before_reading_onboarding_evidence(monkeypatch, tmp_path):
+@pytest.mark.parametrize("in_progress", [False, True], ids=["fresh", "in-progress"])
+def test_bootstrap_waits_for_phone_rollback_before_reading_onboarding_evidence(monkeypatch, tmp_path, in_progress):
   monkeypatch.setenv("CARROT_DATA_DIR", str(tmp_path))
+  if in_progress:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "intro.json").write_text(json.dumps({"version": 1, "inProgress": "wizard"}))
   path = str(tmp_path / "params")
   params = Params(path)
   for key in params.all_keys():
@@ -262,8 +271,9 @@ def test_bootstrap_waits_for_phone_rollback_before_reading_onboarding_evidence(m
   params.put("CarSelected3", "MOCK")
   ctx = multiprocessing.get_context("spawn")
   paused, starting, release = ctx.Event(), ctx.Event(), ctx.Event()
-  phone = ctx.Process(target=_phone_failure, args=(path, paused, release))
-  bootstrap = ctx.Process(target=_bootstrap_then_phone_retry, args=(path, starting))
+  phone = ctx.Process(target=_phone_failure, args=(path, paused, release, in_progress))
+  expected_reason = "setup_in_progress" if in_progress else "fresh_install"
+  bootstrap = ctx.Process(target=_bootstrap_then_phone_retry, args=(path, starting, expected_reason))
 
   _run_in_sequence(phone, bootstrap, paused, starting, release)
 

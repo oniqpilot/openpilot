@@ -267,29 +267,31 @@ async def test_intro_car_save_preserves_the_previous_setup_record(monkeypatch, t
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("completed", "blocked_write", "expected_attempts"), [
-  (True, ".connection_settings.lock", []),
-  (False, ".connection_settings.lock", [".connection_settings.lock"]),
-  (False, "intro.json.tmp", ["intro.json.tmp"]),
-])
-async def test_intro_state_remains_readable_with_an_unwritable_state_directory(
-  monkeypatch, tmp_path, completed, blocked_write, expected_attempts,
-):
+@pytest.mark.parametrize(("record", "blocked_write", "expected", "expected_attempts"), [
+  ({"completed": True, "reason": "hioniq_setup"}, ".connection_settings.lock",
+   {"shouldShow": False, "shouldSelectCar": False, "reason": "hioniq_setup"}, []),
+  (None, ".connection_settings.lock",
+   {"shouldShow": False, "reason": "bootstrap_error"}, [".connection_settings.lock"]),
+  (None, "intro.json.tmp",
+   {"shouldShow": False, "shouldSelectCar": False, "reason": "car_already_selected"}, ["intro.json.tmp"]),
+  ({"inProgress": "wizard"}, ".connection_settings.lock",
+   {"shouldShow": True, "shouldSelectCar": True, "reason": "setup_in_progress"}, [".connection_settings.lock"]),
+], ids=["complete", "selected-lock-denied", "selected-marker-denied", "in-progress-lock-denied"])
+async def test_intro_state_with_an_unwritable_state_directory(monkeypatch, tmp_path, record, blocked_write, expected, expected_attempts):
   from openpilot.selfdrive.carrot.server.features.intro import routes
   from openpilot.selfdrive.carrot.server.services import link_check
+  from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
 
   path = tmp_path / "intro.json"
-  record = {"version": 1, "completed": completed, "reason": "hioniq_setup" if completed else ""}
-  original = json.dumps(record)
-  path.write_text(original)
+  original = json.dumps(record) if record is not None else None
+  if original is not None:
+    path.write_text(original)
   monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path))
   monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(path))
   monkeypatch.setattr(link_check, "CARROT_STATE_DIR", str(tmp_path))
-  monkeypatch.setattr(state, "Params", lambda: SimpleNamespace(get=lambda _: "MOCK"))
-  # Even if settings would indicate an existing installation, a denied lock
-  # must prevent inferring that, and a denied state write must leave it pending.
-  evidence_reads = []
-  monkeypatch.setattr(state, "_looks_already_onboarded", lambda: evidence_reads.append(True) or "setting_changed")
+  monkeypatch.setattr(state, "HAS_PARAMS", True)
+  monkeypatch.setattr(state, "Params", lambda: SimpleNamespace(get={"CarSelected3": IONIQ9}.get))
+  monkeypatch.setattr(state, "_web_state_files", lambda: "")
   real_open = Path.open
   attempts = []
 
@@ -306,9 +308,7 @@ async def test_intro_state_remains_readable_with_an_unwritable_state_directory(
     response = await client.get("/api/intro/state")
     assert response.status == 200, await response.text()
     body = await response.json()
-  assert body["state"]["completed"] is completed
-  assert body["shouldShow"] is not completed
-  assert body["reason"] == ("hioniq_setup" if completed else "fresh_install")
-  assert evidence_reads == ([True] if blocked_write == "intro.json.tmp" else [])
+  assert body.pop("state")["completed"] is bool(record and record.get("completed"))
+  assert body == {"ok": True, **expected}
   assert attempts == expected_attempts
-  assert path.read_text() == original
+  assert (path.read_text() if path.exists() else None) == original
