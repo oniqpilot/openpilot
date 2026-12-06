@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import math
 import os
 import time
 
@@ -49,30 +51,48 @@ def init_car_selection_vehicle_state(app: web.Application) -> None:
     app["car_selection_vehicle_state"] = None
 
 
-def _car_selection_allowed(request: web.Request) -> bool:
+def _car_selection_error(request: web.Request) -> str | None:
   # This subscriber is server-only: the console's compact broker omits carState.
   # Requests poll it on the event-loop thread, so SubMaster is never concurrent.
+  waiting = "차량 상태를 확인 중입니다. 잠시 후 다시 시도하세요."
+  moving = "차량이 이동 중으로 인식됩니다. 정차 후 다시 시도하세요."
   try:
-    from openpilot.common.vehicle_parked import car_state_park_status
-    from openpilot.selfdrive.hioniq.parked_update import ignition_is_off
+    from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
+    from openpilot.selfdrive.hioniq.parked_update import ignition_status
 
     params = Params()
-    if not params.get_bool("IsOffroad") or params.get_bool("IsOnroad"):
-      return False
     sm = request.app.get("car_selection_vehicle_state")
     if sm is None:
-      return False
+      return waiting
     sm.update(0)
-    if not ignition_is_off(sm) or car_state_park_status(sm) is False:
-      return False
+    ignition = ignition_status(sm)
+    if ignition is None:
+      return waiting
+    if ignition:
+      return "시동이 켜져 있습니다. 시동을 끈 후 다시 시도하세요."
+    if not params.get_bool("IsOffroad") or params.get_bool("IsOnroad"):
+      return "주행 모드가 끝난 후 다시 시도하세요."
+
     now = time.monotonic_ns()
     for name in ("selfdriveState", "controlsState"):
       stamp = sm.logMonoTime[name]
       if stamp and 0 <= now - stamp <= 1_500_000_000 and sm.valid[name] and sm[name].enabled:
-        return False
-    return True
+        return "주행 보조가 활성화되어 있습니다. 주행 보조를 끈 후 다시 시도하세요."
+
+    if car_is_unrecognized(params):
+      # MOCK has no gear signal and publishes GPS speed.
+      if not unrecognized_speed_allows_access(sm, now):
+        return moving
+    elif car_state_park_status(sm) is False:
+      speed = sm["carState"].vEgo
+      if not sm.valid["carState"] or not math.isfinite(speed):
+        return waiting
+      if speed > 0:
+        return moving
+      return "기어를 주차(P)에 놓은 후 다시 시도하세요."
   except Exception:
-    return False
+    return waiting
+  return None
 
 
 async def api_params_bulk(request: web.Request) -> web.Response:
@@ -167,10 +187,13 @@ async def api_param_set(request: web.Request) -> web.Response:
 
   # Resolve/catalog reads may import cold modules. Refresh the vehicle evidence
   # immediately before the synchronous identity write.
-  if name == "CarSelected3" and not _car_selection_allowed(request):
-    return web.json_response(
-      {"ok": False, "error": "차량 선택은 주차 후 시동을 끈 상태에서만 변경할 수 있습니다."}, status=409,
-    )
+  if name == "CarSelected3" and (error := _car_selection_error(request)):
+    try:
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.warning("CarSelected3 write refused: %s", error)
+    except Exception:
+      logging.getLogger(__name__).warning("CarSelected3 write refused: %s", error, exc_info=True)
+    return web.json_response({"ok": False, "error": error}, status=409)
 
   try:
     set_param_value(name, value, p)

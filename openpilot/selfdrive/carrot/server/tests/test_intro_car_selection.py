@@ -7,6 +7,10 @@ import sys
 import time
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from openpilot.cereal import car
 
 # Follow the HTTP tests' isolated import pattern for hosts without native msgq.
 package = 'openpilot.selfdrive.carrot.server.features'
@@ -52,6 +56,7 @@ class VehicleState:
       'controlsState': SimpleNamespace(enabled=False),
     }
     self.pending_pandas = None
+    self.params = {'IsOffroad': True, 'CarParams': car.CarParams.new_message(brand='hyundai').to_bytes()}
 
   def __getitem__(self, name):
     return self.values[name]
@@ -70,7 +75,7 @@ def vehicle(monkeypatch):
   native_params.Params = object
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', native_params)
   logger = ModuleType('openpilot.common.swaglog')
-  logger.cloudlog = SimpleNamespace(exception=lambda *args: None)
+  logger.cloudlog = SimpleNamespace(warning=lambda *args: None)
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', logger)
   helper_name = 'openpilot.selfdrive.hioniq.parked_update'
   helper_path = Path(__file__).resolve().parents[3] / 'hioniq' / 'parked_update.py'
@@ -81,18 +86,58 @@ def vehicle(monkeypatch):
   sm = VehicleState()
   cereal = importlib.import_module('openpilot.cereal')
   monkeypatch.setattr(cereal, 'messaging', SimpleNamespace(SubMaster=lambda names: sm), raising=False)
-  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: key == 'IsOffroad'))
+  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(
+    get_bool=lambda key: sm.params.get(key, False),
+    get=sm.params.get,
+  ))
   return sm
 
 
-@pytest.mark.parametrize('condition,allowed', [
-  ('off', True), ('ignition_line', False), ('ignition_can', False), ('unknown', False),
-  ('empty', False), ('invalid', False), ('stale', False), ('missing', False),
-  ('moving', False), ('nonpark', False), ('engaged', False), ('onroad', False),
-  ('stale_car', True), ('stale_engaged', True),
+WAITING = '차량 상태를 확인 중입니다. 잠시 후 다시 시도하세요.'
+IGNITION_ON = '시동이 켜져 있습니다. 시동을 끈 후 다시 시도하세요.'
+MOVING = '차량이 이동 중으로 인식됩니다. 정차 후 다시 시도하세요.'
+NOT_PARKED = '기어를 주차(P)에 놓은 후 다시 시도하세요.'
+ONROAD = '주행 모드가 끝난 후 다시 시도하세요.'
+ENGAGED = '주행 보조가 활성화되어 있습니다. 주행 보조를 끈 후 다시 시도하세요.'
+
+
+@pytest.mark.asyncio
+@pytest.mark.filterwarnings('ignore::aiohttp.web.NotAppKeyWarning')
+@pytest.mark.parametrize('brand,condition,error', [
+  pytest.param('hyundai', 'off', None, id='recognized-parked'),
+  pytest.param('hyundai', 'ignition_line', IGNITION_ON, id='ignition-line'),
+  pytest.param('hyundai', 'ignition_can', IGNITION_ON, id='ignition-can'),
+  pytest.param('hyundai', 'unknown', WAITING, id='unknown-panda'),
+  pytest.param('hyundai', 'empty', WAITING, id='empty-panda'),
+  pytest.param('hyundai', 'invalid', WAITING, id='invalid-panda'),
+  pytest.param('hyundai', 'stale', WAITING, id='stale-panda'),
+  pytest.param('hyundai', 'missing', WAITING, id='missing-panda'),
+  pytest.param('hyundai', 'moving', MOVING, id='recognized-moving'),
+  pytest.param('hyundai', 'nonpark', NOT_PARKED, id='recognized-drive'),
+  pytest.param('hyundai', 'invalid_car', WAITING, id='recognized-invalid-car'),
+  pytest.param('hyundai', 'engaged', ENGAGED, id='selfdrive-enabled'),
+  pytest.param('hyundai', 'onroad', ONROAD, id='onroad'),
+  pytest.param('hyundai', 'stale_car', None, id='recognized-stale-car'),
+  pytest.param('hyundai', 'stale_engaged', None, id='stale-engagement'),
+  pytest.param('', 'nonpark', NOT_PARKED, id='missing-fingerprint'),
+  pytest.param('mock', 'off', None, id='mock-stationary'),
+  pytest.param('mock', 'speed_limit', None, id='mock-at-speed-limit'),
+  pytest.param('mock', 'above_speed_limit', MOVING, id='mock-above-speed-limit'),
+  pytest.param('mock', 'moving', MOVING, id='mock-moving'),
+  pytest.param('mock', 'ignition_line', IGNITION_ON, id='mock-ignition-on'),
+  pytest.param('mock', 'missing', WAITING, id='mock-missing-panda'),
+  pytest.param('mock', 'stale_car', None, id='mock-stale-car'),
+  pytest.param('mock', 'invalid_car', None, id='mock-invalid-car'),
+  pytest.param('mock', 'nonfinite_speed', None, id='mock-nonfinite-speed'),
+  pytest.param('mock', 'controls_enabled', ENGAGED, id='mock-controls-enabled'),
+  pytest.param('mock', 'not_offroad', ONROAD, id='mock-not-offroad'),
 ])
-def test_car_write_requires_current_ignition_off(monkeypatch, vehicle, condition, allowed):
+async def test_car_write_checks_vehicle_state(monkeypatch, vehicle, brand, condition, error):
   sm = vehicle
+  sm.params['CarParams'] = car.CarParams.new_message(brand=brand).to_bytes() if brand else None
+  if brand == 'mock':
+    sm['carState'].gearShifter = 'unknown'
+
   panda = sm['pandaStates'][0]
   if condition == 'ignition_line':
     panda.ignitionLine = True
@@ -109,37 +154,55 @@ def test_car_write_requires_current_ignition_off(monkeypatch, vehicle, condition
   elif condition == 'missing':
     sm.logMonoTime['pandaStates'] = 0
   elif condition == 'moving':
-    sm['carState'].vEgo = 1
+    sm['carState'].vEgo = 3
   elif condition == 'nonpark':
     sm['carState'].gearShifter = 'drive'
+  elif condition == 'speed_limit':
+    sm['carState'].vEgo = 0.5
+  elif condition == 'above_speed_limit':
+    sm['carState'].vEgo = 0.51
+  elif condition == 'nonfinite_speed':
+    sm['carState'].vEgo = float('nan')
+  elif condition == 'invalid_car':
+    sm['carState'].vEgo = 3
+    sm.valid['carState'] = False
   elif condition in ('engaged', 'stale_engaged'):
     sm['selfdriveState'].enabled = True
     if condition == 'stale_engaged':
       sm.logMonoTime['selfdriveState'] -= 2_000_000_000
+  elif condition == 'controls_enabled':
+    sm['controlsState'].enabled = True
   elif condition == 'stale_car':
     sm['carState'].vEgo = 20
     sm.logMonoTime['carState'] -= 2_000_000_000
   elif condition == 'onroad':
-    monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get_bool=lambda key: True))
+    sm.params['IsOnroad'] = True
+  elif condition == 'not_offroad':
+    sm.params['IsOffroad'] = False
   monkeypatch.setattr(params, 'get_settings_cached', lambda: ({}, {}, {}, []))
   monkeypatch.setattr(params, 'get_param_values', lambda *args: {})
   monkeypatch.setattr(params, 'append_param_change', lambda *args, **kwargs: None)
   monkeypatch.setattr(params, 'secret_param_names', lambda: set())
   monkeypatch.setattr(params, 'resolves', lambda name: True)
   writes = []
+  warnings = []
   monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
+  monkeypatch.setattr(sys.modules['openpilot.common.swaglog'].cloudlog, 'warning', lambda fmt, *args: warnings.append(fmt % args))
 
-  async def body():
-    return {'name': 'CarSelected3', 'value': 'Hyundai Ioniq 9'}
-
-  app = {}
+  app = web.Application()
   params.init_car_selection_vehicle_state(app)
+  params.register(app)
   assert app['car_selection_vehicle_state'] is sm
-  response = asyncio.run(params.api_param_set(SimpleNamespace(json=body, app=app)))
-  assert response.status == (200 if allowed else 409)
-  assert json.loads(response.body)['ok'] is allowed
-  assert len(writes) == int(allowed)
-
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post('/api/param_set', json={'name': 'CarSelected3', 'value': 'Hyundai Ioniq 9'})
+    if error is None:
+      assert response.status == 200
+      assert (await response.json())['ok'] is True
+    else:
+      assert response.status == 409
+      assert await response.json() == {'ok': False, 'error': error}
+  assert writes == ([('CarSelected3', 'Hyundai Ioniq 9', None)] if error is None else [])
+  assert warnings == ([f'CarSelected3 write refused: {error}'] if error else [])
 
 
 def test_car_write_polls_ignition_after_catalog_read(monkeypatch, vehicle):
@@ -165,7 +228,7 @@ def test_car_write_polls_ignition_after_catalog_read(monkeypatch, vehicle):
   params.init_car_selection_vehicle_state(app)
   response = asyncio.run(params.api_param_set(SimpleNamespace(json=body, app=app)))
   assert response.status == 409
-  assert not json.loads(response.body)['ok']
+  assert json.loads(response.body) == {'ok': False, 'error': IGNITION_ON}
   assert not writes
 
 
@@ -179,7 +242,6 @@ def test_supported_cars_omits_unresolvable_names(monkeypatch, tmp_path):
 
 
 def test_unresolvable_car_is_rejected_without_writes(monkeypatch):
-  monkeypatch.setattr(params, '_car_selection_allowed', lambda request: True)
   monkeypatch.setattr(params, 'resolves', lambda name: False)
   writes = []
   monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
@@ -192,8 +254,8 @@ def test_unresolvable_car_is_rejected_without_writes(monkeypatch):
   assert not writes
 
 
-def test_missing_vehicle_subscriber_fails_closed(monkeypatch, vehicle):
-  assert not params._car_selection_allowed(SimpleNamespace(app={}))
+def test_missing_vehicle_subscriber_fails_closed(vehicle):
+  assert params._car_selection_error(SimpleNamespace(app={})) == WAITING
 
 
 def test_subscriber_failure_isolated_from_startup(monkeypatch, vehicle):
@@ -206,4 +268,4 @@ def test_subscriber_failure_isolated_from_startup(monkeypatch, vehicle):
   app = {}
   params.init_car_selection_vehicle_state(app)
   assert app['car_selection_vehicle_state'] is None
-  assert not params._car_selection_allowed(SimpleNamespace(app=app))
+  assert params._car_selection_error(SimpleNamespace(app=app)) == WAITING

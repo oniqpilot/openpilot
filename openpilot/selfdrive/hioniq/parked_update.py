@@ -16,18 +16,22 @@ LEASE_MS = 2000
 RENEW_MS = 500
 
 
-def ignition_is_off(sm) -> bool:
-  """Require a current Panda report to use the legacy offroad path after card stops."""
+def ignition_status(sm) -> bool | None:
+  """Return Panda ignition state, or None if there is no reliable current report."""
   stamp = sm.logMonoTime["pandaStates"]
   max_age_ns = int(10e9 / SERVICE_LIST["pandaStates"].frequency)
   # Pandad stamps cereal events in the boot clock, which includes suspended time on Linux.
   now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
   if not stamp or not 0 <= now - stamp < max_age_ns or not sm.valid["pandaStates"]:
-    return False
+    return None
   states = sm["pandaStates"]
-  return len(states) > 0 and all(
-    ps.pandaType != "unknown" and not ps.ignitionLine and not ps.ignitionCan for ps in states
-  )
+  if not len(states) or any(ps.pandaType == "unknown" for ps in states):
+    return None
+  return any(ps.ignitionLine or ps.ignitionCan for ps in states)
+
+
+def ignition_is_off(sm) -> bool:
+  return ignition_status(sm) is False
 
 
 def offroad_source_ready(sm) -> bool:
