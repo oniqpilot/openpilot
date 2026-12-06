@@ -13,11 +13,12 @@ from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
 class HioniqConnectPanel(Widget):
   def __init__(self, state: PairingState, setup_done: Callable[[], bool], show_seconds: Callable[[], bool],
-               driving_overlay: Widget | None = None):
+               driving_overlay: Widget | None = None, *, show_date: Callable[[], bool]):
     super().__init__()
     self._state = state
     self._setup_done = setup_done
     self._show_seconds = show_seconds
+    self._show_date = show_date
     self._driving_overlay = driving_overlay
     self._clock = FlipClock()
     self._next_setup_check = 0.0
@@ -39,9 +40,9 @@ class HioniqConnectPanel(Widget):
     if self._driving_overlay is not None:
       rl.draw_rectangle_rec(rect, BACKGROUND)
       # The wheel sits above the clock and the speed and DM displays sit below it.
-      clock_rect = rl.Rectangle(rect.x, rect.y + 40, rect.width, 104)
+      clock_rect = rl.Rectangle(rect.x, rect.y + 36, rect.width, 104)
     if self._configured:
-      self._clock.draw(clock_rect, now, self._show_seconds())
+      self._clock.draw(clock_rect, now, self._show_seconds(), self._show_date())
     else:
       self._render_pairing(rect, now)
     if self._driving_overlay is not None:

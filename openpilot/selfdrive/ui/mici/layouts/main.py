@@ -1,7 +1,7 @@
 import pyray as rl
 from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
 from openpilot.selfdrive.ui.ionpilot_firstrun import is_unconfigured
-from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_SECONDS
+from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE, SHOW_SECONDS
 from openpilot.selfdrive.ui.hioniq_pairing import PairingState
 from openpilot.selfdrive.ui.mici.layouts.hioniq_connect import HioniqConnectPanel
 from openpilot.selfdrive.ui.mici.layouts.ionpilot_firstrun import FirstRunTick
@@ -44,12 +44,15 @@ class MiciMainLayout(Scroller):
     def show_seconds():
       return ui_state.params.get_bool(SHOW_SECONDS)
 
-    self._connect_layout = HioniqConnectPanel(pairing, setup_done, show_seconds)
+    def show_date():
+      return bool(ui_state.params.get(SHOW_DATE, return_default=True))
+
+    self._connect_layout = HioniqConnectPanel(pairing, setup_done, show_seconds, show_date=show_date)
     self._connect_layout.set_visible(lambda: not ui_state.is_onroad())
     self._home_layout = MiciHomeLayout()
     self._alerts_layout = MiciOffroadAlerts()
     self._settings_layout = SettingsLayout()
-    self._onroad_layout = HioniqConnectPanel(pairing, setup_done, show_seconds, driving_overlay=DrivingOverlay())
+    self._onroad_layout = HioniqConnectPanel(pairing, setup_done, show_seconds, driving_overlay=DrivingOverlay(), show_date=show_date)
     self._debug_layout = DebugPlot()
     self._onroad_layout.set_visible(ui_state.is_onroad)
     self._debug_layout.set_visible(ui_state.is_onroad)

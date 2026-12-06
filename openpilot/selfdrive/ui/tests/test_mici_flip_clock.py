@@ -1,12 +1,15 @@
 import time
+from datetime import datetime
 from types import SimpleNamespace
 
 import pyray as rl
 import pytest
 
 from openpilot.common.params import ParamKeyFlag, Params
+from openpilot.common.time_helpers import MAX_DATE, MIN_DATE
 from openpilot.selfdrive.ui.mici.layouts import flip_clock, hioniq_connect
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.system.ui.lib.multilang import Multilang
 
 
 @pytest.mark.parametrize("seconds, width, count", [(False, 80, 4), (True, 62, 6)])
@@ -44,7 +47,7 @@ def test_panel_switches_live_and_stops_pairing_refresh(monkeypatch, mocker):
   show_seconds = mocker.Mock(return_value=False)
   monkeypatch.setattr(rl, "get_time", now)
   monkeypatch.setattr(hioniq_connect, "UnifiedLabel", mocker.Mock())
-  panel = hioniq_connect.HioniqConnectPanel(mocker.Mock(), setup_done, show_seconds)
+  panel = hioniq_connect.HioniqConnectPanel(mocker.Mock(), setup_done, show_seconds, show_date=lambda: True)
   qr = mocker.patch.object(panel, "_render_pairing")
   clock = mocker.patch.object(panel._clock, "draw")
   rect = rl.Rectangle(0, 0, 536, 240)
@@ -55,11 +58,11 @@ def test_panel_switches_live_and_stops_pairing_refresh(monkeypatch, mocker):
   setup_done.return_value = True
   now.return_value = 0.5
   panel._render(rect)
-  clock.assert_called_once_with(rect, 0.5, False)
+  clock.assert_called_once_with(rect, 0.5, False, True)
   show_seconds.return_value = True
   now.return_value = 0.51
   panel._render(rect)
-  clock.assert_called_with(rect, 0.51, True)
+  clock.assert_called_with(rect, 0.51, True, True)
   qr.assert_called_once()
   assert setup_done.call_count == 2
 
@@ -114,12 +117,12 @@ def test_changed_digit_draws_a_folding_flap(monkeypatch):
       halves.append((rect.x, rect.y, rect.height))
 
   monkeypatch.setattr(rl, "draw_rectangle_rec", draw)
-  clock.draw(rect, 0.0, False)
+  clock.draw(rect, 0.0, False, False)
   assert len(halves) == 8
   wall[0] += 1
-  clock.draw(rect, 0.1, False)
+  clock.draw(rect, 0.1, False, False)
   halves.clear()
-  clock.draw(rect, 0.34, False)
+  clock.draw(rect, 0.34, False, False)
   changed_x = flip_clock.clock_geometry(False)[1][-1]
   folded = [(x, y, height) for x, y, height in halves if height < 58]
   assert len(folded) == 1
@@ -128,6 +131,51 @@ def test_changed_digit_draws_a_folding_flap(monkeypatch):
   assert 0 < height < 58
   assert y + height == 117
   halves.clear()
-  clock.draw(rect, 0.66, False)
+  clock.draw(rect, 0.66, False, False)
   assert len(halves) == 8
   assert all(height == 58 for _, _, height in halves)
+
+
+@pytest.mark.parametrize("language, expected", [
+  ("ko", ("12월 31일 수요일", "1월 1일 목요일")),
+  ("en", ("Wed, Dec 31", "Thu, Jan 1")),
+])
+def test_date_updates_at_local_midnight(monkeypatch, language, expected):
+  locale = Multilang()
+  locale.change_language(language, persist=False)
+  monkeypatch.setattr(flip_clock, "tr", locale.tr)
+  start = int(time.mktime((2025, 12, 31, 23, 59, 59, 0, 0, -1)))
+  wall = [start]
+  monkeypatch.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall[0], localtime=time.localtime, strftime=time.strftime))
+  monkeypatch.setattr(rl, "draw_rectangle_rec", lambda *_: None)
+  rendered = []
+  monkeypatch.setattr(flip_clock, "gui_label", lambda _, label, *args, **kwargs: rendered.append(label))
+
+  clock = flip_clock.FlipClock()
+  clock._earliest_date = MIN_DATE
+  rect = rl.Rectangle(0, 0, 536, 240)
+  clock.draw(rect, 0, True, True)
+  assert clock.digits == "235959"
+  wall[0] += 1
+  clock.draw(rect, 0.1, True, True)
+  assert clock.digits == "000000"
+  assert rendered == list(expected)
+
+  # A live toggle hides the date even if the wall-clock second stays the same.
+  clock.draw(rect, 0.2, True, False)
+  assert rendered == list(expected)
+  clock.draw(rect, 0.3, True, True)
+  assert rendered[-1] == expected[1] and len(rendered) == 3
+
+
+@pytest.mark.parametrize("invalid", [datetime(1970, 1, 1), MIN_DATE, MAX_DATE])
+def test_invalid_clock_hides_date(invalid):
+  assert flip_clock.clock_date(invalid.timetuple(), MIN_DATE) == ""
+
+
+def test_date_param_is_persistent_default_on(tmp_path):
+  params = Params(str(tmp_path))
+  assert params.get_key_flag(flip_clock.SHOW_DATE) == ParamKeyFlag.PERSISTENT
+  assert params.get(flip_clock.SHOW_DATE, return_default=True) is True
+  params.put_bool(flip_clock.SHOW_DATE, False)
+  assert Params(str(tmp_path)).get(flip_clock.SHOW_DATE, return_default=True) is False

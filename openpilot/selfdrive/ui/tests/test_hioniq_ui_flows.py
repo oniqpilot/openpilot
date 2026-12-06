@@ -39,7 +39,10 @@ def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
 
 
 def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
-  result = drive("mici_clock")
+  result = drive("mici_clock", IONPILOT_UI_LANGUAGE="main_ko")
+  weekdays = ("목요일", "금요일", "토요일", "일요일", "월요일", "화요일", "수요일")
+  assert result["date_layouts"] == [f"12월 {day}일 {weekday}" for day, weekday in enumerate(weekdays, 25)] * 2
+  assert result["date_state"] == "default"
   assert {"72", "92"} <= set(result["steady_speed_text"])
   assert result["steady_animation"] == []
   for animation in (result["first_animation"], result["seconds_animation"]):

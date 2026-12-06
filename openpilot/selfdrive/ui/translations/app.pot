@@ -1526,3 +1526,69 @@ msgstr ""
 
 msgid "Show seconds on the flip clock"
 msgstr ""
+
+msgid "Apr"
+msgstr ""
+
+msgid "Aug"
+msgstr ""
+
+msgid "Dec"
+msgstr ""
+
+msgid "Feb"
+msgstr ""
+
+msgid "Fri"
+msgstr ""
+
+msgid "Jan"
+msgstr ""
+
+msgid "Jul"
+msgstr ""
+
+msgid "Jun"
+msgstr ""
+
+msgid "Mar"
+msgstr ""
+
+msgid "May"
+msgstr ""
+
+msgid "Mon"
+msgstr ""
+
+msgid "Nov"
+msgstr ""
+
+msgid "Oct"
+msgstr ""
+
+msgid "Sat"
+msgstr ""
+
+msgid "Sep"
+msgstr ""
+
+msgid "Show date"
+msgstr ""
+
+msgid "Show the date and weekday on the flip clock"
+msgstr ""
+
+msgid "Sun"
+msgstr ""
+
+msgid "Thu"
+msgstr ""
+
+msgid "Tue"
+msgstr ""
+
+msgid "Wed"
+msgstr ""
+
+msgid "{weekday}, {month} {day}"
+msgstr ""

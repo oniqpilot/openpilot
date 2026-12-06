@@ -1,7 +1,7 @@
 from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_SECONDS
+from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE, SHOW_SECONDS
 from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
@@ -29,8 +29,13 @@ class TogglesLayoutMici(NavScroller):
     clock_seconds = HangulParamControl(tr("Show seconds"), SHOW_SECONDS)
     clock_seconds.set_value(tr("Show seconds on the flip clock"))
 
+    self._clock_date = HangulParamControl(tr("Show date"), SHOW_DATE)
+    self._clock_date.set_value(tr("Show the date and weekday on the flip clock"))
+    self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
+
     self._scroller.add_widgets([
       clock_seconds,
+      self._clock_date,
       self._personality_toggle,
       self._experimental_btn,
       is_metric_toggle,
@@ -92,5 +97,6 @@ class TogglesLayoutMici(NavScroller):
         ui_state.params.remove("ExperimentalMode")
 
     # Refresh toggles from params to mirror external changes
+    self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))

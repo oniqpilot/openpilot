@@ -204,20 +204,23 @@ def main(scenario: str) -> dict:
 
 def drive_mici_clock(params):
   from pathlib import Path
+  from types import SimpleNamespace
 
   from pytest import MonkeyPatch
 
   from openpilot.cereal import messaging
   from openpilot.selfdrive.ui import b1_badge
-  from openpilot.selfdrive.ui.mici.layouts.flip_clock import UPPER
+  from openpilot.selfdrive.ui.mici.layouts import flip_clock
+  from openpilot.selfdrive.ui.mici.layouts.flip_clock import LOWER, SEPARATOR, SHOW_DATE, SHOW_SECONDS, UPPER
   from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
   from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
   from openpilot.selfdrive.ui.mici.onroad import hud_renderer
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import MousePos, gui_app
+  from openpilot.system.ui.lib.text_measure import measure_text_cached
 
   params.put("CarSelected3", "test vehicle")
-  params.put_bool("MiciClockShowSeconds", False)
+  params.put_bool(SHOW_SECONDS, False)
   ui_state.started = True
   ui_state.started_frame = ui_state.sm.frame
   ui_state.is_metric = True
@@ -280,6 +283,9 @@ def drive_mici_clock(params):
   wheel_tints = []
   extra_textures = []
   alert_text = []
+  date_draws = []
+  card_tops = []
+  card_bottoms = []
 
   with MonkeyPatch.context() as patch:
     patch.setattr(b1_badge, "status", lambda now: "ready")
@@ -296,6 +302,10 @@ def drive_mici_clock(params):
     def record_text(args, _):
       label = args[1]
       text.append(label)
+      font, _, position, size, spacing, color = args
+      if color == SEPARATOR:
+        measured = measure_text_cached(font, label, size, spacing)
+        date_draws.append((label, position.x, position.y, measured.x, measured.y, size))
       if label == "eGPU" or label.startswith("S3"):
         badges[label] = (args[2].x, args[2].y, args[3])
 
@@ -317,7 +327,15 @@ def drive_mici_clock(params):
     observe(rl, "draw_texture_pro", record_texture)
     observe(rl, "draw_rectangle_rounded", record_rounded)
     observe(rl, "draw_texture_ex", lambda args, _: extra_textures.append(args[0].id))
-    observe(rl, "draw_rectangle_rec", lambda args, _: draws.append("clock") if args[1] == UPPER else None)
+    def record_card(args, _):
+      box, color = args
+      if color == UPPER:
+        draws.append("clock")
+        card_tops.append(box.y)
+      elif color == LOWER:
+        card_bottoms.append(box.y + box.height)
+
+    observe(rl, "draw_rectangle_rec", record_card)
 
     def record_alert(_, __):
       draws.append("alert")
@@ -326,7 +344,7 @@ def drive_mici_clock(params):
     observe(labels, "render", record_alert)
     draw("onroad-cruise-badges")
     first_animation = [item[1:4] for item in speed_draws if item[0] == "90" and item[-1] == "center"]
-    params.put_bool("MiciClockShowSeconds", True)
+    params.put_bool(SHOW_SECONDS, True)
     car_state.carState.vCruiseCluster = 92
     speed_draws.clear()
     draw("onroad-cruise-seconds")
@@ -338,6 +356,38 @@ def drive_mici_clock(params):
     steady_speed_text = [item[0] for item in speed_draws if item[-1] == "left_top"]
     steady_animation = [item[0] for item in speed_draws if item[-1] == "center" and item[0] == "92"]
     dm_labels = [label for label in text if label.startswith("DM ")]
+    date_layouts = []
+    with MonkeyPatch.context() as date_capture:
+      wall = [0]
+      date_capture.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall[0], localtime=time.localtime, strftime=time.strftime))
+      date_state = "default" if params.get(SHOW_DATE) is None else "stored"
+      for seconds in (False, True):
+        params.put_bool(SHOW_SECONDS, seconds)
+        for day in range(25, 32):
+          wall[0] = int(time.mktime((2025, 12, day, 17, 23, 59, 0, 0, -1)))
+          date_draws.clear()
+          card_tops.clear()
+          card_bottoms.clear()
+          draw(f"date-on-seconds-{'on' if seconds else 'off'}" if day == 31 else None)
+          [(label, x, y, width, height, size)] = date_draws
+          assert 0 <= x < x + width <= rect.width
+          assert 0 <= y < y + height < min(card_tops)
+          assert max(card_bottoms) <= 115
+          assert size >= 18
+          date_layouts.append(label)
+
+      params.put_bool(SHOW_DATE, False)
+      for seconds in (False, True):
+        params.put_bool(SHOW_SECONDS, seconds)
+        date_draws.clear()
+        draw(f"date-off-seconds-{'on' if seconds else 'off'}")
+        assert not date_draws
+      params.remove(SHOW_DATE)
+      wall[0] = 0
+      date_draws.clear()
+      draw()
+      assert not date_draws
+
     params.put_bool("HioniqBridgeEnabled", True)
     params.put("HioniqBridgeToken", TOKEN)
     with MonkeyPatch.context() as qr_capture:
@@ -381,9 +431,9 @@ def drive_mici_clock(params):
     alert_over_clock = "clock" in draws and draws[-1] == "alert"
     dm_during_alert = any(label.startswith("DM ") for label in text)
 
-  params.put_bool("MiciClockShowSeconds", False)
+  params.put_bool(SHOW_SECONDS, False)
   toggles = TogglesLayoutMici()
-  toggle = next(item for item in toggles._scroller.items if getattr(item, "param", None) == "MiciClockShowSeconds")
+  toggle = next(item for item in toggles._scroller.items if getattr(item, "param", None) == SHOW_SECONDS)
   rl.begin_drawing()
   toggles.render(rect)
   rl.end_drawing()
@@ -391,15 +441,25 @@ def drive_mici_clock(params):
   assert hit.width > 0 and hit.height > 0
   tap = MousePos(hit.x + hit.width / 2, hit.y + hit.height / 2)
   toggle._handle_mouse_release(tap)
-  after_tap = Params().get_bool("MiciClockShowSeconds")
+  after_tap = Params().get_bool(SHOW_SECONDS)
   toggle._handle_mouse_release(tap)
+  date_toggle = toggles._scroller.items[toggles._scroller.items.index(toggle) + 1]
+  assert date_toggle.param == SHOW_DATE and date_toggle._checked
+  date_hit = date_toggle._hit_rect
+  assert date_hit.width > 0 and date_hit.height > 0
+  date_tap = MousePos(date_hit.x + date_hit.width / 2, date_hit.y + date_hit.height / 2)
+  date_toggle._handle_mouse_release(date_tap)
+  assert Params().get(SHOW_DATE) is False
+  date_toggle._handle_mouse_release(date_tap)
+  assert Params().get(SHOW_DATE) is True
   return {"dm_labels": dm_labels, "steady_speed_text": steady_speed_text, "steady_animation": steady_animation,
           "first_animation": first_animation, "seconds_animation": seconds_animation, "badges": badges,
           "centered_qr": centered_qr, "centered_badge": centered_badge,
           "dragged_qr": dragged_qr, "dragged_badges": dragged_badges,
           "wheel": wheel, "exclamation": exclamation,
           "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
-          "toggle_on": after_tap, "toggle_off": not Params().get_bool("MiciClockShowSeconds")}
+          "toggle_on": after_tap, "toggle_off": not Params().get_bool(SHOW_SECONDS),
+          "date_layouts": date_layouts, "date_state": date_state}
 
 
 def drive_phone_setup(params, run, top) -> dict:

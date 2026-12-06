@@ -1,12 +1,24 @@
 """MICI's 24-hour flip clock, drawn in the 536 × 240 design coordinates."""
+from datetime import datetime
 import math
 import time
 
 import pyray as rl
 
+from openpilot.common.time_helpers import MAX_DATE, min_date
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment
+from openpilot.system.ui.lib.multilang import tr, tr_noop
+from openpilot.system.ui.widgets.label import gui_label
+
+SHOW_DATE = "MiciClockShowDate"
 SHOW_SECONDS = "MiciClockShowSeconds"
 FLIP_DURATION = 0.560
 FLIP_STEPS = 7
+WEEKDAYS = (tr_noop("Mon"), tr_noop("Tue"), tr_noop("Wed"), tr_noop("Thu"), tr_noop("Fri"), tr_noop("Sat"), tr_noop("Sun"))
+MONTHS = (
+  tr_noop("Jan"), tr_noop("Feb"), tr_noop("Mar"), tr_noop("Apr"), tr_noop("May"), tr_noop("Jun"),
+  tr_noop("Jul"), tr_noop("Aug"), tr_noop("Sep"), tr_noop("Oct"), tr_noop("Nov"), tr_noop("Dec"),
+)
 
 BACKGROUND = rl.Color(5, 7, 11, 255)
 UPPER = rl.Color(21, 30, 43, 255)
@@ -36,8 +48,17 @@ def clock_geometry(show_seconds: bool) -> tuple[int, tuple[int, ...]]:
   return width, tuple(start + i // 2 * (2 * width + 32) + i % 2 * (width + 8) for i in range(count))
 
 
+def clock_date(local: time.struct_time, earliest: datetime) -> str:
+  if not earliest < datetime(*local[:6]) < MAX_DATE:
+    return ""
+  return tr("{weekday}, {month} {day}").format(
+    weekday=tr(WEEKDAYS[local.tm_wday]), month=tr(MONTHS[local.tm_mon - 1]), day=local.tm_mday)
+
+
 class FlipClock:
   def __init__(self):
+    self._earliest_date = min_date()
+    self._local: time.struct_time | None = None
     self._wall_second: int | None = None
     self._show_seconds = False
     self._last_frame: float | None = None
@@ -53,15 +74,18 @@ class FlipClock:
       return
     self._wall_second = wall_second
     self._show_seconds = show_seconds
-    local = time.localtime(wall_second)
-    digits = time.strftime("%H%M%S" if show_seconds else "%H%M", local)
+    self._local = time.localtime(wall_second)
+    digits = time.strftime("%H%M%S" if show_seconds else "%H%M", self._local)
     if digits != self.digits:
       self.previous = digits if resumed or relayout else self.digits
       self.digits = digits
       self.changed_at = now
 
-  def draw(self, rect: rl.Rectangle, now: float, show_seconds: bool):
+  def draw(self, rect: rl.Rectangle, now: float, show_seconds: bool, show_date: bool):
     self.update(now, int(time.time()), show_seconds)  # noqa: TID251 (local wall-clock display)
+    date_text = clock_date(self._local, self._earliest_date) if show_date and self._local is not None else ""
+    card_top = 64 if date_text else 59
+    hinge = card_top + 58
     width, slots = clock_geometry(show_seconds)
     scale = min(rect.width / 536, rect.height / 240)
     origin_x = rect.x + (rect.width - 536 * scale) / 2
@@ -86,17 +110,23 @@ class FlipClock:
     progress = step / FLIP_STEPS
     for i, (x, old, new) in enumerate(zip(slots, self.previous, self.digits, strict=True)):
       flipping = old != new and step < FLIP_STEPS
-      half_card(new, x, 59, True, 58)
-      half_card(old if flipping else new, x, 117, False, 58)
+      half_card(new, x, card_top, True, 58)
+      half_card(old if flipping else new, x, hinge, False, 58)
       if flipping:
         height = round(58 * abs(math.cos(math.pi * progress)))
         if progress < 0.5:
-          half_card(old, x, 117 - height, True, height)
+          half_card(old, x, hinge - height, True, height)
         else:
-          half_card(new, x, 117, False, height)
-      fill(x, 116, width, 2, BACKGROUND)
-      fill(x + 2, 114, 3, 6, HINGE)
-      fill(x + width - 5, 114, 3, 6, HINGE)
+          half_card(new, x, hinge, False, height)
+      fill(x, hinge - 1, width, 2, BACKGROUND)
+      fill(x + 2, hinge - 3, 3, 6, HINGE)
+      fill(x + width - 5, hinge - 3, 3, 6, HINGE)
       if i % 2 == 1 and i < len(slots) - 1:
-        fill(x + width + 10, 100, 4, 4, SEPARATOR)
-        fill(x + width + 10, 133, 4, 4, SEPARATOR)
+        fill(x + width + 10, hinge - 17, 4, 4, SEPARATOR)
+        fill(x + width + 10, hinge + 16, 4, 4, SEPARATOR)
+
+    if date_text:
+      date_height = min(60 * scale, 31)
+      date_rect = rl.Rectangle(origin_x, origin_y + (card_top - 2) * scale - date_height, 536 * scale, date_height)
+      gui_label(date_rect, date_text, max(1, min(32, round(51 * scale))), SEPARATOR,
+                font_weight=FontWeight.SEMI_BOLD, alignment=TextAlignment.CENTER)

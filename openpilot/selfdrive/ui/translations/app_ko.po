@@ -2457,3 +2457,69 @@ msgstr "연결 점검 자세히 보기"
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Wait before checking again"
 msgstr "잠시 후 다시 점검해 주세요"
+
+msgid "Apr"
+msgstr "4월"
+
+msgid "Aug"
+msgstr "8월"
+
+msgid "Dec"
+msgstr "12월"
+
+msgid "Feb"
+msgstr "2월"
+
+msgid "Fri"
+msgstr "금요일"
+
+msgid "Jan"
+msgstr "1월"
+
+msgid "Jul"
+msgstr "7월"
+
+msgid "Jun"
+msgstr "6월"
+
+msgid "Mar"
+msgstr "3월"
+
+msgid "May"
+msgstr "5월"
+
+msgid "Mon"
+msgstr "월요일"
+
+msgid "Nov"
+msgstr "11월"
+
+msgid "Oct"
+msgstr "10월"
+
+msgid "Sat"
+msgstr "토요일"
+
+msgid "Sep"
+msgstr "9월"
+
+msgid "Show date"
+msgstr "날짜 표시"
+
+msgid "Show the date and weekday on the flip clock"
+msgstr "플립 시계에 날짜와 요일을 표시합니다"
+
+msgid "Sun"
+msgstr "일요일"
+
+msgid "Thu"
+msgstr "목요일"
+
+msgid "Tue"
+msgstr "화요일"
+
+msgid "Wed"
+msgstr "수요일"
+
+msgid "{weekday}, {month} {day}"
+msgstr "{month} {day}일 {weekday}"
