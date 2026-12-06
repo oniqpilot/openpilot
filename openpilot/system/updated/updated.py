@@ -650,12 +650,13 @@ def main() -> None:
         OVERLAY_INIT.unlink(missing_ok=True)
 
       try:
-        params.put("UpdaterState", "idle")
         update_successful = (update_failed_count == 0)
         updater.set_params(update_successful, update_failed_count, exception)
         updater.publish_pass(checked, last_done)  # ionpilot
       except Exception:
         cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
+      finally:
+        params.put("UpdaterState", "idle")
 
       # infrequent attempts if we successfully updated recently
       # ionpilot: sooner when the pick moves or the screen's request waits, signal or not

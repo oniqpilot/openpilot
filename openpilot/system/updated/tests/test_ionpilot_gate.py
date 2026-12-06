@@ -455,6 +455,23 @@ def test_every_finished_pass_is_published(monkeypatch, tmp_path):
   assert run_main(monkeypatch, tmp_path, passes=2).published == [(True, 0), (True, 0)]
 
 
+def test_updater_stays_busy_until_it_publishes_the_result(monkeypatch, tmp_path):
+  set_rules(1, False, True)
+  fake = FakeUpdater()
+  published_while = []
+  publish = fake.publish_pass
+
+  def capture_state(checked, done):
+    published_while.append(fake.params.get("UpdaterState"))
+    publish(checked, done)
+
+  monkeypatch.setattr(fake, "publish_pass", capture_state)
+  run_main(monkeypatch, tmp_path, fake=fake, during_sleep=lambda n, wait: n == 1 and request("check", LTS))
+  assert published_while == ["checking..."]
+  assert fake.params.get("IonpilotUpdaterPass")["done"] == 1
+  assert fake.params.get("UpdaterState") == "idle"
+
+
 def test_a_failed_check_is_published_as_not_checked(monkeypatch, tmp_path):
   set_rules(1, False, True)
   fake = FakeUpdater()

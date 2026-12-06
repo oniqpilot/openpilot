@@ -59,10 +59,10 @@ def test_a_new_version_without_release_info():
   assert buttons(v) == (True, True, False)
 
 
-@pytest.mark.parametrize("state", ["downloading...", "finalizing update..."])
-def test_downloading(state):
+@pytest.mark.parametrize(("state", "text"), [("downloading...", "받는 중…"), ("finalizing update...", "설치 준비 중…")])
+def test_downloading(state, text):
   v = view(updater_state=state, fetch_available=True, new_version="2026.12.1", new_notes=NOTES, new_commit="c" * 40)
-  assert (v.status, v.summary) == ("받는 중…", "받는 중…")
+  assert (v.status, v.summary, v.busy_status) == (text, text, text)
   assert (v.versions, v.target_commit, v.newer_commit, v.notes) == ("0.0.0-dev", "", "", ())
   assert buttons(v) == (False, False, False)
 
@@ -576,6 +576,7 @@ def test_a_taken_then_interrupted_download_clears_and_offers_download_again():
   then restarted (idle) and has not published yet. The tap is no longer pending, and the card offers 받기 again."""
   pending = PendingRequest("fetch", since=1.0, id=2)
   assert follow_request(pending, "idle", done=1, taken=1) == pending, "not taken yet: still waiting"
+  assert follow_request(pending, "checking...", done=1, taken=1) == pending
   taken = follow_request(pending, "downloading...", done=1, taken=2)
   assert taken is not None and taken.responded
   assert follow_request(taken, "downloading...", done=1, taken=2) == taken, "killed: the stale busy state stays until restart"

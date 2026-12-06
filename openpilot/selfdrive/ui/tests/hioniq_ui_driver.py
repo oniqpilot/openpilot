@@ -668,12 +668,14 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     take_apply()
 
   def scroll_to_update_button(layout, button):
-    layout._scroller.scroll_to(button.rect.x - 24)
+    layout._scroller.scroll_to(button.rect.x)
     run(0.4)
 
-  def queue_update_tap(button):
+  def queue_update_tap(button, *, repeat=False, scroll=False):
     from pytest import MonkeyPatch
 
+    if scroll:
+      scroll_to_update_button(layout, button)
     hit = button._hit_rect
     assert hit.width > 0 and hit.height > 0
     pos = MousePos(hit.x + hit.width / 2, hit.y + hit.height / 2)
@@ -691,9 +693,9 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     with MonkeyPatch.context() as patch:
       patch.setattr(button, "_handle_mouse_release", count_release)
       with gui_app._mouse._lock:
-        gui_app._mouse._events.extend(events)
+        gui_app._mouse._events.extend(events * (2 if repeat else 1))
       run(count=1)
-    assert releases == 1, f"queued touch did not reach {button.text}: {hit}"
+    assert releases == (2 if repeat else 1), f"unexpected touch count for {button.text}: {hit}"
     take_apply()
 
   if scenario == "update_unrecognized":
@@ -727,7 +729,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       patch.setattr(screen, "gui_label", record_label)
       run(0.5)
     out["selection_hint"] = "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요" in shown_labels
-    buttons = (layout._check_btn, layout._fetch_btn, layout._reboot_btn, layout._mode_toggle, layout._channel_btn)
+    buttons = (layout._primary_btn, layout._mode_toggle, layout._channel_btn)
     lease = parked_update.screen_params()
 
     def state():
@@ -780,7 +782,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     gui_app.push_widget(Parent())
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
-    buttons = (layout._check_btn, layout._fetch_btn, layout._reboot_btn, layout._mode_toggle, layout._channel_btn)
+    buttons = (layout._primary_btn, layout._mode_toggle, layout._channel_btn)
     lease = parked_update.screen_params()
 
     def status():
@@ -789,7 +791,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     run(0.5)
     out["parked"] = status()
     if capture := os.getenv("PARKED_UPDATE_CAPTURE"):
-      for name, button in zip(("actions", "download", "apply", "settings", "channel"), buttons, strict=True):
+      for name, button in zip(("apply", "settings", "channel"), buttons, strict=True):
         scroll_to_update_button(layout, button)
         rl.rl_draw_render_batch_active()
         img = rl.load_image_from_screen()
@@ -805,7 +807,14 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     set_vehicle("drive")
     # Check settings callbacks immediately after shifting out of Park.
     picker._pick("release")
+    adopt_target(params)
+    publish(branch, remote=remote_d)
+    layout._follow_pending()
+    layout._show(screen.current_view(layout._pending))
     layout._request("fetch")
+    publish(branch, remote=remote_d)
+    layout._follow_pending()
+    layout._show(screen.current_view(layout._pending))
     tap_update(layout._mode_toggle)
     out["driving_inputs"] = params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateMode"), signals.copy()
     if gui_app.get_active_widget() is picker:
@@ -849,10 +858,10 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
 
     ui_state.started = False
     set_vehicle("drive", age_ns=1_000_000_000)
-    run()
-    out["offroad"] = status()
     params.remove("DoReboot")
     screen.apply_controller = screen.ApplyController()
+    run()
+    out["offroad"] = status()
     with MonkeyPatch.context() as patch:
       def publish_started_only(_timeout):
         # Keep the stale carState and ignition-off Panda message from the last offroad frame.
@@ -884,7 +893,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     stage(branch, remote_c, prefix + "A", notes=notes)
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
-    card, button = layout._card, layout._reboot_btn
+    card, button = layout._card, layout._primary_btn
     original_draw = rl.draw_text_ex
 
     def draw_card_version():
@@ -966,7 +975,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["card_widths"] = (text_width, card_width)
     out["rendered_card"] = card.rendered_build
 
-    button = layout._reboot_btn
+    button = layout._primary_btn
     scroll_to_update_button(layout, button)
     label = button._sub_label
     out["button_widths"] = (measure_text_cached(label._font, button.value, label.font_size, label._spacing_pixels).x, label.rect.width)
@@ -983,7 +992,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
     run(0.5)
-    button = layout._reboot_btn
+    button = layout._primary_btn
 
     def show_clipped_button():
       layout._scroller.scroll_to(button.rect.x - (gui_app.width - 245))
@@ -993,7 +1002,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     label = button._sub_label.rect
     visible = rl.get_collision_rec(label, button._hit_rect)
     out["trailing_space_clipped"] = 0 < visible.width < label.width and visible.x == label.x
-    out["card_offscreen"] = not rl.check_collision_recs(layout._card.rect, layout._scroller.rect)
+    out["card_clipped"] = rl.get_collision_rec(layout._card.rect, layout._scroller.rect).width < layout._card.rect.width
     queue_update_tap(button)
     out["clipped_label_approved"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_c))
 
@@ -1094,10 +1103,10 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
     run(1.0)
-    out["offer"] = (layout._card._view.status.split(" · ")[0], layout._fetch_btn.is_visible)
+    out["offer"] = (layout._card._view.status.split(" · ")[0], layout._card._view.can_fetch)
     params.put("UpdaterTargetBranch", "agnos-stock-test")  # the stock selector or carrot web
     adopt_target(params)  # the manager loop, before the screen's next refresh
-    layout._fetch_btn._click_callback()
+    queue_update_tap(layout._primary_btn, scroll=True)
     out["request"] = params.get("IonpilotUpdateRequest")
     out["signals"] = list(signals)
     return out
@@ -1127,7 +1136,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     layout.show_event = counted_show
     gui_app.push_widget(layout)
     run(0.3)
-    layout._fetch_btn._click_callback()  # request 2
+    queue_update_tap(layout._primary_btn, scroll=True)  # request 2
     out["tapped"] = (params.get("IonpilotUpdateRequest")["id"], layout._card._view.status, len(shows))
     gui_app.pop_widget()  # away while updated takes it, downloads, is killed and restarts
     out["closed"] = [type(w).__name__ for w in gui_app._nav_stack]
@@ -1158,13 +1167,13 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     real_show = layout.show_event
     layout.show_event = lambda: (shows.append(1), real_show())
     run(0.3)
-    layout._fetch_btn._click_callback()  # request 2
+    queue_update_tap(layout._primary_btn, scroll=True)  # request 2
     out["tapped"] = (params.get("IonpilotUpdateRequest")["id"], layout._card._view.status)
     params.put("IonpilotUpdateTaken", 2)  # taken, killed, restarted: idle, only request 1 published
     params.put("UpdaterState", "idle")
     run(1.5)  # past the timeout, on screen all along
     v = layout._card._view
-    out["polled"] = (top(), len(shows), v.status.split(" · ")[0], layout._fetch_btn.is_visible, layout._pending is None)
+    out["polled"] = (top(), len(shows), v.status.split(" · ")[0], layout._card._view.can_fetch, layout._pending is None)
     return out
 
   if scenario == "update_prompt":
@@ -1358,7 +1367,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       return text
 
     def tap_check() -> tuple:
-      layout._check_btn._click_callback()
+      queue_update_tap(layout._primary_btn, scroll=True)
       run(0.3)
       shown = top()
       return shown, dialog(), list(signals)
@@ -1373,26 +1382,26 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
 
     out["tapped"] = tap_check()
     out["request"] = params.get("IonpilotUpdateRequest")
-    out["waiting"] = (layout._card._view.status, layout._check_btn.is_visible)
+    out["waiting"] = (layout._card._view.status, layout._card._view.can_check)
     run(1.5)  # updated never leaves idle: invalid clock loop, crashed, not running
-    out["no_answer"] = (layout._card._view.status, layout._check_btn.is_visible)
+    out["no_answer"] = (layout._card._view.status, layout._card._view.can_check)
 
     signals.clear()
-    layout._check_btn._click_callback()
+    queue_update_tap(layout._primary_btn, scroll=True)
     params.put("UpdaterState", "checking...")
     run(0.6)
     out["answered"] = layout._card._view.status
     params.put("UpdaterState", "idle")
     publish("release", remote=installed)
     run(0.6)
-    out["checked"] = layout._card._view.status
+    out["checked"] = (layout._card._view.status, layout._primary_btn.text, layout._primary_btn.enabled)
 
     # updated takes the request and finishes the whole pass while the wake signal is still being dispatched
     def wake_and_finish_at_once():
       wake()
       publish("release", remote=installed)
     screen.signal_updater = wake_and_finish_at_once
-    layout._check_btn._click_callback()
+    queue_update_tap(layout._primary_btn, scroll=True)
     run(1.5)
     out["acknowledged"] = layout._card._view.status
     screen.signal_updater = wake
@@ -1404,7 +1413,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["failed"] = (layout._card._view.status, list(layout._card._view.notes))
     release("release", "2026.12.2", [])  # a version found earlier; the latest check, offline, knows no remote
     run(0.6)
-    out["failed_with_new"] = (layout._card._view.status, layout._fetch_btn.is_visible)
+    out["failed_with_new"] = (layout._card._view.status, layout._card._view.can_fetch)
     params.put("UpdateFailedCount", 0)
 
     # a pick: the same blocker text, and the same timeout when updated never answers
@@ -1421,48 +1430,66 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     params.put_bool("DisableUpdates", False)
     params.put("IonpilotTargetBranch", "feature/staging")
     out["pick_sent"] = pick("release")
-    out["pick_pending"] = (layout._card._view.status, layout._check_btn.is_visible)
+    out["pick_pending"] = (layout._card._view.status, layout._card._view.can_check)
     run(1.5)  # the manager never adopts and updated never answers
-    out["pick_no_answer"] = (layout._card._view.status, layout._fetch_btn.is_visible, layout._reboot_btn.is_visible)
+    out["pick_no_answer"] = (layout._card._view.status, layout._card._view.can_fetch, layout._card._view.can_reboot)
     return out
 
   params.put("UpdaterState", "idle")
   params.put("UpdaterTargetBranch", "feature/staging")  # picked in the stock selector, and adopted
   params.put("IonpilotTargetBranch", "feature/staging")
-  publish("feature/staging")
   release("feature/staging", "2026.12.1", ["후방 차량을 더 빨리 보여줘요", "핫스팟에서는 자동으로 받지 않아요"])
   layout = screen.IonpilotUpdateLayout()
   gui_app.push_widget(layout)
   run(0.3)
 
   def shown() -> dict:
-    return {"status": layout._card._view.status, "check": layout._check_btn.is_visible, "fetch": layout._fetch_btn.is_visible,
-            "reboot": layout._reboot_btn.is_visible}
+    return {"status": layout._card._view.status, "check": layout._card._view.can_check, "fetch": layout._card._view.can_fetch,
+            "reboot": layout._card._view.can_reboot}
 
+  button = layout._primary_btn
+
+  def primary():
+    return button.text, button.enabled, button.is_visible, button._label.rendered_lines
+
+  scroll_to_update_button(layout, button)
+  out["check_button"] = primary()
+  queue_update_tap(button, repeat=True)
+  run()
+  out["checking_button"] = primary()
+  publish("feature/staging")
+  run(0.6)
   out["new"] = shown()
   out["versions"] = layout._card._view.versions
-  layout._check_btn._click_callback()
-  layout._fetch_btn._click_callback()
+  out["download_button"] = primary()
+  queue_update_tap(button, repeat=True)
+  run()
+  out["waiting_download_button"] = primary()
   out["signals"] = list(signals)
   out["fetch_request"] = params.get("IonpilotUpdateRequest")
 
   params.put("UpdaterState", "downloading...")
   run(1.5)
   out["downloading"] = shown()
+  out["downloading_button"] = primary()
 
-  params.put("UpdaterState", "idle")
+  params.put("UpdaterState", "finalizing update...")
+  run(0.6)
+  out["finalizing_button"] = primary()
   stage("feature/staging", remote_c)
   publish("feature/staging")
+  params.put("UpdaterState", "idle")
   run(1.5)
   out["ready"] = shown()
-  out["ready_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value)
+  out["install_button"] = primary()
+  out["ready_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._primary_btn.value)
 
   publish("feature/staging", remote=remote_d)  # the remote moved on to D while C is staged
   release("feature/staging", "2026.12.1", ["D 의 변경 사항"], commit=remote_d)
   run(1.5)
   out["ready_and_newer"] = shown()
-  out["ready_and_newer_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._reboot_btn.value,
-                                 layout._fetch_btn.value)
+  out["ready_and_newer_card"] = (layout._card._view.versions, list(layout._card._view.notes), layout._primary_btn.value,
+                                 layout._card._view.fetch_version)
   from pytest import MonkeyPatch
   original_draw = rl.draw_text_ex
 
@@ -1471,16 +1498,18 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
       out["staged_and_newer_commits"] = text
     original_draw(font, text, pos, size, spacing, color)
 
+  layout._scroller.scroll_panel.set_offset(0)
+  run(0.4)
   with MonkeyPatch.context() as patch:
     patch.setattr(rl, "draw_text_ex", capture_commit_row)
     run()
-  # Keep the download button visible for both staged builds so the touch still hits the reboot button.
+  # Keep the staged builds and a newer offer available while testing the primary button.
   publish("feature/staging", remote="e" * 40)
   run(1.0)
-  scroll_to_update_button(layout, layout._reboot_btn)
+  scroll_to_update_button(layout, layout._primary_btn)
   out["settings_card_offscreen"] = not rl.check_collision_recs(layout._card.rect, layout._scroller.rect)
   stage("feature/staging", remote_d, "2026.12.2")
-  tap_update(layout._reboot_btn)
+  tap_update(layout._primary_btn)
   out["reboot_replaced"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
                             layout._card._view.staged_key)
 
@@ -1488,29 +1517,36 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   run(1.0)
   stage("feature/staging", remote_d, "2026.12.2")
   layout._poll._next = 0
-  queue_update_tap(layout._reboot_btn)
+  queue_update_tap(layout._primary_btn)
   out["reboot_before_draw"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(),
-                               layout._reboot_btn._rendered_key, layout._reboot_btn.value)
-  queue_update_tap(layout._reboot_btn)
+                               layout._primary_btn._rendered_key, layout._primary_btn.value)
+  button._handle_mouse_press(tap)
+  button._handle_mouse_release(tap)
+  out["installing_button"] = (button.text, button.enabled, button.is_visible)
+  take_apply()
+  run(0.6)
+  out["restarting_button"] = primary()
   out["reboot_after_draw"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), "feature/staging", remote_d))
   params.put_bool("DoReboot", False)
   screen.apply_controller = screen.ApplyController()
+  run()
 
-  layout._reboot_btn._handle_mouse_press(tap)
+  layout._primary_btn._handle_mouse_press(tap)
   stage("feature/staging", remote_c)
   run(1.5)
   refreshed = layout._card._view.staged_key
-  layout._reboot_btn._handle_mouse_release(tap)
+  layout._primary_btn._handle_mouse_release(tap)
   out["reboot_replaced_during_press"] = (params.get_bool("DoReboot"), (finalized / staged_record.APPROVAL).exists(), refreshed)
 
-  tap_update(layout._reboot_btn)
+  tap_update(layout._primary_btn)
   out["reboot_param"] = params.get_bool("DoReboot")
 
   # the staged build goes (updated restarted) between the last refresh and the tap: no reboot, the card refreshes
   params.put_bool("DoReboot", False)
   screen.apply_controller = screen.ApplyController()  # as after a boot: the confirmed reboot above never happened
+  run()
   staged_record.clear_record(str(finalized))
-  tap_update(layout._reboot_btn)
+  tap_update(layout._primary_btn)
   out["reboot_stale_tap"] = (params.get_bool("DoReboot"), layout._card._view.can_reboot, layout._card._view.can_fetch)
 
   # update method: the tap writes 1, carrot web writes 0 back while the screen is open
@@ -1545,7 +1581,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   run(0.3)
   out["picked"] = (params.get("UpdaterTargetBranch"), list(signals), top(), layout._channel_btn.value,
                    params.get("IonpilotUpdateRequest"))
-  out["picked_pending"] = (layout._card._view.status, layout._reboot_btn.is_visible)
+  out["picked_pending"] = (layout._card._view.status, layout._card._view.can_reboot)
   adopt_target(params)  # the manager loop
   publish("release")
   run(1.5)
@@ -1559,7 +1595,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   set_vehicle("drive")
   run(0.5)
   out["onroad_enabled"] = {name: getattr(layout, name).enabled for name in
-                           ("_check_btn", "_reboot_btn", "_mode_toggle", "_channel_btn", "_metered_toggle")}
+                           ("_primary_btn", "_mode_toggle", "_channel_btn", "_metered_toggle")}
   return out
 
 

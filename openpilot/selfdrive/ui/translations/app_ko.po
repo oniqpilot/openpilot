@@ -1683,6 +1683,22 @@ msgid "Downloading..."
 msgstr "받는 중…"
 
 #: openpilot/selfdrive/ui/ionpilot_update.py
+msgid "Preparing update..."
+msgstr "설치 준비 중…"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py
+msgid "Installing update..."
+msgstr "설치 중…"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py
+msgid "Restarting..."
+msgstr "재부팅합니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py
+msgid "Install update"
+msgstr "설치"
+
+#: openpilot/selfdrive/ui/ionpilot_update.py
 msgid "Checking..."
 msgstr "확인하는 중…"
 

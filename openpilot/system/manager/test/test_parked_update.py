@@ -141,8 +141,12 @@ def test_manager_rechecks_before_reboot(tmp_path, samples, approved):
   staged_record.write_record(str(finalized), branch, commit, "2026.12.1", [])
   params.put(parked_update.APPLY_KEY, {"time": parked_update.monotonic_ms(), "branch": branch, "commit": commit})
   parked = iter(samples)
-  assert parked_update.accept_apply(params, lambda: next(parked), str(finalized),
-                                    lambda: staged_record.installable_record(str(finalized), branch, head=lambda: commit)) is approved
+  def check():
+    assert params.get(parked_update.APPLY_KEY)["commit"] == commit
+    assert not params.get_bool("DoReboot")
+    return staged_record.installable_record(str(finalized), branch, head=lambda: commit)
+
+  assert parked_update.accept_apply(params, lambda: next(parked), str(finalized), check) is approved
   assert params.get(parked_update.APPLY_KEY) is None
   assert params.get_bool("DoReboot") is approved
   assert Path(finalized, staged_record.APPROVAL).exists() is approved

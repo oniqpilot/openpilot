@@ -87,6 +87,7 @@ class UpdateView:
   has_update: bool = False
   target_commit: str = ""  # the build named by the version row
   newer_commit: str = ""  # the separate download offer while a build is staged
+  busy_status: str = ""  # visible on the disabled primary button
 
 
 def _notes(raw) -> tuple[str, ...]:
@@ -267,7 +268,7 @@ def follow_request(pending: PendingRequest | None, updater_state: str, done: int
   if isinstance(taken, int) and taken >= pending.id > 0 and not pending.responded:
     pending = replace(pending, responded=True)
   if updater_state in BUSY_STATES:
-    return pending if pending.responded else replace(pending, responded=True)
+    return replace(pending, responded=True) if pending.id == 0 else pending
   return None if pending.responded else pending  # back to idle after working: done
 
 
@@ -345,14 +346,16 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
       return replace(view, status=text, summary=text, can_fetch=False, can_reboot=False)
     return replace(view, status=text, summary=text)
   if busy or waiting or s.pending_pick:
-    checking = s.updater_state == "checking..." if busy else pending is None or pending.kind == "check"
-    text = tr("Checking...") if checking else tr("Downloading...")
-    if not checking:
+    fetch = (s.updater_state in ("downloading...", "finalizing update...")
+             or (pending is not None and pending.kind == "fetch"))
+    if fetch:
+      text = tr("Preparing update...") if s.updater_state == "finalizing update..." else tr("Downloading...")
       # The completed-pass record may still describe a different commit. updated publishes this pass's remote
       # only after fetching, so there is no verified download target to display while it is in flight.
       return replace(view, status=text, summary=text, versions=current, notes=(), target_commit="", newer_commit="",
-                     can_check=False, can_fetch=False, can_reboot=False, shows_staged_build=False)
-    return replace(view, status=text, summary=text, can_check=False, can_fetch=False, can_reboot=False)
+                     can_check=False, can_fetch=False, can_reboot=False, shows_staged_build=False, busy_status=text)
+    text = tr("Checking...")
+    return replace(view, status=text, summary=text, can_check=False, can_fetch=False, can_reboot=False, busy_status=text)
   return view
 
 

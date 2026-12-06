@@ -121,6 +121,19 @@ def test_the_update_screen_follows_updated_and_sends_its_signals():
 def test_taps_write_request_then_signal():
   r = drive("update_screen")
   assert r["signals"] == ["check", "fetch"], "each wake finds its request already written"
+  for key, label, enabled in (
+    ("check_button", "지금 확인", True),
+    ("checking_button", "확인하는 중…", False),
+    ("download_button", "받기", True),
+    ("waiting_download_button", "받는 중…", False),
+    ("downloading_button", "받는 중…", False),
+    ("finalizing_button", "설치 준비 중…", False),
+    ("install_button", "설치", True),
+    ("restarting_button", "재부팅합니다", False),
+  ):
+    assert r[key][:3] == [label, enabled, True]
+    assert "".join(r[key][3]).replace(" ", "") == label.replace(" ", "")
+  assert r["installing_button"] == ["설치 중…", False, True]
   assert r["fetch_request"] == {"id": 2, "kind": "fetch", "pick": "feature/staging"}, "받기 names the pick it was shown for"
 
 
@@ -140,7 +153,7 @@ def test_settings_reboot_rejects_a_replacement_before_tap_or_during_press():
 
 def test_settings_reboot_accepts_a_clipped_label_but_requires_the_card_for_the_same_version():
   r = drive("update_settings_visibility")
-  assert r["card_offscreen"] and r["trailing_space_clipped"]
+  assert r["card_clipped"] and r["trailing_space_clipped"]
   assert r["clipped_label_approved"] == [True, True]
   assert r["same_version_rejected"] == [False, False, ["release", "c" * 40], "2026.12.1"]
   assert r["card_after_return"] == [["release", "d" * 40], "2026.12.1"]
@@ -166,7 +179,7 @@ def test_settings_reboot_accepts_a_long_version_already_shown_on_the_card():
   card_text, card_box = r["card_widths"]
   button_text, button_box = r["button_widths"]
   assert 0 < card_text <= card_box
-  assert button_text > 248 >= button_box > 0
+  assert button_text > button_box > 0
   assert r["rendered_card"] == [["release", "d" * 40], "2026.12.4-rc.1234"]
   assert r["card_offscreen"]
   assert r["approved"] == [True, True]
@@ -237,18 +250,18 @@ def test_picker_writes_slot_request_then_wakes():
 
 def test_driving_update_settings_with_apply_revocation():
   r = drive("update_parked")
-  assert r["parked"] == [[True] * 5, True]
+  assert r["parked"] == [[True] * 3, True]
   assert r["check"] == {"id": 1, "kind": "check", "pick": "release"}
   assert r["driving_inputs"] == ["release", 1, ["check", "check", "fetch"]]
   for state in ("drive", "moving", "stale"):
-    assert r[state] == [[True, True, False, True, True], True]
-  assert r["back_in_park"] == [[True] * 5, True]
+    assert r[state] == [[False, True, True], True]
+  assert r["back_in_park"] == [[True] * 3, True]
   assert r["apply_queued"] is True
   assert r["reboot_after_shift"] == [False, False, False]
   assert r["apply_after_slow_check_in_drive"] is False
   assert r["apply_after_slow_check_in_park"] is True
   assert r["apply_in_park"] is True
-  assert r["offroad"] == [[True] * 5, True]
+  assert r["offroad"] == [[True] * 3, True]
   assert r["apply_during_start_transition"] is False
   assert r["closed"] is True
 
@@ -256,19 +269,18 @@ def test_driving_update_settings_with_apply_revocation():
 def test_unrecognized_update_revokes_on_fresh_movement():
   r = drive("update_unrecognized")
   assert r["selection_hint"] is True
-  assert r["stationary"] == [[True] * 5, True]
+  assert r["stationary"] == [[True] * 3, True]
   assert r["moving_apply"] is False
-  assert r["moving"] == [[True, True, False, True, True], True]
-  assert r["no_current_speed"] == [[True] * 5, True]
-  assert r["thermal_stop"] == [[True, True, False, True, True], True]
-  assert r["ignition_off"] == [[True] * 5, True]
+  assert r["moving"] == [[False, True, True], True]
+  assert r["no_current_speed"] == [[True] * 3, True]
+  assert r["thermal_stop"] == [[False, True, True], True]
+  assert r["ignition_off"] == [[True] * 3, True]
   assert r["no_current_speed_apply"] is True
 
 
 def test_onroad_update_settings_enabled_with_apply_gate():
   r = drive("update_screen")
-  assert r["onroad_enabled"] == {"_check_btn": True, "_reboot_btn": False, "_mode_toggle": True, "_channel_btn": True,
-                                 "_metered_toggle": True}
+  assert r["onroad_enabled"] == {"_primary_btn": True, "_mode_toggle": True, "_channel_btn": True, "_metered_toggle": True}
 
 
 def test_the_device_panel_opens_the_update_screen():
@@ -291,7 +303,7 @@ def test_check_now_says_why_it_cannot_run_and_when_updated_does_not_answer():
   assert r["waiting"] == ["확인하는 중…", False]
   assert r["no_answer"] == ["업데이트 프로그램이 응답하지 않아요", True]
   assert r["answered"] == "확인하는 중…"
-  assert r["checked"] == "최신 버전이에요"
+  assert r["checked"] == ["최신 버전이에요", "지금 확인", True]
   assert r["acknowledged"] == "최신 버전이에요", "the pass that took the request acknowledges it, even during the dispatch"
   assert r["failed"] == ["업데이트를 확인하지 못했어요", ["command failed: ['git', 'ls-remote', '--heads']"]]
   assert r["failed_with_new"] == ["업데이트를 확인하지 못했어요", False], "a failed check knows no remote: 지금 확인 again"

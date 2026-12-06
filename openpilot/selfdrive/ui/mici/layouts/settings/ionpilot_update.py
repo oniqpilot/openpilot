@@ -1,5 +1,4 @@
-"""Version details with installed and available builds, followed by 지금 확인 / 받기 / 재부팅해서 적용,
-then 업데이트 방식, the mobile-data toggle and 업데이트 채널. Opened from the device panel.
+"""Version details, one update action, and update settings. Opened from the device panel.
 
 A tap writes IonpilotUpdateRequest, then wakes system/updated (SIGUSR1); a pick writes the stock slot
 UpdaterTargetBranch and a check request. 재부팅해서 적용 shows only while the launcher's own check passes on the staged
@@ -86,6 +85,11 @@ class ApplyController:
     if self._state.applying and ui_state.params.get(APPLY_KEY) is None and not ui_state.params.get_bool("DoReboot"):
       self._state = replace(self._state, applying=False)
     return self._state
+
+  def status(self) -> str:
+    if not self.state.applying:
+      return ""
+    return tr("Restarting...") if ui_state.params.get_bool("DoReboot") else tr("Installing update...")
 
   def phase(self) -> Phase:
     return update_apply.phase(self.state, ready_now(), update_allowed())
@@ -268,14 +272,26 @@ class StagedUpdateButton(_HangulButton):
       self._pressed_key = None
 
 
-class _RebootUpdateButton(StagedUpdateButton):
-  def __init__(self, card: _UpdateCard, action: Callable[[tuple[str, str] | None], None]):
+class _PrimaryUpdateButton(StagedUpdateButton):
+  def __init__(self, card: _UpdateCard, action: Callable[[str, tuple[str, str] | None], None]):
     self._card = card
     self._rendered_key: tuple[str, str] | None = None
     self._rendered_text: tuple[str, ...] = ()
     self._input_key: tuple[str, str] | None = None
-    super().__init__(tr("reboot to apply"), self._actionable_key, action, font_size=40,
-                     icon=gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
+    self.action: str | None = None
+    self._input_action: str | None = None
+    self._pressed_action: str | None = None
+    super().__init__(tr("check now"), self._actionable_key, self._activate, font_size=32,
+                     icon=gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
+    self._action = action
+
+  def _activate(self, key: tuple[str, str] | None):
+    if self.action is not None and self.action == self._pressed_action == self._input_action and self.enabled:
+      self._action(self.action, key)
+
+  def _handle_mouse_press(self, mouse_pos: MousePos) -> None:
+    self._pressed_action = self._input_action
+    super()._handle_mouse_press(mouse_pos)
 
   def _actionable_key(self) -> tuple[str, str] | None:
     return self._input_key if self._input_key == self._card._view.staged_key else None
@@ -286,12 +302,13 @@ class _RebootUpdateButton(StagedUpdateButton):
       return super().render(rect)
     finally:
       self._input_key = self._rendered_key
+      self._input_action = self.action
 
-  def _render(self, rect: rl.Rectangle):
-    super()._render(rect)
+  def _render(self, _: rl.Rectangle):
+    super()._render(_)
     text_label = self._sub_label if self.value else self._label
     label_rect, viewport = text_label.rect, self._hit_rect
-    if not (self.enabled and self._touch_valid() and rl.check_collision_recs(label_rect, viewport)):
+    if not (self.action == "install" and self.enabled and self._touch_valid() and rl.check_collision_recs(label_rect, viewport)):
       return
     key = self._card._view.staged_key
     card_key, card_version = self._card.rendered_build
@@ -310,6 +327,7 @@ class _RebootUpdateButton(StagedUpdateButton):
   def show_event(self):
     super().show_event()
     self._input_key = self._rendered_key = None
+    self._input_action = self._pressed_action = None
     self._rendered_text = ()
 
 
@@ -372,30 +390,23 @@ class IonpilotUpdateLayout(NavScroller):
     super().__init__()
     self._card = _UpdateCard()
 
-    self._check_btn = _HangulButton(tr("check now"), icon=gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
-    self._check_btn.set_click_callback(lambda: self._request("check"))
-    self._check_btn.set_visible(lambda: self._card._view.can_check)
-
-    self._fetch_btn = _HangulButton(tr("download"), icon=gui_app.texture("icons_mici/settings/device/update.png", 64, 75))
-    self._fetch_btn.set_click_callback(lambda: self._request("fetch"))
-    self._fetch_btn.set_visible(lambda: self._card._view.can_fetch)
-
-    self._reboot_btn = _RebootUpdateButton(self._card, self._reboot)
-    self._reboot_btn.set_visible(lambda: self._card._view.can_reboot)
+    self._primary_btn = _PrimaryUpdateButton(self._card, self._activate)
+    self._primary_btn.set_enabled(self._primary_enabled)
 
     self._mode_toggle = UpdateModeToggle()
     self._metered_toggle = NoAutoOnMeteredToggle()
     self._channel_btn = _HangulButton(tr("update channel"))
     self._channel_btn._sub_label.set_font_size(28)
     self._channel_btn.set_click_callback(self._open_channels)
-
-    self._reboot_btn.set_enabled(update_allowed)
+    self._channel_btn.set_enabled(lambda: not apply_controller.state.applying)
 
     self._lease = UpdateScreenLease(screen_params())
     self._pending: PendingRequest | None = None
     self._poll = _Poll()
+    self._apply_status = ""
     self._refresh_settings()
-    self._scroller.add_widgets([self._card, self._check_btn, self._fetch_btn, self._reboot_btn,
+    self._show(self._card._view)
+    self._scroller.add_widgets([self._card, self._primary_btn,
                                 self._mode_toggle, self._metered_toggle, self._channel_btn])
 
   @staticmethod
@@ -405,11 +416,16 @@ class IonpilotUpdateLayout(NavScroller):
   def _send(self, kind: str, pick: str | None):
     # the request first, then the wake: updated reads what to do from the request, whenever the signal lands
     rid = write_request(ui_state.params, kind, pick)
-    signal_updater()
     self._pending = PendingRequest(kind, time.monotonic(), id=rid)
     self._show(current_view(self._pending))
+    signal_updater()
+
+  def _request_status(self) -> str:
+    return self._card._view.busy_status or apply_controller.status()
 
   def _request(self, kind: str):
+    if self._request_status():
+      return
     blocker = self._blocker()
     if blocker is not None:
       gui_app.push_widget(BigDialog("", blocker))
@@ -417,14 +433,41 @@ class IonpilotUpdateLayout(NavScroller):
     # the branch of the card on screen: a 받기 for it after another pick was adopted is only a check in updated
     self._send(kind, self._card._view.pick)
 
+  def _primary_enabled(self) -> bool:
+    action = self._primary_btn.action
+    return action is not None and (action != "install" or update_allowed())
+
+  def _activate(self, action: str, key: tuple[str, str] | None):
+    if action == "install":
+      self._reboot(key)
+    else:
+      self._request(action)
+
   def _show(self, view: UpdateView):
+    self._apply_status = apply_controller.status()
+    if self._apply_status:
+      view = replace(view, status=self._apply_status, busy_status=self._apply_status)
     self._card.refresh(view)
-    for button, version in ((self._fetch_btn, view.fetch_version), (self._reboot_btn, view.reboot_version)):
-      if button.value != version:
-        button.set_value(version)  # which build each button means: 받기 the remote one, 재부팅 the staged one
+
+    action, text, version = None, tr("check now"), ""
+    if view.busy_status:
+      text = view.busy_status
+    elif view.can_reboot:
+      action, text, version = "install", tr("Install update"), view.reboot_version
+    elif view.can_fetch:
+      action, text, version = "fetch", tr("download"), view.fetch_version
+    elif view.can_check:
+      action = "check"
+    self._primary_btn.action = action
+    if self._primary_btn.text != text:
+      self._primary_btn.set_text(text)
+    if self._primary_btn.value != version:
+      self._primary_btn.set_value(version)
 
   def _set_channel(self, branch: str) -> str | None:
     """Returns why updated cannot check the new pick now; the pick stands either way."""
+    if self._card._view.busy_status and self._pending is not None and self._pending.kind == "fetch":
+      return self._card._view.busy_status
     # the stock slot, as the stock selector and carrot web write it; the manager and updated adopt it
     ui_state.params.put("UpdaterTargetBranch", branch)
     self._refresh_settings()  # the row shows the choice at once, not at the next poll
@@ -436,7 +479,8 @@ class IonpilotUpdateLayout(NavScroller):
     return blocker
 
   def _reboot(self, expected: tuple[str, str] | None):
-    if not apply_controller.confirm(expected):
+    if not self._request_status():
+      apply_controller.confirm(expected)
       self._show(current_view(self._pending))
 
   def _open_channels(self):
@@ -454,17 +498,16 @@ class IonpilotUpdateLayout(NavScroller):
   def _update_state(self):
     self._lease.update(not self.is_dismissing, monotonic_ms())
     super()._update_state()
-    if self._pending is not None and not self._pending.responded:
-      # every frame until updated picks it up: a quick check could start and finish between two polls
-      self._pending = follow_request(self._pending, ui_state.params.get("UpdaterState") or "")
-    if self._poll.due():  # here, not in the card: the buttons' visibility follows the card even when it is scrolled away
+    if self._poll.due() or self._apply_status != apply_controller.status():
       self._follow_pending()
       self._show(current_view(self._pending))
       self._refresh_settings()
 
   def _follow_pending(self):
     params = ui_state.params
-    self._pending = follow_request(self._pending, params.get("UpdaterState") or "", done_now(), params.get("IonpilotUpdateTaken"))
+    if self._pending is not None:
+      taken = params.get("IonpilotUpdateTaken")
+      self._pending = follow_request(self._pending, params.get("UpdaterState") or "", done_now(), taken)
 
   def show_event(self):
     super().show_event()
