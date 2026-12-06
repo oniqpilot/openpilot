@@ -297,6 +297,7 @@ if GetOption('extras'):
 # Build selfdrive
 SConscript([
   'openpilot/selfdrive/pandad/SConscript',
+  'openpilot/selfdrive/ioniq9_link_check/SConscript',
   'openpilot/selfdrive/controls/lib/lateral_mpc_lib/SConscript',
   'openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/SConscript',
   'openpilot/selfdrive/locationd/SConscript',

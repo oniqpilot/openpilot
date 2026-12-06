@@ -216,6 +216,7 @@ procs = [
   PythonProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", and_(only_onroad, hioniq_bridge_enabled)),
   # ionpilot: phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
   PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", hioniq_setup_enabled),
+  PythonProcess("ioniq9_link_check", "openpilot.selfdrive.ioniq9_link_check.daemon", always_run, enabled=TICI, restart_if_crash=True, spawn=True),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

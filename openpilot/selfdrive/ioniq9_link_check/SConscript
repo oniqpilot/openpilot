@@ -1,0 +1,3 @@
+Import('env')
+
+env.SharedLibrary('link_check_ring', ['ring_reader.cc', 'can_reader.cc'], LIBS=['capnp', 'kj'], SHLIBPREFIX='', SHLIBSUFFIX='.so')

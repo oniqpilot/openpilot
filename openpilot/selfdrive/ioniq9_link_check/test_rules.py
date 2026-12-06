@@ -1,0 +1,133 @@
+from openpilot.selfdrive.ioniq9_link_check.observations import ObservationAccumulator, SIGNATURES
+from openpilot.selfdrive.ioniq9_link_check.rules import evaluate
+
+
+class TestRules:
+  def healthy(self):
+    obs = ObservationAccumulator()
+    for i in range(1000):
+      t = i / 100
+      frames = [(1, 0x1A0, 32)] if i % 2 == 0 else []
+      obs.add_can(t, frames)
+      obs.add_car_state(t, True, 0, "park")
+      if i % 10 == 0:
+        obs.add_panda(t, [{"ignition": True, "harnessStatus": "flipped", "safetyModel": "hyundaiCanfd"}])
+    return obs
+
+  def result(self, obs):
+    return evaluate(obs.finish(), {"selectedConnection": "adas", "recognition": "recognized"}, 1000, "test")
+
+  def test_health_and_motion(self):
+    obs = self.healthy()
+    assert obs.finish()['healthStatus'] == 'healthy'
+    assert obs.finish()['motion'] == 'parked'
+    assert self.result(obs)['evidence']['sccControlBuses'] == [1]
+
+  def test_invalid_and_stale(self):
+    obs = self.healthy()
+    obs.add_can(9.999, [], valid=False)
+    assert self.result(obs)['status'] == 'incomplete'
+    assert ObservationAccumulator().finish()['motion'] == 'unknown'
+
+  def test_startup_trace_fault_outranks_scc(self):
+    # The tracked timeline reports CAM SCC, bus-2 bus-off at 6.489 s,
+    # a 5.332 s SCC gap, then heartbeat loss and persistent noOutput.
+    obs = ObservationAccumulator()
+    for i in range(1000):
+      t = i / 100
+      obs.add_can(t, [(2, 0x1A0, 32)] if t < 6.489 and i % 2 == 0 else [])
+      obs.add_car_state(t, True, 0, "park")
+      if i == 649:
+        obs.add_panda(6.489, [{"ignition": True, "busOff": [False, False, True]}])
+      if i % 10 == 0:
+        obs.add_panda(t, [{"ignition": True, "heartbeatLost": t >= 7, "safetyModel": "noOutput" if t >= 7 else "hyundaiCanfd"}])
+    result = self.result(obs)
+    assert result["status"] == "health_fault"
+    assert result["evidence"]["details"]["topology"]["seenSccSources"] == [2]
+    assert result["evidence"]["details"]["linkHealth"]["firstFaultAtMs"] == 6489
+    assert all(f["recommended"] is None for f in result["findings"])
+
+  def test_startup_trace_safety_failure_persists_after_can_recovers(self):
+    obs = ObservationAccumulator()
+    for i in range(1000):
+      t = i / 100
+      obs.add_can(t, [(2, 0x1A0, 32)] if i % 2 == 0 else [])
+      if i % 10 == 0:
+        obs.add_panda(t, [{"ignition": True, "safetyModel": "noOutput", "safetyMismatch": True}])
+    result = self.result(obs)
+    assert result["status"] == "health_fault"
+    assert result["evidence"]["sccControlBuses"] == [2]
+    assert all(f["recommended"] is None for f in result["findings"])
+
+  def test_counter_reset_and_transport_loss(self):
+    for first, last in ((2, 3), (2, 0)):
+      obs = self.healthy()
+      obs.add_panda(9.98, [{"ignition": True, "busOffCnt": [0, 0, first]}])
+      obs.add_panda(9.99, [{"ignition": True, "busOffCnt": [0, 0, last]}])
+      assert obs.finish()['healthStatus'] != 'healthy'
+
+  def test_filters_wrong_dlc_returns_rejects_and_flood(self):
+    obs = ObservationAccumulator()
+    for i in range(10000):
+      obs.add_can(.5, [(0x81, 0x1A0, 32), (0xC1, 0x1A0, 32), (1, 0x1A0, 8), (1, i, 64)])
+    assert len(obs.signatures) == 0
+    for address, size in SIGNATURES:
+      obs.add_can(1, [(bus, address, size) for bus in range(256)])
+    assert len(obs.signatures) <= 12 * len(SIGNATURES)
+
+  def test_partial_groups_do_not_combine(self):
+    obs = self.healthy()
+    for i in range(100):
+      obs.add_can(i / 10, [(1, 0x235, 32), (2, 0x236, 32)])
+    evidence = self.result(obs)["evidence"]
+    assert evidence['corner235ByBus'] == {'0': 0, '1': 1, '2': 1}
+
+  def test_movement_and_multiple_pandas(self):
+    obs = self.healthy()
+    obs.add_car_state(9.99, True, 1, "drive")
+    obs.add_panda(9.99, [{"ignition": True}, {"ignition": True}])
+    assert obs.finish()['motion'] == 'moving'
+    assert obs.finish()['multiplePandas']
+
+
+  def test_candidate_cadence_and_cp_inputs(self):
+    obs = self.healthy()
+    for i in range(100):
+      obs.add_can(i / 10, [(2, 0x161, 32), (2, 0x162, 32), (0, 0x210, 32)])
+    result = evaluate(obs.finish(), {"cpFresh": True, "cpTopology": {"ecan": 0, "acan": 1, "cam": 2},
+                                   "openpilotLongitudinal": True, "activeCameraScc": True}, 1, "test")
+    detail = result['evidence']['details']
+    assert detail['sccCandidates']['1']['cadenceQualified'] is True
+    assert detail['sccCandidates']['1']['ratesHz'] == [50] * 5
+    assert detail['sccCandidates']['0']['cadenceQualified'] is False
+    assert detail['ccnc']['input161OnCam'] is True
+    assert detail['ccnc']['input162OnCam'] is True
+    assert detail['inventories']['front210Dlc32']['0'] == 1
+    assert detail['preset']['actionable'] is False
+    result = evaluate(obs.finish(), {"cpFresh": False, "cpTopology": {"cam": 2}}, 1, "test")
+    assert result['evidence']['details']['ccnc']['expectedCam'] is None
+
+  def test_separate_health_deltas_and_faults(self):
+    obs = self.healthy()
+    obs.add_panda(9.97, [{"ignition": True, "rxLoss": [1, 2, 3]}])
+    obs.add_panda(9.98, [{"ignition": True, "rxLoss": [1, 4, 3], "errorWarning": [False, True, False],
+                        "errorPassive": [False, False, True], "relayFault": True}])
+    result = self.result(obs)
+    detail = result['evidence']['details']['linkHealth']
+    assert detail['deltas']['rxLoss'] == [0, 2, 0]
+    assert set(detail['codes']) == {'rxLoss', 'errorWarning', 'errorPassive', 'relayFault'}
+    assert result['status'] == 'health_fault'
+    assert detail['channels']['errorPassive'] == [False, False, True]
+
+  def test_result_size_with_all_bounded_health_codes(self):
+    import json
+    obs = self.healthy().finish()
+    obs['linkHealth']['codes'] = ['heartbeatLost', 'relayFault', 'safetyRxChecksInvalid', 'safetyMismatch',
+                                 'busOff', 'errorWarning', 'errorPassive', 'counterReset', 'rxLoss',
+                                 'txLoss', 'reset', 'totalError']
+    result = evaluate(obs, {'recognition': 'recognized', 'selectedConnection': 'adas',
+                           'settings': {'HyundaiCameraSCC': 1, 'CanfdHDA2': 1, 'SpeedFromPCM': 0,
+                                        'EnableRadarTracks': 0}, 'cpFresh': True,
+                           'cpTopology': {'ecan': 0, 'acan': 1, 'cam': 2}}, 1, 'test')
+    assert len(json.dumps(result).encode()) < 8192
+    assert all(finding['recommended'] is None for finding in result['findings'])
