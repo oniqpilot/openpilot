@@ -78,6 +78,7 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
     "red": "빨강",
     "retained-veto": "출발 보류",
     "pairing-countdown": "신호 없음",
+    "pairing-right-arrow": "신호 없음",
     "green": "초록",
     "mixed": "신호 혼재",
     "wide-brake-hold": "신호 혼재",
@@ -116,6 +117,13 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
   assert lamp_top + lamp_height <= hint[1]
   (seconds,) = [label for label in pairing_frame["styled_labels"] if label[0] == "8"]
   assert seconds[2] + seconds[4] <= hint[1]
+
+  right_arrow = result["pairing-right-arrow"]
+  assert right_arrow["carrot"]["pairing"] and right_arrow["carrot"]["qr"]
+  assert right_arrow["carrot"]["badges"][0][2] <= 128
+  # The right arrow's shadow reaches the pairing hint, so suppress both parts.
+  assert right_arrow["carrot"]["styled_labels"] == []
+  assert [label[0] for label in right_arrow["mici"]["styled_labels"]] == ["->", "8"]
 
   wide_carrot = result["mixed"]["carrot"]
   badge, = wide_carrot["badges"]

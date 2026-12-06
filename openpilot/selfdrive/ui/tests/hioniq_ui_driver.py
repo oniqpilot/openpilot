@@ -254,6 +254,7 @@ def drive_mici_traffic_light(params):
     ("red", 0, 1, False, False, True),
     ("retained-veto", 0, 0, False, False, False),
     ("pairing-countdown", 0, 0, False, False, False),
+    ("pairing-right-arrow", 0, 0, False, False, False),
     ("green", 2, 0, False, True, True),
     ("mixed", 0, 3, False, False, False),
     ("wide-brake-hold", 0, 3, False, False, False),
@@ -312,7 +313,7 @@ def drive_mici_traffic_light(params):
     return rendered
 
   def record_styled_text(text, x, y, size, color, **kwargs):
-    if text in ("8", brake_hold_label):
+    if text in ("8", "->", brake_hold_label):
       left, top, measured = get_text_draw_pos(kwargs["font"], text, x, y, size, kwargs["align"], kwargs["y_offset"])
       outline = kwargs["border_width"]
       shadow = kwargs["shadow_offset"]
@@ -334,12 +335,13 @@ def drive_mici_traffic_light(params):
     patch.setattr(rl, "draw_circle", record_circle)
     patch.setattr(confidence_ball, "draw_circle_gradient", record_confidence)
     patch.setattr(hioniq_connect, "gui_label", record_pairing)
-    patch.setattr(panel, "_setup_done", lambda: name not in ("mixed", "wide-brake-hold", "pairing-countdown"))
+    countdown_lamps = {"mixed": "red", "wide-brake-hold": "red", "pairing-countdown": "red", "pairing-right-arrow": "right"}
+    patch.setattr(panel, "_setup_done", lambda: name not in countdown_lamps)
     patch.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
     memory = ui_state.params_memory
     patch.setattr(ui_state, "params_memory", SimpleNamespace(
-      get=lambda key, *args, **kwargs: json.dumps({"lamp": "red", "remain": 8, "ts": time.monotonic()})
-      if key == "TrafficLight" and name in ("mixed", "wide-brake-hold", "pairing-countdown") else memory.get(key, *args, **kwargs)))
+      get=lambda key, *args, **kwargs: json.dumps({"lamp": countdown_lamps[name], "remain": 8, "ts": time.monotonic()})
+      if key == "TrafficLight" and name in countdown_lamps else memory.get(key, *args, **kwargs)))
     overlay = panel._driving_overlay
     alert_renderers = {"carrot": overlay._alerts, "mici": normal._alert_renderer}
     if folder:
