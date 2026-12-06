@@ -1,9 +1,12 @@
 """carrot_server never hands out a DONT_LOG param (tokens, keys): the web reads params by any name it likes."""
 import asyncio
+import base64
+import hashlib
 import importlib.util
 import json
 import sys
 import types
+import zlib
 from pathlib import Path
 
 import pytest
@@ -246,7 +249,6 @@ def test_legacy_backup_restores_enablement_but_never_replaces_the_token(client, 
   assert params.get("HioniqBridgeToken") == TOKEN
   assert not params.get_bool("HioniqSetupOpen")
 
-
 def test_legacy_preview_and_validated_restore_use_current_names_and_redact_tokens(client):
   loop, c = client
 
@@ -266,7 +268,6 @@ def test_legacy_preview_and_validated_restore_use_current_names_and_redact_token
   assert Params().get("HioniqBridgeToken") is None
 
 
-
 def test_legacy_qr_backup_restores_the_hashed_bridge_key(monkeypatch):
   current_names = service._backup_param_names()
   legacy_names = [LEGACY_ENABLED_KEY if name == "HioniqBridgeEnabled" else name for name in current_names]
@@ -278,3 +279,19 @@ def test_legacy_qr_backup_restores_the_hashed_bridge_key(monkeypatch):
   result = service.restore_param_values_validated(decoded)
   assert result["result"]["ok_cnt"] == 1
   assert Params().get_bool("HioniqBridgeEnabled")
+
+
+def test_legacy_cqr2_backup_restores_the_hashed_bridge_key():
+  digest = hashlib.sha256(LEGACY_ENABLED_KEY.encode()).digest()[:3]
+  key_code = base64.urlsafe_b64encode(digest).decode().rstrip("=")
+  # CQR2 carries only the short hash in this pair, with no plaintext fallback.
+  compressed = zlib.compress(json.dumps([2, [[key_code, "1"]]]).encode())
+  encoded = base64.urlsafe_b64encode(compressed).decode().rstrip("=")
+  checksum = hashlib.sha256(compressed).hexdigest()[:12]
+  payload = f"CQR2.{encoded}.{checksum}"
+
+  params = Params()
+  assert not params.get_bool("HioniqBridgeEnabled")
+  decoded = service.parse_params_qr_payload(payload)
+  service.restore_param_values_validated(decoded)
+  assert params.get_bool("HioniqBridgeEnabled")
