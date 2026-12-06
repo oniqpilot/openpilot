@@ -125,6 +125,10 @@ def hioniq_bridge_enabled(started, params, CP: car.CarParams) -> bool:
   p = managed_processes["hioniq_bridged"]
   return may_run(params, running=p.proc is not None and not p.shutting_down)
 
+def remote_debug_provisioned(started, params, CP):
+  return os.path.isfile("/data/tailscale/managed/setup/config.json")
+
+
 def hioniq_setup_enabled(started, params, CP: car.CarParams) -> bool:
   # The phone setup window: the bridge is enabled and the device guide opened the window. Offroad is and_'d in below.
   from openpilot.selfdrive.hioniq_setup.setupd import may_run
@@ -216,6 +220,8 @@ procs = [
   PythonProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", and_(only_onroad, hioniq_bridge_enabled)),
   # ionpilot: phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
   PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", hioniq_setup_enabled),
+  PythonProcess("oniq_remote_debug", "openpilot.selfdrive.remote_debug.manager", remote_debug_provisioned, enabled=TICI, restart_if_crash=True),
+  PythonProcess("oniq_remote_debug_setup", "openpilot.selfdrive.remote_debug.setup", remote_debug_provisioned, enabled=TICI),
   PythonProcess("ioniq9_link_check", "openpilot.selfdrive.ioniq9_link_check.daemon", always_run, enabled=TICI, restart_if_crash=True, spawn=True),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.

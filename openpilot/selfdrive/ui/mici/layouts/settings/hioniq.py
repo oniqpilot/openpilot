@@ -6,6 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pyray as rl
 
 from openpilot.selfdrive.hioniq_setup.setupd import set_bridge_without_setup
+from openpilot.selfdrive.remote_debug.config import setup_authority
+from openpilot.selfdrive.remote_debug.protocol import STATUS_PARAM, request as remote_debug_request
+from openpilot.selfdrive.remote_debug.vehicle import boot_time
 from openpilot.selfdrive.ui.carrot_web import fit_single_line_font_size
 from openpilot.selfdrive.ui.hioniq_pairing import PAIRING_QR_SIZE, PairingState, ws_address
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
@@ -201,6 +204,95 @@ class _LinkCheckButton(BigButton):
     self.set_value(tr("Requesting check"))
 
 
+def _remote_debug_status(now):
+  value = ui_state.params_memory.get(STATUS_PARAM)
+  if isinstance(value, dict) and isinstance(value.get("stamp"), (int, float)) and 0 <= now - value["stamp"] < 6:
+    return value
+  return {}
+
+
+class RemoteDebugStopOverlay:
+  """Keep the physical stop visible across the mici navigation stack."""
+  def __init__(self):
+    self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-debug-stop")
+    self._request = None
+    self._next_refresh = 0.0
+    self._status = {}
+    self._slot = None
+    self._visible = False
+    self._rect = rl.Rectangle(gui_app.width - 205, 6, 198, 47)
+
+  def tick(self):
+    now = boot_time()
+    if now >= self._next_refresh:
+      self._status = _remote_debug_status(now)
+      self._next_refresh = now + 0.25
+    driving = ui_state.sm["selfdriveState"]
+    critical = ui_state.started and (driving.alertSize.raw == 3 or driving.alertStatus.raw == 2)
+    self._visible = not critical and self._status.get("state") in ("joining", "connected", "stopping")
+    if not self._visible and self._slot is None:
+      return
+    events = gui_app.mouse_events
+    other_events = []
+    for event in events:
+      inside = rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._rect)
+      if self._visible and self._slot is None and event.left_pressed and inside:
+        self._slot = event.slot
+      elif self._slot == event.slot:
+        if event.left_released:
+          self._slot = None
+          if self._visible and inside and (self._request is None or self._request.done()):
+            self._request = self._executor.submit(remote_debug_request, "local_stop")
+      else:
+        other_events.append(event)
+    events[:] = other_events
+
+  def render(self):
+    if not self._visible:
+      return
+    state = self._status["state"]
+    remaining = max(0, int(self._status.get("deadline", 0) - boot_time()))
+    label = {"joining": "원격 점검 연결 중", "connected": f"원격 점검 {remaining // 60}:{remaining % 60:02d}",
+             "stopping": "원격 연결 종료 중"}[state]
+    rl.draw_rectangle_rounded(self._rect, 0.2, 8, rl.Color(121, 38, 32, 255))
+    center = TextAlignment.CENTER
+    gui_label(rl.Rectangle(self._rect.x, self._rect.y + 2, self._rect.width, 21), label, 18, WHITE, alignment=center)
+    if state != "stopping":
+      gui_label(rl.Rectangle(self._rect.x, self._rect.y + 23, self._rect.width, 20), "원격 점검 끄기", 16, WHITE, alignment=center)
+
+
+class _RemoteDebugApproval(BigButton):
+  def __init__(self):
+    super().__init__("원격 점검")
+    self._label.set_line_height(HANGUL_LINE_HEIGHT)
+    self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-debug-approve")
+    self._pending = None
+    self._code = None
+    self._authority = setup_authority()
+    self._next_refresh = 0.0
+    self.set_visible(lambda: bool(self._authority))
+    self.set_enabled(lambda: self._code is not None and not ui_state.started and self._pending is None)
+    self.set_click_callback(self._approve)
+
+  def _approve(self):
+    if self._code and not ui_state.started and self._pending is None:
+      self._pending = self._executor.submit(remote_debug_request, "local_approve", code=self._code)
+
+  def _update_state(self):
+    super()._update_state()
+    if self._pending is not None and self._pending.done():
+      self._pending = None
+    now = boot_time()
+    if now < self._next_refresh:
+      return
+    self._next_refresh = now + 0.25
+    status = _remote_debug_status(now)
+    self._code = status.get("pairing_code") if status.get("can_approve") and not ui_state.started else None
+    self.set_text("주차 확인 · 연결 승인" if self._code else "원격 점검 주소")
+    self.set_value(self._code or self._authority)
+    self._sub_label.set_font_size(32 if self._code else 21)
+
+
 class HioniqConnectLayout(NavScroller):
   def __init__(self):
     super().__init__()
@@ -214,7 +306,7 @@ class HioniqConnectLayout(NavScroller):
     self._link_details = BigButton(tr("Connection check details"))
     self._link_details.set_click_callback(lambda: gui_app.push_widget(CarrotWebDialog()))
     self._scroller.add_widgets([_PairingCard(self._state), self._new_token_btn,
-                               self._link_status, self._link_start, self._link_details])
+                               self._link_status, self._link_start, self._link_details, _RemoteDebugApproval()])
 
   def show_event(self):
     super().show_event()

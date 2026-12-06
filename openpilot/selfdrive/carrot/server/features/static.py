@@ -1,5 +1,6 @@
 import asyncio
 from html.parser import HTMLParser
+from pathlib import Path
 import json
 import os
 import posixpath
@@ -8,6 +9,8 @@ from typing import Final
 from urllib.parse import unquote, unquote_plus, urlsplit, urlunsplit
 
 from aiohttp import web
+
+from openpilot.selfdrive.remote_debug.config import setup_authority
 
 from ..config import SOUND_ASSETS_DIR, TRAINING_ASSETS_DIR, WEB_DIR
 from ..services.asset_manifest import (
@@ -314,8 +317,23 @@ async def handle_index(request: web.Request) -> web.Response:
   return response
 
 
+def _remote_debug_page():
+  authority = setup_authority()
+  page = (Path(WEB_DIR) / "remote-debug.html").read_text(encoding="utf-8")
+  if authority:
+    link = f'<p><a href="https://{authority}/" rel="noreferrer">HTTPS 원격 점검 열기</a></p>'
+    page = page.replace("<!-- https-setup -->", link)
+  return page
+
+
+async def handle_remote_debug_instructions(_request):
+  return web.Response(text=await asyncio.to_thread(_remote_debug_page), content_type="text/html",
+                      headers={"Cache-Control": "no-store"})
+
+
 def register(app: web.Application) -> None:
   app.router.add_get("/", handle_index)
+  app.router.add_get("/remote-debug.html", handle_remote_debug_instructions)
   if os.path.isdir(TRAINING_ASSETS_DIR):
     app.router.add_static("/training/", TRAINING_ASSETS_DIR, show_index=False)
   if os.path.isdir(SOUND_ASSETS_DIR):

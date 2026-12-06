@@ -9,6 +9,8 @@ from openpilot.selfdrive.ui.carrot_ui_sched import ensure_ui_sched_other
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
+from openpilot.selfdrive.remote_debug.config import setup_authority
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import RemoteDebugStopOverlay
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.impact_dashcam import ImpactDashcamPrompt
 from openpilot.selfdrive.ui.ionpilot_language import LanguageWatcher
@@ -39,9 +41,13 @@ def main():
   language_watcher = LanguageWatcher(ui_state.params, multilang.language)
 
   gui_app.init_window("UI")
+  remote_debug = None
   if BIG_UI:
     MainLayout()
   else:
+    if setup_authority():
+      remote_debug = RemoteDebugStopOverlay()
+      gui_app.add_nav_stack_tick(remote_debug.tick)
     MiciMainLayout()
   impact_prompt = ImpactDashcamPrompt()
 
@@ -51,6 +57,8 @@ def main():
     if language_watcher.changed(offroad=ui_state.is_offroad()):
       gui_app.request_close()  # the manager restarts the UI in the language the phone wizard or carrot web chose
     if rendered:
+      if remote_debug is not None:
+        remote_debug.render()
       impact_prompt.render()
 
 

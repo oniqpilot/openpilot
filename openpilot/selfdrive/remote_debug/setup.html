@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>원격 점검 · ONIQPILOT</title><link rel="stylesheet" href="/setup.css"></head>
+<body><main><header><p class="brand">ONIQPILOT</p><h1>원격 점검</h1><p>내 기기에서 연결을 승인하고, 필요할 때 바로 종료하세요.</p></header>
+<section aria-live="polite"><h2 id="state">기기 승인 필요</h2><p id="detail">주차한 상태에서 연결을 승인해 주세요.</p><progress id="progress" max="100" hidden aria-label="설치 진행률"></progress><p id="countdown"></p></section>
+<p class="consent">내 Tailscale 네트워크에서 허용된 기기가 기기 연결 상태를 볼 수 있습니다. 주행 중에는 읽기 전용입니다. 최대 2시간 동안 연결되며, 기기를 다시 시작하면 종료됩니다.</p>
+<form id="key-form" method="post" hidden autocomplete="off"><label for="key">인증 키</label><input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" required><button type="submit">원격 점검 시작</button></form>
+<div class="actions"><button id="approve" type="button">기기에서 승인하기</button><button id="install" type="button" hidden>Tailscale 설치</button><button id="cancel" class="secondary" type="button" hidden>취소</button><button id="stop" class="danger" type="button" hidden>원격 점검 끄기</button><button id="remove" class="secondary" type="button" hidden>설치 파일 삭제</button><a id="diagnosis" hidden rel="noreferrer">진단 페이지 열기</a></div><p id="diagnosis-code" hidden></p><p id="error" role="alert"></p></main><script src="/setup.js" defer></script></body></html>

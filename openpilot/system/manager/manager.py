@@ -84,7 +84,9 @@ def manager_init() -> UpdateStatus:
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_IGNITION_ON)
-  Params('/dev/shm/params').remove('NavDestinationTemporary')
+  memory_params = Params('/dev/shm/params')
+  memory_params.remove('NavDestinationTemporary')
+  memory_params.remove('OniqRemoteDebugStatus')
   if build_metadata.release_channel:
     params.clear_all(ParamKeyFlag.DEVELOPMENT_ONLY)
 

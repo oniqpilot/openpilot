@@ -461,6 +461,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HioniqBridgeEnabled", {PERSISTENT, BOOL, "0"}},
     {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},
     {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},
+    {"OniqRemoteDebugStatus", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
     {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
