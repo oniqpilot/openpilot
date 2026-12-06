@@ -316,6 +316,49 @@ def test_a_port_that_is_taken_is_retried_quietly_until_it_frees_up():
   asyncio.run(scenario())
 
 
+def test_daemon_apply_holds_the_bridge_state_lock_during_settings_writes():
+  fcntl = pytest.importorskip("fcntl")
+  params = device()
+  port = free_port()
+  lock_path = Path(params.get_param_path("HioniqBridgeEnabled")).parent.resolve().parent / ".hioniq_bridge.lock"
+  lock_available_during_write = []
+
+  def bridge_lock_available():
+    # A separate descriptor contends on the same file as a bridge state update in another process.
+    with lock_path.open("ab") as contender:
+      try:
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        return False
+      return True
+
+  class ProbeParams(Params):
+    def put(self, key, value):
+      if key == "LanguageSetting":
+        lock_available_during_write.append(bridge_lock_available())
+      super().put(key, value)
+
+  async def scenario():
+    assert bridge_lock_available()
+    task = asyncio.create_task(setupd.serve(
+      ProbeParams(), TOKEN, lambda: {"Hyundai": [HKG]}, MemoryRecord(), lookup=lambda _: "127.0.0.1", port=port,
+      window_open=lambda: params.get_bool("HioniqSetupOpen"),
+    ))
+    try:
+      await until(lambda: _listening(port))
+      assert await asyncio.wait_for(post(port), 5) == (200, {"ok": True, "written": WRITTEN})
+      assert await asyncio.wait_for(task, 5) == "applied"
+      assert lock_available_during_write == [False]
+      assert bridge_lock_available()
+    finally:
+      if not task.done():
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+          await task
+
+  asyncio.run(scenario())
+
+
 def test_settings_pairing_expires_without_enabling_streaming_after_ui_restart(monkeypatch):
   params = Params()
   clock = Clock()
