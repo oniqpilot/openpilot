@@ -252,18 +252,18 @@ class RemoteDebugStopOverlay:
       return
     state = self._status["state"]
     remaining = max(0, int(self._status.get("deadline", 0) - boot_time()))
-    label = {"joining": "원격 점검 연결 중", "connected": f"원격 점검 {remaining // 60}:{remaining % 60:02d}",
-             "stopping": "원격 연결 종료 중"}[state]
+    label = {"joining": tr("Connecting"), "connected": tr("Remote check {time}").format(
+               time=f"{remaining // 60}:{remaining % 60:02d}"), "stopping": tr("Ending check")}[state]
     rl.draw_rectangle_rounded(self._rect, 0.2, 8, rl.Color(121, 38, 32, 255))
     center = TextAlignment.CENTER
     gui_label(rl.Rectangle(self._rect.x, self._rect.y + 2, self._rect.width, 21), label, 18, WHITE, alignment=center)
     if state != "stopping":
-      gui_label(rl.Rectangle(self._rect.x, self._rect.y + 23, self._rect.width, 20), "원격 점검 끄기", 16, WHITE, alignment=center)
+      gui_label(rl.Rectangle(self._rect.x, self._rect.y + 23, self._rect.width, 20), tr("Stop remote check"), 16, WHITE, alignment=center)
 
 
 class _RemoteDebugApproval(BigButton):
   def __init__(self):
-    super().__init__("원격 점검")
+    super().__init__(tr("Remote check"))
     self._label.set_line_height(HANGUL_LINE_HEIGHT)
     self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-debug-approve")
     self._pending = None
@@ -288,7 +288,7 @@ class _RemoteDebugApproval(BigButton):
     self._next_refresh = now + 0.25
     status = _remote_debug_status(now)
     self._code = status.get("pairing_code") if status.get("can_approve") and not ui_state.started else None
-    self.set_text("주차 확인 · 연결 승인" if self._code else "원격 점검 주소")
+    self.set_text(tr("Park and approve") if self._code else tr("Remote check address"))
     self.set_value(self._code or self._authority)
     self._sub_label.set_font_size(32 if self._code else 21)
 

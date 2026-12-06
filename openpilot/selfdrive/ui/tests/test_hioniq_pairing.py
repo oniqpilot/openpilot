@@ -265,7 +265,7 @@ SCREEN_STRINGS = {
   "make a new token": "토큰 새로 만들기",
   "Hioniq bridge is off": "하이오닉 브리지가 꺼져 있어요",
   "Turn on the Hioniq bridge to show the QR code": "하이오닉 브리지를 켜면 QR이 나와요",
-  "Phones connected now will have to connect again with the new token.": "새 토큰을 만들면 지금 연결된 폰은 다시 연결해야 해요",
+  "Phones connected now will have to connect again with the new token.": "새 토큰을 만들면 휴대폰을 다시 연결해야 해요",
   "slide to make": "밀어서 만들기",
   "address": "주소",
   "token": "토큰",

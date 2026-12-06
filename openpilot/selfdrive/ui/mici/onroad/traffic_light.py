@@ -6,21 +6,22 @@ from openpilot.selfdrive.ui.carrot_param_cache import TimedSnapshotCache
 from openpilot.selfdrive.ui.signal_status import traffic_light_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight
+from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import gui_label
 
 STATUS_BOTTOM = 36
 RIGHT_BADGE_WIDTH = 128
 STATUS_LABELS = {
-  "off": ("감지 꺼짐", (172, 180, 190)),
-  "idle": ("신호 없음", (172, 180, 190)),
-  "paused": ("감지 일시 정지", (232, 236, 240)),
-  "red": ("빨강", (255, 112, 112)),
-  "green": ("초록", (96, 230, 144)),
-  "mixed": ("신호 혼재", (255, 200, 80)),
-  "departure_veto": ("출발 보류", (255, 112, 112)),
-  "stop": ("정지 요청", (255, 112, 112)),
-  "stop_uncontrolled": ("정지 요청·미제어", (255, 190, 112)),
+  "off": (tr_noop("Detection off"), (172, 180, 190)),
+  "idle": (tr_noop("No signal"), (172, 180, 190)),
+  "paused": (tr_noop("Paused"), (232, 236, 240)),
+  "red": (tr_noop("Red"), (255, 112, 112)),
+  "green": (tr_noop("Green"), (96, 230, 144)),
+  "mixed": (tr_noop("Mixed signals"), (255, 200, 80)),
+  "departure_veto": (tr_noop("Departure held"), (255, 112, 112)),
+  "stop": (tr_noop("Stop request"), (255, 112, 112)),
+  "stop_uncontrolled": (tr_noop("Stop, no assist"), (255, 190, 112)),
 }
 
 
@@ -63,4 +64,4 @@ class TrafficLight(Widget):
       rl.draw_circle(x, y + 7, 2.5, green)
 
     gui_label(rl.Rectangle(badge.x + 30, badge.y, badge.width - 38, badge.height),
-              label, 22, color, FontWeight.DISPLAY)
+              tr(label), 22, color, FontWeight.DISPLAY)

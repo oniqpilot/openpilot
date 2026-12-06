@@ -1084,7 +1084,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     with MonkeyPatch.context() as patch:
       patch.setattr(screen, "gui_label", record_label)
       run(0.5)
-    out["selection_hint"] = "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요" in shown_labels
+    out["selection_hint"] = screen.tr("No vehicle selected. Select your vehicle in the Hioniq app.") in shown_labels
     buttons = (layout._primary_btn, layout._mode_toggle, layout._channel_btn)
     lease = parked_update.screen_params()
 
@@ -2071,6 +2071,8 @@ def drive_driving_labels(params, run) -> dict:
   gui_app.push_widget(layout)
   run(0.6)
   personality = layout._personality_toggle
+  layout._scroller.scroll_to(personality.rect.x - 20)
+  run(0.6)
   title = personality._label
   value = personality._sub_label
   result = {

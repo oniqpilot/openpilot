@@ -18,7 +18,7 @@ HANGUL = re.compile("[가-힣]")
 
 # Every file that holds IonPilot screen text. New ionpilot_* / hioniq* files under the UI dirs join by name.
 OWNED = ["selfdrive/ui/layouts/home.py", "selfdrive/ui/mici/layouts/home.py", "selfdrive/ui/mici/layouts/update_prompt.py",
-         "system/ui/spinner.py", "system/ui/spinner_status.py"]
+         "system/ui/spinner.py", "system/ui/spinner_status.py", "selfdrive/ui/mici/onroad/traffic_light.py"]
 STOCK_TEXT = {"selfdrive/ui/layouts/home.py"}  # openpilot's own tr() strings live here too: only the brand is ours
 OWNED_GLOBS = ["**/ionpilot*.py", "**/hioniq*.py"]
 # Korean on purpose: each language in its own words, the brand names, and the spinner's rule table (checked against its English pair).

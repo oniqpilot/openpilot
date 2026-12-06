@@ -2523,3 +2523,67 @@ msgstr "수요일"
 
 msgid "{weekday}, {month} {day}"
 msgstr "{month} {day}일 {weekday}"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connecting"
+msgstr "원격 점검 연결 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Remote check {time}"
+msgstr "원격 점검 {time}"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Ending check"
+msgstr "원격 연결 종료 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Stop remote check"
+msgstr "원격 점검 끄기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Remote check"
+msgstr "원격 점검"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Park and approve"
+msgstr "주차 확인 · 연결 승인"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Remote check address"
+msgstr "원격 점검 주소"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Detection off"
+msgstr "감지 꺼짐"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "No signal"
+msgstr "신호 없음"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Paused"
+msgstr "감지 일시 정지"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Red"
+msgstr "빨강"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Green"
+msgstr "초록"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Mixed signals"
+msgstr "신호 혼재"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Departure held"
+msgstr "출발 보류"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Stop request"
+msgstr "정지 요청"
+
+#: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
+msgid "Stop, no assist"
+msgstr "정지 요청·미제어"

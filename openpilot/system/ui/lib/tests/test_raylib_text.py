@@ -16,10 +16,12 @@ import pytest
 UI_DIR = Path(__file__).resolve().parents[2]
 
 
-def load_definitions(path, namespace, names=None):
+def load_definitions(path, namespace, names=None, *, constants=()):
   tree = ast.parse(path.read_text(encoding="utf-8"))
-  tree.body = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))
-               and (names is None or node.name in names)]
+  tree.body = [node for node in tree.body
+               if ((isinstance(node, (ast.FunctionDef, ast.ClassDef)) and (names is None or node.name in names))
+                   or (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and
+                       target.id in constants for target in node.targets)))]
   exec(compile(tree, str(path), "exec"), namespace)
 
 
@@ -48,17 +50,18 @@ def renderer():
                        begin_scissor_mode=lambda *args: None, end_scissor_mode=lambda: None)
   font = SimpleNamespace(texture=SimpleNamespace(id=1))
   namespace = {
-    "IntEnum": IntEnum, "math": math, "Callable": Callable, "Union": Union, "zip_longest": zip_longest,
+    "IntEnum": IntEnum, "math": math, "re": re, "Callable": Callable, "Union": Union, "zip_longest": zip_longest,
     "rl": rl, "Widget": Widget, "FontWeight": SimpleNamespace(NORMAL=0),
     "DEFAULT_TEXT_SIZE": 20, "DEFAULT_TEXT_COLOR": object(), "FONT_SCALE": 1, "ICON_PADDING": 15,
-    "gui_app": SimpleNamespace(font=lambda weight: font), "font_fallback": lambda font, text=None: font,
+    "gui_app": SimpleNamespace(font=lambda weight: font, big_ui=lambda: True), "font_fallback": lambda font, text=None: font,
     "measure_text_cached": lambda font, text, size, spacing=0: vector(len(text) * 10, size),
     "find_emoji": lambda text: [], "_cache": {},
   }
-  load_definitions(UI_DIR / "lib/application.py", namespace, {"TextAlignment", "TextAlignmentVertical"})
+  load_definitions(UI_DIR / "lib/application.py", namespace,
+                   {"TextAlignment", "TextAlignmentVertical", "is_mici_korean"}, constants={"_KOREAN_TEXT_RE"})
   load_definitions(UI_DIR / "lib/wrap_text.py", namespace)
   # Evaluate defaults on the real label classes/functions to catch import-time API failures.
-  load_definitions(UI_DIR / "widgets/label.py", namespace)
+  load_definitions(UI_DIR / "widgets/label.py", namespace, constants={"MICI_KOREAN_SCALE", "MICI_KOREAN_MIN_SIZE"})
   return SimpleNamespace(**namespace, namespace=namespace)
 
 
@@ -215,6 +218,21 @@ def test_emoji_splits_keep_korean_label_font_and_advance(korean_renderer, label_
   assert all(c[0] is r.display for c in calls)
   # Two Latin glyphs in DISPLAY (40) plus the fixed emoji width (20).
   assert calls[1][2].x - calls[0][2].x == 60
+
+
+@pytest.mark.parametrize("label_class", ["gui_label", "UnifiedLabel"])
+def test_compact_korean_label_uses_the_fitting_policy(korean_renderer, label_class):
+  r = korean_renderer
+  r.gui_app.big_ui = lambda: False
+  rect = r.rl.Rectangle(0, 0, 200, 80)
+  if label_class == "gui_label":
+    r.gui_label(rect, "한글 AB", font_size=30)
+  else:
+    r.UnifiedLabel("한글 AB", font_size=30).render(rect)
+  call = r.rl.draw_calls[-1]
+  assert call[0] is r.display
+  assert call[1] == "한글 AB"
+  assert call[3] == 24
 
 
 def test_generated_and_source_fonts_cover_jamo_and_common_symbols(korean_renderer):

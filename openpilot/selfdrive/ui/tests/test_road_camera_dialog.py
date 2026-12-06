@@ -262,7 +262,7 @@ def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
 
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("language, expected", [
-  ("ko", {"차량 미선택 — 하이오닉 앱에서 차량을 선택하세요", "웹 앞 카메라 허용"}),
+  ("ko", {"하이오닉 앱에서 차량을 선택하세요", "웹 앞 카메라 허용"}),
   ("en", {"No vehicle selected. Select your vehicle in the Hioniq app.", "Allow web camera"}),
 ])
 def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide, language, expected):
