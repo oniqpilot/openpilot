@@ -87,7 +87,7 @@ GATED = [
   ("ws", "/ws/terminal", None),
   ("ws", "/ws/terminal_pty", None),
   ("post", "/api/tools", {"action": "shell_cmd", "cmd": "ls"}),
-  ("post", "/api/tools/start", {"action": "shell_cmd", "cmd": "cat /data/params/d/IonviewBridgeToken"}),
+  ("post", "/api/tools/start", {"action": "shell_cmd", "cmd": "cat /data/params/d/HioniqBridgeToken"}),
 ]
 
 

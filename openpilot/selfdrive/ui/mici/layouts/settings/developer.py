@@ -8,8 +8,8 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
-from openpilot.selfdrive.ionview.bridged import ensure_token
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HangulParamControl, IonviewBridgeToggle, IonviewConnectLayout
+from openpilot.selfdrive.hioniq.bridged import ensure_token
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl, HioniqBridgeToggle, HioniqConnectLayout
 from openpilot.system.ui.lib.multilang import tr
 
 PARAM_POLL_S = 1.0  # carrot web can change these while the panel is open
@@ -69,9 +69,9 @@ class DeveloperLayoutMici(NavScroller):
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked),
                                                                                gui_app.set_show_fps(checked)))
     # Not blocked onroad: the bridge is turned on with the car on, then paired.
-    self._ionview_toggle = IonviewBridgeToggle(self._on_ionview_bridge)
-    self._ionview_connect_btn = BigButton(tr("connect ionview"))
-    self._ionview_connect_btn.set_click_callback(lambda: gui_app.push_widget(IonviewConnectLayout()))
+    self._hioniq_toggle = HioniqBridgeToggle(self._on_hioniq_bridge)
+    self._hioniq_connect_btn = BigButton(tr("connect Hioniq"))
+    self._hioniq_connect_btn.set_click_callback(lambda: gui_app.push_widget(HioniqConnectLayout()))
     # Device only (carrot web cannot write it), and off again after every boot (CLEAR_ON_MANAGER_START).
     self._web_terminal_toggle = HangulParamControl(tr("allow web terminal"), "IonpilotWebTerminalAllowed")
     self._next_param_poll = 0.0
@@ -84,8 +84,8 @@ class DeveloperLayoutMici(NavScroller):
       self._long_maneuver_toggle,
       self._alpha_long_toggle,
       self._debug_mode_toggle,
-      self._ionview_toggle,
-      self._ionview_connect_btn,
+      self._hioniq_toggle,
+      self._hioniq_connect_btn,
       self._web_terminal_toggle,
     ])
 
@@ -97,7 +97,7 @@ class DeveloperLayoutMici(NavScroller):
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
-      ("IonviewBridgeEnabled", self._ionview_toggle),
+      ("HioniqBridgeEnabled", self._hioniq_toggle),
       ("IonpilotWebTerminalAllowed", self._web_terminal_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
@@ -132,9 +132,9 @@ class DeveloperLayoutMici(NavScroller):
       self._refresh_ionpilot_toggles()
 
   def _refresh_ionpilot_toggles(self):
-    enabled = ui_state.params.get_bool("IonviewBridgeEnabled")
-    self._ionview_toggle.set_checked(enabled)
-    self._ionview_connect_btn.set_visible(enabled)
+    enabled = ui_state.params.get_bool("HioniqBridgeEnabled")
+    self._hioniq_toggle.set_checked(enabled)
+    self._hioniq_connect_btn.set_visible(enabled)
     self._web_terminal_toggle.set_checked(ui_state.params.get_bool("IonpilotWebTerminalAllowed"))
 
   def show_event(self):
@@ -165,12 +165,12 @@ class DeveloperLayoutMici(NavScroller):
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
-    self._ionview_connect_btn.set_visible(ui_state.params.get_bool("IonviewBridgeEnabled"))
+    self._hioniq_connect_btn.set_visible(ui_state.params.get_bool("HioniqBridgeEnabled"))
 
-  def _on_ionview_bridge(self, enabled: bool):
+  def _on_hioniq_bridge(self, enabled: bool):
     if enabled:
       ensure_token(ui_state.params)  # before the first drive, so the screen can show it offroad
-    self._ionview_connect_btn.set_visible(enabled)
+    self._hioniq_connect_btn.set_visible(enabled)
 
   def _on_joystick_debug_mode(self, state: bool):
     ui_state.params.put_bool("JoystickDebugMode", state)

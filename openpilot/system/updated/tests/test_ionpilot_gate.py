@@ -11,7 +11,7 @@ import time
 import pytest
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.ionview.update_policy import adopt_target
+from openpilot.selfdrive.hioniq.update_policy import adopt_target
 from openpilot.system.updated import updated
 from openpilot.system.updated.updated import UserRequest
 

@@ -4,7 +4,7 @@ directory is a temporary one."""
 import pytest
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.ionview.staged_record import MARKER, write_record
+from openpilot.selfdrive.hioniq.staged_record import MARKER, write_record
 from openpilot.system.updated import updated
 
 STAGED = "b" * 40
@@ -127,7 +127,7 @@ def test_each_pass_publishes_done_pick_ok_remote(staged):
 def test_begin_pass_resolves_the_pick_and_its_baseline_from_one_read(staged, monkeypatch):
   """Gate r4 item 2 on the real Updater: the manager adopts beta while begin_pass runs git. The pass's pick and the
   baseline for "did the pick move" both stay LTS, so the end of the pass sees the move."""
-  from openpilot.selfdrive.ionview.update_policy import adopt_target
+  from openpilot.selfdrive.hioniq.update_policy import adopt_target
   params = Params()
   params.put("IonpilotTargetBranch", "ionpilot")
   real_run = updated.run

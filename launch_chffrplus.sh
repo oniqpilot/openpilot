@@ -705,7 +705,7 @@ function launch {
   # 2. The FINALIZED consistent file has to exist, indicating there's an update
   #    that completed successfully and synced to disk.
   # 3. ionpilot: its record (finalized/.ionpilot_staged.json) is whole, for the pick, and for the staged HEAD
-  #    (openpilot/selfdrive/ionview/staged_record.py). The user must also have approved that build.
+  #    (openpilot/selfdrive/hioniq/staged_record.py). The user must also have approved that build.
 
   launch_timing_event overlay_check start
   if [ -f "${DIR}/.overlay_init" ]; then
@@ -714,7 +714,7 @@ function launch {
       echo "${DIR} has been modified, skipping overlay update installation"
     else
       if [ ! -d /data/safe_staging/old_openpilot ]; then
-        if PYTHONPATH="${DIR}" launch_timed staged_record python3 -m openpilot.selfdrive.ionview.staged_record "${STAGING_ROOT}/finalized" "${DIR}"; then
+        if PYTHONPATH="${DIR}" launch_timed staged_record python3 -m openpilot.selfdrive.hioniq.staged_record "${STAGING_ROOT}/finalized" "${DIR}"; then
           echo "Valid overlay update found, installing"
           LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
 

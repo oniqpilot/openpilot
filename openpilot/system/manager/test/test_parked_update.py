@@ -9,7 +9,7 @@ import pytest
 from openpilot.cereal import car, log, messaging
 from openpilot.common.params import Params
 from openpilot.common.vehicle_parked import car_state_park_status, car_state_parked
-from openpilot.selfdrive.ionview import parked_update, staged_record
+from openpilot.selfdrive.hioniq import parked_update, staged_record
 from openpilot.system.manager import manager
 from openpilot.system.manager.process_config import enable_updated
 

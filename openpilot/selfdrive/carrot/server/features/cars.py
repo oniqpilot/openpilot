@@ -5,7 +5,7 @@ from typing import Dict, List, Tuple
 
 from aiohttp import web
 
-from openpilot.selfdrive.ionview_setup.cars import resolves
+from openpilot.selfdrive.hioniq_setup.cars import resolves
 
 
 SUPPORTED_CAR_GLOB = "/data/params/d/SupportedCars*"

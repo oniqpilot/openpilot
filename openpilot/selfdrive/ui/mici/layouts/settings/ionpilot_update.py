@@ -17,20 +17,20 @@ import pyray as rl
 
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.vehicle_parked import car_is_unrecognized
-from openpilot.selfdrive.ionview import parked_update
-from openpilot.selfdrive.ionview.parked_update import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
-from openpilot.selfdrive.ionview.release_info import local_release
-from openpilot.selfdrive.ionview.channels import channel_name
-from openpilot.selfdrive.ionview import update_apply
-from openpilot.selfdrive.ionview.update_apply import ApplyState, Phase, Staged
-from openpilot.selfdrive.ionview.update_policy import AUTO, CHANNEL_BRANCHES, MANUAL, channel_branch
+from openpilot.selfdrive.hioniq import parked_update
+from openpilot.selfdrive.hioniq.parked_update import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
+from openpilot.selfdrive.hioniq.release_info import local_release
+from openpilot.selfdrive.hioniq.channels import channel_name
+from openpilot.selfdrive.hioniq import update_apply
+from openpilot.selfdrive.hioniq.update_apply import ApplyState, Phase, Staged
+from openpilot.selfdrive.hioniq.update_policy import AUTO, CHANNEL_BRANCHES, MANUAL, channel_branch
 from openpilot.selfdrive.ui.ionpilot_update import (MODE_LABELS, PendingRequest, StagedCheck, UpdateView, channel_value,
                                                     check_blocker, effective_pick, follow_request, installed_build_text, read_snapshot, ready_build,
                                                     shown_pick, signal_updater, update_view, write_request)
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.system.updated import updated as updater
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HANGUL_LINE_HEIGHT, HangulParamControl
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HANGUL_LINE_HEIGHT, HangulParamControl
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app

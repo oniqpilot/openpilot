@@ -5,7 +5,7 @@ import time
 
 from aiohttp import web
 
-from openpilot.selfdrive.ionview_setup.cars import resolves
+from openpilot.selfdrive.hioniq_setup.cars import resolves
 
 from ..config import PARAMS_BACKUP_PATH
 from ..services.param_changes import (
@@ -54,7 +54,7 @@ def _car_selection_allowed(request: web.Request) -> bool:
   # Requests poll it on the event-loop thread, so SubMaster is never concurrent.
   try:
     from openpilot.common.vehicle_parked import car_state_park_status
-    from openpilot.selfdrive.ionview.parked_update import ignition_is_off
+    from openpilot.selfdrive.hioniq.parked_update import ignition_is_off
 
     params = Params()
     if not params.get_bool("IsOffroad") or params.get_bool("IsOnroad"):

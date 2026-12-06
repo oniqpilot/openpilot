@@ -3,7 +3,7 @@ from urllib.parse import parse_qs, urlsplit
 import pyray as rl
 import pytest
 
-from openpilot.selfdrive.ui.ionview_pairing import PairingState
+from openpilot.selfdrive.ui.hioniq_pairing import PairingState
 from openpilot.selfdrive.ui.mici.layouts import hioniq_connect
 from openpilot.selfdrive.ui.mici.layouts.hioniq_connect import HioniqConnectPanel
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations, multilang
@@ -15,7 +15,7 @@ def panel(monkeypatch, mocker):
   monkeypatch.setattr(multilang, "_translations", translations)
   params = mocker.Mock()
   params.get_bool.return_value = True
-  params.get.side_effect = lambda name: "first-token" if name == "IonviewBridgeToken" else None
+  params.get.side_effect = lambda name: "first-token" if name == "HioniqBridgeToken" else None
   lookup = mocker.Mock(return_value="192.0.2.10")
   state = PairingState(params, started=lambda: False, lookup=lookup)
   texture = mocker.patch.object(hioniq_connect, "QRCodeTexture")
@@ -36,18 +36,18 @@ def test_pairing_qr_and_app_only_copy(panel):
   widget._render(rl.Rectangle(0, 0, 536, 240))
 
   link = urlsplit(qr.set_data.call_args.args[0])
-  assert (link.scheme, link.netloc) == ("ionview", "connect")
+  assert (link.scheme, link.netloc) == ("hioniq", "connect")
   assert parse_qs(link.query) == {"u": ["ws://192.0.2.10:8765/"], "t": ["first-token"]}
   rect = qr.render.call_args.args[0]
   assert (rect.width, rect.height) == (224, 224)
-  assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "Hioniq"]
+  assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "하이오닉"]
   assert all(call.args[0].x >= rect.x + rect.width for call in labels.call_args_list)
   unavailable.render.assert_not_called()
 
 
 @pytest.mark.parametrize(("enabled", "message"), [
   (True, "Wi-Fi에 연결하면 QR이 나와요"),
-  (False, "아이온뷰 브리지를 켜면 QR이 나와요"),
+  (False, "하이오닉 브리지를 켜면 QR이 나와요"),
 ])
 def test_unavailable_qr_shows_pairing_guidance(panel, enabled, message):
   widget, params, lookup, qr, _, unavailable, _ = panel
@@ -64,7 +64,7 @@ def test_qr_refreshes_after_token_rotation(panel):
   widget, params, lookup, qr, _, _, clock = panel
   rect = rl.Rectangle(0, 0, 536, 240)
   widget._render(rect)
-  params.get.side_effect = lambda name: "rotated-token" if name == "IonviewBridgeToken" else None
+  params.get.side_effect = lambda name: "rotated-token" if name == "HioniqBridgeToken" else None
   clock.return_value = 10.5
   widget._render(rect)
   lookup.assert_called_once()
@@ -96,7 +96,7 @@ def test_unconfigured_driving_panel_draws_qr_or_unavailable_guidance(panel, mock
   if has_network:
     link = urlsplit(qr.set_data.call_args.args[0])
     assert parse_qs(link.query) == {"u": ["ws://192.0.2.10:8765/"], "t": ["first-token"]}
-    assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "Hioniq"]
+    assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "하이오닉"]
     assert all(call.args[0].x + call.args[0].width < qr_rect.x for call in labels.call_args_list)
     unavailable.render.assert_not_called()
   else:

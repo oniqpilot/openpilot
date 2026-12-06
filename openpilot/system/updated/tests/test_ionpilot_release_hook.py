@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.ionview import release_info
+from openpilot.selfdrive.hioniq import release_info
 from openpilot.system.updated import updated
 
 RUNNING = "a" * 40

@@ -171,8 +171,8 @@ class SelfdriveD:
     self.ignored_processes = set()
     if HARDWARE.get_device_type() == 'tici' and os.path.exists('/dev/nvme0'):
       self.ignored_processes = {'loggerd', }
-    # ionpilot: the ionview bridge is display-only; it dying must never disengage (selfdrive/ionview/bridged.py)
-    self.ignored_processes.add('ionview_bridged')
+    # ionpilot: the hioniq bridge is display-only; it dying must never disengage (selfdrive/hioniq/bridged.py)
+    self.ignored_processes.add('hioniq_bridged')
 
     # Determine startup event
     self.startup_event = EventName.startup #if build_metadata.openpilot.comma_remote and build_metadata.tested_channel else EventName.startupMaster

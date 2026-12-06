@@ -21,10 +21,10 @@ from pathlib import Path
 # English msgids stay ASCII: a device left in English draws them with the Latin atlas, which has no ·, → or …
 # (assets/fonts/process.py puts app_ko.po's characters only into the Korean atlas). The Korean msgstrs use them.
 
-from openpilot.selfdrive.ionview.staged_record import MARKER, RECORD, installable_record, overlay_fresh
-from openpilot.selfdrive.ionview.channels import channel_name
-from openpilot.selfdrive.ionview.update_apply import Staged, estimate
-from openpilot.selfdrive.ionview.update_policy import migrate_target, request_id, resolve_pick
+from openpilot.selfdrive.hioniq.staged_record import MARKER, RECORD, installable_record, overlay_fresh
+from openpilot.selfdrive.hioniq.channels import channel_name
+from openpilot.selfdrive.hioniq.update_apply import Staged, estimate
+from openpilot.selfdrive.hioniq.update_policy import migrate_target, request_id, resolve_pick
 from openpilot.system.ui.lib import ionpilot_lang
 from openpilot.system.ui.lib.multilang import tr as _tr, tr_noop
 

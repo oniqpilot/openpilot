@@ -2,7 +2,7 @@ from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_SECONDS
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HangulParamControl
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app

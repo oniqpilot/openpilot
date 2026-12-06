@@ -1,6 +1,6 @@
 from openpilot.common.params import Params
-from openpilot.selfdrive.ionview.bridged import ensure_token
-from openpilot.selfdrive.ionview_setup.setupd import set_bridge_without_setup
+from openpilot.selfdrive.hioniq.bridged import ensure_token
+from openpilot.selfdrive.hioniq_setup.setupd import set_bridge_without_setup
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -27,9 +27,9 @@ DESCRIPTIONS = {
     "Enable this to switch to openpilot longitudinal control. Enabling Experimental mode is recommended when enabling openpilot longitudinal control alpha. " +
     "Changing this setting will restart openpilot if the car is powered on."
   ),
-  'ionview_bridge': tr_noop(
-    "Streams what openpilot sees to the ionview phone app over Wi-Fi while the car is on. Display only: it never controls " +
-    "the car. Pair the phone from the connect ionview screen on a comma four."
+  'hioniq_bridge': tr_noop(
+    "Streams what openpilot sees to the Hioniq phone app over Wi-Fi while the car is on. Display only: it never controls " +
+    "the car. Pair the phone from the connect Hioniq screen on a comma four."
   ),
   'web_terminal': tr_noop(
     "Anyone on the same Wi-Fi can run commands on the device. Turn it on only when you need it. " +
@@ -93,11 +93,11 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
-    self._ionview_toggle = toggle_item(
-      lambda: tr("Ionview Bridge"),
-      description=lambda: tr(DESCRIPTIONS["ionview_bridge"]),
-      initial_state=self._params.get_bool("IonviewBridgeEnabled"),
-      callback=self._on_ionview_bridge,
+    self._hioniq_toggle = toggle_item(
+      lambda: tr("Hioniq Bridge"),
+      description=lambda: tr(DESCRIPTIONS["hioniq_bridge"]),
+      initial_state=self._params.get_bool("HioniqBridgeEnabled"),
+      callback=self._on_hioniq_bridge,
     )
 
     # Device only (carrot web cannot write it), and off again after every boot (CLEAR_ON_MANAGER_START).
@@ -116,7 +116,7 @@ class DeveloperLayout(Widget):
       self._long_maneuver_toggle,
       self._alpha_long_toggle,
       self._ui_debug_toggle,
-      self._ionview_toggle,
+      self._hioniq_toggle,
       self._web_terminal_toggle,
     ], line_separator=True, spacing=0)
 
@@ -166,7 +166,7 @@ class DeveloperLayout(Widget):
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
-      ("IonviewBridgeEnabled", self._ionview_toggle),
+      ("HioniqBridgeEnabled", self._hioniq_toggle),
       ("IonpilotWebTerminalAllowed", self._web_terminal_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
@@ -179,10 +179,10 @@ class DeveloperLayout(Widget):
   def _on_enable_adb(self, state: bool):
     self._params.put_bool("AdbEnabled", state)
 
-  def _on_ionview_bridge(self, state: bool):
+  def _on_hioniq_bridge(self, state: bool):
     set_bridge_without_setup(self._params, state)
-    actual = self._params.get_bool("IonviewBridgeEnabled")
-    self._ionview_toggle.action_item.set_state(actual)
+    actual = self._params.get_bool("HioniqBridgeEnabled")
+    self._hioniq_toggle.action_item.set_state(actual)
     if actual:
       ensure_token(self._params)
 

@@ -14,7 +14,7 @@ RECOVERY_PORT = 6999
 TEXT_SUFFIXES = {".py", ".sh", ".mjs", ".js", ".java", ".md", ".ps1", ".xml", ".yaml", ".json", ".html", ".txt"}
 # Directories where a carrot web address, port or its documentation lives.
 SCANNED = ("launch_chffrplus.sh", "restart.sh", "scripts", "docs", "tools/carrot_android", "tools/carrot_assistant",
-           "tools/carrot_navi_lab", "openpilot/selfdrive/carrot", "openpilot/selfdrive/ui", "openpilot/selfdrive/ionview",
+           "tools/carrot_navi_lab", "openpilot/selfdrive/carrot", "openpilot/selfdrive/ui", "openpilot/selfdrive/hioniq",
            "openpilot/system")
 # The hint responder's own constant is the only place the old number may stay (the env file, read by web_port.py);
 # Java and Node keep a copy that test_every_language_copy_matches_the_env_file pins.

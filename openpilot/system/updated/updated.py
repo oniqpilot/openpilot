@@ -18,9 +18,9 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
-from openpilot.selfdrive.ionview.release_info import local_release, refresh_new_release
-from openpilot.selfdrive.ionview.staged_record import clear_record, installable, write_record
-from openpilot.selfdrive.ionview.update_policy import (CHECK, FETCH, adopt_target, auto_fetch_skip_reason, new_request, pass_kind,
+from openpilot.selfdrive.hioniq.release_info import local_release, refresh_new_release
+from openpilot.selfdrive.hioniq.staged_record import clear_record, installable, write_record
+from openpilot.selfdrive.hioniq.update_policy import (CHECK, FETCH, adopt_target, auto_fetch_skip_reason, new_request, pass_kind,
                                                        pick_moved, resolve_pick, seed_done)
 from openpilot.system.hardware import AGNOS, HARDWARE
 from openpilot.system.version import get_build_metadata
@@ -319,7 +319,7 @@ class Updater:
     return False
 
   def record_staged(self, branch: str) -> None:
-    release = local_release(Path(FINALIZED, "openpilot/selfdrive/ionview/RELEASE.json"))
+    release = local_release(Path(FINALIZED, "openpilot/selfdrive/hioniq/RELEASE.json"))
     write_record(FINALIZED, branch, self.get_commit_hash(FINALIZED), release.version if release else None,
                  release.notes_ko if release else (), notes_en=release.notes_en if release else None)
 

@@ -784,36 +784,36 @@ def test_declared_nonzero_min_and_zero_labels_are_well_formed(params):
       assert set(item['zero_label']) == {'ko', 'en', 'zh'}
 
 
-def test_ionview_bridge_toggle_is_default_off_under_network(settings, params):
-  bridge = next(p for p in params if p["name"] == "IonviewBridgeEnabled")
-  assert bridge["title"] == "아이온뷰 브리지"
+def test_hioniq_bridge_toggle_is_default_off_under_network(settings, params):
+  bridge = next(p for p in params if p["name"] == "HioniqBridgeEnabled")
+  assert bridge["title"] == "하이오닉 브리지"
   assert (bridge["control"], bridge["min"], bridge["max"], bridge["default"], bridge["unit"]) == ("toggle", 0, 1, 0, 1)
   assert all(bridge[key].strip() for key in ("descr", "etitle", "edescr", "ctitle", "cdescr"))
   for word in ("표시", "기기 화면"):
     assert word in bridge["descr"]
-  assert '{"IonviewBridgeEnabled", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"HioniqBridgeEnabled", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
   system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
   network = next(group for group in system["groups"] if group["id"] == "SYS_NET")
-  assert "IonviewBridgeEnabled" in network["params"]
+  assert "HioniqBridgeEnabled" in network["params"]
   groups, by_name, _ = group_index(settings)
   categories = build_menu_categories(settings, by_name)
-  assert sum(name == "IonviewBridgeEnabled" for category in categories for group in category["groups"]
+  assert sum(name == "HioniqBridgeEnabled" for category in categories for group in category["groups"]
              for section in group["sections"] for name in section["items"]) == 1
 
 
-def test_carrot_server_writes_and_reads_the_ionview_bridge_toggle(settings):
+def test_carrot_server_writes_and_reads_the_hioniq_bridge_toggle(settings):
   from openpilot.common.params import Params
   from openpilot.selfdrive.carrot.server.services.params import HAS_PARAMS, clamp_numeric, get_param_values, set_param_value
   assert HAS_PARAMS
   _, by_name, _ = group_index(settings)
-  item = by_name["IonviewBridgeEnabled"]
-  assert get_param_values(["IonviewBridgeEnabled"], {"IonviewBridgeEnabled": 0}) == {"IonviewBridgeEnabled": False}
+  item = by_name["HioniqBridgeEnabled"]
+  assert get_param_values(["HioniqBridgeEnabled"], {"HioniqBridgeEnabled": 0}) == {"HioniqBridgeEnabled": False}
   # what api_param_set sends: the value clamped to the catalogue's 0..1, kept an int
   for raw, expected in ((1, True), (0, False), ("1", True), ("0", False), (5, True), (-1, False)):
-    set_param_value("IonviewBridgeEnabled", int(round(clamp_numeric(float(raw), item))), item)
-    assert Params().get_bool("IonviewBridgeEnabled") is expected
-    assert get_param_values(["IonviewBridgeEnabled"], {"IonviewBridgeEnabled": 0}) == {"IonviewBridgeEnabled": expected}
+    set_param_value("HioniqBridgeEnabled", int(round(clamp_numeric(float(raw), item))), item)
+    assert Params().get_bool("HioniqBridgeEnabled") is expected
+    assert get_param_values(["HioniqBridgeEnabled"], {"HioniqBridgeEnabled": 0}) == {"HioniqBridgeEnabled": expected}
 
 
 @pytest.mark.parametrize("name,control,default,options", [

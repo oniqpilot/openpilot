@@ -14,20 +14,20 @@ from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.selfdrive.carrot.server.services import params as service
 
 TOKEN = "secret-token-123"
-SECRETS = ("IonviewBridgeToken", "AccessToken", "SecOCKey", "NavDestinationTemporary", "LiveTorqueParameters")
+SECRETS = ("HioniqBridgeToken", "AccessToken", "SecOCKey", "NavDestinationTemporary", "LiveTorqueParameters")
 
 
 def test_params_expose_their_flags():
   params = Params()
-  assert params.get_key_flag("IonviewBridgeToken") & ParamKeyFlag.DONT_LOG
-  assert params.get_key_flag("IonviewBridgeToken") & ParamKeyFlag.PERSISTENT
-  assert not params.get_key_flag("IonviewBridgeEnabled") & ParamKeyFlag.DONT_LOG
+  assert params.get_key_flag("HioniqBridgeToken") & ParamKeyFlag.DONT_LOG
+  assert params.get_key_flag("HioniqBridgeToken") & ParamKeyFlag.PERSISTENT
+  assert not params.get_key_flag("HioniqBridgeEnabled") & ParamKeyFlag.DONT_LOG
 
 
 def test_the_secret_set_is_every_dont_log_key():
   secrets = service.secret_param_names()
   assert set(SECRETS) <= secrets
-  assert not {"IonviewBridgeEnabled", "LanguageSetting", "IsMetric", "DongleId", "GithubUsername"} & secrets
+  assert not {"HioniqBridgeEnabled", "LanguageSetting", "IsMetric", "DongleId", "GithubUsername"} & secrets
   params = Params()
   assert secrets == {k.decode() for k in params.all_keys() if params.get_key_flag(k) & ParamKeyFlag.DONT_LOG}
 
@@ -37,21 +37,21 @@ def test_an_old_params_library_gets_the_same_set_from_the_header():
 
 
 def test_reads_by_name_never_return_a_secret():
-  Params().put("IonviewBridgeToken", TOKEN)
+  Params().put("HioniqBridgeToken", TOKEN)
   Params().put_bool("IsMetric", True)
-  assert service.get_param_value("IonviewBridgeToken", "") == ""
-  values = service.get_param_values(["IonviewBridgeToken", "IsMetric"], {"IonviewBridgeToken": "", "IsMetric": False})
-  assert values == {"IonviewBridgeToken": "", "IsMetric": True}
+  assert service.get_param_value("HioniqBridgeToken", "") == ""
+  values = service.get_param_values(["HioniqBridgeToken", "IsMetric"], {"HioniqBridgeToken": "", "IsMetric": False})
+  assert values == {"HioniqBridgeToken": "", "IsMetric": True}
   assert TOKEN not in json.dumps(values)
 
 
 def test_backups_never_carry_a_secret(tmp_path):
-  Params().put("IonviewBridgeToken", TOKEN)
+  Params().put("HioniqBridgeToken", TOKEN)
   backup = service.get_all_param_values_for_backup()
   assert not set(SECRETS) & backup.keys()
   assert "LanguageSetting" in backup
   path = tmp_path / "params_backup.json"
-  path.write_text(json.dumps({"IonviewBridgeToken": TOKEN, "IsMetric": "1"}))
+  path.write_text(json.dumps({"HioniqBridgeToken": TOKEN, "IsMetric": "1"}))
   assert service.read_param_backup_values(str(path)) == {"IsMetric": "1"}
 
 
@@ -97,38 +97,38 @@ def client(tmp_path, monkeypatch, recorded):
 
 def test_the_bulk_route_hides_secrets_and_still_serves_settings(client):
   loop, c = client
-  Params().put("IonviewBridgeToken", TOKEN)
-  Params().put_bool("IonviewBridgeEnabled", True)
+  Params().put("HioniqBridgeToken", TOKEN)
+  Params().put_bool("HioniqBridgeEnabled", True)
 
   async def go():
-    resp = await c.get("/api/params_bulk", params={"names": "IonviewBridgeToken,AccessToken,IonviewBridgeEnabled,LanguageSetting"})
+    resp = await c.get("/api/params_bulk", params={"names": "HioniqBridgeToken,AccessToken,HioniqBridgeEnabled,LanguageSetting"})
     return resp.status, await resp.text()
   status, text = loop.run_until_complete(go())
   assert status == 200
   assert TOKEN not in text
   values = json.loads(text)["values"]
-  assert values["IonviewBridgeEnabled"] is True
-  assert values["IonviewBridgeToken"] in ("", 0)
+  assert values["HioniqBridgeEnabled"] is True
+  assert values["HioniqBridgeToken"] in ("", 0)
   assert "LanguageSetting" in values
 
 
 def test_the_web_toggle_still_writes(client):
-  from openpilot.selfdrive.ionview_setup.setupd import may_run
+  from openpilot.selfdrive.hioniq_setup.setupd import may_run
 
   params = Params()
-  params.put_bool("IonviewSetupOpen", True)
+  params.put_bool("HioniqSetupOpen", True)
   loop, c = client
 
   async def go():
-    resp = await c.post("/api/param_set", json={"name": "IonviewBridgeEnabled", "value": 1})
+    resp = await c.post("/api/param_set", json={"name": "HioniqBridgeEnabled", "value": 1})
     body = await resp.json()
-    bulk = await c.get("/api/params_bulk", params={"names": "IonviewBridgeEnabled"})
+    bulk = await c.get("/api/params_bulk", params={"names": "HioniqBridgeEnabled"})
     return resp.status, body, (await bulk.json())["values"]
   status, body, values = loop.run_until_complete(go())
   assert (status, body["ok"]) == (200, True)
-  assert Params().get_bool("IonviewBridgeEnabled") is True
-  assert values == {"IonviewBridgeEnabled": True}
-  assert not params.get_bool("IonviewSetupOpen") and not may_run(params, running=False)
+  assert Params().get_bool("HioniqBridgeEnabled") is True
+  assert values == {"HioniqBridgeEnabled": True}
+  assert not params.get_bool("HioniqSetupOpen") and not may_run(params, running=False)
 
 
 def test_a_secret_written_through_the_route_never_reaches_the_change_history(client, recorded):
@@ -136,34 +136,34 @@ def test_a_secret_written_through_the_route_never_reaches_the_change_history(cli
   dummy = "dummy-secret-written-by-the-test"
 
   async def go():
-    resp = await c.post("/api/param_set", json={"name": "IonviewBridgeToken", "value": dummy})
+    resp = await c.post("/api/param_set", json={"name": "HioniqBridgeToken", "value": dummy})
     return resp.status
   assert loop.run_until_complete(go()) == 200
-  assert Params().get("IonviewBridgeToken") == dummy  # it really was written, through the real path
+  assert Params().get("HioniqBridgeToken") == dummy  # it really was written, through the real path
   assert recorded == []
   assert dummy not in repr(recorded)
 
 
 def test_a_normal_setting_still_records_its_change(client, recorded):
   loop, c = client
-  Params().put_bool("IonviewBridgeEnabled", False)
+  Params().put_bool("HioniqBridgeEnabled", False)
 
   async def go():
-    return (await c.post("/api/param_set", json={"name": "IonviewBridgeEnabled", "value": 1})).status
+    return (await c.post("/api/param_set", json={"name": "HioniqBridgeEnabled", "value": 1})).status
   assert loop.run_until_complete(go()) == 200
-  assert len(recorded) == 1 and recorded[0][0][0] == "IonviewBridgeEnabled"
+  assert len(recorded) == 1 and recorded[0][0][0] == "HioniqBridgeEnabled"
 
 
 def test_web_param_set_rejects_the_setup_window(client):
   loop, c = client
 
   async def go():
-    response = await c.post("/api/param_set", json={"name": "IonviewSetupOpen", "value": True})
+    response = await c.post("/api/param_set", json={"name": "HioniqSetupOpen", "value": True})
     return response.status, await response.json()
 
   status, body = loop.run_until_complete(go())
   assert status == 403 and body["ok"] is False
-  assert not Params().get_bool("IonviewSetupOpen")
+  assert not Params().get_bool("HioniqSetupOpen")
 
 
 def _multipart_restore(client, values):
@@ -181,32 +181,32 @@ def _multipart_restore(client, values):
 @pytest.mark.parametrize("window_open", [False, True])
 def test_multipart_restore_ignores_the_setup_flag_and_keeps_a_live_window(client, window_open):
   params = Params()
-  params.put_bool("IonviewBridgeEnabled", window_open)
-  params.put_bool("IonviewSetupOpen", window_open)
-  path = Path(params.get_param_path("IonviewSetupOpen"))
+  params.put_bool("HioniqBridgeEnabled", window_open)
+  params.put_bool("HioniqSetupOpen", window_open)
+  path = Path(params.get_param_path("HioniqSetupOpen"))
   before = path.stat().st_ino
 
-  status, body = _multipart_restore(client, {"IonviewBridgeEnabled": True, "IonviewSetupOpen": not window_open})
+  status, body = _multipart_restore(client, {"HioniqBridgeEnabled": True, "HioniqSetupOpen": not window_open})
   assert (status, body) == (200, {"ok": True, "result": {"ok_cnt": 1, "fail_cnt": 0, "fails": []}})
-  assert params.get_bool("IonviewBridgeEnabled")
-  assert params.get_bool("IonviewSetupOpen") is window_open
+  assert params.get_bool("HioniqBridgeEnabled")
+  assert params.get_bool("HioniqSetupOpen") is window_open
   if window_open:
     assert path.stat().st_ino == before
 
 
 @pytest.mark.parametrize("already_enabled", [False, True], ids=["disabled-to-enabled", "enabled-to-enabled"])
 def test_multipart_bridge_restore_writes_only_a_changed_value(client, already_enabled):
-  from openpilot.selfdrive.ionview_setup.setupd import param_revision
+  from openpilot.selfdrive.hioniq_setup.setupd import param_revision
 
   params = Params()
-  params.put_bool("IonviewBridgeEnabled", already_enabled)
-  before = param_revision(params, "IonviewBridgeEnabled")
+  params.put_bool("HioniqBridgeEnabled", already_enabled)
+  before = param_revision(params, "HioniqBridgeEnabled")
   assert before is not None
 
-  status, body = _multipart_restore(client, {"IonviewBridgeEnabled": True})
+  status, body = _multipart_restore(client, {"HioniqBridgeEnabled": True})
 
   assert (status, body) == (200, {"ok": True, "result": {"ok_cnt": 1, "fail_cnt": 0, "fails": []}})
-  assert params.get_bool("IonviewBridgeEnabled")
-  after = param_revision(params, "IonviewBridgeEnabled")
+  assert params.get_bool("HioniqBridgeEnabled")
+  after = param_revision(params, "HioniqBridgeEnabled")
   assert after is not None
   assert (after == before) is already_enabled

@@ -5,7 +5,7 @@ import importlib.util
 from openpilot.cereal import car
 from openpilot.common.params import Params
 from openpilot.common.api import comma_connect_enabled
-from openpilot.selfdrive.ionview.parked_update import offroad_update_allowed
+from openpilot.selfdrive.hioniq.parked_update import offroad_update_allowed
 from openpilot.system.hardware import HARDWARE, PC, TICI
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
@@ -115,17 +115,17 @@ def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
 def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
   return cluster_hud_active(params)
 
-def ionview_bridge_enabled(started, params, CP: car.CarParams) -> bool:
+def hioniq_bridge_enabled(started, params, CP: car.CarParams) -> bool:
   # Enabled, not tripped; a new launch also needs launch budget left this drive, a running one is never stopped by it.
   # ensure_running reaps exited processes before asking, so a handle here is a live process. Never raises.
-  from openpilot.selfdrive.ionview.bridged import may_run
-  p = managed_processes["ionview_bridged"]
+  from openpilot.selfdrive.hioniq.bridged import may_run
+  p = managed_processes["hioniq_bridged"]
   return may_run(params, running=p.proc is not None and not p.shutting_down)
 
-def ionview_setup_enabled(started, params, CP: car.CarParams) -> bool:
+def hioniq_setup_enabled(started, params, CP: car.CarParams) -> bool:
   # The phone setup window: the bridge is enabled and the device guide opened the window. Offroad is and_'d in below.
-  from openpilot.selfdrive.ionview_setup.setupd import may_run
-  p = managed_processes["ionview_setupd"]
+  from openpilot.selfdrive.hioniq_setup.setupd import may_run
+  p = managed_processes["hioniq_setupd"]
   return may_run(params, running=p.proc is not None and not p.shutting_down)
 
 procs = [
@@ -209,10 +209,10 @@ procs = [
   # Launch a fresh interpreter instead of forking that running manager state.
   PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data, spawn=True),
 
-  # ionpilot: ionview bridge, display-only, off by default (selfdrive/ionview/bridged.py).
-  PythonProcess("ionview_bridged", "openpilot.selfdrive.ionview.bridged", and_(only_onroad, ionview_bridge_enabled)),
-  # ionpilot: offroad phone setup write path, token-gated and allow-listed (selfdrive/ionview_setup/setupd.py).
-  PythonProcess("ionview_setupd", "openpilot.selfdrive.ionview_setup.setupd", and_(only_offroad, ionview_setup_enabled)),
+  # ionpilot: hioniq bridge, display-only, off by default (selfdrive/hioniq/bridged.py).
+  PythonProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", and_(only_onroad, hioniq_bridge_enabled)),
+  # ionpilot: offroad phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
+  PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", and_(only_offroad, hioniq_setup_enabled)),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

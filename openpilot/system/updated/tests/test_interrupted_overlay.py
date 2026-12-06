@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.ionview import staged_record
+from openpilot.selfdrive.hioniq import staged_record
 from openpilot.system.updated import updated
 
 

@@ -28,7 +28,7 @@ async def serve(app, port):
 def test_the_page_is_korean_first_and_points_at_the_new_port():
   text = hint_page().decode("utf-8")
   assert text.index("웹 주소가 바뀌었어요") < text.index("The web address has changed")
-  assert f":{WEB_PORT}" in text and "아이온뷰에서 다시 연결" in text
+  assert f":{WEB_PORT}" in text and "하이오닉에서 다시 연결" in text
   assert "location.hostname" in text  # the link is filled by the browser, never echoed from the Host header
   assert "remove after" not in text  # the note is for maintainers, not drivers
   assert text.count("<script") == 1 and "src=" not in text and "fetch(" not in text

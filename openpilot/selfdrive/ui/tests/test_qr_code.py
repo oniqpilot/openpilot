@@ -6,7 +6,7 @@ import qrcode
 
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 
-PAYLOAD = "ionview://connect?u=ws%3A%2F%2F10.0.0.5%3A8765%2F&t=Qm3x-T9pL_aZ2kVw"
+PAYLOAD = "hioniq://connect?u=ws%3A%2F%2F10.0.0.5%3A8765%2F&t=Qm3x-T9pL_aZ2kVw"
 
 
 def test_qr_texture_polarity_and_quiet_zone(monkeypatch):

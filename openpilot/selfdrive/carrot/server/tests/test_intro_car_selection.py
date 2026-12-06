@@ -72,8 +72,8 @@ def vehicle(monkeypatch):
   logger = ModuleType('openpilot.common.swaglog')
   logger.cloudlog = SimpleNamespace(exception=lambda *args: None)
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', logger)
-  helper_name = 'openpilot.selfdrive.ionview.parked_update'
-  helper_path = Path(__file__).resolve().parents[3] / 'ionview' / 'parked_update.py'
+  helper_name = 'openpilot.selfdrive.hioniq.parked_update'
+  helper_path = Path(__file__).resolve().parents[3] / 'hioniq' / 'parked_update.py'
   spec = importlib.util.spec_from_file_location(helper_name, helper_path)
   helper = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(helper)

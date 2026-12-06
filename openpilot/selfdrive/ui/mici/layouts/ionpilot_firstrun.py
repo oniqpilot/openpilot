@@ -1,12 +1,12 @@
-"""Mici's one-time guide for continuing setup in IonView."""
+"""Mici's one-time guide for continuing setup in Hioniq."""
 import time
 
 import pyray as rl
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ionview_setup.intro import IntroRecord
+from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
 from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup, is_unconfigured
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import GREY, HANGUL_LINE_HEIGHT, WHITE
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import GREY, HANGUL_LINE_HEIGHT, WHITE
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
@@ -42,7 +42,7 @@ class PhoneSetupGuide(NavWidget):
     try:
       self._failed = not self._setup.open()
     except OSError:
-      cloudlog.exception("Could not open IonView setup")
+      cloudlog.exception("Could not open Hioniq setup")
       self._failed = True
     self._refresh()
 
@@ -60,9 +60,9 @@ class PhoneSetupGuide(NavWidget):
     elif self._active and not self._qr.available:
       copy = tr("Connect to Wi-Fi to show the QR code")
     elif self._active:
-      copy = tr("Open IonView on the same Wi-Fi.")
+      copy = tr("Open Hioniq on the same Wi-Fi.")
     else:
-      copy = tr("Continue the first setup in IonView. This turns on the IonView bridge.")
+      copy = tr("Continue the first setup in Hioniq. This turns on the Hioniq bridge.")
     self._copy.set_text(copy)
     self._close_button.set_text(tr("Close") if self._active else tr("Not now"))
 

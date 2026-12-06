@@ -10,7 +10,7 @@ import time
 
 import pyray as rl
 
-from openpilot.selfdrive.ionview.update_apply import Phase
+from openpilot.selfdrive.hioniq.update_apply import Phase
 from openpilot.selfdrive.ui.ionpilot_update import prompt_text
 from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as update_screen
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import GREY, WHITE, StagedUpdateButton, update_allowed

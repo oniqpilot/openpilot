@@ -1,3 +1,0 @@
-# ionview_bridge/ is a byte-for-byte copy of ionview's package (sync_bridge.sh); it follows ionview's lint, not ours.
-extend = "../../../pyproject.toml"
-extend-exclude = ["ionview_bridge"]

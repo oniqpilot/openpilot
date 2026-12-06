@@ -371,10 +371,10 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
   caller (e.g. /api/param_set) reports it — previously every error here was
   swallowed, so a failed save still returned ok and the UI showed a false
   success ("toggle not saved")."""
-  if key == "IonviewBridgeEnabled":
-    from openpilot.selfdrive.ionview_setup.setupd import set_bridge_without_setup
+  if key == "HioniqBridgeEnabled":
+    from openpilot.selfdrive.hioniq_setup.setupd import set_bridge_without_setup
     if not set_bridge_without_setup(params, _coerce_bool(value)):
-      raise OSError("Could not save the IonView bridge setting")
+      raise OSError("Could not save the Hioniq bridge setting")
     return
 
   t = None
@@ -408,7 +408,7 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 
 # Keep these session permissions outside generic web parameter writes.
 DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAILURES_PARAM})
-INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "IonviewSetupOpen"}) | DEVICE_ONLY_PARAMS
+INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen"}) | DEVICE_ONLY_PARAMS
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
 
 
@@ -577,13 +577,13 @@ def restore_param_values_from_backup(values: Dict[str, Any], source: str = "rest
         # definition to infer from is left untouched rather than failed.
         continue
 
-      if key == "IonviewBridgeEnabled":
-        from openpilot.selfdrive.ionview_setup.setupd import bridge_state_lock, set_bridge_without_setup
+      if key == "HioniqBridgeEnabled":
+        from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, set_bridge_without_setup
         with bridge_state_lock(params):
           previous = _read_param_value(params, key, None)
           # Restoring a matching backup is not a fresh, explicit bridge enable.
           if not set_bridge_without_setup(params, _coerce_bool(value), reaffirm=False):
-            raise OSError("Could not restore the IonView bridge setting")
+            raise OSError("Could not restore the Hioniq bridge setting")
       else:
         previous = _read_param_value(params, key, None)
         # Use the same clamping, inference and unregistered-key fallback as Settings.

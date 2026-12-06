@@ -2,9 +2,9 @@
 from collections.abc import Callable
 from typing import Any
 
-from openpilot.selfdrive.ionview.bridged import IFACE, ensure_token, iface_ipv4
-from openpilot.selfdrive.ionview_setup.setupd import bridge_state_lock, param_revision
-from openpilot.selfdrive.ui.ionview_pairing import connect_url
+from openpilot.selfdrive.hioniq.bridged import IFACE, ensure_token, iface_ipv4
+from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, param_revision
+from openpilot.selfdrive.ui.hioniq_pairing import connect_url
 
 
 def is_unconfigured(params: Any) -> bool:
@@ -36,11 +36,11 @@ class PhoneSetup:
     if not self.eligible():
       return False
     token = ensure_token(self._params)
-    if self._params.get("IonviewBridgeToken") != token:
+    if self._params.get("HioniqBridgeToken") != token:
       return False
     if not self.eligible():
       return False
-    window_key, bridge_key = "IonviewSetupOpen", "IonviewBridgeEnabled"
+    window_key, bridge_key = "HioniqSetupOpen", "HioniqBridgeEnabled"
     self._params.put_bool(window_key, True)
     window_revision = param_revision(self._params, window_key)
     if window_revision is None or not self._params.get_bool(window_key):
@@ -69,7 +69,7 @@ class PhoneSetup:
             self._params.put_bool(window_key, False)
 
   def active(self) -> bool:
-    return self._params.get_bool("IonviewBridgeEnabled") and self._params.get_bool("IonviewSetupOpen")
+    return self._params.get_bool("HioniqBridgeEnabled") and self._params.get_bool("HioniqSetupOpen")
 
   def qr(self) -> str | None:
-    return connect_url(self._lookup(IFACE), self._params.get("IonviewBridgeToken"))
+    return connect_url(self._lookup(IFACE), self._params.get("HioniqBridgeToken"))

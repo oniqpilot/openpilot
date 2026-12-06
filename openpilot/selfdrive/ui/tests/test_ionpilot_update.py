@@ -3,7 +3,7 @@ import pytest
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import ionpilot_update as upd
-from openpilot.selfdrive.ionview.staged_record import MARKER, clear_record, write_record
+from openpilot.selfdrive.hioniq.staged_record import MARKER, clear_record, write_record
 from openpilot.selfdrive.ui.ionpilot_update import (PendingRequest, StagedCheck, UpdateSnapshot, channel_value, check_blocker, effective_pick,
                                                     follow_request, read_snapshot, shown_pick, update_view, write_request)
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations
@@ -326,7 +326,7 @@ def test_an_odd_pass_record_is_no_record(record):
   assert (s.checked, s.done, s.fetch_available, s.channel_missing) == (False, 0, False, False)
 
 
-# The names come from the channel-name table (selfdrive/ionview/channels.py): the same English word in every language.
+# The names come from the channel-name table (selfdrive/hioniq/channels.py): the same English word in every language.
 @pytest.mark.parametrize("adopted,slot,git_branch,value", [
   ("release", None, "release", "Release"),
   ("agnos-stock-test", "agnos-stock-test", "release", "agnos-stock-test"),
@@ -615,7 +615,7 @@ def test_ready_needs_a_build_unless_the_staged_tree_is_prebuilt(finalized):
 
 
 def test_the_prompt_says_how_long_from_the_one_estimate():
-  from openpilot.selfdrive.ionview.update_apply import APPLY_MINUTES, Staged
+  from openpilot.selfdrive.hioniq.update_apply import APPLY_MINUTES, Staged
   (blo, bhi), (lo, hi) = APPLY_MINUTES[False], APPLY_MINUTES[True]
   prebuilt, source = Staged("release", STAGED, needs_build=False), Staged("release", STAGED, needs_build=True)
   assert upd.prompt_text(prebuilt, tr=ko_tr) == f"지금 업데이트할까요?\n약 {blo}–{bhi}분 걸려요"
@@ -625,7 +625,7 @@ def test_the_prompt_says_how_long_from_the_one_estimate():
 
 
 def test_the_notice_names_the_staged_build():
-  from openpilot.selfdrive.ionview.update_apply import Staged
+  from openpilot.selfdrive.hioniq.update_apply import Staged
   assert upd.notice_text(Staged("release", STAGED, "2026.12.1"), "0.0.0-dev", tr=ko_tr) == \
     ("업데이트 준비됐어요", "0.0.0-dev → 2026.12.1\n눌러서 업데이트")
   assert upd.notice_text(Staged("release", STAGED), "0.0.0-dev", tr=ko_tr) == ("업데이트 준비됐어요", "눌러서 업데이트")
@@ -692,7 +692,7 @@ def test_legacy_slot_has_release_label_before_adoption(legacy):
 
 
 def test_notice_distinguishes_an_equal_version():
-  from openpilot.selfdrive.ionview.update_apply import Staged
+  from openpilot.selfdrive.hioniq.update_apply import Staged
 
   staged = Staged("release", STAGED, "0.0.0-dev")
   assert upd.notice_text(staged, "0.0.0-dev", tr=ko_tr)[1] == "0.0.0-dev (bbbbbbb)\n눌러서 업데이트"

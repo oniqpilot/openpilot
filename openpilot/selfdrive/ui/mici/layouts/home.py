@@ -11,7 +11,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.ionpilot_lang import brand_name
 from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ionview.channels import version_line
+from openpilot.selfdrive.hioniq.channels import version_line
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8

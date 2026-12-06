@@ -688,7 +688,7 @@
           "zh": "网络与地图",
           "params": [
             "HotspotOnBoot",
-            "IonviewBridgeEnabled",
+            "HioniqBridgeEnabled",
             "MapboxStyle"
           ]
         },
@@ -3471,15 +3471,15 @@
     },
     {
       "group": "시작",
-      "name": "IonviewBridgeEnabled",
-      "title": "아이온뷰 브리지",
-      "descr": "차가 켜져 있는 동안 주행 정보를 Wi-Fi로 아이온뷰 폰 앱에 보내요. 화면 표시 전용이라 차를 제어하지 않아요. 기본은 꺼짐이에요. 폰 연결(QR·주소·토큰)은 기기 화면의 설정 → 개발자 → 「아이온뷰 연결」에서 해요.",
+      "name": "HioniqBridgeEnabled",
+      "title": "하이오닉 브리지",
+      "descr": "차가 켜져 있는 동안 주행 정보를 Wi-Fi로 하이오닉 폰 앱에 보내요. 화면 표시 전용이라 차를 제어하지 않아요. 기본은 꺼짐이에요. 폰 연결(QR·주소·토큰)은 기기 화면의 설정 → 개발자 → 「하이오닉 연결」에서 해요.",
       "egroup": "START",
-      "etitle": "Ionview Bridge",
-      "edescr": "Streams driving data to the ionview phone app over Wi-Fi while the car is on. Display only: it never controls the car. Off by default. Pair the phone (QR, address, token) on the device screen: Settings > Developer > connect ionview.",
+      "etitle": "Hioniq Bridge",
+      "edescr": "Streams driving data to the Hioniq phone app over Wi-Fi while the car is on. Display only: it never controls the car. Off by default. Pair the phone (QR, address, token) on the device screen: Settings > Developer > connect Hioniq.",
       "cgroup": "启动设置",
-      "ctitle": "Ionview 桥接",
-      "cdescr": "车辆开启时，通过 Wi-Fi 将驾驶信息发送到 ionview 手机应用。仅用于显示，不会控制车辆。默认关闭。请在设备屏幕的 设置 → 开发者 → connect ionview 中配对手机（二维码、地址、令牌）。",
+      "ctitle": "Hioniq 桥接",
+      "cdescr": "车辆开启时，通过 Wi-Fi 将驾驶信息发送到 Hioniq 手机应用。仅用于显示，不会控制车辆。默认关闭。请在设备屏幕的 设置 → 开发者 → connect Hioniq 中配对手机（二维码、地址、令牌）。",
       "control": "toggle",
       "min": 0,
       "max": 1,

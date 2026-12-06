@@ -17,7 +17,7 @@ from openpilot.selfdrive.ui.mici.layouts.ionpilot_firstrun import PhoneSetupButt
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_language import IonpilotLanguageBigButton
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import IonpilotUpdateBigButton
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HANGUL_LINE_HEIGHT
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HANGUL_LINE_HEIGHT
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.multilang import multilang, tr, tr_noop
 from openpilot.system.ui.widgets import Widget

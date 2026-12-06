@@ -21,10 +21,10 @@ from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
-from openpilot.selfdrive.ionview.parked_update import (SCREEN_KEY, accept_apply, offroad_source_ready, parked_screen_active, screen_params,
+from openpilot.selfdrive.hioniq.parked_update import (SCREEN_KEY, accept_apply, offroad_source_ready, parked_screen_active, screen_params,
                                                       update_allowed, update_park_status)
-from openpilot.selfdrive.ionview.staged_record import git_out, installable_record, overlay_fresh
-from openpilot.selfdrive.ionview.update_policy import adopt_target, reseed_target, resolve_pick
+from openpilot.selfdrive.hioniq.staged_record import git_out, installable_record, overlay_fresh
+from openpilot.selfdrive.hioniq.update_policy import adopt_target, reseed_target, resolve_pick
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import enable_updated, managed_processes

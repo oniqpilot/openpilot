@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from openpilot.common.params import Params
 from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
-from openpilot.selfdrive.ionview.release_info import local_release
+from openpilot.selfdrive.hioniq.release_info import local_release
 from openpilot.selfdrive.ui.ionpilot_update import notice_text
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import ready_now
 from openpilot.selfdrive.ui.mici.layouts.update_prompt import open_prompt

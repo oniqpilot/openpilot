@@ -5,7 +5,7 @@ the UI so the new language is loaded from the start; the manager brings it back 
 """
 from openpilot.selfdrive.ui.ionpilot_language import choose
 from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import _Poll as Poll
-from openpilot.selfdrive.ui.mici.layouts.settings.ionview import HANGUL_LINE_HEIGHT
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HANGUL_LINE_HEIGHT
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib import ionpilot_lang as lang

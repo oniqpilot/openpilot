@@ -16,11 +16,11 @@ from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translation
 OPENPILOT = Path(__file__).resolve().parents[3]
 HANGUL = re.compile("[가-힣]")
 
-# Every file that holds IonPilot screen text. New ionpilot_* / ionview* files under the UI dirs join by name.
+# Every file that holds IonPilot screen text. New ionpilot_* / hioniq* files under the UI dirs join by name.
 OWNED = ["selfdrive/ui/layouts/home.py", "selfdrive/ui/mici/layouts/home.py", "selfdrive/ui/mici/layouts/update_prompt.py",
          "system/ui/spinner.py", "system/ui/spinner_status.py"]
 STOCK_TEXT = {"selfdrive/ui/layouts/home.py"}  # openpilot's own tr() strings live here too: only the brand is ours
-OWNED_GLOBS = ["**/ionpilot*.py", "**/ionview*.py"]
+OWNED_GLOBS = ["**/ionpilot*.py", "**/hioniq*.py"]
 # Korean on purpose: each language in its own words, the brand names, and the spinner's rule table (checked against its English pair).
 KOREAN_ALLOWED = {"system/ui/lib/ionpilot_lang.py", "system/ui/spinner_status.py"}
 BRAND_MSGID = re.compile(r"ionpilot", re.IGNORECASE)
@@ -74,7 +74,7 @@ EN, _ = load_translations(TRANSLATIONS_DIR / "app_en.po")
 def test_the_scan_finds_the_ionpilot_files():
   names = {relative(p) for p in owned_files()}
   assert {"selfdrive/ui/ionpilot_update.py", "selfdrive/ui/mici/layouts/settings/ionpilot_update.py",
-          "selfdrive/ui/mici/layouts/settings/ionview.py", "system/ui/spinner_status.py"} <= names
+          "selfdrive/ui/mici/layouts/settings/hioniq.py", "system/ui/spinner_status.py"} <= names
 
 
 @pytest.mark.parametrize("path", [p for p in owned_files() if relative(p) not in KOREAN_ALLOWED], ids=relative)

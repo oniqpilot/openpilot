@@ -67,11 +67,11 @@ def main(language: str, out_dir: Path, mode: str) -> None:
   os.environ["UPDATER_STAGING_ROOT"] = str(staging)
   os.sync = lambda: None
   from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
-  from openpilot.selfdrive.ionview.release_info import Release
+  from openpilot.selfdrive.hioniq.release_info import Release
   from openpilot.selfdrive.ui.mici.layouts.settings import ionpilot_update as update_screen
   from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_language import IonpilotLanguageBigButton
-  from openpilot.selfdrive.ui.mici.layouts.settings.ionview import IonviewConnectLayout
+  from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqConnectLayout
 
   for key, value in (("Version", "0.11.1"), ("GitBranch", "ionpilot"), ("GitCommit", "14e868f0"),
                      ("GitCommitDate", "'1764288000 2026-11-28'")):
@@ -138,9 +138,9 @@ def main(language: str, out_dir: Path, mode: str) -> None:
   gui_app.pop_widget()
   gui_app.pop_widget()
 
-  params.put_bool("IonviewBridgeEnabled", True)
-  params.put("IonviewBridgeToken", "Qm3x-T9pL_aZ2kVw")
-  layout = IonviewConnectLayout()
+  params.put_bool("HioniqBridgeEnabled", True)
+  params.put("HioniqBridgeToken", "Qm3x-T9pL_aZ2kVw")
+  layout = HioniqConnectLayout()
   layout._state._lookup = lambda iface: "10.0.0.5"
   gui_app.push_widget(layout)
   run(0.6)

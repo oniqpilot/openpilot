@@ -3,7 +3,7 @@ from collections.abc import Callable
 import pyray as rl
 
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import BACKGROUND, FlipClock
-from openpilot.selfdrive.ui.ionview_pairing import PAIRING_QR_SIZE, PairingState
+from openpilot.selfdrive.ui.hioniq_pairing import PAIRING_QR_SIZE, PairingState
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
@@ -73,5 +73,5 @@ class HioniqConnectPanel(Widget):
 
     gui_label(rl.Rectangle(x, rect.y + hint_y, width, 32), tr("Scan with the Hioniq app"), 16 if self._driving_overlay else 24, rl.LIGHTGRAY,
               font_weight=FontWeight.SEMI_BOLD, alignment=TextAlignment.LEFT)
-    gui_label(rl.Rectangle(x, rect.y + brand_y, width, brand_size + 8), "Hioniq", brand_size, rl.WHITE,
+    gui_label(rl.Rectangle(x, rect.y + brand_y, width, brand_size + 8), tr("Hioniq"), brand_size, rl.WHITE,
               font_weight=FontWeight.BOLD, alignment=TextAlignment.LEFT)

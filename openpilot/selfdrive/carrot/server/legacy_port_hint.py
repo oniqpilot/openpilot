@@ -22,9 +22,9 @@ main{{max-width:30em;margin:0 auto}}a{{color:#7cc4ff;word-break:break-all}}h1{{f
 <h1>웹 주소가 바뀌었어요</h1>
 <p>오닉파일럿 웹은 이제 포트 {port}번에서 열려요. 아래 주소로 들어가 주세요.</p>
 <p><a id="go" href="#">이 장치의 포트 {port}번 웹 열기</a></p>
-<p>휴대폰 아이온뷰를 쓰고 있다면 아이온뷰에서 다시 연결해 주세요. 기기 화면의 QR을 다시 찍으면 돼요.</p>
+<p>휴대폰 하이오닉를 쓰고 있다면 하이오닉에서 다시 연결해 주세요. 기기 화면의 QR을 다시 찍으면 돼요.</p>
 <p class="en">The web address has changed. ONIQPILOT web now runs on port {port}.
-Open the link above, or reconnect from IonView by scanning the QR on the device.</p>
+Open the link above, or reconnect from Hioniq by scanning the QR on the device.</p>
 </main><script>
 (function(){{var a=document.getElementById("go");a.href="http://"+location.hostname+":{port}/";a.textContent=a.href}})()
 </script></body></html>

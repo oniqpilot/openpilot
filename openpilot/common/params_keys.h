@@ -456,20 +456,20 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OnnxBsdSmoothingMs", {PERSISTENT, INT, "200"}},
     {"OnnxBsdIntervalMs", {PERSISTENT, INT, "250"}},
 
-    // ionpilot: ionview bridge (selfdrive/ionview/bridged.py)
-    {"IonviewBridgeEnabled", {PERSISTENT, BOOL, "0"}},
-    {"IonviewBridgeToken", {PERSISTENT | DONT_LOG, STRING}},
-    {"IonviewBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},
-    {"IonviewBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
-    {"IonviewBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
-    {"IonviewBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
+    // ionpilot: hioniq bridge (selfdrive/hioniq/bridged.py)
+    {"HioniqBridgeEnabled", {PERSISTENT, BOOL, "0"}},
+    {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},
+    {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},
+    {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+    {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
+    {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
     {"WebRoadCameraPairing", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"WebRoadCameraPairingFailures", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"IonpilotWebTerminalAllowed", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // device screen only; off after every boot
-    // ionpilot: phone setup window (selfdrive/ionview_setup/setupd.py), opened by the device guide, closed by setupd
-    {"IonviewSetupOpen", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},
+    // ionpilot: phone setup window (selfdrive/hioniq_setup/setupd.py), opened by the device guide, closed by setupd
+    {"HioniqSetupOpen", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},
 
-    // ionpilot: update settings (selfdrive/ionview/update_policy.py, release_info.py)
+    // ionpilot: update settings (selfdrive/hioniq/update_policy.py, release_info.py)
     {"IonpilotUpdateMode", {PERSISTENT, INT, "0"}},  // 0 auto: fetch in the background, 1 manual: check and notify, fetch on tap
     {"IonpilotNoAutoOnMetered", {PERSISTENT, BOOL, "1"}},  // no automatic fetch on a metered network (phone hotspot)
     // the adopted pick: the last UpdaterTargetBranch any chooser wrote (update_policy.adopt_target), kept across boots
