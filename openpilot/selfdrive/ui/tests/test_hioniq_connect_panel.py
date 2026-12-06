@@ -6,6 +6,7 @@ import pytest
 from openpilot.selfdrive.ui.hioniq_pairing import PairingState
 from openpilot.selfdrive.ui.mici.layouts import hioniq_connect
 from openpilot.selfdrive.ui.mici.layouts.hioniq_connect import HioniqConnectPanel
+from openpilot.selfdrive.ui.mici.onroad import driving_overlay
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations, multilang
 
 
@@ -104,3 +105,30 @@ def test_unconfigured_driving_panel_draws_qr_or_unavailable_guidance(panel, mock
     qr.set_data.assert_called_once_with(None)
     unavailable.set_text.assert_called_once_with("Wi-Fi에 연결하면 QR이 나와요")
     unavailable.render.assert_called_once()
+
+
+def test_driving_progress_waits_until_pairing_panel_is_gone(panel, mocker):
+  widget, _, _, qr, _, _, clock = panel
+  mocker.patch.object(driving_overlay, "ui_state", mocker.Mock(started=True, engaged=False))
+  for name in ("HudRenderer", "AlertRenderer", "TrafficLight", "DriverPreview"):
+    mocker.patch.object(driving_overlay, name)
+  overlay = driving_overlay.DrivingOverlay()
+  overlay._hud.device_badge_bottom.return_value = 0
+  overlay._alerts.will_render.return_value = (None, False)
+  widget._driving_overlay = overlay
+  mocker.patch.object(driving_overlay, "calibration_percent", return_value=42)
+  progress = mocker.patch.object(driving_overlay, "draw_calibration_progress")
+  rect = rl.Rectangle(0, 0, 536, 240)
+
+  widget._render(rect)
+
+  qr.render.assert_called_once()
+  progress.assert_not_called()
+  overlay._hud.render.assert_called_once()
+
+  widget._setup_done = lambda: True
+  clock.return_value += 1.0
+  widget._render(rect)
+
+  qr.render.assert_called_once()
+  progress.assert_called_once_with(rect, 42)

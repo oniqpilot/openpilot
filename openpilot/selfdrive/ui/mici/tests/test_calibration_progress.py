@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.mici.onroad.alert_renderer import Alert
   ("uncalibrated", 0, True, True, 5, True, False, "", 0),
   ("uncalibrated", 42, True, True, 6, True, False, "calibrationIncomplete/permanent", 42),
   ("recalibrating", 100, True, True, 6, True, False, "calibrationRecalibrating/permanent", 100),
+  ("uncalibrated", 101, True, True, 6, True, False, "", None),
   ("calibrated", 100, True, True, 6, True, False, "", None),
   ("invalid", 100, True, True, 6, True, False, "", None),
   ("uncalibrated", 42, False, True, 6, True, False, "", None),
@@ -36,6 +37,7 @@ def test_driving_overlay_uses_live_calibration(mocker, status, percent, live, va
   for name in ("HudRenderer", "AlertRenderer", "TrafficLight", "DriverPreview"):
     mocker.patch.object(driving_overlay, name)
   overlay = driving_overlay.DrivingOverlay()
+  overlay.set_pairing_hint(None)
   overlay._alerts.will_render.return_value = (Alert(alert_type=alert_type) if alert_type else None, False)
   draw = mocker.patch.object(driving_overlay, "draw_calibration_progress")
   rect = rl.Rectangle(0, 0, 536, 240)

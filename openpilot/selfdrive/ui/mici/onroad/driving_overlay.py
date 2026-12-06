@@ -31,8 +31,9 @@ class DrivingOverlay(Widget):
 
   def _render(self, rect: rl.Rectangle):
     alert, fading_out = self._alerts.will_render()
-    # Keep takeover, fault and engagement indications on the normal driving HUD.
-    if ui_state.started and not ui_state.engaged and (alert is None or alert.alert_type in CALIBRATION_ADVISORIES):
+    # Pairing is drawn behind this overlay. Preserve it alongside the normal HUD.
+    if (self._hud.pairing_hint is None and ui_state.started and not ui_state.engaged
+        and (alert is None or alert.alert_type in CALIBRATION_ADVISORIES)):
       percent = calibration_percent(ui_state.sm, ui_state.started_frame)
       if percent is not None:
         draw_calibration_progress(rect, percent)
