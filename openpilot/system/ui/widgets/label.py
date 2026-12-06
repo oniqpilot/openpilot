@@ -34,7 +34,7 @@ MICI_KOREAN_MIN_SIZE = 22
 
 def _fit_korean_lines(font: rl.Font, text: str, size: int, width: int, height: float,
                       line_height: float, letter_spacing: float = 0.0,
-                      wrap: bool = True) -> tuple[int, list[str]]:
+                      wrap: bool = True, elide: bool = True) -> tuple[int, list[str]]:
   if size >= MICI_KOREAN_MIN_SIZE:
     size = max(MICI_KOREAN_MIN_SIZE, round(size * MICI_KOREAN_SCALE))
   else:
@@ -74,6 +74,8 @@ def _fit_korean_lines(font: rl.Font, text: str, size: int, width: int, height: f
     return size, []
   lines = wrap_text(font, text, size, width, size * letter_spacing) if wrap else paragraphs
   visible = lines[:capacity]
+  if not elide:
+    return size, visible
   truncated = len(lines) > capacity
   for i, line in enumerate(visible):
     if fits_width(line) and not (truncated and i == len(visible) - 1):
@@ -108,8 +110,10 @@ def gui_label(
   display_text = text
 
   if is_mici_korean(text):
-    font_size, lines = _fit_korean_lines(font, text.replace("\n", " "), font_size, int(rect.width), rect.height, 1.0, wrap=False)
-    display_text = lines[0] if lines else ""
+    font_size, lines = _fit_korean_lines(
+      font, text.replace("\n", " "), font_size, int(rect.width), rect.height, 1.0, wrap=False, elide=elide_right)
+    if elide_right:
+      display_text = lines[0] if lines else ""
     text_size = measure_text_cached(font, display_text, font_size)
   # Elide text to fit within the rectangle
   elif elide_right and text_size.x > rect.width:
@@ -494,8 +498,9 @@ class UnifiedLabel(Widget):
 
     if korean:
       self._draw_size, self._cached_wrapped_lines = _fit_korean_lines(
-        self._font, text, self._font_size, content_width, height, self._draw_line_height, self._letter_spacing,
-        wrap=self._wrap_text and not self._korean_single_line)
+        self._font, text.split("\n", 1)[0] if self._scroll else text,
+        self._font_size, content_width, height, self._draw_line_height, self._letter_spacing,
+        wrap=self._wrap_text and not self._korean_single_line, elide=not self._scroll)
       self._spacing_pixels = self._draw_size * self._letter_spacing
     else:
       self._spacing_pixels = self._font_size * self._letter_spacing
@@ -521,7 +526,7 @@ class UnifiedLabel(Widget):
         size = measure_text_cached(self._font, line, self._draw_size, self._spacing_pixels)
 
       # This is the only line
-      if self._scroll and not korean:
+      if self._scroll:
         self._needs_scroll = size.x > content_width
 
       self._cached_line_sizes.append(size)

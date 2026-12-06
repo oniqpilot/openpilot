@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pyray as rl
 
 from openpilot.system.ui.lib.application import FontWeight, gui_app, is_mici_korean
@@ -15,8 +17,12 @@ def assert_fit(label, max_lines):
 
 
 def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
+  from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import _PairingCard
+  from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiButton
   from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsBigButton
-  from openpilot.selfdrive.ui.mici.widgets.button import BigToggle, GreyBigButton
+  from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, GreyBigButton
+  from openpilot.system.ui.lib.wifi_manager import Network, SecurityType
+  from openpilot.system.ui.widgets.nav_widget import NAV_BAR_HEIGHT, NAV_BAR_MARGIN
 
   monkeypatch.setattr(type(gui_app), "big_ui", staticmethod(lambda: False))
   for attr, value in (("_width", 536), ("_height", 240), ("_scaled_width", 536), ("_scaled_height", 240), ("_scale", 1)):
@@ -25,7 +31,7 @@ def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
   monkeypatch.setattr(rl, "set_config_flags", lambda flags: set_flags(flags | rl.ConfigFlags.FLAG_WINDOW_HIDDEN))
   previous = multilang.language
   multilang.change_language("ko", persist=False)
-  gui_app.init_window("mici Korean catalog", font_weights=(FontWeight.BOLD, FontWeight.DISPLAY, FontWeight.ROMAN))
+  gui_app.init_window("mici Korean catalog", font_weights=(FontWeight.BOLD, FontWeight.DISPLAY, FontWeight.ROMAN, FontWeight.SEMI_BOLD))
   target = rl.load_render_texture(536, 240)
   try:
     translations, plurals = load_translations(TRANSLATIONS_DIR / "app_ko.po")
@@ -67,6 +73,54 @@ def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
       assert toggle._label._draw_size == MICI_KOREAN_MIN_SIZE
       assert_fit(toggle._label, 1)
       assert gui_label(rl.Rectangle(0, 0, 100, 22), "주소", 20) == "주소"
+
+      commit = "커밋 1234567890"
+      assert gui_label(rl.Rectangle(0, 0, 100, 30), commit, 19, elide_right=False) == commit
+      assert gui_label(rl.Rectangle(0, 0, 100, 30), commit, 19).endswith("…")
+
+      # Verify that both SSIDs retain their suffix and that it moves into the viewport.
+      with monkeypatch.context() as clock:
+        now = 0.0
+        clock.setattr(rl, "get_time", lambda: now)
+        wifi = SimpleNamespace(connected_ssid=None, connecting_to_ssid=None, is_connection_saved=lambda _: False)
+        for suffix in ("1", "2"):
+          ssid = "가" + "W" * 28 + suffix
+          wifi_button = WifiButton(Network(ssid, 80, SecurityType.WPA2, False), wifi)
+          wifi_button.render()
+          marquee = wifi_button._label
+          marquee_width = marquee.rect.width
+          assert marquee.rendered_lines == (ssid,)
+          assert marquee.text_width > marquee_width
+          now += 2.1
+          wifi_button.render()
+          for _ in range(2000):
+            wifi_button.render()
+            suffix_end = marquee.text_width + marquee._scroll_offset
+            if 0 < suffix_end <= marquee_width - 20:
+              break
+          else:
+            raise AssertionError(f"Marquee never showed the end of {ssid}")
+
+      view = SimpleNamespace(url=None, status="차를 켜면 시작돼요", qr_unavailable_text="", addr=None, token=None)
+      card = _PairingCard(SimpleNamespace(view=view, refresh=lambda _: None))
+      card.render(rl.Rectangle(20, -25, 496, 240))
+      status = card._status
+      assert status.rendered_lines == (view.status,)
+      assert_fit(status, 3)
+      assert status.rect.y >= NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1
+      assert status.rect.y + status.rect.height <= card.rect.y + 124
+
+      heading = "연결 상태\n네트워크 확인\n기기 설정"
+      button = BigButton(heading, "연결됨")
+      button.render()
+      assert button._label.rendered_lines == tuple(heading.splitlines())
+      assert button._sub_label.rendered_lines == ("연결됨",)
+      assert_fit(button._label, 3)
+      assert_fit(button._sub_label, 1)
+      heading_bottom = button._label.rect.y + button._label.get_content_height(
+        int(button._label.rect.width), button._label.rect.height)
+      assert heading_bottom <= button._sub_label.rect.y + 0.01
+      assert button._sub_label.rect.y + button._sub_label.rect.height <= button.rect.y + button.rect.height
 
       multilang.change_language("en", persist=False)
       label = UnifiedLabel("Firehose", font_size=64)
