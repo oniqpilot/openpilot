@@ -148,11 +148,19 @@ def test_persisted_plot_opens_after_first_onroad_layout(layout):
   assert scroller._scrolling_to[0] == -3 * app.width
 
 
-def test_settings_stay_open_through_ignition_and_motion(layout):
+@pytest.mark.parametrize("covered", ["settings", "road", "wide"])
+def test_settings_stay_open_through_ignition_and_motion(layout, covered):
   screen, scroller, state, app = layout
   state.params.get_int.return_value = 0
   state.params.get_bool.return_value = False
-  app.push_widget(screen._settings_layout)
+  if covered == "settings":
+    active = screen._settings_layout
+  else:
+    from openpilot.selfdrive.ui.mici.onroad.road_camera_dialog import RoadCameraDialog
+    active = object.__new__(RoadCameraDialog)
+    active._wide = covered == "wide"
+  app.get_active_widget.return_value = active
+  app.push_widget(active)
   state.started = True
   screen._handle_transitions()
   scroller._layout()
@@ -161,11 +169,13 @@ def test_settings_stay_open_through_ignition_and_motion(layout):
   app.pop_widgets_to.assert_not_called()
   assert scroller._scrolling_to[0] == -2 * app.width
 
+  scroller.scroll_to(0)
   state.sm["carState"].standstill = True
   screen._handle_transitions()
   state.sm["carState"].standstill = False
   screen._handle_transitions()
   app.pop_widgets_to.assert_not_called()
+  assert not scroller.is_auto_scrolling
 
   state.started = False
   screen._handle_transitions()
@@ -288,3 +298,89 @@ def test_training_review_closes_onroad(monkeypatch, mocker):
   guide.hide_event()
   app.remove_nav_stack_tick.assert_called_once_with(tick)
   state.params.put_bool_nonblocking.assert_called_once_with("IsDriverViewEnabled", False)
+
+
+@pytest.mark.parametrize("cycle", [1, 2])
+def test_covered_settings_queues_driving_panel_before_next_layout(layout, cycle):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  scroller._layout()
+  for _ in range(cycle):
+    state.started = True
+    app.get_active_widget.return_value = screen._settings_layout
+    screen._handle_transitions()
+    state.time += main.ONROAD_DELAY
+    screen._handle_transitions()
+    assert scroller._scrolling_to[0] == -2 * app.width
+    app.pop_widgets_to.assert_not_called()
+    state.started = False
+    screen._handle_transitions()
+
+
+def test_leaving_standstill_returns_visible_home_to_driving_panel(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  state.sm["carState"].standstill = True
+  screen._handle_transitions()
+  scroller._layout()
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  scroller.scroll_to(scroller.scroll_panel.get_offset() + app.width)
+  scroller._layout()
+  assert not scroller.is_auto_scrolling
+  app.get_active_widget.return_value = screen
+  state.sm["carState"].standstill = False
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -2 * app.width
+  app.pop_widgets_to.assert_not_called()
+
+
+@pytest.mark.parametrize("transition", ["ignition", "motion"])
+def test_driver_camera_closes_and_releases_preview_on_driving_transition(layout, monkeypatch, mocker, transition):
+  from openpilot.selfdrive.ui.mici.onroad import driver_camera_dialog as driver
+
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  state.sm["carState"].standstill = True
+  screen._handle_transitions()
+  scroller._layout()
+  if transition == "motion":
+    state.time = main.ONROAD_DELAY
+    screen._handle_transitions()
+    state.sm["carState"].standstill = False
+  state.time = main.ONROAD_DELAY
+  dialog = object.__new__(driver.DriverCameraDialog)
+  Widget.__init__(dialog)
+  dialog._camera_view = None
+  monkeypatch.setattr(driver, "ui_state", state)
+  monkeypatch.setattr(driver, "device", mocker.Mock())
+  app.get_active_widget.return_value = dialog
+  app.pop_widgets_to.side_effect = lambda _, callback: (dialog.hide_event(), callback())
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_called_once()
+  state.params.put_bool.assert_called_once_with("IsDriverViewEnabled", False)
+  driver.device.set_override_interactive_timeout.assert_called_once_with(None)
+
+
+def test_motion_waits_for_ignition_delay_before_scrolling_main(layout):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  state.sm["carState"].standstill = True
+  app.get_active_widget.return_value = screen
+  screen._handle_transitions()
+  scroller._layout()
+  state.time = main.ONROAD_DELAY / 2
+  state.sm["carState"].standstill = False
+  screen._handle_transitions()
+  assert not scroller.is_auto_scrolling
+  app.pop_widgets_to.assert_not_called()
+  state.time = main.ONROAD_DELAY
+  screen._handle_transitions()
+  assert scroller._scrolling_to[0] == -2 * app.width

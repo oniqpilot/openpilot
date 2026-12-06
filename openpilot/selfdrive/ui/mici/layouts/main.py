@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
 from openpilot.selfdrive.ui.mici.layouts.update_prompt import PromptTick
 from openpilot.selfdrive.ui.mici.onroad.driving_overlay import DrivingOverlay
+from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
 from openpilot.selfdrive.ui.mici.widgets.dialog import DeviceActionConfirmationDialog
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import device, ui_state
@@ -95,8 +96,10 @@ class MiciMainLayout(Scroller):
     if not layout.is_visible or (self._in_plot_mode and not target_is_plot):
       return
     self._in_plot_mode = target_is_plot
-    layout_x = int(layout.rect.x)
-    self._scroller.scroll_to(layout_x, smooth=True)
+    # Settings can cover this strip through visibility changes, before its next layout.
+    visible = [item for item in self._scroller.items if item.is_visible]
+    target_x = sum(item.rect.width for item in visible[:visible.index(layout)])
+    self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + target_x, smooth=True)
 
   def _render(self, _):
     if not self._setup:
@@ -146,9 +149,10 @@ class MiciMainLayout(Scroller):
     started_moving = ui_state.started and self._prev_standstill and not standstill
     self._prev_standstill = standstill
     if ignition_delay_elapsed or started_moving:
-      if isinstance(gui_app.get_active_widget(), DeviceActionConfirmationDialog):
+      active_widget = gui_app.get_active_widget()
+      if isinstance(active_widget, (DeviceActionConfirmationDialog, DriverCameraDialog)):
         gui_app.pop_widgets_to(self, lambda: self._scroll_to(self._onroad_layout))
-      elif ignition_delay_elapsed:
+      elif ignition_delay_elapsed or (active_widget is self and self._onroad_time_delay is None):
         self._scroll_to(self._onroad_layout)
     if ignition_delay_elapsed:
       self._onroad_time_delay = None
