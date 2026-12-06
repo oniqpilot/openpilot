@@ -18,10 +18,15 @@ HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
 TITLE_TOP = 14
 TITLE_FONT_SIZE = 55
-SYMBOL_CANVAS = 136
-SYMBOL_WIDTH = 70
-SYMBOL_HEIGHT = 48
-SYMBOL_GAP = 12
+SYMBOL_CANVAS = 170  # 1.25x the old 136 canvas so the larger mark stays sharp
+SYMBOL_WIDTH = 120
+SYMBOL_HEIGHT = 82
+SYMBOL_SOURCE = (25, 44, SYMBOL_WIDTH, SYMBOL_HEIGHT)  # cropped rect of the SYMBOL_CANVAS texture, 1:1 with the drawn size
+SYMBOL_OPACITY = 0.35
+SYMBOL_MARGIN_RIGHT = 10
+SYMBOL_MARGIN_BOTTOM = 8
+SYMBOL_TEXT_GAP = 12  # text that shares the logo's rows stops this far before it
+FOOTER_HEIGHT = 48
 
 NetworkType = log.DeviceState.NetworkType
 
@@ -107,7 +112,7 @@ class MiciHomeLayout(Widget):
 
     # Crop the transparent canvas padding so the mark fits in the title row.
     self._symbol = gui_app.texture("ionpilot/symbol.png", SYMBOL_CANVAS, SYMBOL_CANVAS)
-    self._symbol_source = rl.Rectangle(20, 35, 96, 66)
+    self._symbol_source = rl.Rectangle(*SYMBOL_SOURCE)
     self._web_entry_rect = rl.Rectangle(0, 0, 0, 0)
     self._experimental_icon = IconWidget("icons_mici/experimental_mode.png", (48, 48))
     self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
@@ -189,32 +194,40 @@ class MiciHomeLayout(Widget):
   def _render(self, _):
     text_x = self.rect.x + HOME_PADDING
     text_width = self.rect.width - 2 * HOME_PADDING
-    y = self.rect.y + TITLE_TOP
-    title_indent = SYMBOL_WIDTH + SYMBOL_GAP
-    symbol = rl.Rectangle(text_x, y + 8, SYMBOL_WIDTH, SYMBOL_HEIGHT)
-    self._web_entry_rect = rl.Rectangle(text_x, y, SYMBOL_WIDTH + SYMBOL_GAP / 2, TITLE_FONT_SIZE + 8)
-    rl.draw_texture_pro(self._symbol, self._symbol_source, symbol, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    symbol = rl.Rectangle(self.rect.x + self.rect.width - SYMBOL_MARGIN_RIGHT - SYMBOL_WIDTH,
+                          self.rect.y + self.rect.height - SYMBOL_MARGIN_BOTTOM - SYMBOL_HEIGHT,
+                          SYMBOL_WIDTH, SYMBOL_HEIGHT)
+    # Text on rows the logo occupies must end before it; text above it keeps the full width.
+    beside_width = symbol.x - SYMBOL_TEXT_GAP - text_x
+    self._web_entry_rect = symbol
+    rl.draw_texture_pro(self._symbol, self._symbol_source, symbol, rl.Vector2(0, 0), 0.0,
+                        rl.Color(255, 255, 255, int(255 * SYMBOL_OPACITY)))
 
-    self._openpilot_label.set_max_width(text_width - title_indent)
-    self._openpilot_label.set_position(text_x + title_indent, y)
+    def width_for(top: float, height: float) -> float:
+      return beside_width if top + height > symbol.y else text_width
+
+    y = self.rect.y + TITLE_TOP
+    self._openpilot_label.set_max_width(width_for(y, self._openpilot_label.font_size + 8))
+    self._openpilot_label.set_position(text_x, y)
     self._openpilot_label.render()
     y += self._openpilot_label.font_size + 14
 
     if self._version_text:
-      self._version_label.set_max_width(text_width)
+      self._version_label.set_max_width(width_for(y, self._version_label.font_size + 8))
       self._version_label.set_text(self._version_text)
       self._version_label.set_position(text_x, y)
       self._version_label.render()
     y += self._version_label.font_size + 12
 
-    self._ip_label.set_max_width(text_width)
+    self._ip_label.set_max_width(width_for(y, self._ip_label.font_size + 8))
     self._ip_label.set_text(self._ip_address)
     self._ip_label.set_position(text_x, y)
     self._ip_label.render()
 
-    # ***** Center-aligned bottom section icons *****
+    # ***** Bottom status icons, kept left of the logo *****
     self._experimental_icon.set_visible(self._experimental_mode)
     self._mic_icon.set_visible(ui_state.recording_audio)
 
-    footer_rect = rl.Rectangle(self.rect.x + HOME_PADDING, self.rect.y + self.rect.height - 48, self.rect.width - HOME_PADDING, 48)
+    footer_rect = rl.Rectangle(self.rect.x + HOME_PADDING, self.rect.y + self.rect.height - FOOTER_HEIGHT,
+                               beside_width, FOOTER_HEIGHT)
     self._status_bar_layout.render(footer_rect)

@@ -2278,12 +2278,18 @@ def drive_home(params, run) -> dict:
           "version_rect": (version.rect.x, version.rect.y, version.rect.width, version.rect.height),
           "ip_rect": (ip.rect.x, ip.rect.y, ip.rect.width, ip.rect.height),
           "web_rect": (web.x, web.y, web.width, web.height), "symbol": symbol,
+          "symbol_source": (home._symbol_source.x, home._symbol_source.y, home._symbol_source.width, home._symbol_source.height),
+          "symbol_canvas": (home._symbol.width, home._symbol.height),
+          "tap_right_in": tap(web.x + web.width - 1, web.y + web.height / 2),
+          "tap_right_out": tap(web.x + web.width + 1, web.y + web.height / 2),
+          "tap_bottom_in": tap(web.x + web.width / 2, web.y + web.height - 1),
+          "tap_bottom_out": tap(web.x + web.width / 2, web.y + web.height + 1),
           "tap_symbol": tap(web.x + web.width / 2, web.y + web.height / 2),
           "tap_symbol_edge": tap(web.x + 2, web.y + web.height - 2),
           "tap_title": tap(title.rect.x + 20, title.rect.y + 20),
           "tap_version": tap(version.rect.x + 2, version.rect.y + 2),
           "tap_ip": tap(ip.rect.x + 2, ip.rect.y + 2),
-          "tap_below_symbol": tap(web.x + web.width / 2, web.y + web.height + 6)}
+          "tap_above_symbol": tap(web.x + web.width / 2, web.y - 6)}
 
 
 def drive_device_cards(run) -> dict:

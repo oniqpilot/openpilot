@@ -488,21 +488,21 @@ def test_left_open_through_an_interrupted_download_the_poll_offers_download_agai
   assert r["polled"] == ["IonpilotUpdateLayout", 0, "새 버전 있음", True, True]
 
 
-def test_mici_home_shows_the_name_once_beside_the_symbol_with_channel_and_version():
+def test_mici_home_shows_the_name_once_with_the_symbol_bottom_right_and_channel_and_version():
   r = drive("mici_home")
   assert r["title"] == "오닉파일럿"
   assert r["version"] == "Release 2026.12.4"
   assert [t for t in r["texts"] if "오닉파일럿" in t] == ["오닉파일럿"], "the name appears once"
   assert len(r["brand_draws"]) == 1, "one symbol on the screen: the footer copy is gone"
   mark_x, mark_y, mark_w, mark_h = r["symbol"]
-  title_x, title_y, _, title_h = r["title_rect"]
-  version_x, version_y, version_w, _ = r["version_rect"]
-  ip_x, _, ip_w, _ = r["ip_rect"]
-  assert mark_x == version_x == ip_x == 8
-  assert version_w == ip_w == 536 - 2 * 8
-  assert 0 < title_x - (mark_x + mark_w) <= 16
-  assert title_y <= mark_y < mark_y + mark_h <= min(title_y + title_h, version_y)
-  assert 40 <= mark_h <= 55
+  title_x, title_y, title_w, title_h = r["title_rect"]
+  version_x, version_y, version_w, version_h = r["version_rect"]
+  ip_x, ip_y, ip_w, ip_h = r["ip_rect"]
+  assert title_x == version_x == ip_x == 8, "the title starts at the left padding"
+  assert (mark_w, mark_h) == (120, 82)
+  assert mark_x + mark_w == 536 - 10 and mark_y + mark_h == 240 - 8, "bottom-right"
+  for x, y, w, h in (r["title_rect"], r["version_rect"], r["ip_rect"]):
+    assert x + w <= mark_x - 12 or y + h <= mark_y, "text stays clear of the symbol"
   assert r["ip_font"] < r["version_font"], "the IP line stays small"
   assert not [t for t in r["textures"] if "carrot" in t]
   assert not any("2025/11/28" in t or "14e868f" in t for t in r["texts"]), "date and commit moved to device info"
@@ -513,9 +513,12 @@ def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
   x, y, w, h = r["web_rect"]
   sx, sy, sw, sh = r["symbol"]
   assert x <= sx and y <= sy and sx + sw <= x + w and sy + sh <= y + h, "the tap target covers the whole mark"
-  assert x + w < 200, "the target stays on the left; the title and version keep tap-for-settings"
+  assert (x, y, w, h) == (sx, sy, sw, sh), "the hit-box is exactly the drawn mark: right/bottom edges do not grow"
+  assert r["tap_right_in"] == r["tap_bottom_in"] == "web"
+  assert r["tap_right_out"] == r["tap_bottom_out"] == "settings"
+  assert x > 536 / 2 and y > 240 / 2, "the target sits bottom-right; the title and version keep tap-for-settings"
   assert r["tap_symbol"] == "web" and r["tap_symbol_edge"] == "web"
-  assert r["tap_title"] == "settings" and r["tap_below_symbol"] == "settings"
+  assert r["tap_title"] == "settings" and r["tap_above_symbol"] == "settings"
   assert r["tap_version"] == r["tap_ip"] == "settings"
 
 
@@ -689,3 +692,20 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["onroad_first_frame"] == ["PhoneSetupGuide", True, True]
   assert r["ui_started"] is (onroad_signal == "standstill")
   assert r["completed_hidden"] and r["reset_visible"] and r["language_still_available"]
+
+
+def test_mici_home_symbol_crop_of_the_constructed_layout_covers_the_whole_mark():
+  from pathlib import Path
+
+  from PIL import Image
+
+  r = drive("mici_home")
+  image = Image.open(Path(__file__).parents[2] / "assets" / "ionpilot" / "symbol.png").convert("RGBA")
+  left, top, right, bottom = image.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+  canvas_w, canvas_h = r["symbol_canvas"]
+  sx, sy, sw, sh = r["symbol_source"]
+  scale = canvas_w / image.width
+  assert sx <= left * scale + 1 and sy <= top * scale + 1
+  assert sx + sw >= right * scale - 1 and sy + sh >= bottom * scale - 1
+  assert sx + sw <= canvas_w and sy + sh <= canvas_h
+  assert (sw, sh) == tuple(r["symbol"][2:]), "1:1 with the drawn size"
