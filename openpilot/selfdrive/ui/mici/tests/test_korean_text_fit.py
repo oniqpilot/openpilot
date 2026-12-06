@@ -74,6 +74,13 @@ def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
       assert_fit(toggle._label, 1)
       assert gui_label(rl.Rectangle(0, 0, 100, 22), "주소", 20) == "주소"
 
+      from openpilot.selfdrive.ui.mici.onroad import calibration_progress
+      with monkeypatch.context() as labels:
+        rendered = []
+        labels.setattr(calibration_progress, "gui_label", lambda *args, **kwargs: rendered.append(gui_label(*args, **kwargs)))
+        calibration_progress.draw_calibration_progress(rl.Rectangle(0, 0, 536, 240), 100)
+        assert rendered == ["100%", "보정 중"]
+
       commit = "커밋 1234567890"
       assert gui_label(rl.Rectangle(0, 0, 100, 30), commit, 19, elide_right=False) == commit
       assert gui_label(rl.Rectangle(0, 0, 100, 30), commit, 19).endswith("…")

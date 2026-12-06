@@ -186,6 +186,10 @@ msgstr "연결 중..."
 msgid "Calibrating"
 msgstr "캘리브레이션"
 
+#: openpilot/selfdrive/ui/mici/onroad/calibration_progress.py
+msgid "Camera calibration in progress"
+msgstr "보정 중"
+
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Calibration Incomplete"
 msgstr "캘리브레이션이 완료되지않았습니다"
