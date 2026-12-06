@@ -39,6 +39,49 @@ def definitions():
   return {item["name"]: item for item in json.loads(path.read_text())["params"]}
 
 
+@pytest.fixture
+def store(monkeypatch, definitions, tmp_path):
+  class Store:
+    def __init__(self):
+      self.values = {}
+      self.writes = []
+      self.failure = lambda *_: False
+
+    def get(self, key):
+      return self.values.get(key)
+
+    def get_param_path(self, key):
+      return str(tmp_path / key)
+
+    def remove(self, key):
+      self.values.pop(key)
+
+    def write(self, params, key, value, definition):
+      assert params is self
+      assert definition is definitions.get(key)
+      self.writes.append(key)
+      if not self.failure(key, value):
+        self.values[key] = value
+
+  fake = Store()
+  monkeypatch.setattr(routes, "HAS_PARAMS", True)
+  monkeypatch.setattr(routes, "Params", lambda: fake)
+  monkeypatch.setattr(routes, "selectable", lambda car: car == "Hyundai Ioniq 9")
+  monkeypatch.setattr(routes, "_car_selection_error", lambda request: None)
+  monkeypatch.setattr(routes, "get_settings_cached", lambda: ({}, {}, definitions, []))
+  monkeypatch.setattr(routes, "put_typed", fake.write)
+  monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: None)
+  return fake
+
+
+async def apply(**payload):
+  app = web.Application()
+  routes.register(app)
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post("/api/intro/apply_preset", json=payload)
+    return response.status, await response.json()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("car", "name", "resolved", "expected"), [
   ("Hyundai Ioniq 9", "radar_long", "ioniq9_adas", IONIQ9_ADAS),
@@ -49,27 +92,77 @@ def definitions():
   ("Hyundai Ioniq 9", "camera_long", None, {}),
   ("Hyundai Ioniq 5 (with HDA II) 2022-24", "ioniq9_adas", None, {}),
 ])
-async def test_apply_preset_uses_stored_car_and_clamps_to_catalog(monkeypatch, definitions, car, name, resolved, expected):
-  writes = {}
-
-  def write(param, value, definition):
-    assert definition is definitions[param]
-    assert definition["min"] <= value <= definition["max"]
-    writes[param] = value
-
-  monkeypatch.setattr(routes, "HAS_PARAMS", True)
-  monkeypatch.setattr(routes, "get_param_value", lambda *args: car)
-  monkeypatch.setattr(routes, "get_settings_cached", lambda: ({}, {}, definitions, []))
-  monkeypatch.setattr(routes, "set_param_value", write)
-
-  app = web.Application()
-  routes.register(app)
-  async with TestClient(TestServer(app)) as client:
-    response = await client.post("/api/intro/apply_preset", json={"preset": name})
-    result = await response.json()
-    assert response.status == (200 if resolved else 400)
+async def test_apply_preset_uses_stored_car_and_validates_catalog(store, car, name, resolved, expected):
+  store.values = {"CarSelected3": car}
+  status, result = await apply(preset=name)
+  assert status == (200 if resolved else 400)
   if resolved:
     assert result == {"ok": True, "preset": resolved, "applied": expected, "failed": {}}
   else:
     assert result["ok"] is False
-  assert writes == expected
+  assert store.values == {"CarSelected3": car, **expected}
+
+
+@pytest.mark.asyncio
+async def test_selection_writes_requested_car_after_preset(store):
+  store.values = {"CarSelected3": "MOCK"}
+  status, result = await apply(car="Hyundai Ioniq 9", preset="radar_long", hda=0)
+  assert status == 200
+  assert result["applied"] == IONIQ9_ADAS
+  assert store.values == {"CarSelected3": "Hyundai Ioniq 9", **IONIQ9_ADAS}
+  assert store.writes == [*IONIQ9_ADAS, "CarSelected3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_key", ["SpeedFromPCM", "CarSelected3"])
+@pytest.mark.parametrize("silent", [False, True])
+async def test_selection_rolls_back_existing_and_missing_values_on_write_failure(store, fail_key, silent):
+  before = {"CarSelected3": "MOCK", "HyundaiCameraSCC": 0}
+  store.values = dict(before)
+
+  def failure(key, value):
+    if key != fail_key:
+      return False
+    if silent:
+      return True
+    raise OSError("injected write failure")
+
+  store.failure = failure
+  status, result = await apply(car="Hyundai Ioniq 9", preset="radar_long")
+  assert status == 500
+  assert result["ok"] is False
+  assert store.values == before
+
+
+@pytest.mark.asyncio
+async def test_preset_only_rolls_back_on_write_failure(store):
+  before = {"CarSelected3": "Hyundai Ioniq 9", "HyundaiCameraSCC": 0, "CanfdHDA2": 0}
+  store.values = dict(before)
+  store.failure = lambda key, value: key == "CanfdHDA2"
+  status, _ = await apply(preset="radar_long")
+  assert status == 500
+  assert store.values == before
+
+
+@pytest.mark.asyncio
+async def test_invalid_preset_value_writes_nothing(monkeypatch, store):
+  monkeypatch.setattr(routes, "resolve_connection_preset", lambda *args, **kwargs: (
+    "ioniq9_adas", {"HyundaiCameraSCC": 1, "CanfdHDA2": 4},
+  ))
+  status, _ = await apply(car="Hyundai Ioniq 9", preset="radar_long")
+  assert status == 500
+  assert not store.writes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("car", "preset", "guard", "expected"), [
+  ("Hyundai Ioniq 5", "radar_long", None, 400),
+  ("Hyundai Ioniq 9", "camera_long", None, 400),
+  ("Hyundai Ioniq 9", "stock", None, 400),
+  ("Hyundai Ioniq 9", "radar_long", "ignition on", 409),
+])
+async def test_rejected_selection_writes_nothing(monkeypatch, store, car, preset, guard, expected):
+  monkeypatch.setattr(routes, "_car_selection_error", lambda request: guard)
+  status, _ = await apply(car=car, preset=preset)
+  assert status == expected
+  assert not store.writes

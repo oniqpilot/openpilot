@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from typing import Dict
 
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, IONIQ9
+
 # Param -> value. Keys must exist in selfdrive/carrot_settings.json so the
 # clamp in services.params can validate them.
 PRESETS: Dict[str, Dict[str, int]] = {
@@ -83,3 +85,14 @@ def get_preset(name: str) -> Dict[str, int] | None:
   key = str(name or "").strip()
   values = IONIQ9_ADAS if key == IONIQ9_ADAS_PRESET else PRESETS.get(key)
   return dict(values) if values else None
+
+
+def resolve_connection_preset(
+  car: str | None, name: object, *, allow_stock: bool = False,
+) -> tuple[str, dict[str, int]] | None:
+  """Resolve an offered connection to its vehicle-specific values."""
+  if not isinstance(name, str) or (name not in CONNECTION_PRESETS and not (allow_stock and name == "stock")):
+    return None
+  resolved = IONIQ9_ADAS_PRESET if car == IONIQ9 and name == "radar_long" else name
+  values = get_preset(resolved)
+  return (resolved, values) if values is not None else None

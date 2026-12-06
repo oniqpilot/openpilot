@@ -42,6 +42,7 @@ def _load_presets() -> Any:
 
 _presets = _load_presets()
 PRESET_NAMES: tuple[str, ...] = _presets.PRESET_NAMES
+resolve_connection_preset = _presets.resolve_connection_preset
 
 
 def _clamped(param: str, value: Any) -> tuple[Any, dict[str, Any] | None]:

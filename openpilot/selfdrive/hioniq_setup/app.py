@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.intro import PRESET_NAMES, legal_notice, preset_writes
+from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
 
 IDLE_S = 15 * 60
 MAX_BODY = 4096
@@ -76,7 +76,9 @@ def _hda(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[W
   if maker_of(car) in HDA_MAKERS:
     if type(value) is not int or value not in (0, 1):
       raise Invalid("hda", "hda must be 0 or 1 for this car")
-    return [("CanfdHDA2", value, _put_int)]
+    resolved = resolve_connection_preset(car, body["preset"])
+    hda = resolved[1].get("CanfdHDA2", value) if resolved else value
+    return [("CanfdHDA2", hda, _put_int)]
   if value is not None:
     raise Invalid("hda", "hda must be null for this car")
   return []
@@ -84,9 +86,10 @@ def _hda(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[W
 
 def _preset(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[Write]:
   """A preset NAME, for every car as on the web; its values come from the web's presets.py (intro.py)."""
-  if value not in PRESET_NAMES:
-    raise Invalid("preset", f"preset must be one of {', '.join(PRESET_NAMES)}")
-  return preset_writes(value)
+  resolved = resolve_connection_preset(body["car"], value)
+  if resolved is None:
+    raise Invalid("preset", "지원하는 연결 방법을 선택하세요.")
+  return [write for write in preset_writes(resolved[0]) if write[0] != "CanfdHDA2"]
 
 
 FIELDS: dict[str, Callable[[Any, dict[str, Any], dict[str, list[str]]], list[Write]]] = {

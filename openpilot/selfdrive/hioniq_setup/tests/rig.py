@@ -18,7 +18,7 @@ HKG = "Hyundai Sonata 2020"
 OTHER = "Toyota Corolla 2020"
 MODEL_X = "Tesla Model X (with HW4) 2024"
 SMALL_LIST = [HKG, "Kia EV6 2022", "Genesis G80 2018", OTHER, MODEL_X]
-GOOD = {"language": "main_ko", "car": HKG, "hda": 1, "preset": "camera_long"}
+GOOD = {"language": "main_ko", "car": HKG, "hda": 1, "preset": "radar_long"}
 PRESET_KEYS = ["HyundaiCameraSCC", "SpeedFromPCM", "DriverMonitoringMode", "EnableRadarTracks", "EnableCornerRadar",
                "AutoCruiseControl", "AutoEngage"]
 WRITTEN = ["LanguageSetting", "CarSelected3", "CanfdHDA2", *PRESET_KEYS]

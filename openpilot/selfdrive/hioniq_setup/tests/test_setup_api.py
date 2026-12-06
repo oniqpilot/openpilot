@@ -14,8 +14,6 @@ from openpilot.selfdrive.hioniq_setup.tests.rig import (AUTH, FIXTURE_NAMES, GOO
 # The web's presets.py table, written out here so a test fails if either side changes it.
 PRESETS = {
   "radar_long": [1, 0, 0, 0, 1, 1, 2],
-  "camera_long": [1, 0, 0, 0, 0, 1, 2],
-  "stock": [0, 2, 0, 0, 0, 0, 2],
 }
 
 
@@ -42,7 +40,7 @@ def test_a_valid_hkg_apply_writes_exactly_the_setting_keys_and_the_preset():
   assert rig.record.done()
 
 
-@pytest.mark.parametrize("preset", list(PRESETS))
+@pytest.mark.parametrize("preset", ["radar_long"])
 def test_each_preset_writes_the_web_values_as_ints(preset):
   rig = Rig()
   assert rig.apply(with_(preset=preset)) == (200, {"ok": True, "written": WRITTEN})
@@ -62,7 +60,7 @@ def test_an_unknown_preset_is_a_400_and_nothing_is_written(preset):
 def test_a_car_of_another_maker_takes_a_null_hda_and_leaves_it_alone():
   rig = Rig()
   rig.params.values["CanfdHDA2"] = 1
-  status, body = rig.apply(with_(language="main_en", car=OTHER, hda=None, preset="stock"))
+  status, body = rig.apply(with_(language="main_en", car=OTHER, hda=None, preset="radar_long"))
   assert (status, body) == (200, {"ok": True, "written": ["LanguageSetting", "CarSelected3", *PRESET_KEYS]})
   assert rig.params.values["CanfdHDA2"] == 1
 
@@ -449,7 +447,7 @@ def test_an_apply_that_waited_out_another_apply_gets_a_410_and_the_first_values_
   rig = Rig()
   gate = None
   first_body = json.dumps(GOOD).encode()
-  second = {"language": "main_en", "car": OTHER, "hda": None, "preset": "stock"}
+  second = {"language": "main_en", "car": OTHER, "hda": None, "preset": "radar_long"}
 
   async def scenario(client):
     nonlocal gate
@@ -554,3 +552,29 @@ def test_a_transport_error_while_sending_the_200_still_closes_the_window(monkeyp
   assert rig.params.values["CarSelected3"] == HKG and rig.params.values["CanfdHDA2"] == 1
   assert rig.params.values["HioniqSetupOpen"] is False
   assert rig.closed == ["applied"]
+
+
+@pytest.mark.parametrize("preset", ["camera_long", "stock", "ioniq9_adas"])
+def test_phone_rejects_disabled_connection_presets_before_writing(preset):
+  rig = Rig()
+  before = rig.snapshot()
+  status, body = rig.apply(with_(preset=preset))
+  assert status == 400 and body["field"] == "preset"
+  assert rig.snapshot() == before
+
+
+@pytest.mark.parametrize("preset", ["radar_long"])
+@pytest.mark.parametrize("hda", [0, 1])
+def test_phone_ioniq9_adas_uses_vehicle_defaults_once(preset, hda):
+  car = "Hyundai Ioniq 9"
+  rig = Rig(names=[car])
+  before = rig.snapshot()
+  status, body = rig.apply(with_(car=car, hda=hda, preset=preset))
+  assert status == 200
+  assert body["written"].count("CanfdHDA2") == 1
+  assert set(body["written"]) == {"LanguageSetting", "CarSelected3", "CanfdHDA2", "HyundaiCameraSCC", "SpeedFromPCM", "EnableRadarTracks"}
+  assert {key: rig.params.values[key] for key in ("CanfdHDA2", "HyundaiCameraSCC", "SpeedFromPCM", "EnableRadarTracks")} == {
+    "CanfdHDA2": 1, "HyundaiCameraSCC": 1, "SpeedFromPCM": 0, "EnableRadarTracks": 0,
+  }
+  for key in ("EnableCornerRadar", "AutoCruiseControl", "AutoEngage", "DriverMonitoringMode"):
+    assert rig.params.values.get(key) == before.get(key)

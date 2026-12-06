@@ -264,7 +264,7 @@ def test_unresolvable_car_is_rejected_without_writes(monkeypatch):
   monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
 
   async def body():
-    return {'name': 'CarSelected3', 'value': 'Obsolete Unsupported Car'}
+    return {'name': 'CarSelected3', 'value': 'Hyundai Ioniq 9'}
 
   response = asyncio.run(params.api_param_set(SimpleNamespace(json=body)))
   assert response.status == 400
@@ -330,3 +330,12 @@ def test_non_allowlisted_write_preserves_existing_selection(monkeypatch):
   assert response.status == 400
   assert "지원하는 차량" in json.loads(response.body)["error"]
   assert stored == before
+
+
+def test_allowed_car_with_unresolved_platform_is_hidden(monkeypatch, tmp_path):
+  source = tmp_path / "SupportedCars"
+  source.write_text("Hyundai Ioniq 9\n")
+  monkeypatch.setattr(cars, "SUPPORTED_CAR_GLOB", str(source))
+  monkeypatch.setattr(cars, "SUPPORTED_CAR_BRANDS", ())
+  monkeypatch.setattr(cars, "resolves", lambda name: False)
+  assert cars.load_supported_cars()[1] == {}

@@ -2,28 +2,29 @@
 
   GET  /api/intro/state          is the intro due? (also exposed via bootstrap)
   POST /api/intro/complete       record completion
-  POST /api/intro/apply_preset   apply one driving-control preset in one shot
+  POST /api/intro/apply_preset   apply driving settings and save the selected car
   POST /api/intro/reset          clear the flag (debug / "show intro again")
 
 Everything else the intro needs already exists:
   GET  /api/cars                 features/cars.py
-  POST /api/param_set            features/params.py      (car, HDA)
   POST /api/web_settings         features/web_settings.py (language)
   POST /api/params_restore       features/params.py      (backup restore)
   POST /api/reboot               features/system.py
 """
 from __future__ import annotations
 
-import asyncio
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable
 
-from ...services.params import HAS_PARAMS, clamp_numeric, get_param_value, set_param_value
+from ...services.param_changes import append_param_change
+from ...services.params import HAS_PARAMS, Params, put_typed
 from ...services.settings import get_settings_cached
-from .presets import IONIQ9_ADAS_PRESET, PRESET_NAMES, get_preset
+from ..params import _car_selection_error
+from .presets import HDA_PARAM, resolve_connection_preset
 from .state import (
   REASON_FINISHED,
   intro_bootstrap,
@@ -32,44 +33,53 @@ from .state import (
 )
 
 
-def _clamped(name: str, value: Any) -> Any:
-  """Same clamp features/params.py:api_param_set applies, so a preset can
-  never write a value the settings UI would reject."""
+def _apply_selection(request: web.Request, params: Any, values: dict[str, int], car: str | None) -> str | None:
+  _, _, settings, _ = get_settings_cached()
+  for key, value in values.items():
+    setting = settings.get(key)
+    if setting is None or not setting["min"] <= value <= setting["max"]:
+      raise ValueError(f"Invalid preset value for {key}")
+
+  # Write the car last. It is the marker the next page load uses to decide
+  # whether to prompt for setup. Verify each native write, including rollback.
+  changes: dict[str, int | str] = dict(values)
+  if car is not None:
+    changes["CarSelected3"] = car
+  previous = {key: params.get(key) for key in changes}
+  for key, value in previous.items():
+    if value is None and Path(params.get_param_path(key)).exists():
+      raise ValueError(f"Cannot snapshot {key}")
+  if car is not None and (error := _car_selection_error(request)):
+    return error
+
+  attempted = []
   try:
-    _, _, by_name, _ = get_settings_cached()
-    p = by_name.get(name)
-  except Exception:
-    p = None
-  if p is None:
-    return value, None
-  try:
-    if isinstance(p.get("min"), (int, float)) and isinstance(p.get("max"), (int, float)):
-      fv = clamp_numeric(float(value), p)
-      if all(isinstance(p.get(k), int) for k in ("min", "max", "default")):
-        return int(round(fv)), p
-      return fv, p
-  except Exception:
-    pass
-  return value, p
+    for key, value in changes.items():
+      attempted.append(key)
+      put_typed(params, key, value, settings.get(key))
+      if params.get(key) != value:
+        raise OSError(f"Could not save {key}")
+  except Exception as exc:
+    rollback_failed = []
+    for key in reversed(attempted):
+      value = previous[key]
+      try:
+        if params.get(key) != value:
+          if value is None:
+            params.remove(key)
+          else:
+            put_typed(params, key, value, settings.get(key))
+          if params.get(key) != value:
+            raise OSError(f"Could not restore {key}")
+      except Exception:
+        rollback_failed.append(key)
+    if rollback_failed:
+      raise OSError(f"{exc}; rollback failed: {', '.join(rollback_failed)}") from exc
+    raise
 
-
-def _apply_preset_sync(name: str) -> Dict[str, Any]:
-  """Write every param of the preset. Runs in a thread — Params writes hit
-  the filesystem and would otherwise block the event loop."""
-  values = get_preset(name)
-  if values is None:
-    raise ValueError(f"unknown preset: {name}")
-
-  applied: Dict[str, Any] = {}
-  failed: Dict[str, str] = {}
-  for param, raw in values.items():
-    try:
-      value, p = _clamped(param, raw)
-      set_param_value(param, value, p)
-      applied[param] = value
-    except Exception as exc:
-      failed[param] = str(exc)
-  return {"applied": applied, "failed": failed}
+  if car is not None and previous["CarSelected3"] != car:
+    append_param_change("CarSelected3", previous["CarSelected3"], car)
+  return None
 
 
 async def api_state(_request: web.Request) -> web.Response:
@@ -108,30 +118,35 @@ async def api_apply_preset(request: web.Request) -> web.Response:
   except Exception:
     return web.json_response({"ok": False, "error": "invalid json"}, status=400)
 
-  preset = str((body or {}).get("preset") or "").strip()
-  if preset == "camera_long" and preset not in CONNECTION_PRESETS:
-    return web.json_response({"ok": False, "error": "카메라 연결은 준비 중입니다."}, status=400)
-  if preset not in PRESET_NAMES or (preset not in CONNECTION_PRESETS and preset != "stock"):
-    return web.json_response(
-      {"ok": False, "error": f"unknown preset: {preset}", "known": sorted(CONNECTION_PRESETS | {"stock"})},
-      status=400,
-    )
-
+  if not isinstance(body, dict):
+    return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+  requested = str(body.get("preset") or "").strip()
+  has_car = "car" in body
   try:
-    if preset == "radar_long" and get_param_value("CarSelected3", "") == IONIQ9:
-      preset = IONIQ9_ADAS_PRESET
-    result = await asyncio.to_thread(_apply_preset_sync, preset)
+    car = body.get("car")
+    if has_car and (not isinstance(car, str) or not selectable(car)):
+      return web.json_response({"ok": False, "error": "지원하는 차량 목록에서 차량을 선택하세요."}, status=400)
+    params = Params()
+    selection = resolve_connection_preset(car if has_car else params.get("CarSelected3"), requested, allow_stock=not has_car)
+    if selection is None:
+      message = "카메라 연결은 준비 중입니다." if requested == "camera_long" else "지원하는 연결 방식을 선택하세요."
+      return web.json_response({"ok": False, "error": message, "known": sorted(CONNECTION_PRESETS)}, status=400)
+
+    preset, values = selection
+    hda = body.get("hda")
+    if hda is not None and HDA_PARAM not in values:
+      if not has_car or car.split(" ", 1)[0] not in ("Hyundai", "Kia", "Genesis") or type(hda) is not int or hda not in (0, 1):
+        return web.json_response({"ok": False, "error": "지원하는 주행 보조 세대를 선택하세요."}, status=400)
+      values[HDA_PARAM] = hda
+
+    # Keep the transaction on the event loop alongside the other web Param
+    # writers so another request cannot interleave with this snapshot/rollback.
+    error = _apply_selection(request, params, values, car if has_car else None)
+    if error:
+      return web.json_response({"ok": False, "error": error}, status=409)
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)
-
-  # Report partial failure honestly rather than claiming success — these are
-  # vehicle control params and the caller needs to know if one did not land.
-  if result["failed"]:
-    return web.json_response(
-      {"ok": False, "error": "some params failed", "preset": preset, **result},
-      status=500,
-    )
-  return web.json_response({"ok": True, "preset": preset, **result})
+  return web.json_response({"ok": True, "preset": preset, "applied": values, "failed": {}})
 
 
 def register(app: web.Application) -> None:
