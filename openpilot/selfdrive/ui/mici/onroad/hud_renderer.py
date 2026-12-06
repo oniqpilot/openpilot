@@ -470,12 +470,9 @@ class HudRenderer(Widget):
 
     self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y, compact=compact_wheel)
     if self._can_draw_top_icons:
-      if self._compact_cruise_animation:
-        # Keep the lamp above the pairing instructions. A full-width device
-        # message uses this row, so put the lamp below the wheel instead.
-        lamp_x = rect.x + (12 if badge_bottom else 95)
-        lamp_y = rect.y + (88 if badge_bottom else 50)
-        if self._draw_traffic_light_info(int(lamp_x), int(lamp_y), lamp_size=12):
+      # The compact countdown fits above pairing only without a wide device badge.
+      if self._compact_cruise_animation and not badge_bottom:
+        if self._draw_traffic_light_info(int(rect.x + 95), int(rect.y + 50), lamp_size=12):
           return
       self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_top=rect.y + max(STATUS_BOTTOM + 2, badge_bottom + 2),
                                  info_right=rect.x + rect.width - 24 - RIGHT_BADGE_WIDTH - 8, compact=compact_wheel)
@@ -658,7 +655,7 @@ class HudRenderer(Widget):
     lamp_size = 12 if compact else 24
     traffic_y = max(pos_y, int(info_top) + lamp_size)
 
-    if self._draw_traffic_light_info(traffic_x, traffic_y, lamp_size):
+    if not self._compact_cruise_animation and self._draw_traffic_light_info(traffic_x, traffic_y, lamp_size):
       return
 
     # --------------------------------------------------------------------------

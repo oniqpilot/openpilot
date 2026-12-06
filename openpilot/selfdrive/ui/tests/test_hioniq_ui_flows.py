@@ -112,12 +112,24 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
   pairing_frame = result["pairing-countdown"]["carrot"]
   _, lamp_top, _, lamp_height = pairing_frame["countdowns"][0]
   hint = pairing_frame["pairing"][0]
-  assert lamp_top + lamp_height < hint[1]
-  wide_frame = result["mixed"]["carrot"]
-  badge = wide_frame["badges"][0]
-  lamp, = wide_frame["countdowns"]
-  assert badge[1] + badge[3] < lamp[1]
-  assert lamp[0] + lamp[2] < wide_frame["pairing"][0][0]
+  assert lamp_top + lamp_height <= hint[1]
+  (seconds,) = [label for label in pairing_frame["styled_labels"] if label[0] == "8"]
+  assert seconds[2] + seconds[4] <= hint[1]
+
+  wide_carrot = result["mixed"]["carrot"]
+  badge, = wide_carrot["badges"]
+  qr, = wide_carrot["qr"]
+  s3, = wide_carrot["s3"]
+  assert badge[1] + badge[3] <= min(qr[1], s3[1])
+  assert [label[0] for label in wide_carrot["styled_labels"]] == ["브레이크 홀드"]
+  assert not wide_carrot["countdowns"]  # the count would cover the brake-hold label
+
+  wide_mici = result["mixed"]["mici"]
+  badge, = wide_mici["badges"]
+  vision, = wide_mici["vision"]
+  assert badge[1] + badge[3] <= vision[1]
+  assert len(wide_mici["countdowns"]) == 1
+  assert [label[0] for label in wide_mici["styled_labels"]].count("8") == 1
   confidence_x, confidence_y, radius = result["red"]["mici"]["confidence"][0]
   assert 476 <= confidence_x - radius < confidence_x + radius <= 536
   assert 0 <= confidence_y - radius < confidence_y + radius <= 240

@@ -215,12 +215,15 @@ def drive_mici_traffic_light(params):
   from pytest import MonkeyPatch
 
   from openpilot.cereal import messaging
+  from openpilot.selfdrive.ui import b1_badge
   from openpilot.selfdrive.ui.mici.layouts import hioniq_connect
   from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
-  from openpilot.selfdrive.ui.mici.onroad import confidence_ball, traffic_light
+  from openpilot.selfdrive.ui.mici.onroad import confidence_ball, hud_renderer, traffic_light
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
   from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
   from openpilot.system.ui.lib.application import gui_app
+  from openpilot.system.ui.lib.multilang import tr
+  from openpilot.system.ui.lib.text_draw import get_text_draw_pos
 
   params.put("CarSelected3", "test vehicle")
   params.put_int("TrafficLightDetectMode", 0)
@@ -269,6 +272,9 @@ def drive_mici_traffic_light(params):
   draw_pairing_label = hioniq_connect.gui_label
   jetson_text = "Jetson 업데이트 필요 · 인터넷 연결 대기"
   panel = screen._onroad_layout
+  draw_qr = panel._qr.render
+  draw_styled_text = hud_renderer.draw_text_ui_style
+  brake_hold_label = tr("brake hold")
 
   def record_label(rect, *args):
     text = gui_label(rect, *args)
@@ -278,6 +284,10 @@ def drive_mici_traffic_light(params):
   def record_rect(rect, roundness, segments, color):
     if color.a == 150 and rect.y in (12, 36):  # right-side GPU/Jetson badge background
       badges.append((rect.x, rect.y, rect.width, rect.height))
+    elif color.a == 220 and (color.r, color.g, color.b) == (10, 18, 25):
+      s3_rects.append((rect.x, rect.y, rect.width, rect.height))
+    elif color.a == 190 and rect.width == 84 and rect.height == 78:
+      vision_cards.append((rect.x, rect.y, rect.width, rect.height))
     return draw_rounded(rect, roundness, segments, color)
 
   def record_text(font, text, pos, size, spacing, color):
@@ -294,12 +304,30 @@ def drive_mici_traffic_light(params):
     pairing.append((rect.x, rect.y, rect.width, rect.height))
     return draw_pairing_label(rect, text, *args, **kwargs)
 
+  def record_qr(rect):
+    rendered = draw_qr(rect)
+    if rendered:
+      qr_rects.append((rect.x, rect.y, rect.width, rect.height))
+    return rendered
+
+  def record_styled_text(text, x, y, size, color, **kwargs):
+    if text in ("8", brake_hold_label):
+      left, top, measured = get_text_draw_pos(kwargs["font"], text, x, y, size, kwargs["align"], kwargs["y_offset"])
+      outline = kwargs["border_width"]
+      shadow = kwargs["shadow_offset"]
+      styled_labels.append((text, left - outline, top - outline, measured.x + outline + shadow, measured.y + outline + shadow))
+    return draw_styled_text(text, x, y, size, color, **kwargs)
+
   def record_confidence(x, y, radius, *colors):
     balls.append((x, y, radius))
     return draw_confidence(x, y, radius, *colors)
 
   with MonkeyPatch.context() as patch:
     patch.setattr(traffic_light, "gui_label", record_label)
+    patch.setattr(hud_renderer, "draw_text_ui_style", record_styled_text)
+    patch.setattr(panel._qr, "render", record_qr)
+    patch.setattr(b1_badge, "status", lambda _: "ready")
+    patch.setattr(b1_badge, "_next", 0)
     patch.setattr(rl, "draw_rectangle_rounded", record_rect)
     patch.setattr(rl, "draw_text_ex", record_text)
     patch.setattr(rl, "draw_circle", record_circle)
@@ -322,6 +350,8 @@ def drive_mici_traffic_light(params):
         params.put_int("TrafficLightDetectMode", 2)
         time.sleep(0.55)  # exercise the live setting refresh in both widgets
       ui_state.usbgpu_active = name != "mixed"
+      ui_state.share_data = name == "mixed"
+      car_state.carState.brakeHoldActive = name == "mixed"
       ui_state.jetlink_badge = (jetson_text, "loading") if name == "mixed" else None
       ui_state.status = UIStatus.ENGAGED if active else UIStatus.DISENGAGED
       panel._next_setup_check = 0
@@ -347,6 +377,7 @@ def drive_mici_traffic_light(params):
           msg.logMonoTime = int(now * 1e9)
         ui_state.sm.update_msgs(now, [msg.as_reader() for msg in messages])
         labels, badges, jetson, countdowns, pairing, balls = [], [], [], [], [], []
+        qr_rects, s3_rects, vision_cards, styled_labels = [], [], [], []
         rl.begin_drawing()
         try:
           rl.clear_background(rl.BLACK)
@@ -369,7 +400,8 @@ def drive_mici_traffic_light(params):
             alert_labels.append(("".join(label.rendered_lines), label.rect.y,
                                  label.get_content_height(int(label.rect.width))))
         out[name][view] = {"labels": labels, "badges": badges, "alerts": alert_labels,
-                           "jetson": jetson, "countdowns": countdowns, "pairing": pairing, "confidence": balls}
+                           "jetson": jetson, "countdowns": countdowns, "pairing": pairing, "confidence": balls,
+                           "qr": qr_rects, "s3": s3_rects, "vision": vision_cards, "styled_labels": styled_labels}
   normal.close()
   return out
 
