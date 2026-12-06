@@ -5,13 +5,14 @@ import json
 from contextlib import contextmanager
 from threading import RLock
 
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9_PLATFORM, VEHICLE_DEFAULTS
+
 RESULT_KEY = "Ioniq9LinkCheckResult"
 MAX_MESSAGE = 8192
 FRESH_MS = 300_000
 ADAS_SETTINGS = {
   "HyundaiCameraSCC": 1,
-  "CanfdHDA2": 1,
-  "SpeedFromPCM": 0,
+  **VEHICLE_DEFAULTS[IONIQ9_PLATFORM],
   "EnableRadarTracks": 0,
 }
 CAPTURE_SETTINGS = frozenset(ADAS_SETTINGS) | {

@@ -36,6 +36,9 @@ class MemoryParams:
   def get(self, key: str) -> Any:
     return self.values.get(key)
 
+  def remove(self, key: str) -> None:
+    self.values.pop(key, None)
+
   def get_type(self, key: str) -> ParamKeyType:
     return TYPES[key]
 

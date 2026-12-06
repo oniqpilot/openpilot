@@ -1,0 +1,17 @@
+# Ioniq 9 vehicle defaults
+
+Choosing the Ioniq 9 saves the car together with `CanfdHDA2=1` (HDA II)
+and `SpeedFromPCM=0` (openpilot longitudinal control with curve and camera
+deceleration). In the web picker and intro this happens as soon as the car
+is selected. Hioniq phone setup saves the car and connection in one request.
+
+The connection step sets `HyundaiCameraSCC` and `EnableRadarTracks`. The
+current ADAS preset reasserts the two vehicle defaults. If a camera harness
+requires a different HDA generation or longitudinal policy, its connection
+preset can override either baseline value.
+
+Existing settings are retained on boot and update. Connection check reports
+stored values that differ from the vehicle defaults as read-only guidance.
+With the vehicle parked, reselect the Ioniq 9 from Tools → Vehicle Selection
+to reapply them. Select ADAS in the connection step to restore its SCC and
+radar track values as well.

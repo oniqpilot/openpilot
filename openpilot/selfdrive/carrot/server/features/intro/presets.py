@@ -27,13 +27,11 @@ preset includes HDA2 because that platform uses HDA II with LFA2.
 """
 from __future__ import annotations
 
-from typing import Dict
-
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, IONIQ9, IONIQ9_PLATFORM, VEHICLE_DEFAULTS
 
 # Param -> value. Keys must exist in selfdrive/carrot_settings.json so the
 # clamp in services.params can validate them.
-PRESETS: Dict[str, Dict[str, int]] = {
+PRESETS: dict[str, dict[str, int]] = {
   "radar_long": {
     "HyundaiCameraSCC": 1,   # 1: long-con vehicle (interface.py forces OP long)
     "SpeedFromPCM": 0,       # 0: curve/camera decel + long
@@ -71,8 +69,7 @@ PRESET_NAMES = tuple(PRESETS.keys())
 IONIQ9_ADAS_PRESET = "ioniq9_adas"
 IONIQ9_ADAS = {
   "HyundaiCameraSCC": 1,
-  "CanfdHDA2": 1,
-  "SpeedFromPCM": 0,
+  **VEHICLE_DEFAULTS[IONIQ9_PLATFORM],
   "EnableRadarTracks": 0,
 }
 
@@ -80,7 +77,7 @@ IONIQ9_ADAS = {
 HDA_PARAM = "CanfdHDA2"
 
 
-def get_preset(name: str) -> Dict[str, int] | None:
+def get_preset(name: str) -> dict[str, int] | None:
   """Return a copy of the preset, or None when the name is unknown."""
   key = str(name or "").strip()
   values = IONIQ9_ADAS if key == IONIQ9_ADAS_PRESET else PRESETS.get(key)

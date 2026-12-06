@@ -10,7 +10,7 @@
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
  *
  * 차량 목록은 기존 ensureCarsLoaded()의 CARS 캐시를 공유한다.
- * 차량 선택과 HDA는 최종 apply_preset 요청에 포함한다.
+ * 차량 선택은 연결 설정 전에 저장한다.
  */
 
 globalThis.CarrotIntroApi = (() => {
@@ -34,21 +34,28 @@ globalThis.CarrotIntroApi = (() => {
     ? previewResult("set_language")
     : postJson("/api/web_settings", { web_language: lang });
 
-  /* 차량과 HDA는 화면 상태에만 보관한다. 최종 적용 요청에서 서버가
-     차량과 연결 기본값을 함께 검증한 뒤 저장한다. */
+  function publishSelection(car, applied, source) {
+    for (const [name, value] of Object.entries(applied)) {
+      window.dispatchEvent(new CustomEvent("carrot:paramchange", { detail: { name, value, source } }));
+    }
+    applyCurrentCarLabel(stripMaker(car, car.split(" ", 1)[0]));
+  }
+
+  async function selectCar(car) {
+    if (isPreview()) return previewResult("select_car");
+    const source = CarrotIntro.ctx.carOnly ? "web_ui" : "intro";
+    const result = await postJson("/api/param_set", { name: "CarSelected3", value: car, source });
+    publishSelection(car, { CarSelected3: car, ...result.applied }, source);
+    return result;
+  }
+
   async function applyPreset(preset) {
     if (isPreview()) return previewResult("apply_preset");
     const { car, hda } = CarrotIntro.ctx;
     const result = await postJson("/api/intro/apply_preset", {
       preset, car, ...(hda == null ? {} : { hda }),
     });
-    const applied = { CarSelected3: car, ...(result.applied || {}) };
-    for (const [name, value] of Object.entries(applied)) {
-      window.dispatchEvent(new CustomEvent("carrot:paramchange", {
-        detail: { name, value, source: "intro" },
-      }));
-    }
-    applyCurrentCarLabel(stripMaker(applied.CarSelected3, applied.CarSelected3.split(" ", 1)[0]));
+    publishSelection(car, result.applied || {}, "intro");
     return result;
   }
 
@@ -70,5 +77,5 @@ globalThis.CarrotIntroApi = (() => {
     return j;
   }
 
-  return { isPreview, setLanguage, applyPreset, complete, restoreFile };
+  return { isPreview, setLanguage, selectCar, applyPreset, complete, restoreFile };
 })();

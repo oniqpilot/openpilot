@@ -54,14 +54,23 @@ def test_car_prompt_survives_existing_install(monkeypatch, selected, expected, c
 ])
 @pytest.mark.parametrize('selected', ['Hyundai Ioniq 9', 'Obsolete Unsupported Car'])
 async def test_car_write_validates_model_at_any_vehicle_state(monkeypatch, services, engaged, selected):
-  monkeypatch.setattr(params, 'get_settings_cached', lambda: ({}, {}, {}, []))
-  monkeypatch.setattr(params, 'get_param_values', lambda *args: {'CarSelected3': 'MOCK'})
-  monkeypatch.setattr(params, 'secret_param_names', lambda: set())
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+
+  defaults = {"CanfdHDA2": 1, "SpeedFromPCM": 0}
+  settings = {key: {"min": 0, "max": 3} for key in defaults}
+  stored = {"CarSelected3": "Hyundai Ioniq 9", "CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3}
+  monkeypatch.setattr(routes, 'get_settings_cached', lambda: ({}, {}, settings, []))
+  monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get=stored.get))
   monkeypatch.setattr(params, 'resolves', lambda name: name == 'Hyundai Ioniq 9')
   writes = []
   changes = []
-  monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
-  monkeypatch.setattr(params, 'append_param_change', lambda *args, **kwargs: changes.append((args, kwargs)))
+
+  def write(_store, key, value, p):
+    writes.append(key)
+    stored[key] = value
+
+  monkeypatch.setattr(routes, 'put_typed', write)
+  monkeypatch.setattr(routes, 'append_param_change', lambda *args, **kwargs: changes.append((args, kwargs)))
 
   app = web.Application()
   if services is not None:
@@ -73,8 +82,13 @@ async def test_car_write_validates_model_at_any_vehicle_state(monkeypatch, servi
     if selected == 'Hyundai Ioniq 9':
       assert response.status == 200
       assert body['ok'] and body['value'] == selected
-      assert writes == [('CarSelected3', selected, None)]
-      assert changes == [(('CarSelected3', 'MOCK', selected), {'source': 'web_ui', 'engaged': engaged})]
+      assert body['applied'] == defaults
+      assert writes == [*defaults, "CarSelected3"]
+      assert stored == {"CarSelected3": selected, **defaults, "HyundaiCameraSCC": 3}
+      assert changes == [
+        (("CanfdHDA2", 0, 1), {"source": "web_ui", "engaged": engaged}),
+        (("SpeedFromPCM", 2, 0), {"source": "web_ui", "engaged": engaged}),
+      ]
     else:
       assert response.status == 400
       assert body == {'ok': False, 'error': '지원하는 차량 목록에서 차량을 선택하세요.'}

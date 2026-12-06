@@ -174,3 +174,16 @@ class TestRules:
     result = evaluate(self.healthy().finish(), context, 1, "test")
     assert result["evidence"]["corner235ByBus"] == {"0": 0, "1": 0, "2": 0}
     assert "corner235_missing_on_acan" not in {finding["code"] for finding in result["findings"]}
+
+
+def test_saved_ioniq9_values_get_read_only_vehicle_and_adas_guidance():
+  settings = {"CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3, "EnableRadarTracks": 0}
+  context = {"platform": "HYUNDAI_IONIQ_9", "selectedConnection": "adas", "settings": settings}
+  result = evaluate({}, context, 1, "test")
+  assert [(row["param"], row["current"], row["action"], row["recommended"])
+          for row in result["findings"] if row["code"].endswith("_mismatch")] == [
+    ("CanfdHDA2", 0, "reselect_vehicle", None),
+    ("SpeedFromPCM", 2, "reselect_vehicle", None),
+    ("HyundaiCameraSCC", 3, "use_preset", None),
+  ]
+  assert settings == {"CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3, "EnableRadarTracks": 0}

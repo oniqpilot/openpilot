@@ -11,11 +11,11 @@ import time
 
 import capnp
 
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, IONIQ9_PLATFORM
 from openpilot.selfdrive.ioniq9_link_check.broker import Broker, serve
 from openpilot.selfdrive.ioniq9_link_check.ring_paths import publisher_epoch
 
-PLATFORM = "HYUNDAI_IONIQ_9"
+PLATFORM = IONIQ9_PLATFORM
 SETTINGS = ("HyundaiCameraSCC", "CanfdHDA2", "SpeedFromPCM", "EnableRadarTracks",
             "EnableCornerRadar", "CcncClusterDisplay", "CcncTrafficBackground", "HDPuse")
 

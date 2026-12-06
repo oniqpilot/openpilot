@@ -41,7 +41,7 @@ test("the Tools shortcut opens the standalone car step for a selected car", () =
   assert.deepEqual(opened, [{ carOnly: true }]);
 });
 
-function pickerFixture({ blocked = false, offerLinkCheck = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
+function pickerFixture({ blocked = false, blockedCar = false, offerLinkCheck = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
   const calls = [];
   const events = [];
   const animations = [];
@@ -127,8 +127,9 @@ function pickerFixture({ blocked = false, offerLinkCheck = false, makers = { Hyu
     },
     fetch: async (url, options) => {
       calls.push([url, JSON.parse(options.body)]);
-      return { ok: !blocked, status: blocked ? 400 : 200,
-        json: async () => blocked ? { error: "지원하는 연결 방식을 선택하세요." } : { ok: true, offerLinkCheck } };
+      const rejected = url === "/api/param_set" ? blockedCar : blocked;
+      return { ok: !rejected, status: rejected ? 400 : 200,
+        json: async () => rejected ? { error: "지원하는 연결 방식을 선택하세요." } : { ok: true, offerLinkCheck } };
     },
     applyCurrentCarLabel: label => calls.push(["label", label]),
     setTimeout: callback => timers.push(callback),
@@ -157,6 +158,22 @@ function pickerFixture({ blocked = false, offerLinkCheck = false, makers = { Hyu
   };
 }
 
+const selectionCalls = (source = "web_ui", car = "Hyundai Ioniq 9") => [
+  ["/api/param_set", { name: "CarSelected3", value: car, source }],
+  ["label", car.slice("Hyundai ".length)],
+];
+
+test("a failed car save stays on the model picker", async () => {
+  const picker = pickerFixture({ blockedCar: true });
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  await picker.click("[data-car]");
+  await picker.settle();
+  assert.equal(picker.screen(), "car");
+  assert.equal(picker.deck.querySelector("[data-car]").disabled, false);
+  assert.match(picker.deck.querySelector(".intro-error").textContent, /차량을 저장하지 못했습니다/);
+});
+
 test("a second setup click during the prompt exit cannot change the car-only flow", async () => {
   const picker = pickerFixture();
   picker.context.CarrotIntroShell.open({ carOnly: true, prompt: true, offerSetup: true });
@@ -177,7 +194,7 @@ test("saving from the actual picker opens connection selection and leaves full s
   await picker.click("[data-car]");
   await picker.settle();
   assert.equal(picker.screen(), "control");
-  assert.deepEqual(picker.calls, []);
+  assert.deepEqual(picker.calls, selectionCalls());
 
   picker.context.CarrotIntroShell.finish();
   await picker.settle();
@@ -198,15 +215,15 @@ test("a rejected final apply stays on connection selection and allows retry", as
   await picker.settle();
   await picker.click("[data-car]");
   await picker.settle();
-  assert.deepEqual(picker.calls, []);
+  assert.deepEqual(picker.calls, selectionCalls());
   await picker.click("[data-preset]");
   assert.equal(picker.screen(), "control");
   assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "지원하는 연결 방식을 선택하세요.");
   assert.equal(picker.deck.querySelector("[data-preset]")?.disabled, false);
-  assert.deepEqual(picker.calls, [["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }]]);
+  assert.deepEqual(picker.calls, [...selectionCalls(), ["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }]]);
 });
 
-test("closing before connection applies no vehicle or control writes", async () => {
+test("closing before connection retains the saved vehicle without applying a connection preset", async () => {
   const picker = pickerFixture();
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
@@ -214,7 +231,7 @@ test("closing before connection applies no vehicle or control writes", async () 
   await picker.settle();
   picker.context.CarrotIntroShell.finish();
   await picker.settle();
-  assert.deepEqual(picker.calls, []);
+  assert.deepEqual(picker.calls, selectionCalls());
 });
 
 for (const offerLinkCheck of [false, true]) {
@@ -238,7 +255,7 @@ for (const offerLinkCheck of [false, true]) {
       applyCurrentCarLabel,
       stripMaker,
       fetch: async (url, options) => {
-        if (url === "/api/intro/apply_preset") return fetch(url, options);
+        if (url === "/api/intro/apply_preset" || url === "/api/param_set") return fetch(url, options);
         rebootRequests.push([url, options.method]);
         return { ok: true, json: async () => ({ ok: true }) };
       },
@@ -250,8 +267,9 @@ for (const offerLinkCheck of [false, true]) {
     await picker.click("[data-preset]");
     await picker.settle();
     assert.equal(picker.screen(), "carSaved");
-    assert.deepEqual(picker.events, [{ name: "CarSelected3", value: "Hyundai Ioniq 9", source: "intro" }]);
+    assert.deepEqual(picker.events, [{ name: "CarSelected3", value: "Hyundai Ioniq 9", source: "web_ui" }]);
     assert.deepEqual(picker.calls, [
+      ...selectionCalls(),
       ["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }],
       ["label", "Ioniq 9"],
     ]);
@@ -366,7 +384,7 @@ test("real car-page navigation renders a single model and stages it before apply
     history: { pushState() {} },
     modelList, modelTitle: {}, modelMeta: {},
     document: { createElement: () => ({}) },
-    setParam: (...args) => writes.push(args),
+    CarrotIntroApi: { selectCar: async car => writes.push(car) },
     appConfirm: async () => true,
     closeCarPicker() {},
     CarrotIntro: { ctx: {} },
@@ -389,12 +407,12 @@ test("real car-page navigation renders a single model and stages it before apply
   assert.equal(modelList.children.length, 1);
   assert.equal(modelList.children[0].textContent, "아이오닉 9");
   await modelList.children[0].onclick();
-  assert.deepEqual(writes, []);
+  assert.deepEqual(writes, ["Hyundai Ioniq 9"]);
   assert.equal(context.CarrotIntro.ctx.car, "Hyundai Ioniq 9");
   assert.deepEqual(transitions, ["control"]);
 });
 
-test("full intro stages vehicle and HDA and applies them together on completion", async () => {
+test("full intro saves the vehicle before applying HDA and the connection on completion", async () => {
   const picker = pickerFixture({ makers: { Hyundai: ["Hyundai Future Car"] } });
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
@@ -406,11 +424,11 @@ test("full intro stages vehicle and HDA and applies them together on completion"
   assert.equal(picker.screen(), "hda");
   await picker.click("[data-hda]");
   await picker.settle();
-  assert.deepEqual(picker.calls, []);
+  assert.deepEqual(picker.calls, selectionCalls("intro", "Hyundai Future Car"));
   await picker.click("[data-ack]");
   await picker.settle();
   await picker.click("[data-done]");
-  assert.deepEqual(picker.calls[0], ["/api/intro/apply_preset", {
+  assert.deepEqual(picker.calls[2], ["/api/intro/apply_preset", {
     preset: "radar_long", car: "Hyundai Future Car", hda: 0,
   }]);
 });

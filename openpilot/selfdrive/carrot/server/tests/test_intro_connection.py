@@ -19,6 +19,7 @@ with pytest.MonkeyPatch.context() as patch:
   patch.setitem(sys.modules, package, namespace)
   routes = importlib.import_module(package + ".intro.routes")
   state = importlib.import_module(package + ".intro.state")
+  params_api = importlib.import_module(package + ".params")
 
 IONIQ9_ADAS = {
   "HyundaiCameraSCC": 1,
@@ -62,9 +63,9 @@ def store(monkeypatch, definitions, tmp_path):
       self.values.pop(key, None)
       (tmp_path / key).unlink(missing_ok=True)
 
-    def write(self, params, key, value, definition):
+    def write(self, params, key, value, p):
       assert params is self
-      assert definition is definitions.get(key)
+      assert p is definitions.get(key)
       self.writes.append(key)
       if not self.failure(key, value):
         self.values[key] = value
@@ -73,7 +74,7 @@ def store(monkeypatch, definitions, tmp_path):
   monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path / "intro-state"))
   monkeypatch.setattr(routes, "HAS_PARAMS", True)
   monkeypatch.setattr(routes, "Params", lambda: fake)
-  monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: object() if car == cars.IONIQ9 else None)
+  monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: cars.IONIQ9_PLATFORM if car == cars.IONIQ9 else None)
   monkeypatch.setattr(routes, "get_settings_cached", lambda: ({}, {}, definitions, []))
   monkeypatch.setattr(routes, "put_typed", fake.write)
   monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: None)
@@ -243,3 +244,42 @@ async def test_adas_link_check_only_offered_after_first_successful_save(store):
   assert status == 200 and first["offerLinkCheck"] is True
   status, repeated = await apply(preset="radar_long")
   assert status == 200 and repeated["offerLinkCheck"] is False
+
+
+@pytest.mark.asyncio
+async def test_vehicle_only_selection_rolls_back_and_can_retry(store, monkeypatch):
+  monkeypatch.setattr(params_api, "Params", lambda: store)
+  before = {"CarSelected3": "MOCK", "CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3}
+  store.values = before.copy()
+  history = []
+  monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: history.append((args, kwargs)))
+  store.failure = lambda key, value: key == "CarSelected3" and value == cars.IONIQ9
+  app = web.Application()
+  params_api.register(app)
+  selection = {"name": "CarSelected3", "value": cars.IONIQ9, "source": "intro"}
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post("/api/param_set", json=selection)
+    assert response.status == 500
+    assert store.values == before
+    assert not history
+
+    store.failure = lambda *_: False
+    response = await client.post("/api/param_set", json=selection)
+    assert response.status == 200
+    assert store.values == {**before, "CarSelected3": cars.IONIQ9, "CanfdHDA2": 1, "SpeedFromPCM": 0}
+    assert history == [
+      (("CanfdHDA2", 0, 1), {"source": "intro", "engaged": False}),
+      (("SpeedFromPCM", 2, 0), {"source": "intro", "engaged": False}),
+      (("CarSelected3", "MOCK", cars.IONIQ9), {"source": "intro", "engaged": False}),
+    ]
+
+    monkeypatch.setattr(params_api, "get_settings_cached", routes.get_settings_cached)
+    monkeypatch.setattr(params_api, "get_param_values", lambda *args: store.values)
+    monkeypatch.setattr(params_api, "set_param_value", lambda key, value, p: store.write(store, key, value, p))
+    monkeypatch.setattr(params_api, "secret_param_names", lambda: set())
+    monkeypatch.setattr(params_api, "append_param_change", routes.append_param_change)
+    for (key, previous, _), _ in history[:2]:
+      response = await client.post("/api/param_set", json={"name": key, "value": previous, "source": "undo"})
+      assert response.status == 200
+    assert store.values == {**before, "CarSelected3": cars.IONIQ9}
+    assert [kwargs["source"] for _, kwargs in history[-2:]] == ["undo", "undo"]

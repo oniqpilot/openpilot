@@ -14,6 +14,11 @@ IONIQ9 = "Hyundai Ioniq 9"
 SELECTABLE_CARS = frozenset({
   IONIQ9,
 })
+IONIQ9_PLATFORM = "HYUNDAI_IONIQ_9"
+# Car selection initializes HDA generation and speed source. The connection
+# preset owns SCC mode and radar tracks and can override the vehicle baseline.
+VEHICLE_DEFAULTS = {IONIQ9_PLATFORM: {"CanfdHDA2": 1, "SpeedFromPCM": 0}}
+
 # Add "camera_long" here when camera-harness setup is ready.
 CONNECTION_PRESETS = frozenset({"radar_long"})
 
@@ -21,6 +26,13 @@ SUPPORTED_CARS_KEYS = (
   "SupportedCars", "SupportedCars_gm", "SupportedCars_toyota", "SupportedCars_mazda",
   "SupportedCars_ford", "SupportedCars_vw", "SupportedCars_tesla",
 )
+
+
+def vehicle_defaults(name: str) -> dict[str, int]:
+  if name not in SELECTABLE_CARS:
+    return {}
+  from opendbc.car.selected_car import get_selected_car_platform
+  return VEHICLE_DEFAULTS.get(get_selected_car_platform(name), {}).copy()
 
 
 def resolves(name: str) -> bool:

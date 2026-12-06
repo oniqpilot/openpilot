@@ -1,7 +1,7 @@
 "use strict";
 
 /* 차량을 선택해 연결 방식 단계로 이동한다.
- * 차량과 HDA는 최종 프리셋 적용 전까지 ctx에만 보관한다.
+ * 차량과 차량 기본값을 저장한 뒤 연결 방식을 선택한다.
  * 목록은 기존 ensureCarsLoaded()/CARS 캐시를 공유한다. */
 
 /* 0단계에서 불러 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
@@ -119,9 +119,25 @@ CarrotIntro.register({
       list.querySelector("[data-up]")?.addEventListener("click", drawMakers);
 
       list.querySelectorAll("[data-car]").forEach((opt) => {
-        opt.addEventListener("click", () => {
+        opt.addEventListener("click", async () => {
           if (ctx.savingCar) return;
           const full = opt.dataset.car;
+          ctx.savingCar = true;
+          opt.disabled = true;
+          el.querySelector(".intro-error")?.remove();
+          try {
+            await CarrotIntroApi.selectCar(full);
+          } catch {
+            const error = document.createElement("p");
+            error.className = "intro-error";
+            error.setAttribute("role", "alert");
+            error.textContent = "차량을 저장하지 못했습니다. 다시 시도해 주세요.";
+            el.appendChild(error);
+            return;
+          } finally {
+            ctx.savingCar = false;
+            opt.disabled = false;
+          }
           ctx.car = full;
           ctx.maker = mk;
           if (!isHkg()) ctx.hda = null;

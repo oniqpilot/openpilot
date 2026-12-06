@@ -1,5 +1,8 @@
 """Pure connection guidance from bounded, payload-free observations."""
 
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9_PLATFORM, VEHICLE_DEFAULTS
+
+
 def evaluate(observations, context, captured_at_ms, result_id):
   streams = observations.get("streams", {})
   offset = context.get("pandaOffset") or 0
@@ -52,7 +55,7 @@ def evaluate(observations, context, captured_at_ms, result_id):
                     "experimental430Dlc32": group(0x430, 0x437, 32), "experimental440Dlc32": group(0x440, 0x447, 32)},
     "ccnc": ccnc,
     "preset": {"selectedConnection": context.get("selectedConnection"), "values": {
-      "HyundaiCameraSCC": 1, "CanfdHDA2": 1, "SpeedFromPCM": 0, "EnableRadarTracks": 0},
+      "HyundaiCameraSCC": 1, **VEHICLE_DEFAULTS[IONIQ9_PLATFORM], "EnableRadarTracks": 0},
       "basis": "adas_preset", "actionable": False},
     "linkHealth": observations.get("linkHealth", {"codes": [], "channels": {}, "deltas": {}})}
   health_status = observations.get("healthStatus", "incomplete")
@@ -108,6 +111,17 @@ def evaluate(observations, context, captured_at_ms, result_id):
   corner_by_bus = evidence["corner235ByBus"]
   if settings.get("EnableCornerRadar", 0) and acan in corner_by_bus and corner_by_bus[acan] != 20:
     finding("corner235_missing_on_acan", "warning", "EnableCornerRadar", "preserve")
+  if context.get("platform") == IONIQ9_PLATFORM:
+    for param, default in VEHICLE_DEFAULTS[IONIQ9_PLATFORM].items():
+      if param in settings and settings[param] != default:
+        finding("vehicle_default_mismatch", "warning", param, "reselect_vehicle")
+    if context.get("selectedConnection") == "adas":
+      for param in ("HyundaiCameraSCC", "EnableRadarTracks"):
+        default = evidence["details"]["preset"]["values"][param]
+        if param in settings and settings[param] != default:
+          finding("adas_setting_mismatch", "warning", param, "use_preset")
+  if status == "observed" and any(f["action"] in ("reselect_vehicle", "use_preset") for f in findings):
+    status = "mismatch"
   # Healthy ADAS fixtures and integrity validation are prerequisites for value proposals.
   # This release records reception and preserves user preferences for optional features.
   return {"schemaVersion": 1, "rulesVersion": 1, "resultId": result_id,

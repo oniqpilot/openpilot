@@ -20,7 +20,11 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
+from openpilot.selfdrive.carrot.server.services.param_changes import append_param_change
+from openpilot.selfdrive.carrot.server.services.settings import get_settings_cached
+from openpilot.selfdrive.hioniq_setup.cars import vehicle_defaults
 from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
+from openpilot.selfdrive.hioniq_setup.selection import Write, write_selection
 
 IDLE_S = 15 * 60
 MAX_BODY = 4096
@@ -30,8 +34,6 @@ _BEARER = re.compile(r"Bearer (.+)")
 
 WINDOW = web.AppKey("window", "Window")
 CarsProvider = Callable[[], dict[str, list[str]]]
-Writer = Callable[[Any, str, Any], None]  # (params, key, value)
-Write = tuple[str, Any, Writer]
 DONE = "setup_done"  # how a failed done record is named in a 500's `bad`
 
 
@@ -68,7 +70,7 @@ def _language(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> l
 def _car(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[Write]:
   if not isinstance(value, str) or value not in {name for names in cars.values() for name in names}:
     raise Invalid("car", "car is not in /setup/cars")
-  return [("CarSelected3", value, _put)]
+  return [(key, default, _put_int) for key, default in vehicle_defaults(value).items()] + [("CarSelected3", value, _put)]
 
 
 def _hda(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[Write]:
@@ -77,7 +79,8 @@ def _hda(value: Any, body: dict[str, Any], cars: dict[str, list[str]]) -> list[W
     if type(value) is not int or value not in (0, 1):
       raise Invalid("hda", "hda must be 0 or 1 for this car")
     resolved = resolve_connection_preset(car, body["preset"])
-    hda = resolved[1].get("CanfdHDA2", value) if resolved else value
+    default = vehicle_defaults(car).get("CanfdHDA2", value)
+    hda = resolved[1].get("CanfdHDA2", default) if resolved else default
     return [("CanfdHDA2", hda, _put_int)]
   if value is not None:
     raise Invalid("hda", "hda must be null for this car")
@@ -198,22 +201,41 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       return _json(400, error="invalid", field=e.field, message=e.message)
     if window.closed:  # another apply finished while this body was read: its settings stand
       return _json(410, error="closed")
+    defaults = vehicle_defaults(body["car"])
     written: list[str] = []
-    for key, value, write in checked:
+    if defaults:
+      # Connection writes can override defaults. Publish the selected car last.
+      writes = {key: (key, value, write) for key, value, write in checked}
+      car_write = writes.pop("CarSelected3")
       try:
-        write(params, key, value)
-      except Exception:
-        return _json(500, error="write", written=written, bad=[key])
-      written.append(key)
-    bad: list[str] = []
-    for key, value, _ in checked:
-      try:
-        if not stored(params, key, value):
+        previous = write_selection(params, [*writes.values(), car_write])
+      except Exception as exc:
+        return _json(500, error="write", written=[], bad=list(writes) + ["CarSelected3"], message=str(exc))
+      written = [*writes, "CarSelected3"]
+      settings = get_settings_cached()[2]
+      for key, value, _ in [*writes.values(), car_write]:
+        old = previous[key]
+        if old is None:
+          old = settings.get(key, {}).get("default")
+        if key != "LanguageSetting" and old != value:
+          append_param_change(key, old, value, source="intro")
+
+    else:
+      for key, value, write in checked:
+        try:
+          write(params, key, value)
+        except Exception:
+          return _json(500, error="write", written=written, bad=[key])
+        written.append(key)
+      bad: list[str] = []
+      for key, value, _ in checked:
+        try:
+          if not stored(params, key, value):
+            bad.append(key)
+        except Exception:
           bad.append(key)
-      except Exception:
-        bad.append(key)
-    if bad:  # the native Params bindings drop I/O errors, so only a read-back proves a write; the window stays open for a retry
-      return _json(500, error="write", written=written, bad=bad)
+      if bad:  # the native Params bindings drop I/O errors, so only a read-back proves a write; the window stays open for a retry
+        return _json(500, error="write", written=written, bad=bad)
     # Record completion only after every setting has landed. Failed writes leave setup open for retry.
     try:
       record.mark()

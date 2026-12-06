@@ -10,6 +10,8 @@ const labels = {
 };
 
 const findings = {
+  vehicle_default_mismatch: ["아이오닉 9 기본값과 다릅니다.", "도구의 차량 선택에서 아이오닉 9을 다시 선택해 주세요."],
+  adas_setting_mismatch: ["저장값이 ADAS 기본값과 다릅니다."],
   adas_scc_on_stock_bus: ["ADAS 연결을 확인해 주세요.", "SCC 신호가 순정 연결에서 사용하는 버스 1에서 감지됐습니다."],
   camera_scc_mismatch: ["가감속 신호 설정을 확인해 주세요.", "카메라 쪽 버스에서 SCC 신호가 감지됐습니다."],
   bus_off: ["CAN 통신이 끊겼습니다.", "정차 후 연결 상태를 확인하고 다시 점검해 주세요."],
@@ -214,6 +216,15 @@ function init() {
           button.addEventListener("click", () => prepare(finding, result));
         } else {
           row.append(node("p", "정차 후 다시 점검하면 적용 가능 여부를 확인할 수 있습니다.", "secondary"));
+        }
+      }
+      if (["reselect_vehicle", "use_preset"].includes(finding.action) && labels[finding.param]) {
+        const baseline = result.evidence?.details?.preset?.values?.[finding.param];
+        if (Number.isInteger(finding.current) && Number.isInteger(baseline)) {
+          const comparison = node("dl");
+          entry(comparison, `${labels[finding.param]} 저장값`, valueLabel(finding.param, finding.current));
+          entry(comparison, "기본값", valueLabel(finding.param, baseline));
+          row.append(comparison);
         }
       }
       if (finding.action === "use_preset") row.append(node("p", "도구의 차량 선택에서 ADAS 연결 설정을 확인해 주세요."));

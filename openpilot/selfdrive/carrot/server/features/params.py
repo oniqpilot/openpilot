@@ -4,10 +4,10 @@ import os
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import SELECTABLE_CARS, resolves
+from openpilot.selfdrive.hioniq_setup.cars import SELECTABLE_CARS, resolves, vehicle_defaults
 
 from ..config import PARAMS_BACKUP_PATH
-from ..services.link_check import RESULT_KEY
+from ..services.link_check import RESULT_KEY, connection_settings_write
 from ..services.param_changes import (
   append_param_change,
   count_changes_since,
@@ -24,6 +24,7 @@ from ..services.params import (
   HAS_PARAMS,
   INTERNAL_SESSION_PARAMS,
   ParamKeyType,
+  Params,
   build_params_qr_payload,
   clamp_numeric,
   ensure_qr_dependency,
@@ -39,6 +40,7 @@ from ..services.params import (
 )
 from ..services.settings import get_settings_cached
 from . import link_check
+from .intro.routes import _apply_selection
 from .system import is_drive_engaged
 
 
@@ -103,6 +105,13 @@ async def api_param_set(request: web.Request) -> web.Response:
       selectable = False
     if not selectable:
       return web.json_response({"ok": False, "error": "지원하는 차량 목록에서 차량을 선택하세요."}, status=400)
+    try:
+      values = vehicle_defaults(value)
+      with connection_settings_write({name, *values}):
+        _apply_selection(Params(), values, value, source=source, engaged=is_drive_engaged(request))
+    except Exception as exc:
+      return web.json_response({"ok": False, "error": str(exc)}, status=500)
+    return web.json_response({"ok": True, "name": name, "value": value, "has_params": HAS_PARAMS, "applied": values})
   if name in DEVICE_ONLY_PARAMS:
     return web.json_response({"ok": False, "error": f"{name} can only be changed on the device"}, status=403)
   if name in INTERNAL_SESSION_PARAMS:

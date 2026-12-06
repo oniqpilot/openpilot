@@ -150,3 +150,13 @@ test("a recommendation without a current value shows neither comparison nor appl
   assert.equal(finding.children.some(child => child.tag === "dl"), false);
   assert.equal(page.find("button"), undefined);
 });
+
+test("vehicle default mismatches guide reselection without an apply control", async () => {
+  const mismatch = { code: "vehicle_default_mismatch", severity: "warning", param: "SpeedFromPCM",
+    current: 2, recommended: null, action: "reselect_vehicle" };
+  const evidence = { details: { preset: { values: { SpeedFromPCM: 0 } } } };
+  const page = pageFixture({ ...display, result: { ...result, findings: [mismatch], evidence } });
+  await page.settle();
+  assert.match(page.at("status-detail").textContent, /차량 선택에서 아이오닉 9을 다시 선택/);
+  assert.equal(page.find("button"), undefined);
+});

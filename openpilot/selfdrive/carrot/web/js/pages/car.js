@@ -389,6 +389,15 @@ async function onSelectCar(maker, modelOnly, fullLine) {
     return;
   }
   closeCarPicker(true);
+  CarrotIntro.ctx.savingCar = true;
+  try {
+    await CarrotIntroApi.selectCar(fullLine);
+  } catch {
+    await appAlert("차량을 저장하지 못했습니다. 다시 시도해 주세요.");
+    return;
+  } finally {
+    CarrotIntro.ctx.savingCar = false;
+  }
   CarrotIntro.ctx.car = fullLine;
   CarrotIntro.ctx.maker = maker;
   CarrotIntroShell.goTo("control");

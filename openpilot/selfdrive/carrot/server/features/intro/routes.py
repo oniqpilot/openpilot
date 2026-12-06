@@ -13,12 +13,13 @@ Everything else the intro needs already exists:
 """
 from __future__ import annotations
 
-from pathlib import Path
+from functools import partial
 from typing import Any
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable, vehicle_defaults
+from openpilot.selfdrive.hioniq_setup.selection import write_selection
 
 from ...services.link_check import connection_settings_write
 from ...services.param_changes import append_param_change
@@ -34,7 +35,7 @@ from .state import (
 )
 
 
-def _apply_selection(params: Any, values: dict[str, int], car: str | None) -> None:
+def _apply_selection(params: Any, values: dict[str, int], car: str | None, *, source: str | None = "intro", engaged: bool = False) -> None:
   _, _, settings, _ = get_settings_cached()
   for key, value in values.items():
     setting = settings.get(key)
@@ -46,46 +47,14 @@ def _apply_selection(params: Any, values: dict[str, int], car: str | None) -> No
   changes: dict[str, int | str] = dict(values)
   if car is not None:
     changes["CarSelected3"] = car
-  previous = {}
-  for key in changes:
-    value = params.get(key)
-    if value is None or value == "":
-      # Native Params returns None for a zero-byte value as well as a missing key.
-      try:
-        if Path(params.get_param_path(key)).stat().st_size:
-          raise ValueError(f"Cannot snapshot {key}")
-      except FileNotFoundError:
-        pass
-      value = None
-    previous[key] = value
-
-  attempted = []
-  try:
-    for key, value in changes.items():
-      attempted.append(key)
-      put_typed(params, key, value, settings.get(key))
-      if params.get(key) != value:
-        raise OSError(f"Could not save {key}")
-  except Exception as exc:
-    rollback_failed = []
-    for key in reversed(attempted):
-      value = previous[key]
-      try:
-        if params.get(key) != value:
-          if value is None:
-            params.remove(key)
-          else:
-            put_typed(params, key, value, settings.get(key))
-          if params.get(key) != value:
-            raise OSError(f"Could not restore {key}")
-      except Exception:
-        rollback_failed.append(key)
-    if rollback_failed:
-      raise OSError(f"{exc}; rollback failed: {', '.join(rollback_failed)}") from exc
-    raise
-
-  if car is not None and previous["CarSelected3"] != car:
-    append_param_change("CarSelected3", previous["CarSelected3"], car)
+  writes = [(key, value, partial(put_typed, p=settings.get(key))) for key, value in changes.items()]
+  previous = write_selection(params, writes)
+  for key, value in changes.items():
+    old = previous[key]
+    if old is None and key in values:
+      old = settings[key].get("default")
+    if old != value:
+      append_param_change(key, old, value, source=source, engaged=engaged)
 
 
 async def api_state(_request: web.Request) -> web.Response:
@@ -139,6 +108,8 @@ async def api_apply_preset(request: web.Request) -> web.Response:
       return web.json_response({"ok": False, "error": message, "known": sorted(CONNECTION_PRESETS)}, status=400)
 
     preset, values = selection
+    if has_car:
+      values |= {key: value for key, value in vehicle_defaults(car).items() if key not in values}
     hda = body.get("hda")
     if hda is not None and HDA_PARAM not in values:
       if not has_car or car.split(" ", 1)[0] not in ("Hyundai", "Kia", "Genesis") or type(hda) is not int or hda not in (0, 1):

@@ -573,3 +573,23 @@ def test_phone_ioniq9_adas_uses_vehicle_defaults_once(preset, hda):
   }
   for key in ("EnableCornerRadar", "AutoCruiseControl", "AutoEngage", "DriverMonitoringMode"):
     assert rig.params.values.get(key) == before.get(key)
+
+
+def test_ioniq9_phone_selection_rolls_back_if_car_write_fails():
+  car = "Hyundai Ioniq 9"
+  rig = Rig(names=[car])
+  rig.params.values.update(CanfdHDA2=0, SpeedFromPCM=2, HyundaiCameraSCC=3)
+  before = rig.snapshot()
+  assert rig.request("GET", "/setup/state")[0] == 200
+  assert rig.snapshot() == before
+  real_put = rig.params.put
+
+  def fail_after_write(key, value):
+    real_put(key, value)
+    if key == "CarSelected3" and value == car:
+      raise OSError("injected post-write failure")
+
+  rig.params.put = fail_after_write
+  assert rig.apply(with_(car=car))[0] == 500
+  assert rig.snapshot() == before
+  assert not rig.record.done()
