@@ -880,4 +880,8 @@ function launch {
   while true; do sleep 1; done
 }
 
+# Start before taking the repository lock so the detached daemon cannot inherit it.
+# shellcheck source=scripts/tailscale_autostart.sh
+source "$DIR/scripts/tailscale_autostart.sh" 2>/dev/null || true
+
 launch
