@@ -13,7 +13,8 @@ import zlib
 from typing import Any, Dict, List, Optional
 
 from openpilot.common.road_camera_pairing import FAILURES_PARAM, PAIRING_PARAM
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, UNKNOWN_CONNECTION_METHOD
+from openpilot.selfdrive.hioniq_setup.selection import write_selection
 
 try:
   import brotli
@@ -421,6 +422,8 @@ INTERNAL_SESSION_PARAMS = frozenset({
 }) | DEVICE_ONLY_PARAMS
 BACKUP_INTERNAL_PARAMS = INTERNAL_SESSION_PARAMS - {CONNECTION_METHOD_PARAM}
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
+CONNECTION_BACKUP_KEYS = frozenset({"CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks"})
+CONNECTION_RESTORE_GROUP = CONNECTION_BACKUP_KEYS | {CONNECTION_METHOD_PARAM, "CanfdHDA2", "SpeedFromPCM"}
 
 
 def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
@@ -439,8 +442,11 @@ def _restore_backup_values(values: dict[str, Any]) -> dict[str, Any]:
     for key, value in values.items()
     if key not in secret_param_names() and (key not in BACKUP_PARAM_ALIASES or BACKUP_PARAM_ALIASES[key] not in values)
   }
-  if CONNECTION_METHOD_PARAM not in restored and {"CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks"} & restored.keys():
-    restored[CONNECTION_METHOD_PARAM] = ""
+  if (restored.get(CONNECTION_METHOD_PARAM) == ""
+      or (CONNECTION_METHOD_PARAM not in restored and CONNECTION_BACKUP_KEYS & restored.keys())):
+    # Native Params reads an empty file as absent. Use a nonempty marker so
+    # this restore remains distinguishable from a device predating the key.
+    restored[CONNECTION_METHOD_PARAM] = UNKNOWN_CONNECTION_METHOD
   return restored
 
 
@@ -476,6 +482,13 @@ def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -
 # Bulk backup / restore
 # -----------------------
 def get_all_param_values_for_backup() -> Dict[str, str]:
+  from .link_check import connection_settings_lock
+
+  with connection_settings_lock():
+    return _snapshot_param_backup()
+
+
+def _snapshot_param_backup() -> dict[str, str]:
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
@@ -508,16 +521,16 @@ def get_all_param_values_for_backup() -> Dict[str, str]:
       dv = params.get_default_value(key)
     except Exception:
       continue
-    if dv is None:
-      if key != CONNECTION_METHOD_PARAM:
-        continue
-      dv = ""
+    if dv is None and key != CONNECTION_METHOD_PARAM:
+      continue
 
     try:
       v = params.get(key, block=False, return_default=False)
     except Exception:
       v = None
 
+    if key == CONNECTION_METHOD_PARAM and v in (None, ""):
+      continue
     if v is None:
       v = dv
 
@@ -586,6 +599,26 @@ def restore_param_values_from_backup(values: Dict[str, Any], source: str = "rest
     return _restore_param_values_from_backup(restored, source)
 
 
+def _restore_connection_group(params, values, definitions):
+  writes = []
+  # Publish the connection metadata and car after their settings.
+  ordered = sorted(values, key=lambda key: (key == "CarSelected3", key == CONNECTION_METHOD_PARAM))
+  for key in ordered:
+    definition = definitions.get(key)
+    kind = resolve_param_type(params, key, definition)
+    if kind is None or _is_unsupported_param_type(kind):
+      raise ValueError(f"Unknown connection setting: {key}")
+    value = _normalize_param_value(kind, values[key])
+    if key == CONNECTION_METHOD_PARAM and value not in ("adas", "stock", UNKNOWN_CONNECTION_METHOD):
+      raise ValueError("Unknown Ioniq 9 connection method")
+    if key == "CarSelected3" and value == "":
+      writes.append((key, None, lambda p, name, old: p.remove(name) if old is None else p.put(name, old)))
+    else:
+      writes.append((key, value, functools.partial(put_typed, p=definition)))
+  previous = write_selection(params, writes)
+  return [(key, previous[key], value) for key, value, _ in writes]
+
+
 def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> dict[str, Any]:
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
@@ -600,8 +633,23 @@ def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> di
   fail_cnt = 0
   fails = []
 
+  related = CONNECTION_BACKUP_KEYS | {CONNECTION_METHOD_PARAM}
+  connection = ({key: value for key, value in values.items() if key in CONNECTION_RESTORE_GROUP}
+                if related & values.keys() else {})
+  if connection:
+    try:
+      saved = _restore_connection_group(params, connection, definitions)
+    except Exception as exc:
+      fail_cnt += len(connection)
+      fails.extend({"key": key, "err": str(exc)} for key in connection)
+    else:
+      ok_cnt += len(saved)
+      for key, old, value in saved:
+        if old != value:
+          append_param_change(key, old, value, source=source)
+
   for key, value in values.items():
-    if key in BACKUP_INTERNAL_PARAMS:
+    if key in connection or key in BACKUP_INTERNAL_PARAMS:
       continue
     if source != "reset_defaults" and key in BACKUP_EXCLUDED_PARAMS:
       continue
@@ -613,12 +661,7 @@ def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> di
         # definition to infer from is left untouched rather than failed.
         continue
 
-      if key == CONNECTION_METHOD_PARAM:
-        if value not in ("", "adas", "stock"):
-          raise ValueError("Unknown Ioniq 9 connection method")
-        previous = _read_param_value(params, key, None)
-        put_typed(params, key, value, definition)
-      elif key == "HioniqBridgeEnabled":
+      if key == "HioniqBridgeEnabled":
         from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, set_bridge_without_setup
         with bridge_state_lock(params):
           previous = _read_param_value(params, key, None)
@@ -1359,7 +1402,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
-  legacy_connection = CONNECTION_METHOD_PARAM not in values
+  legacy_connection = values.get(CONNECTION_METHOD_PARAM, "") in ("", UNKNOWN_CONNECTION_METHOD)
   values = _restore_backup_values(values)
   selected = {BACKUP_PARAM_ALIASES.get(key, key) for key in selected_keys or []}
   params = Params()
@@ -1401,7 +1444,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
             can_apply = False
           else:
             normalized_value = _normalize_param_value(t, raw_value)
-            if key == CONNECTION_METHOD_PARAM and normalized_value not in ("", "adas", "stock"):
+            if key == CONNECTION_METHOD_PARAM and normalized_value not in ("adas", "stock", UNKNOWN_CONNECTION_METHOD):
               raise ValueError("Unknown Ioniq 9 connection method")
             current_value = current_values.get(key, "")
             if _values_equal(t, current_value, normalized_value):
@@ -1427,20 +1470,32 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
       "apply": is_selected,
     })
 
-  # Restoring a connection setting from an older backup also invalidates the
-  # saved method. Keep that dependent change when a caller selects only SCC.
-  restores_connection = any(entry["apply"] and entry["key"] in
-                            ("CarSelected3", "HyundaiCameraSCC", "EnableRadarTracks") for entry in entries)
-  if legacy_connection and restores_connection:
-    for entry in entries:
-      if entry["key"] == CONNECTION_METHOD_PARAM and entry["status"] == "changed" and not entry["apply"]:
-        entry["apply"] = True
+  method = next((entry for entry in entries if entry["key"] == CONNECTION_METHOD_PARAM), None)
+  connection = [entry for entry in entries if entry["key"] in CONNECTION_BACKUP_KEYS]
+  connection_error = None
+  if method is not None and (method["apply"] or any(entry["apply"] for entry in connection)):
+    if method["status"] == "invalid":
+      connection_error = "저장된 연결 방식을 확인할 수 없습니다."
+    elif method["status"] == "changed":
+      if not legacy_connection and any(entry["status"] != "same" and not entry["apply"] for entry in connection):
+        connection_error = "연결 방식을 바꾸려면 백업에서 값이 다른 차량 및 연결 설정도 함께 선택하세요."
+      elif not method["apply"]:
+        method["apply"] = True
         summary["selected"] += 1
+
+  if connection_error:
+    for entry in entries:
+      if entry["apply"] and entry["key"] in CONNECTION_RESTORE_GROUP:
+        summary[entry["status"]] -= 1
+        entry.update(status="invalid", reason=connection_error, apply=False)
+        summary["invalid"] += 1
+        summary["selected"] -= 1
 
   return {
     "count": len(entries),
     "summary": summary,
     "entries": entries,
+    **({"connectionError": connection_error} if connection_error else {}),
   }
 
 
@@ -1458,11 +1513,15 @@ def restore_param_values_validated(values: Dict[str, Any], selected_keys: Option
     # The preview has already interpreted the original backup, including a
     # missing connection method. Filtering to selected changes must not infer it
     # again from a subset that may omit an explicitly saved, matching method.
+    connection_error = preview.get("connectionError")
     result = _restore_param_values_from_backup(apply_values, source) if apply_values else {
       "ok_cnt": 0,
       "fail_cnt": 0,
       "fails": [],
     }
+    if connection_error:
+      result["fail_cnt"] += 1
+      result["fails"].insert(0, {"key": CONNECTION_METHOD_PARAM, "err": connection_error})
     return {
       "preview": preview,
       "result": result,

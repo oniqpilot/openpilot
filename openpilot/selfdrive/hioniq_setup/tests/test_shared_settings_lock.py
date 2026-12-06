@@ -169,3 +169,62 @@ def test_queued_phone_apply_rechecks_setup_completion_under_the_lock(monkeypatch
   assert phone.exitcode == 0
   assert {key: params.get(key) for key in before} == before
   assert params.get(CONNECTION_METHOD_PARAM) is None
+
+
+def _export_paused_after_scc(params_path, paused, release):
+  from openpilot.selfdrive.carrot.server.services import params as service
+
+  class PausedExport:
+    def __init__(self):
+      self.params = Params(params_path)
+
+    def __getattr__(self, key):
+      return getattr(self.params, key)
+
+    def all_keys(self):
+      return ["HyundaiCameraSCC", CONNECTION_METHOD_PARAM, "SpeedFromPCM"]
+
+    def get(self, key, **kwargs):
+      value = self.params.get(key, **kwargs)
+      if key == "HyundaiCameraSCC":
+        paused.set()
+        assert release.wait(10)
+      return value
+
+  service.Params = PausedExport
+  assert service.get_all_param_values_for_backup() == {
+    "HyundaiCameraSCC": "1", CONNECTION_METHOD_PARAM: "adas", "SpeedFromPCM": "0",
+  }
+
+
+def _apply_stock_preset(params_path, starting):
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+
+  routes.Params = lambda: Params(params_path)
+
+  async def body():
+    return {"preset": "stock"}
+
+  starting.set()
+  response = asyncio.run(routes.api_apply_preset(SimpleNamespace(json=body)))
+  assert response.status == 200
+
+
+def test_backup_snapshot_waits_out_connection_preset_changes(monkeypatch, tmp_path):
+  monkeypatch.setenv("CARROT_DATA_DIR", str(tmp_path))
+  path = str(tmp_path / "params")
+  params = Params(path)
+  params.put("CarSelected3", IONIQ9)
+  params.put(CONNECTION_METHOD_PARAM, "adas")
+  params.put_int("HyundaiCameraSCC", 1)
+  params.put_int("SpeedFromPCM", 0)
+  ctx = multiprocessing.get_context("spawn")
+  paused, starting, release = ctx.Event(), ctx.Event(), ctx.Event()
+  export = ctx.Process(target=_export_paused_after_scc, args=(path, paused, release))
+  preset = ctx.Process(target=_apply_stock_preset, args=(path, starting))
+
+  _run_in_sequence(export, preset, paused, starting, release)
+
+  assert params.get(CONNECTION_METHOD_PARAM) == "stock"
+  assert params.get("HyundaiCameraSCC") == 0
+  assert params.get("SpeedFromPCM") == 2

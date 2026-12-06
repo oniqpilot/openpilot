@@ -22,6 +22,7 @@ VEHICLE_DEFAULTS = {IONIQ9_PLATFORM: {"CanfdHDA2": 1, "SpeedFromPCM": 0}}
 # Add "camera_long" here when camera-harness setup is ready.
 CONNECTION_PRESETS = frozenset({"radar_long"})
 CONNECTION_METHOD_PARAM = "Ioniq9ConnectionMethod"
+UNKNOWN_CONNECTION_METHOD = "unknown"
 
 
 def connection_method_for_preset(preset: str) -> str | None:
@@ -32,7 +33,10 @@ def connection_method(params: Any) -> str | None:
   if params.get("CarSelected3") != IONIQ9:
     return None
   saved = params.get(CONNECTION_METHOD_PARAM)
-  # A missing record, including an older backup, leaves the connection unknown.
+  # Missing records belong to installations predating method tracking. Backup
+  # restore writes UNKNOWN_CONNECTION_METHOD when the source omits the method.
+  if saved in (None, ""):
+    return "adas"
   return saved if saved in ("adas", "stock") else None
 
 

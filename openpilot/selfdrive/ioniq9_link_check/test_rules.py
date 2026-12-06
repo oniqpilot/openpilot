@@ -204,3 +204,40 @@ def test_healthy_camera_bus_with_vehicle_default_difference_changes_observed_to_
   assert result["status"] == "mismatch"
   assert any(row["code"] == "vehicle_default_mismatch" and row["param"] == "SpeedFromPCM"
              for row in result["findings"])
+
+
+
+def test_legacy_method_and_restored_unknown_have_distinct_adas_guidance(tmp_path, monkeypatch):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9, UNKNOWN_CONNECTION_METHOD
+  from openpilot.selfdrive.ioniq9_link_check import daemon
+
+  params = Params(str(tmp_path / "params"))
+  params.put("CarSelected3", IONIQ9)
+  params.put_int("CanfdHDA2", 1)
+  params.put_int("SpeedFromPCM", 0)
+  params.put_int("HyundaiCameraSCC", 0)
+  params.put_int("EnableRadarTracks", 0)
+  monkeypatch.setattr(daemon, "publisher_epoch", lambda _: None)
+  runtime = daemon.RuntimeContext(params)
+  observations = TestRules().healthy().finish()
+
+  # An upgrade has no method key. Preserve the guidance it received before
+  # connection-method tracking existed, including an empty legacy value.
+  for saved in (None, ""):
+    if saved is not None:
+      params.put(CONNECTION_METHOD_PARAM, saved)
+    context = runtime()
+    assert context["selectedConnection"] == "adas"
+    result = evaluate(observations, context, 1, "legacy")
+    assert any(row["code"] == "adas_setting_mismatch" and row["param"] == "HyundaiCameraSCC"
+               for row in result["findings"])
+
+  # A backup without provenance receives an explicit unknown marker from the
+  # restore path, so its deliberate stock-like settings stay read-only.
+  params.put(CONNECTION_METHOD_PARAM, UNKNOWN_CONNECTION_METHOD)
+  context = runtime()
+  assert context["selectedConnection"] is None
+  result = evaluate(observations, context, 1, "restored")
+  assert not any(row["code"] == "adas_setting_mismatch" for row in result["findings"])
+  assert params.get("HyundaiCameraSCC") == 0

@@ -298,7 +298,7 @@ async def test_explicit_stock_preset_changes_runtime_connection_and_keeps_guidan
   monkeypatch.setattr(store, "get_int", lambda key: store.values.get(key, 0), raising=False)
   monkeypatch.setattr(daemon, "publisher_epoch", lambda service: 0)
   runtime = RuntimeContext(store)
-  assert runtime()["selectedConnection"] is None
+  assert runtime()["selectedConnection"] == "adas"
   status, _ = await apply(preset="stock")
   assert status == 200
   context = runtime()
