@@ -275,20 +275,23 @@ class AugmentedRoadView(CameraView):
       extras_ms += (time.monotonic() - _t) * 1000.0
 
     _t = time.monotonic()
-    alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    alert_to_render, fading_out = self._alert_renderer.will_render()
     alert_ms += (time.monotonic() - _t) * 1000.0
 
     self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
-    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
-                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+    steer_required = alert_to_render is not None and alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
+    self._hud_renderer.set_wheel_critical_icon(steer_required and not fading_out)
     # TODO: have alert renderer draw offroad mici label below
     _t = time.monotonic()
     self._hud_renderer.render(self._content_rect)
     self._vision_renderer.render(self._content_rect)
+    self._traffic_light.render(self.rect)
     hud_ms = (time.monotonic() - _t) * 1000.0
     if ui_state.started:
       _t = time.monotonic()
-      self._alert_renderer.render(self._content_rect)
+      inset = 100 if steer_required else 0
+      self._alert_renderer.render(rl.Rectangle(self._content_rect.x + inset, self._content_rect.y,
+                                               self._content_rect.width - inset, self._content_rect.height))
       alert_ms += (time.monotonic() - _t) * 1000.0
 
     # Draw fake rounded border
@@ -305,9 +308,7 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
     ds_ms = (time.monotonic() - _t) * 1000.0
     _t = time.monotonic()
-    self._traffic_light.render(self.rect)
-    if not self._traffic_light.is_visible():
-      self._confidence_ball.render(self.rect)
+    self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

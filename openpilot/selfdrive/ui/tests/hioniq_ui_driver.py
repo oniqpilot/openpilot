@@ -60,6 +60,8 @@ def main(scenario: str) -> dict:
       out[f"{name}_off"] = params.get_bool(key)
     return out
 
+  if scenario == "mici_traffic_light":
+    return drive_mici_traffic_light(params)
   if scenario == "mici_clock":
     return drive_mici_clock(params)
   if scenario == "mici_parked_clock_date":
@@ -204,6 +206,127 @@ def main(scenario: str) -> dict:
     return out
 
   raise SystemExit(f"unknown scenario {scenario}")
+
+
+def drive_mici_traffic_light(params):
+  from pathlib import Path
+  from types import SimpleNamespace
+
+  from pytest import MonkeyPatch
+
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
+  from openpilot.selfdrive.ui.mici.onroad import traffic_light
+  from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app
+
+  params.put("CarSelected3", "test vehicle")
+  params.put_int("TrafficLightDetectMode", 0)
+  ui_state.started = True
+  ui_state.started_frame = ui_state.sm.frame
+  ui_state.is_metric = True
+  ui_state.show_date_time = 1
+  ui_state.usbgpu_present = ui_state.usbgpu_active = True
+  ui_state.show_model_view = 1  # camera view with the normal no-frame placeholder on Mac
+  screen = MiciMainLayout()
+  screen._setup = True
+  screen._scroller.scroll_panel.set_offset(-2 * gui_app.width)
+  normal = AugmentedRoadView()
+  rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+
+  car_state = messaging.new_message("carState", valid=True)
+  car_state.carState.vEgo = 20
+  car_state.carState.vCruiseCluster = 90
+  car_state.carState.gearShifter = "drive"
+  state = messaging.new_message("selfdriveState", valid=True)
+  control = messaging.new_message("carControl", valid=True)
+  plan = messaging.new_message("longitudinalPlan", valid=True)
+  cases = [
+    ("off", 0, 0, False, False, False),
+    ("idle", 0, 0, False, False, False),
+    ("red", 0, 1, False, False, False),
+    ("green", 2, 0, False, True, True),
+    ("mixed", 0, 3, False, False, False),
+    ("paused", 0, 0, True, False, False),
+    ("stop", 1, 0, False, True, True),
+    ("stop-uncontrolled", 1, 0, False, False, False),
+    ("alert", 0, 0, False, False, False),
+    ("alert-fade", 0, 0, False, False, False),
+  ]
+  out = {}
+  folder = os.environ.get("MICI_TRAFFIC_LIGHT_SHOTS")
+  gui_label = traffic_light.gui_label
+  draw_rounded = rl.draw_rectangle_rounded
+
+  def record_label(rect, *args):
+    text = gui_label(rect, *args)
+    labels.append((text, rect.x, rect.y, rect.width, rect.height))
+    return text
+
+  def record_rect(rect, roundness, segments, color):
+    if color.a == 150 and rect.y == 12:  # right-side GPU/Jetson badge background
+      badges.append((rect.x, rect.y, rect.width, rect.height))
+    return draw_rounded(rect, roundness, segments, color)
+
+  with MonkeyPatch.context() as patch:
+    patch.setattr(traffic_light, "gui_label", record_label)
+    patch.setattr(rl, "draw_rectangle_rounded", record_rect)
+    overlay = screen._onroad_layout._driving_overlay
+    alert_renderers = {"carrot": overlay._alerts, "mici": normal._alert_renderer}
+    if folder:
+      # Capture steady HUD states. The set-speed animation has its own flow test.
+      for hud in (overlay._hud, normal._hud_renderer):
+        patch.setattr(hud, "_draw_cruise_speed_animation", lambda _: None)
+    for name, traffic, color, paused, capable, active in cases:
+      if name == "idle":
+        params.put_int("TrafficLightDetectMode", 2)
+        time.sleep(0.55)  # exercise the live setting refresh in both widgets
+      ui_state.usbgpu_active = name != "mixed"
+      ui_state.jetlink_badge = ("Jetson 업데이트 필요 · 인터넷 연결 대기", "loading") if name == "mixed" else None
+      ui_state.CP = SimpleNamespace(openpilotLongitudinalControl=capable)
+      state.selfdriveState.enabled = state.selfdriveState.active = active
+      state.selfdriveState.alertSize = "full" if name == "alert" else "none"
+      state.selfdriveState.alertHudVisual = "steerRequired" if name == "alert" else "none"
+      state.selfdriveState.alertStatus = "critical" if name == "alert" else "normal"
+      state.selfdriveState.alertText1 = "즉시 운전대를 잡으세요"
+      state.selfdriveState.alertText2 = "시스템이 응답하지 않습니다"
+      control.carControl.longActive = active
+      plan.longitudinalPlan.trafficState = traffic
+      plan.longitudinalPlan.signalObservationColor = color
+      plan.longitudinalPlan.signalDetectionSuspended = paused
+      out[name] = {}
+      for view, target in (("carrot", screen), ("mici", normal)):
+        now = time.monotonic()
+        messages = (car_state, state, control, plan)
+        for msg in messages:
+          msg.logMonoTime = int(now * 1e9)
+        ui_state.sm.update_msgs(now, [msg.as_reader() for msg in messages])
+        labels, badges = [], []
+        rl.begin_drawing()
+        try:
+          rl.clear_background(rl.BLACK)
+          target.render(rect)
+          if folder:
+            rl.rl_draw_render_batch_active()
+            image = rl.load_image_from_screen()
+            try:
+              assert (image.width, image.height) == (536, 240)
+              assert rl.export_image(image, str(Path(folder) / f"{view}-{name}.png"))
+            finally:
+              rl.unload_image(image)
+        finally:
+          rl.end_drawing()
+        alerts = alert_renderers[view]
+        alert_labels = []
+        if name in ("alert", "alert-fade"):
+          assert alerts._prev_alert is not None and alerts._alpha_filter.x > 0.01
+          for label in (alerts._alert_text1_label, alerts._alert_text2_label):
+            alert_labels.append(("".join(label.rendered_lines), label.rect.y,
+                                 label.get_content_height(int(label.rect.width))))
+        out[name][view] = (labels, badges, alert_labels)
+  normal.close()
+  return out
 
 
 def drive_mici_clock(params):

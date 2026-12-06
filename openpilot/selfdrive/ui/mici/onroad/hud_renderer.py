@@ -13,6 +13,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+from openpilot.selfdrive.ui.mici.onroad.traffic_light import RIGHT_BADGE_WIDTH, STATUS_BOTTOM
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -21,6 +22,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.lib.overlay_cache import OverlayLayer
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.cereal import log
@@ -347,7 +349,7 @@ class HudRenderer(Widget):
     font_size = 22
     text_size = measure_text_cached(font, text, font_size)
     pad_x, pad_y = 10, 5
-    badge_w = text_size.x + pad_x * 2
+    badge_w = min(RIGHT_BADGE_WIDTH, text_size.x + pad_x * 2)
     badge = rl.Rectangle(
       rect.x + rect.width - badge_w - 24,
       rect.y + 12,
@@ -364,14 +366,12 @@ class HudRenderer(Widget):
     }[state]
     rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, 150))
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, color)
-    rl.draw_text_ex(
-      font,
-      text,
-      rl.Vector2(badge.x + pad_x, badge.y + pad_y),
-      font_size,
-      0,
-      color,
-    )
+    if text_size.x + 2 * pad_x <= badge_w:
+      rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, color)
+    else:
+      text_rect = rl.Rectangle(badge.x + pad_x, badge.y + pad_y, badge.width - 2 * pad_x, text_size.y)
+      gui_label(text_rect, text, font_size, color, FontWeight.SEMI_BOLD if text.isascii() else FontWeight.DISPLAY)
+
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:
@@ -450,8 +450,10 @@ class HudRenderer(Widget):
     pos_y = int(rect.y + margin_y + wheel_txt.height / 2 + self._wheel_y_filter.x)
 
     self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y)
-    # Reserve the right status column (128px link badge plus an 8px gap).
-    self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_right=rect.x + rect.width - 24 - 128 - 8)
+    if self._can_draw_top_icons:
+      # Reserve the right status column and the recognition badge row.
+      self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_top=rect.y + STATUS_BOTTOM + 2,
+                                 info_right=rect.x + rect.width - 24 - RIGHT_BADGE_WIDTH - 8)
 
 
   def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int) -> None:
@@ -508,7 +510,7 @@ class HudRenderer(Widget):
     return "CPU: --"
 
 
-  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_right=None) -> None:
+  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_top=0, info_right=None) -> None:
     now = datetime.now()
 
     try:
@@ -543,7 +545,7 @@ class HudRenderer(Widget):
 
       if show_date_time == 1:
         # 시간 + 날짜: 시간은 조금 크게, 날짜는 조금 작게
-        time_font = int(wheel_txt.height * 1.05)
+        time_font = min(36, int(wheel_txt.height * 1.05))
         date_font = max(18, int(time_font * 0.58))
 
         time_size = measure_text_cached(self._font_display, time_text, time_font)
@@ -551,7 +553,7 @@ class HudRenderer(Widget):
 
         line_gap = max(2, int(time_font * 0.02))
         total_h = time_size.y + line_gap + date_size.y
-        base_y = pos_y - total_h / 2
+        base_y = max(info_top, pos_y - total_h / 2)
 
         block_w = max(time_size.x, date_size.x)
 
@@ -587,7 +589,7 @@ class HudRenderer(Widget):
         # 시간만: 크게
         text_font = int(wheel_txt.height * 1.1)
         time_size = measure_text_cached(self._font_display, time_text, text_font)
-        time_y = pos_y - time_size.y / 2
+        time_y = max(info_top, pos_y - time_size.y / 2)
 
         draw_text_ui_style(
           time_text, time_x, time_y, text_font,
@@ -605,7 +607,7 @@ class HudRenderer(Widget):
         # 날짜만: 년도 없이 요일 포함
         text_font = int(wheel_txt.height * 0.72)
         date_size = measure_text_cached(self._font_display, date_text, text_font)
-        date_y = pos_y - date_size.y / 2
+        date_y = max(info_top, pos_y - date_size.y / 2)
 
         draw_text_ui_style(
           date_text, time_x, date_y, text_font,
@@ -624,7 +626,7 @@ class HudRenderer(Widget):
     # Traffic Light (always higher priority than debug UI)
     # --------------------------------------------------------------------------
     traffic_x = int(time_block_right + 12)
-    traffic_y = int(pos_y)
+    traffic_y = max(pos_y, int(info_top) + 24)
 
     if self._draw_traffic_light_info(traffic_x, traffic_y):
       return
@@ -678,7 +680,7 @@ class HudRenderer(Widget):
     if road_name:
       total_h += line_gap + road_size.y
 
-    base_y = pos_y - total_h / 2
+    base_y = max(info_top, pos_y - total_h / 2)
 
     cpu_y = base_y
     sr_y = cpu_y + cpu_size.y + line_gap
@@ -1022,7 +1024,7 @@ class HudRenderer(Widget):
   def _get_traffic_light_info(self):
     from openpilot.selfdrive.ui.signal_status import signal_detection_paused
     if signal_detection_paused(ui_state.sm):
-      return {"lamp": "paused", "remain": 0}
+      return None  # The persistent recognition badge shows the pause.
     # debug demo
     if self._debug_traffic_light:
       demo_list = [
@@ -1093,11 +1095,6 @@ class HudRenderer(Widget):
     info = self._traffic_light_info
     if not info:
       return False
-
-    if info["lamp"] == "paused":
-      from openpilot.selfdrive.ui.signal_status import draw_signal_pause
-      draw_signal_pause(pos_x + 24, pos_y, 24)
-      return True
 
     lamp = info["lamp"]
     remain = str(info["remain"])

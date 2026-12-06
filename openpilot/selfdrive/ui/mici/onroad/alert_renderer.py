@@ -6,8 +6,9 @@ import random
 import string
 from dataclasses import dataclass, replace
 from openpilot.cereal import messaging, log, car
+from openpilot.selfdrive.ui.mici.onroad.traffic_light import STATUS_BOTTOM
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.common.filter_simple import BounceFilter, FirstOrderFilter
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.system.hardware import TICI
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
 from openpilot.system.ui.lib.multilang import tr, tr_noop
@@ -87,6 +88,10 @@ ALERT_CRITICAL_REBOOT = Alert(
 )
 
 
+# The title's baseline adjustment extends 4px above its layout box.
+ALERT_TOP_INSET = STATUS_BOTTOM + 4
+
+
 class AlertRenderer(Widget):
   def __init__(self):
     super().__init__()
@@ -101,8 +106,6 @@ class AlertRenderer(Widget):
     self._alert_text2_gen = ''
 
     # animation filters
-    # TODO: use 0.1 but with proper alert height calculation
-    self._alert_y_filter = BounceFilter(0, 0.1, 1 / gui_app.target_fps)
     self._alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
 
     self._turn_signal_timer = 0.0
@@ -223,9 +226,9 @@ class AlertRenderer(Widget):
 
     text_rect = rl.Rectangle(
       text_x,
-      self._alert_y_filter.x,
+      self._rect.y + ALERT_TOP_INSET,
       text_width,
-      self._rect.height,
+      self._rect.height - ALERT_TOP_INSET,
     )
     icon_layout = IconLayout(txt_icon, icon_side, icon_margin_x, icon_margin_y) if txt_icon is not None and icon_side is not None else None
     return AlertLayout(text_rect, icon_layout)
@@ -233,8 +236,7 @@ class AlertRenderer(Widget):
   def _render(self, rect: rl.Rectangle) -> bool:
     alert = self.get_alert(ui_state.sm)
 
-    # Animate fade and slide in/out
-    self._alert_y_filter.update(self._rect.y - 50 if alert is None else self._rect.y)
+    # Fade in place so outgoing alert text stays clear of the recognition badge.
     self._alpha_filter.update(0 if alert is None else 1)
 
     if alert is None:
@@ -273,7 +275,7 @@ class AlertRenderer(Widget):
     else:
       icon_alpha = int(min(self._turn_signal_alpha_filter.x, 255))
 
-    position = rl.Vector2(pos_x, int(self._rect.y + alert_layout.icon.margin_y))
+    position = rl.Vector2(pos_x, int(self._rect.y + ALERT_TOP_INSET + alert_layout.icon.margin_y))
     rl.draw_texture_ex(alert_layout.icon.texture, position, 0, 1,
                        rl.Color(255, 255, 255, int(icon_alpha * self._alpha_filter.x)))
 
@@ -283,8 +285,9 @@ class AlertRenderer(Widget):
     color = rl.Color(color.r, color.g, color.b, int(255 * 0.90 * self._alpha_filter.x))
     translucent_color = rl.Color(color.r, color.g, color.b, int(0 * self._alpha_filter.x))
 
-    small_alert_height = round(self._rect.height * 0.583) # 140px at mici height
-    medium_alert_height = round(self._rect.height * 0.833) # 200px at mici height
+    available_height = self._rect.height - ALERT_TOP_INSET
+    small_alert_height = round(available_height * 0.583)
+    medium_alert_height = round(available_height * 0.833)
 
     # alert_type format is "EventName/eventType" (e.g., "preLaneChangeLeft/warning")
     event_name = alert.alert_type.split('/')[0] if alert.alert_type else ''
@@ -298,11 +301,12 @@ class AlertRenderer(Widget):
     elif event_name == 'laneChangeBlocked':
       bg_height = medium_alert_height
     else:
-      bg_height = int(self._rect.height)
+      bg_height = int(available_height)
 
     solid_height = round(bg_height * 0.2)
-    rl.draw_rectangle(int(self._rect.x), int(self._rect.y), int(self._rect.width), solid_height, color)
-    rl.draw_rectangle_gradient_v(int(self._rect.x), int(self._rect.y + solid_height), int(self._rect.width),
+    top = int(self._rect.y + STATUS_BOTTOM)
+    rl.draw_rectangle(int(self._rect.x), top, int(self._rect.width), solid_height, color)
+    rl.draw_rectangle_gradient_v(int(self._rect.x), top + solid_height, int(self._rect.width),
                                  int(bg_height - solid_height),
                                  color, translucent_color)
 

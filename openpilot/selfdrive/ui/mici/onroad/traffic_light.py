@@ -1,96 +1,65 @@
 import time
+
 import pyray as rl
-from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+
+from openpilot.selfdrive.ui.carrot_param_cache import TimedSnapshotCache
+from openpilot.selfdrive.ui.signal_status import traffic_light_status
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import FontWeight
 from openpilot.system.ui.widgets import Widget
-from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.selfdrive.ui.mici.onroad.confidence_ball import draw_circle_gradient
-from openpilot.selfdrive.ui.signal_status import signal_detection_paused, draw_signal_pause, signal_assist_status, draw_signal_assist, signal_display_visible
+from openpilot.system.ui.widgets.label import gui_label
+
+STATUS_BOTTOM = 36
+RIGHT_BADGE_WIDTH = 128
+STATUS_LABELS = {
+  "off": ("감지 꺼짐", (172, 180, 190)),
+  "idle": ("신호 없음", (172, 180, 190)),
+  "paused": ("감지 일시 정지", (232, 236, 240)),
+  "red": ("빨강", (255, 112, 112)),
+  "green": ("초록", (96, 230, 144)),
+  "mixed": ("신호 혼재", (255, 200, 80)),
+  "stop": ("정지 요청", (255, 112, 112)),
+  "stop_uncontrolled": ("정지 요청·미제어", (255, 190, 112)),
+}
 
 
 class TrafficLight(Widget):
   def __init__(self):
     super().__init__()
-    self._radius = 24
-    self._current_state = 0
-    self._green_start_time = None
+    self._detect_mode = TimedSnapshotCache(None, lambda: ui_state.params.get_int("TrafficLightDetectMode"))
+    self.set_enabled(False)
+    self.set_visible(lambda: ui_state.started)
 
-    # fade animation (0~1)
-    self._alpha_filter = FirstOrderFilter(0.0, 1.0, 1/60.0)
-
-  # --------------------------------------------------
-
-  def is_visible(self):
-    return self._alpha_filter.x > 0.05 or signal_display_visible(ui_state.sm)
-
-  # --------------------------------------------------
-
-  def _update_state(self):
-    if signal_detection_paused(ui_state.sm):
-      self._current_state = 3
-      self._green_start_time = None
-      self._alpha_filter.x = 1.0
+  def _render(self, rect: rl.Rectangle):
+    # Between the wheel and right status badges, above the speed/QR overlay.
+    badge = rl.Rectangle(rect.x + 92, rect.y + 4, min(224, rect.width - 248), STATUS_BOTTOM - 6)
+    if badge.width <= 38:
       return
-    if self._current_state == 3:
-      self._alpha_filter.x = 0.0
-    state = ui_state.sm["longitudinalPlan"].trafficState
 
-    visible = False
+    cp = ui_state.CP
+    mode = self._detect_mode.refresh(time.monotonic())
+    status = traffic_light_status(ui_state.sm, mode, bool(cp and cp.openpilotLongitudinalControl), ui_state.started_frame)
+    label, rgb = STATUS_LABELS[status]
+    color = rl.Color(*rgb, 255)
+    background = rl.Color(18, 22, 28, 255)
+    rl.draw_rectangle_rounded(badge, 0.4, 8, background)
 
-    if state == 1:
-      # red always visible
-      visible = True
-      self._current_state = 1
-      self._green_start_time = None
-
-    elif state == 2:
-      # green max 2 sec
-      if self._current_state != 2:
-        self._green_start_time = time.monotonic()
-
-      self._current_state = 2
-
-      if self._green_start_time and (time.monotonic() - self._green_start_time <= 2.0):
-        visible = True
-      else:
-        visible = False
-
+    x, y = int(badge.x + 16), int(badge.y + badge.height / 2)
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(x - 7, y - 12, 14, 24), 0.5, 6, 1.5, color)
+    if status == "off":
+      rl.draw_line_ex(rl.Vector2(x - 5, y + 6), rl.Vector2(x + 5, y - 6), 2, color)
+    elif status == "paused":
+      for offset in (-3, 2):
+        rl.draw_rectangle(x + offset, y - 5, 2, 10, color)
+    elif status in ("stop", "stop_uncontrolled"):
+      rl.draw_rectangle(x - 4, y - 4, 8, 8, color)
     else:
-      visible = False
-      self._current_state = 0
-      self._green_start_time = None
+      inactive = rl.Color(106, 112, 120, 255)
+      red = rl.Color(*STATUS_LABELS["red"][1], 255) if status in ("red", "mixed") else inactive
+      green = rl.Color(*STATUS_LABELS["green"][1], 255) if status in ("green", "mixed") else inactive
+      rl.draw_circle(x, y - 7, 2.5, red)
+      rl.draw_circle(x, y, 2.5, inactive)
+      rl.draw_circle(x, y + 7, 2.5, green)
 
-    # fade target
-    self._alpha_filter.update(1.0 if visible else 0.0)
-
-  # --------------------------------------------------
-
-  def _render(self, _):
-    alpha = max(0.0, min(1.0, self._alpha_filter.x))
-    if alpha <= 0.01 and not signal_display_visible(ui_state.sm):
-      return
-
-    content_rect = rl.Rectangle(
-      self.rect.x + self.rect.width - SIDE_PANEL_WIDTH,
-      self.rect.y,
-      SIDE_PANEL_WIDTH,
-      self.rect.height,
-    )
-
-    center_x = content_rect.x + content_rect.width - self._radius
-    center_y = self.rect.y + self._radius
-
-    if self._current_state == 3:
-      draw_signal_pause(center_x, center_y, self._radius)
-      return
-
-    # 
-    if self._current_state == 1:
-      top = rl.Color(255, 80, 80, int(255 * alpha))
-      bottom = rl.Color(255, 0, 0, int(255 * alpha))
-    else:
-      top = rl.Color(120, 255, 120, int(255 * alpha))
-      bottom = rl.Color(0, 255, 0, int(255 * alpha))
-
-    draw_circle_gradient(center_x, center_y, self._radius, top, bottom)
-    draw_signal_assist(ui_state.sm, center_x, center_y, self._radius)
+    gui_label(rl.Rectangle(badge.x + 30, badge.y, badge.width - 38, badge.height),
+              label, 22, color, FontWeight.DISPLAY)

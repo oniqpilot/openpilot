@@ -3,6 +3,31 @@ import pyray as rl
 from openpilot.selfdrive.carrot.signal_display import signal_display_status, display_requested
 
 
+def traffic_light_status(sm, detect_mode, longitudinal_capable, started_frame):
+  """Resolve the MICI recognition status from fresh observations and planner intent."""
+  if detect_mode == 0:
+    return "off"
+
+  def current(service):
+    return sm.valid[service] and sm.alive[service] and sm.recv_frame[service] >= started_frame
+
+  plan = sm['longitudinalPlan'] if current('longitudinalPlan') else None
+  if plan is not None:
+    if signal_detection_paused(sm):
+      return "paused"
+    if plan.trafficState == 1:  # TrafficState.red: the planner's stop signal.
+      controlling = longitudinal_capable and current('carControl') and sm['carControl'].longActive
+      return "stop" if controlling else "stop_uncontrolled"
+    if plan.signalObservationColor in (1, 2, 3):
+      return {1: "red", 2: "green", 3: "mixed"}[plan.signalObservationColor]
+    if plan.trafficState == 2:
+      return "green"
+
+  color, held, available = signal_display_status()
+  # The video overlay can retain a previous color. The status only reports current evidence.
+  return {1: "red", 2: "green", 3: "mixed"}.get(color, "idle") if available and not held else "idle"
+
+
 def signal_display_visible(sm):
   if not display_requested():
     return False

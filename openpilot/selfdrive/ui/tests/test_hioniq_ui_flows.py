@@ -70,6 +70,39 @@ def test_mici_driving_hud_owns_its_view_and_keeps_alerts_and_clock_settings():
   assert result["toggle_on"] and result["toggle_off"]
 
 
+def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
+  result = drive("mici_traffic_light")
+  expected = {
+    "off": "감지 꺼짐",
+    "idle": "신호 없음",
+    "red": "빨강",
+    "green": "초록",
+    "mixed": "신호 혼재",
+    "paused": "감지 일시 정지",
+    "stop": "정지 요청",
+    "stop-uncontrolled": "정지 요청·미제어",
+    "alert": "신호 없음",
+    "alert-fade": "신호 없음",
+  }
+  assert result.keys() == expected.keys()
+  positions = set()
+  for state, text in expected.items():
+    assert result[state].keys() == {"carrot", "mici"}
+    for (label,), (gpu_badge,), alert_labels in result[state].values():
+      rendered, x, y, width, height = label
+      assert rendered == text  # no elision, including the stock-cruise qualifier
+      assert 92 <= x < x + width + 8 <= gpu_badge[0]
+      assert 0 <= y < y + height < 36  # protected speed and pairing overlay starts at y=36
+      positions.add((x, y, width, height))
+      if state == "mixed":
+        assert gpu_badge[2] == 128  # a wide Jetson message exercises the neighboring badge limit
+      if state in ("alert", "alert-fade"):
+        assert len(alert_labels) == 2
+        assert [text.replace(" ", "") for text, _, _ in alert_labels] == ["즉시운전대를잡으세요", "시스템이응답하지않습니다"]
+        assert all(y + height <= top < top + text_height <= 240 for _, top, text_height in alert_labels)
+  assert len(positions) == 1
+
+
 def test_mici_parked_clock_hides_date_when_disabled():
   result = drive("mici_parked_clock_date", IONPILOT_UI_LANGUAGE="main_ko")
   assert result["enabled"] == ["12월 6일 일요일"]

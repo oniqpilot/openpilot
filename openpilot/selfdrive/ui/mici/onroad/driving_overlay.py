@@ -4,6 +4,7 @@ from openpilot.cereal import car
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.mici.onroad.traffic_light import TrafficLight
 from openpilot.selfdrive.ui.onroad.driver_preview import DriverPreview
 from openpilot.system.ui.widgets import Widget
 
@@ -15,6 +16,7 @@ class DrivingOverlay(Widget):
     super().__init__()
     self._hud = HudRenderer(show_date_time=False, compact_cruise_animation=True)
     self._alerts = AlertRenderer()
+    self._traffic_light = TrafficLight()
     self._driver_preview = DriverPreview(compact=True)
 
   def _render(self, rect: rl.Rectangle):
@@ -24,6 +26,7 @@ class DrivingOverlay(Widget):
     self._hud.set_wheel_critical_icon(steer_required and not fading_out)
     content = rl.Rectangle(rect.x, rect.y, rect.width - SIDE_PANEL_WIDTH, rect.height)
     self._hud.render(content)
+    self._traffic_light.render(rect)
 
     # Leave the steering wheel and exclamation point visible beside takeover text.
     inset = 100 if steer_required else 0
