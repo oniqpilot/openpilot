@@ -9,7 +9,7 @@ from openpilot.system.ui.widgets.icon_widget import IconWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.ionpilot_lang import brand_name
-from openpilot.system.ui.lib.multilang import multilang
+from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ionview.channels import version_line
 
@@ -102,7 +102,7 @@ class MiciHomeLayout(Widget):
     self._version_text = None
     self._experimental_mode = False
 
-    self._ip_address = "Offline"
+    self._ip_address = tr("Offline")
 
     # Crop the transparent canvas padding so the mark fits in the title row.
     self._symbol = gui_app.texture("ionpilot/symbol.png", SYMBOL_CANVAS, SYMBOL_CANVAS)
@@ -134,7 +134,7 @@ class MiciHomeLayout(Widget):
   @staticmethod
   def _read_network_address(params_memory) -> str:
     address = (params_memory.get("NetworkAddress") or "").strip()
-    return address if address and address != "0.0.0.0" else "Offline"
+    return address if address and address != "0.0.0.0" else tr("Offline")
 
   def _update_state(self):
     if self.is_pressed and not self._is_pressed_prev:

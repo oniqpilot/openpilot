@@ -76,24 +76,24 @@ class VisionRenderer(Widget):
     card = rl.Rectangle(rect.x + rect.width - 94, rect.y + rect.height - 184, 84, 78)
     rl.draw_rectangle_rounded(card, 0.14, 6, rl.Color(0, 0, 0, 190))
     color = CYAN if state.state == "running" else AMBER if state.state == "stale" else GRAY
-    self._text("VISION", card.x + 6, card.y + 5, color, 10, 40)
+    self._text(tr("VISION"), card.x + 6, card.y + 5, color, 10, 40)
     status_labels = {"running": tr("ON"), "waiting": tr("WAIT"), "stale": tr("STALE")}
-    status = f"{state.latency_ms / 1000:.1f}s" if state.latency_ms is not None else status_labels[state.state]
+    status = tr("{:.1f}s").format(state.latency_ms / 1000) if state.latency_ms is not None else status_labels[state.state]
     self._text(status, card.x + 49, card.y + 5, color, 10, 29)
-    self._text("L", card.x + 6, card.y + 24, GRAY)
+    self._text(tr("L"), card.x + 6, card.y + 24, GRAY)
     self._lane_icon(card.x + 22, card.y + 23, state.left_lane)
-    self._text("R", card.x + 44, card.y + 24, GRAY)
+    self._text(tr("R"), card.x + 44, card.y + 24, GRAY)
     self._lane_icon(card.x + 60, card.y + 23, state.right_lane)
 
     label = ""
     if left or right:
-      label = "L+R" if left and right else "L" if left else "R"
+      label = tr("L+R") if left and right else tr("L") if left else tr("R")
       active_colors = [source_colors[side] for side in ("left", "right") if side in source_colors]
       color = LIGHT_RED if any(item.r == LIGHT_RED.r and item.g == LIGHT_RED.g for item in active_colors) else \
               BLUE if any(item.r == BLUE.r and item.g == BLUE.g for item in active_colors) else AMBER
       text = tr("DETECTED")
     elif car_fresh and state.clear_side:
-      label = "L" if state.clear_side == "left" else "R"
+      label = tr("L") if state.clear_side == "left" else tr("R")
       text, color = tr("NO DETECTION"), CYAN
     else:
       text, color = tr("STANDBY"), GRAY

@@ -4,13 +4,13 @@ from typing import NamedTuple
 import pyray as rl
 import random
 import string
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from openpilot.cereal import messaging, log, car
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.common.filter_simple import BounceFilter, FirstOrderFilter
 from openpilot.system.hardware import TICI
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
-from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 
@@ -66,22 +66,22 @@ class Alert:
 
 # Pre-defined alert instances
 ALERT_STARTUP_PENDING = Alert(
-  text1="openpilot Unavailable",
-  text2="Waiting to start",
+  text1=tr_noop("openpilot Unavailable"),
+  text2=tr_noop("Waiting to start"),
   size=AlertSize.mid,
   status=AlertStatus.normal,
 )
 
 ALERT_CRITICAL_TIMEOUT = Alert(
-  text1="TAKE CONTROL IMMEDIATELY",
-  text2="System Unresponsive",
+  text1=tr_noop("TAKE CONTROL IMMEDIATELY"),
+  text2=tr_noop("System Unresponsive"),
   size=AlertSize.full,
   status=AlertStatus.critical,
 )
 
 ALERT_CRITICAL_REBOOT = Alert(
-  text1="System Unresponsive",
-  text2="Reboot Device",
+  text1=tr_noop("System Unresponsive"),
+  text2=tr_noop("Reboot Device"),
   size=AlertSize.full,
   status=AlertStatus.critical,
 )
@@ -129,15 +129,18 @@ class AlertRenderer(Widget):
       # 1. Never received selfdriveState since going onroad
       waiting_for_startup = recv_frame < ui_state.started_frame
       if waiting_for_startup and time_since_onroad > 5:
-        return ALERT_STARTUP_PENDING
+        return replace(ALERT_STARTUP_PENDING, text1=tr(ALERT_STARTUP_PENDING.text1),
+                                 text2=tr(ALERT_STARTUP_PENDING.text2))
 
       # 2. Lost communication with selfdriveState after receiving it
       if TICI and not waiting_for_startup:
         ss_missing = time.monotonic() - sm.recv_time['selfdriveState']
         if ss_missing > SELFDRIVE_STATE_TIMEOUT:
           if ss.enabled and (ss_missing - SELFDRIVE_STATE_TIMEOUT) < SELFDRIVE_UNRESPONSIVE_TIMEOUT:
-            return ALERT_CRITICAL_TIMEOUT
-          return ALERT_CRITICAL_REBOOT
+            return replace(ALERT_CRITICAL_TIMEOUT, text1=tr(ALERT_CRITICAL_TIMEOUT.text1),
+                                 text2=tr(ALERT_CRITICAL_TIMEOUT.text2))
+          return replace(ALERT_CRITICAL_REBOOT, text1=tr(ALERT_CRITICAL_REBOOT.text1),
+                                 text2=tr(ALERT_CRITICAL_REBOOT.text2))
 
     # No alert if size is none
     if ss.alertSize == 0:

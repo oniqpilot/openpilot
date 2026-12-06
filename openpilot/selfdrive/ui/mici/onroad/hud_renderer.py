@@ -335,7 +335,7 @@ class HudRenderer(Widget):
     state = usbgpu_badge_state(ui_state.usbgpu_compiled, ui_state.usbgpu_loading,
                                ui_state.usbgpu_active, ui_state.usbgpu_startup_failed,
                                ui_state.usbgpu_compile_pending)
-    text = "eGPU REBOOT" if state == "compile_pending" else "eGPU ERROR" if state == "error" else "eGPU"
+    text = tr("eGPU REBOOT") if state == "compile_pending" else tr("eGPU ERROR") if state == "error" else "eGPU"
     if (getattr(ui_state, "usbgpu_delivery_badge", None) and
         not (ui_state.usbgpu_active or ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed)):
       text, state = ui_state.usbgpu_delivery_badge
@@ -641,9 +641,9 @@ class HudRenderer(Widget):
 
     try:
       steer_ratio = float(ui_state.sm['liveParameters'].steerRatio)
-      sr_text = f"SR: {steer_ratio:.1f}"
+      sr_text = tr("SR: {:.1f}").format(steer_ratio)
     except Exception:
-      sr_text = "SR: --.-"
+      sr_text = tr("SR: --.-")
 
     try:
       road_name = ui_state.sm['carrotMan'].szPosRoadName
@@ -792,7 +792,7 @@ class HudRenderer(Widget):
 
     mode_text, mode_color = self._get_driving_mode_text_and_color()
     if self._debug_speed_panel:
-      mode_text = "safe"
+      mode_text = tr("safe")
       mode_color = rl.Color(0, 255, 0, 230)
 
     if mode_text:
@@ -846,7 +846,7 @@ class HudRenderer(Widget):
         if self._debug_speed_panel:
           set_text = str(111)
           set_color = rl.Color(255, 165, 0, 230)
-          set_label_text = "vturn"
+          set_label_text = tr("vturn")
 
         set_font = 40
         set_size = measure_text_cached(self._font_display, set_text, set_font)
@@ -877,7 +877,7 @@ class HudRenderer(Widget):
       if 0.0 < curve_speed < 250.0:
         disp_curve = curve_speed if ui_state.is_metric else curve_speed * KM_TO_MILE
         curve_text = str(int(round(disp_curve)))
-        curve_label = "ramp" if curve_is_ramp else "curve"
+        curve_label = tr("ramp") if curve_is_ramp else tr("curve")
         c_font = 34
         c_size = measure_text_cached(self._font_display, curve_text, c_font)
         cx = int(panel_x + panel_w * 0.90 - c_size.x * 0.5 + 125)

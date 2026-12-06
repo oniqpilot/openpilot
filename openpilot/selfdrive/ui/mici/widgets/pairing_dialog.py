@@ -25,7 +25,7 @@ class PairingDialog(NavWidget):
     self._last_qr_generation = float("-inf")
 
     self._txt_pair = gui_app.texture("icons_mici/settings/device/pair.png", 33, 60)
-    label = "pair with comma connect" if comma_connect_enabled() else tr("comma Connect is disabled")
+    label = tr("pair with comma connect") if comma_connect_enabled() else tr("comma Connect is disabled")
     self._pair_label = UnifiedLabel(label, font_size=48, font_weight=FontWeight.BOLD, line_height=0.8)
 
   def _get_pairing_url(self) -> str:
@@ -101,7 +101,7 @@ class PairingDialog(NavWidget):
     if not self._qr_texture:
       error_font = gui_app.font(FontWeight.BOLD)
       rl.draw_text_ex(
-        error_font, "QR Code Error", rl.Vector2(self._rect.x + 20, self._rect.y + self._rect.height // 2 - 15), 30, 0.0, rl.RED
+        error_font, tr("QR Code Error"), rl.Vector2(self._rect.x + 20, self._rect.y + self._rect.height // 2 - 15), 30, 0.0, rl.RED
       )
       return
 

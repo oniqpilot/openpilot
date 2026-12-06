@@ -371,13 +371,17 @@ def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
   assert r["tap_version"] == r["tap_ip"] == "settings"
 
 
-def test_mici_driving_buttons_fit_english_labels_in_korean_ui():
-  r = drive("mici_driving_labels", IONPILOT_UI_LANGUAGE="main_ko")
-  assert r["language"] == "ko"
-  assert r["personality"] == ["driving", "personality"]
-  assert r["value"] == ["aggressive"]
+@pytest.mark.parametrize(("language", "personality", "value", "experimental"), [
+  ("ko", ["주행 성향"], ["적극적"], ["실험 모드"]),
+  ("en", ["driving", "personality"], ["aggressive"], ["experimental", "mode"]),
+])
+def test_mici_driving_buttons_fit_translated_labels(language, personality, value, experimental):
+  r = drive("mici_driving_labels", IONPILOT_UI_LANGUAGE=f"main_{language}")
+  assert r["language"] == language
+  assert r["personality"] == personality
+  assert r["value"] == value
   assert r["value_height"] >= r["required_value_height"]
-  assert r["experimental"] == ["experimental", "mode"]
+  assert r["experimental"] == experimental
 
 
 def test_device_settings_shows_the_update_entry_without_a_software_card():

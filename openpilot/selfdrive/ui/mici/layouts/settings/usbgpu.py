@@ -9,6 +9,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import check_usbgpu, get_usbgpu_device, usbgpu_status
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -20,9 +21,9 @@ class UsbGpuInfoLayout(Widget):
     super().__init__()
     self.set_rect(rl.Rectangle(0, 0, 360, 180))
     sub_color = rl.Color(255, 255, 255, int(255 * 0.9 * 0.65))
-    self._status = UnifiedLabel("status", 48, max_width=340, font_weight=FontWeight.DISPLAY, wrap_text=False)
+    self._status = UnifiedLabel(lambda: tr("status"), 48, max_width=340, font_weight=FontWeight.DISPLAY, wrap_text=False)
     self._status_value = UnifiedLabel("", 32, max_width=340, text_color=sub_color, font_weight=FontWeight.ROMAN, wrap_text=False)
-    self._link = UnifiedLabel("USB link", 48, max_width=340, font_weight=FontWeight.DISPLAY, wrap_text=False)
+    self._link = UnifiedLabel(lambda: tr("USB link"), 48, max_width=340, font_weight=FontWeight.DISPLAY, wrap_text=False)
     self._link_value = UnifiedLabel("", 32, max_width=340, text_color=sub_color, font_weight=FontWeight.ROMAN, wrap_text=False)
 
   def _update_state(self):
@@ -34,7 +35,7 @@ class UsbGpuInfoLayout(Widget):
       self._status_value.set_text(recovery[0])
     device = get_usbgpu_device()
     if device is None:
-      value = "not connected"
+      value = tr("not connected")
     elif device.speed_mbps >= 1000 and device.speed_mbps % 1000 == 0:
       value = f"{device.speed_mbps // 1000} Gbps"
     else:
@@ -50,7 +51,7 @@ class UsbGpuInfoLayout(Widget):
 
 class CheckUsbGpuButton(BigButton):
   def __init__(self):
-    super().__init__("check connection", "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
+    super().__init__(tr("check connection"), "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
     self._running = False
     self._result: str | None = None
 
@@ -60,7 +61,7 @@ class CheckUsbGpuButton(BigButton):
       return
     self._running = True
     self._result = None
-    self.set_value("checking...")
+    self.set_value(tr("checking..."))
     self.set_rotate_icon(True)
 
     def run():
@@ -73,16 +74,16 @@ class CheckUsbGpuButton(BigButton):
 
   def _update_state(self):
     super()._update_state()
-    if not self._running and self.get_value() == "checking...":
+    if not self._running and self.get_value() == tr("checking..."):
       self.set_rotate_icon(False)
-      self.set_value("no errors" if self._result is None else self._result)
+      self.set_value(tr("no errors") if self._result is None else self._result)
     self.set_enabled(not ui_state.started and not self._running)
 
 
 class UsbGpuLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
-    compile_button = BigButton("compile model", "keep ignition on",
+    compile_button = BigButton(tr("compile model"), tr("keep ignition on"),
                                gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
     compile_button.set_visible(lambda: not ui_state.usbgpu_compiled)
     compile_button.set_enabled(lambda: not ui_state.started)
@@ -98,4 +99,4 @@ class UsbGpuLayoutMici(NavScroller):
       ui_state.params.put_bool("DoReboot", True, block=True)
 
     icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70)
-    gui_app.push_widget(BigConfirmationDialog("slide to reboot and compile", icon, reboot, exit_on_confirm=False))
+    gui_app.push_widget(BigConfirmationDialog(tr("slide to reboot and compile"), icon, reboot, exit_on_confirm=False))

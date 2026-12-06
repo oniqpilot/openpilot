@@ -134,14 +134,14 @@ class BaseDriverCameraDialog(Widget):
     """Render driver monitoring event names"""
     dm_state = ui_state.sm["driverMonitoringState"]
     self._publish_alert_sound(dm_state)
-    awareness = dm_state.visionPolicyState.awarenessPercent / 100.0
+    awareness_text = tr("Awareness: {:.0f}%").format(dm_state.visionPolicyState.awarenessPercent)
 
     gui_label(rl.Rectangle(rect.x + 2, rect.y + 2, rect.width, rect.height),
-              f"Awareness: {awareness * 100:.0f}%", font_size=44, font_weight=FontWeight.MEDIUM,
+              awareness_text, font_size=44, font_weight=FontWeight.MEDIUM,
               alignment=TextAlignment.RIGHT,
               alignment_vertical=TextAlignmentVertical.TOP,
               color=rl.Color(0, 0, 0, 180))
-    gui_label(rect, f"Awareness: {awareness * 100:.0f}%", font_size=44, font_weight=FontWeight.MEDIUM,
+    gui_label(rect, awareness_text, font_size=44, font_weight=FontWeight.MEDIUM,
               alignment=TextAlignment.RIGHT,
               alignment_vertical=TextAlignmentVertical.TOP,
               color=rl.Color(255, 255, 255, int(255 * 0.9)))

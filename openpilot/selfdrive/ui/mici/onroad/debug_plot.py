@@ -5,6 +5,7 @@ from typing import List, Tuple
 import pyray as rl
 
 from openpilot.common.params import Params
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -115,7 +116,7 @@ class DebugPlot(Widget):
 
   def _make_plot_data(self, sm, show_plot_mode: int):
     data = [0.0, 0.0, 0.0]
-    title = "no data"
+    title = tr("no data")
 
     required = ["carState", "longitudinalPlan", "carControl", "controlsState", "modelV2", "radarState", "liveParameters"]
     if not all(sm.alive[ch] for ch in required):
@@ -147,13 +148,13 @@ class DebugPlot(Widget):
       data[0] = a_ego
       data[1] = accel
       data[2] = accel_out
-      title = "1.Accel (Y:a_ego, G:a_target, O:a_out)"
+      title = tr("1.Accel (Y:a_ego, G:a_target, O:a_out)")
 
     elif show_plot_mode == 2:
       data[0] = speed_0
       data[1] = v_ego
       data[2] = a_ego
-      title = "2.Speed/Accel (Y:speed_0, G:v_ego, O:a_ego)"
+      title = tr("2.Speed/Accel (Y:speed_0, G:v_ego, O:a_ego)")
 
     elif show_plot_mode == 3 and model is not None:
       pos = _safe_get(model, "position", None)
@@ -163,38 +164,38 @@ class DebugPlot(Widget):
       data[0] = float(_safe_arr_get(pos_x, 32, 0.0))
       data[1] = float(_safe_arr_get(vel_x, 32, 0.0))
       data[2] = float(_safe_arr_get(vel_x, 0, 0.0))
-      title = "3.Model (Y:pos_32, G:vel_32, O:vel_0)"
+      title = tr("3.Model (Y:pos_32, G:vel_32, O:vel_0)")
 
     elif show_plot_mode == 4 and radar is not None:
       data[0] = accel
       data[1] = float(_safe_get(radar, "leadOne.aLeadK", 0.0))
       data[2] = float(_safe_get(radar, "leadOne.vRel", 0.0))
-      title = "4.Lead (Y:accel, G:a_leadK, O:v_rel)"
+      title = tr("4.Lead (Y:accel, G:a_leadK, O:v_rel)")
 
     elif show_plot_mode == 5 and radar is not None:
       data[0] = a_ego
       data[1] = float(_safe_get(radar, "leadOne.aLead", 0.0))
       data[2] = float(_safe_get(radar, "leadOne.jLead", 0.0))
-      title = "5.Lead (Y:a_ego, G:a_lead, O:j_lead)"
+      title = tr("5.Lead (Y:a_ego, G:a_lead, O:j_lead)")
 
     elif show_plot_mode == 6 and torque_state is not None:
       data[0] = float(_safe_get(torque_state, "actualLateralAccel", 0.0)) * 10.0
       data[1] = float(_safe_get(torque_state, "desiredLateralAccel", 0.0)) * 10.0
       data[2] = float(_safe_get(torque_state, "output", 0.0)) * 10.0
-      title = "6.Steer (Y:actual, G:desired, O:output) *10"
+      title = tr("6.Steer (Y:actual, G:desired, O:output) *10")
 
     elif show_plot_mode == 7 and cc is not None:
       data[0] = float(_safe_get(cs, "steeringAngleDeg", 0.0))
       data[1] = float(_safe_get(_safe_get(cc, "actuators", cc), "steeringAngleDeg", 0.0))
       data[2] = float(_safe_get(live_params, "angleOffsetDeg", 0.0)) * 10.0
-      title = "7.SteerA (Y:Actual, G:Target, O:Offset*10)"
+      title = tr("7.SteerA (Y:Actual, G:Target, O:Offset*10)")
 
     elif show_plot_mode == 8 and cc is not None:
       curv = float(_safe_get(_safe_get(cc, "actuators", cc), "curvature", 0.0)) * 10000.0
       data[0] = curv
       data[1] = curv
       data[2] = curv
-      title = "8.Curvature (x10000)"
+      title = tr("8.Curvature (x10000)")
 
     return data, title
 
@@ -365,11 +366,12 @@ class DebugPlot(Widget):
       rl.WHITE
     )
 
-    rl.draw_text(
-      f"min={self.plot_min:.2f}  max={self.plot_max:.2f}",
-      x0 + 10,
-      y0 + 30,
+    rl.draw_text_ex(
+      self._font_display,
+      tr("min={:.2f}  max={:.2f}").format(self.plot_min, self.plot_max),
+      rl.Vector2(x0 + 10, y0 + 30),
       22,
+      0,
       rl.Color(200, 200, 200, 255),
     )
 

@@ -677,7 +677,7 @@ msgstr "메모리 부족 : 장치를 재부팅 하세요"
 
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "MAX"
-msgstr ""
+msgstr "최대"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Maximize your training data uploads to improve openpilot's driving models."
@@ -689,7 +689,7 @@ msgstr "속도를 줄여주세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "N/A"
-msgstr "해당 없음"
+msgstr "정보 없음"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "NNFF Torque Controller loaded"
@@ -860,7 +860,7 @@ msgstr "재시작"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "Reboot Device"
-msgstr "장치 재시작"
+msgstr "기기를 재부팅하세요"
 
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Reboot and Update"
@@ -1106,7 +1106,7 @@ msgstr "장치 과열됨"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "System Unresponsive"
-msgstr "시스템 응답 없음"
+msgstr "시스템이 응답하지 않습니다"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "TAKE CONTROL"
@@ -1115,7 +1115,7 @@ msgstr "핸들을 잡아주세요"
 #: openpilot/selfdrive/selfdrived/events.py
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "TAKE CONTROL IMMEDIATELY"
-msgstr "즉시 수동 조작하세요"
+msgstr "즉시 차량을 직접 제어하세요"
 
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "TEMP"
@@ -1267,7 +1267,7 @@ msgstr "카메라 시작 중"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "checking..."
-msgstr "확인 중..."
+msgstr "확인 중…"
 
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "comma prime"
@@ -1275,7 +1275,7 @@ msgstr "comma 프라임"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "default"
-msgstr "기본값"
+msgstr "기본"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "down"
@@ -1332,11 +1332,11 @@ msgstr "locationd 일시적 오류"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "metered"
-msgstr "종량제"
+msgstr "데이터 제한"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "moreRelaxed"
-msgstr ""
+msgstr "더 여유롭게"
 
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "mph"
@@ -1405,7 +1405,7 @@ msgstr "회전이 조향 한도를 초과함"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "unmetered"
-msgstr "비종량제"
+msgstr "데이터 제한 없음"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "up"
@@ -1908,3 +1908,460 @@ msgstr "초 표시"
 
 msgid "Show seconds on the flip clock"
 msgstr "시분초 표시"
+
+# MICI interface
+msgid "1. openpilot is a driver assistance system."
+msgstr "1. openpilot은 운전 보조 시스템입니다."
+
+msgid "1.Accel (Y:a_ego, G:a_target, O:a_out)"
+msgstr "1. 가속도 (Y:a_ego, G:a_target, O:a_out)"
+
+msgid "2. You must pay attention at all times."
+msgstr "2. 항상 주의를 기울이세요."
+
+msgid "2.Speed/Accel (Y:speed_0, G:v_ego, O:a_ego)"
+msgstr "2. 속도·가속도 (Y:speed_0, G:v_ego, O:a_ego)"
+
+msgid "3. You must be ready to take over at any time."
+msgstr "3. 언제든 직접 운전할 준비를 하세요."
+
+msgid "3.Model (Y:pos_32, G:vel_32, O:vel_0)"
+msgstr "3. 모델 (Y:pos_32, G:vel_32, O:vel_0)"
+
+msgid "4. You are fully responsible for driving the car."
+msgstr "4. 차량 운전의 책임은 전적으로 운전자에게 있습니다."
+
+msgid "4.Lead (Y:accel, G:a_leadK, O:v_rel)"
+msgstr "4. 선행차 (Y:accel, G:a_leadK, O:v_rel)"
+
+msgid "5.Lead (Y:a_ego, G:a_lead, O:j_lead)"
+msgstr "5. 선행차 (Y:a_ego, G:a_lead, O:j_lead)"
+
+msgid "6.Steer (Y:actual, G:desired, O:output) *10"
+msgstr "6. 조향 (Y:actual, G:desired, O:output) *10"
+
+msgid "7.SteerA (Y:Actual, G:Target, O:Offset*10)"
+msgstr "7. 조향각 (Y:Actual, G:Target, O:Offset*10)"
+
+msgid "8.Curvature (x10000)"
+msgstr "8. 곡률 (×10000)"
+
+msgid "ACTIVE"
+msgstr "작동 중"
+
+msgid "Any fast phone or laptop charger should be fine."
+msgstr "휴대폰이나 노트북용 고속 충전기를 사용하세요."
+
+msgid "Awareness: {:.0f}%"
+msgstr "운전자 주의도: {:.0f}%"
+
+msgid "Device must be registered with the comma.ai backend to pair."
+msgstr "계정에 연결하려면 기기를 comma.ai에 등록하세요."
+
+msgid "Disengage to {action}"
+msgstr "주행 제어를 해제한 뒤 {action}"
+
+msgid "Do all of my segments get pulled in Firehose Mode?"
+msgstr "파이어호스 모드에서 모든 주행 구간을 전송하나요?"
+
+msgid "Does it matter how or where I drive?"
+msgstr "운전 방식이나 장소가 중요한가요?"
+
+msgid "Does it matter which software I run?"
+msgstr "사용 중인 소프트웨어가 중요한가요?"
+
+msgid "For maximum effectiveness, bring your device inside and connect to a good USB-C adapter and Wi-Fi weekly.\n\nFirehose Mode can also work while you're driving if connected to a hotspot or unlimited SIM card."
+msgstr "주기적으로 기기를 실내에 가져와 USB-C 전원과 Wi-Fi에 연결하세요.\n\n핫스팟이나 무제한 SIM에 연결하면 주행 중에도 파이어호스 모드를 사용할 수 있어요."
+
+msgid "Frequently Asked Questions"
+msgstr "자주 묻는 질문"
+
+msgid "INACTIVE: connect to an unmetered network"
+msgstr "대기 중: 데이터 제한 없는 네트워크에 연결하세요."
+
+msgid "If it does not have a clear view of the driver, unplug and remount before continuing."
+msgstr "운전자가 잘 보이지 않으면 전원을 분리하고 장착 위치를 조정한 뒤 계속하세요."
+
+msgid "L"
+msgstr "좌"
+
+msgid "L+R"
+msgstr "좌·우"
+
+msgid "Loading..."
+msgstr "불러오는 중…"
+
+msgid "Next, we'll check if comma four can detect the driver properly."
+msgstr "comma four가 운전자를 제대로 감지하는지 확인합니다."
+
+msgid "No, we selectively pull a subset of your segments."
+msgstr "아니요. 일부 구간만 선택해 전송합니다."
+
+msgid "Nope, just drive as you normally would."
+msgstr "아니요. 평소처럼 운전하세요."
+
+msgid "Not set"
+msgstr "미설정"
+
+msgid "Offline"
+msgstr "오프라인"
+
+msgid "Please connect to Wi-Fi to complete initial pairing."
+msgstr "처음 연결하려면 Wi-Fi에 접속하세요."
+
+msgid "Please connect to Wi-Fi to fetch your key."
+msgstr "키를 받으려면 Wi-Fi에 연결하세요."
+
+msgid "Please connect to Wi-Fi to update."
+msgstr "업데이트하려면 Wi-Fi에 연결하세요."
+
+msgid "R"
+msgstr "우"
+
+msgid "Remount if your face is blocked, or driver monitoring has difficulty tracking your face."
+msgstr "얼굴이 가려지거나 감지가 어려우면 장착 위치를 조정하세요."
+
+msgid "SR: --.-"
+msgstr "조향비: --.-"
+
+msgid "SR: {:.1f}"
+msgstr "조향비: {:.1f}"
+
+msgid "SSH keys"
+msgstr "SSH 키"
+
+msgid "Sharing your data with comma helps improve openpilot for everyone."
+msgstr "comma와 데이터를 공유하면 openpilot 개선에 도움이 됩니다."
+
+msgid "USB link"
+msgstr "USB 연결"
+
+msgid "VISION"
+msgstr "비전"
+
+msgid "What's a good USB-C adapter?"
+msgstr "어떤 USB-C 충전기를 쓰면 되나요?"
+
+msgid "Yes, only upstream openpilot (and particular forks) are able to be used for training."
+msgstr "네. 공식 openpilot과 일부 포크에서 수집한 데이터만 학습에 사용됩니다."
+
+msgid "You must accept the Terms & Conditions to use openpilot."
+msgstr "openpilot을 사용하려면 이용 약관에 동의하세요."
+
+msgid "accept\nterms"
+msgstr "약관에 동의"
+
+msgid "aggressive"
+msgstr "적극적"
+
+msgid "allow data uploading"
+msgstr "업로드 허용"
+
+msgid "alpha longitudinal"
+msgstr "실험적 가감속 제어"
+
+msgid "always-on driver monitor"
+msgstr "운전자 상시 모니터링"
+
+msgid "apn settings"
+msgstr "APN 설정"
+
+msgid "back"
+msgstr "뒤로"
+
+msgid "brake hold"
+msgstr "브레이크 홀드"
+
+msgid "cellular metered"
+msgstr "모바일 데이터 제한"
+
+msgid "check connection"
+msgstr "연결 확인"
+
+msgid "compile model"
+msgstr "모델 컴파일"
+
+msgid "connect"
+msgstr "연결"
+
+msgid "connected"
+msgstr "연결됨"
+
+msgid "connecting..."
+msgstr "연결 중…"
+
+msgid "curve"
+msgstr "곡선"
+
+msgid "decline &\nuninstall"
+msgstr "거부하고 삭제"
+
+msgid "developer"
+msgstr "개발자"
+
+msgid "device"
+msgstr "기기"
+
+msgid "device ID"
+msgstr "기기 ID"
+
+msgid "do you want to share video data for training?"
+msgstr "학습용으로 영상을 공유할까요?"
+
+msgid "download update"
+msgstr "업데이트 다운로드"
+
+msgid "driver\ncamera preview"
+msgstr "운전자 카메라\n미리보기"
+
+msgid "driver camera data"
+msgstr "운전자 카메라 데이터"
+
+msgid "driver monitoring\ncheck"
+msgstr "운전자 모니터링 점검"
+
+msgid "driving personality"
+msgstr "주행 성향"
+
+msgid "eGPU ERROR"
+msgstr "eGPU 오류"
+
+msgid "eGPU REBOOT"
+msgstr "eGPU 재부팅"
+
+msgid "edit"
+msgstr "수정"
+
+msgid "enable openpilot"
+msgstr "오닉파일럿 사용"
+
+msgid "enable roaming"
+msgstr "로밍 켜기"
+
+msgid "enable tethering"
+msgstr "핫스팟 켜기"
+
+msgid "enter APN..."
+msgstr "APN 입력"
+
+msgid "enter GitHub username..."
+msgstr "GitHub 사용자 이름 입력"
+
+msgid "enter password..."
+msgstr "비밀번호 입력"
+
+msgid "experimental mode"
+msgstr "실험 모드"
+
+msgid "failed to update"
+msgstr "업데이트 실패"
+
+msgid "firehose"
+msgstr "파이어호스"
+
+msgid "forgetting..."
+msgstr "삭제 중…"
+
+msgid "joystick debug mode"
+msgstr "조이스틱 테스트"
+
+msgid "keep ignition on"
+msgstr "시동을 켜 두세요"
+
+msgid "lane departure warnings"
+msgstr "차로 이탈 경고"
+
+msgid "longitudinal maneuver mode"
+msgstr "가감속 테스트"
+
+msgid "looking for driver"
+msgstr "운전자 찾는 중"
+
+msgid "make sure comma\nfour can see your face"
+msgstr "comma four 카메라에 얼굴이 보이게 하세요."
+
+msgid "min={:.2f}  max={:.2f}"
+msgstr "최소={:.2f}  최대={:.2f}"
+
+msgid "network"
+msgstr "네트워크"
+
+msgid "network usage"
+msgstr "데이터 사용"
+
+msgid "next"
+msgstr "다음"
+
+msgid "no alerts"
+msgstr "알림 없음"
+
+msgid "no data"
+msgstr "데이터 없음"
+
+msgid "no errors"
+msgstr "정상"
+
+msgid "no, don't upload"
+msgstr "업로드 안 함"
+
+msgid "not connected"
+msgstr "연결되지 않음"
+
+msgid "not in range"
+msgstr "신호 범위 밖"
+
+msgid "obtaining IP..."
+msgstr "IP 주소 받는 중…"
+
+msgid "openpilot can't start\ncheck alerts"
+msgstr "openpilot을 시작할 수 없습니다. 알림을 확인하세요."
+
+msgid "openpilot learns to drive by watching humans, like you, drive.\n\nFirehose Mode allows you to maximize your training data uploads to improve openpilot's driving models. More data means bigger models, which means better Experimental Mode."
+msgstr "openpilot은 사람의 주행을 보고 학습합니다.\n\n파이어호스 모드는 더 많은 주행 데이터를 업로드해 주행 모델과 실험 모드의 개선을 돕습니다."
+
+msgid "openpilot uses the cabin camera to check if the driver is distracted."
+msgstr "openpilot은 실내 카메라로 운전자의 주의 상태를 확인합니다."
+
+msgid "or go to https://comma.ai/terms"
+msgstr "또는 https://comma.ai/terms에서 확인하세요."
+
+msgid "pair"
+msgstr "계정 연결"
+
+msgid "pair with comma connect"
+msgstr "comma connect로 연결"
+
+msgid "paired"
+msgstr "연결됨"
+
+msgid "power off"
+msgstr "전원 끄기"
+
+msgid "ramp"
+msgstr "진출입로"
+
+msgid "reboot"
+msgstr "재부팅"
+
+msgid "record & upload driver camera"
+msgstr "운전자 영상 기록·전송"
+
+msgid "record & upload mic audio"
+msgstr "음성 기록·전송"
+
+msgid "regulatory info"
+msgstr "인증 정보"
+
+msgid "relaxed"
+msgstr "여유롭게"
+
+msgid "reset"
+msgstr "초기화"
+
+msgid "reset calibration"
+msgstr "보정 초기화"
+
+msgid "review\ntraining guide"
+msgstr "사용 안내\n다시 보기"
+
+msgid "scroll to continue"
+msgstr "밀어서 계속"
+
+msgid "searching for networks"
+msgstr "네트워크 검색 중"
+
+msgid "serial"
+msgstr "일련번호"
+
+msgid "slide to\n{action}"
+msgstr "밀어서\n{action}"
+
+msgid "slide to forget"
+msgstr "밀어서 연결 삭제"
+
+msgid "slide to reboot and compile"
+msgstr "밀어서 재부팅·컴파일"
+
+msgid "soft hold"
+msgstr "정차 유지"
+
+msgid "standard"
+msgstr "표준"
+
+msgid "start the car to\nuse openpilot"
+msgstr "openpilot을 사용하려면 차량을 시동하세요."
+
+msgid "starting"
+msgstr "시작 중"
+
+msgid "starting..."
+msgstr "시작 중…"
+
+msgid "status"
+msgstr "상태"
+
+msgid "subscribed"
+msgstr "구독 중"
+
+msgid "swipe for QR code"
+msgstr "밀어서 QR 코드 보기"
+
+msgid "system booting"
+msgstr "시스템 시작 중"
+
+msgid "terms &\nconditions"
+msgstr "이용 약관"
+
+msgid "terms and\nconditions"
+msgstr "이용 약관"
+
+msgid "tethering"
+msgstr "핫스팟 사용 중"
+
+msgid "tethering password"
+msgstr "핫스팟 비밀번호"
+
+msgid "toggles"
+msgstr "기능 설정"
+
+msgid "ui debug mode"
+msgstr "화면 디버그"
+
+msgid "uninstall"
+msgstr "제거"
+
+msgid "uninstall openpilot"
+msgstr "오닉파일럿 제거"
+
+msgid "unsupported"
+msgstr "지원 안 함"
+
+msgid "up to date"
+msgstr "최신 버전"
+
+msgid "update openpilot"
+msgstr "openpilot 업데이트"
+
+msgid "updater failed\nto respond"
+msgstr "업데이트 서비스\n응답 없음"
+
+msgid "upgrade to prime"
+msgstr "프라임 가입"
+
+msgid "use metric units"
+msgstr "미터법 사용"
+
+msgid "vturn"
+msgstr "곡선 감속"
+
+msgid "what is openpilot?"
+msgstr "openpilot이란?"
+
+msgid "wi-fi"
+msgstr "Wi-Fi"
+
+msgid "wrong password"
+msgstr "비밀번호 오류"
+
+msgid "{:.1f}s"
+msgstr "{:.1f}초"
