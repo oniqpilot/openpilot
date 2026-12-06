@@ -210,6 +210,8 @@ def test_reverse_ignition_and_suspend_require_new_reports(packer):
     assert gate.snapshot().onroad is None
     i.tick(5)
     i.push(device(i.mono))
+    i.push(panda(i.boot))
+    i.tick(5)
     i.push(can(i.boot, frames(packer, 1)))
     i.tick(10)
     i.push(can(i.boot, frames(packer, 2)))
@@ -254,3 +256,73 @@ def test_wrong_bus_and_silence_cannot_extend_park(packer):
       i.push(can(i.boot, frames(packer, counter, bus=0)))
       assert gate.commit(lease, lambda: None) == (counter < 7)
     assert lease.revoked
+
+
+@pytest.mark.parametrize("transition", ["ignition", "onroad"])
+def test_queued_park_frames_must_follow_return_to_offroad_and_ignition_off(transition, packer):
+  i = Input(ParkCanDecoder(ParkCanProfile(BUS, "ACCELERATOR")))
+  i.push(device(i.mono))
+  i.push(panda(i.boot))
+  i.tick(10)
+  i.push(panda(i.boot, line=True) if transition == "ignition" else device(i.mono, started=True))
+  for counter in (1, 2):
+    i.tick(10)
+    i.push(can(i.boot, frames(packer, counter)))
+  i.tick(20)
+  i.push(panda(i.boot) if transition == "ignition" else device(i.mono))
+  with VehicleGate(i.source.poll, clock=lambda: i.boot) as gate:
+    assert gate.acquire(i.boot + MS) is None
+    for counter in (3, 4):
+      i.tick(10)
+      i.push(can(i.boot, frames(packer, counter)))
+    assert gate.acquire(i.boot + MS) is not None
+
+
+def test_short_suspend_rejects_queued_pre_suspend_panda(packer):
+  i = Input(ParkCanDecoder(ParkCanProfile(BUS, "ACCELERATOR")))
+  i.push(panda(i.boot))
+  i.boot += 20 * MS
+  list(i.source.poll())
+  i.tick(1)
+  i.push(device(i.mono))
+  for counter in (1, 2):
+    i.tick(10)
+    i.push(can(i.boot, frames(packer, counter)))
+  with VehicleGate(i.source.poll, clock=lambda: i.boot) as gate:
+    assert gate.acquire(i.boot + MS) is None
+    assert gate.snapshot().ignition is None
+    i.tick(1)
+    i.push(panda(i.boot))
+    for counter in (3, 4):
+      i.tick(10)
+      i.push(can(i.boot, frames(packer, counter)))
+    assert gate.acquire(i.boot + MS) is not None
+
+
+@pytest.mark.parametrize("qualified", [False, True])
+def test_open_local_wires_non_conflated_receivers(qualified, packer, monkeypatch):
+  from openpilot import cereal
+
+  messaging = ModuleType("openpilot.cereal.messaging")
+  subscriptions = []
+  reads = []
+  sockets = {}
+
+  def sub_sock(service, *, conflate):
+    subscriptions.append((service, conflate))
+    sockets[service] = object()
+    return sockets[service]
+
+  def recv_one_or_none(sock):
+    reads.append(sock)
+    return None
+
+  messaging.sub_sock = sub_sock
+  messaging.recv_one_or_none = recv_one_or_none
+  monkeypatch.setattr(cereal, "messaging", messaging, raising=False)
+  profile = ParkCanProfile(BUS, "ACCELERATOR") if qualified else None
+  source = CerealVehicleSource.open_local(qualified_park_profile=profile)
+  services = ("deviceState", "pandaStates", "carState", "can") if qualified else ("deviceState", "pandaStates", "carState")
+  assert subscriptions == [(service, False) for service in services]
+  assert not list(source.poll())
+  assert reads == [sockets[service] for service in services]

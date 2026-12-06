@@ -215,3 +215,28 @@ def test_commit_holds_serialization_and_next_commit_checks_unsafe_input():
         second.join()
     assert results == {"first": True, "queued": False}
     assert lease.revoked
+
+
+def test_explicit_revoke_wakes_waiter_while_vehicle_remains_parked():
+  waiting = Event()
+  woke = Event()
+  with VehicleGate(lambda: [safe(NOW)], clock=lambda: NOW) as gate:
+    lease = gate.acquire(NOW + MS)
+    assert lease is not None
+
+    def wait_for_revocation():
+      waiting.set()
+      if lease.wait_revoked(1):
+        woke.set()
+
+    waiter = Thread(target=wait_for_revocation)
+    waiter.start()
+    try:
+      assert waiting.wait(1)
+      assert not lease.revoked
+      gate.revoke(lease)
+      assert woke.wait(1)
+      assert gate.snapshot().parked
+      assert not gate.commit(lease, lambda: pytest.fail("explicitly revoked lease committed"))
+    finally:
+      waiter.join()

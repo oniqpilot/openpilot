@@ -60,6 +60,8 @@ class CerealVehicleSource:
     self._monotonic = monotonic
     self._offset_ns = clock() - monotonic()
     self._resume_mono_ns = 0
+    self._resume_boot_ns = 0
+    self._park_after_ns = 0
     self._latest = VehicleEvidence()
     self._stamps: dict[str, int] = {}
 
@@ -81,6 +83,15 @@ class CerealVehicleSource:
     if self._park_decoder is not None:
       self._park_decoder.reset()
 
+  def _update_park_epoch(self, previous: Signal | None, unsafe: bool | None, stamp_ns: int) -> None:
+    if unsafe is not False:
+      self._invalidate_park()
+    elif previous is None or previous.current(stamp_ns) is not False:
+      # The state queues drain before CAN. Only frames after the return to
+      # offroad/ignition-off can establish Park in this epoch.
+      self._park_after_ns = max(self._park_after_ns, stamp_ns)
+      self._invalidate_park()
+
   def _reset(self) -> None:
     self._invalidate_park()
     self._latest = VehicleEvidence()
@@ -94,7 +105,7 @@ class CerealVehicleSource:
       stamp_ns += self._offset_ns
       cutoff = self._resume_mono_ns
     else:
-      cutoff = 0
+      cutoff = self._resume_boot_ns
     ordered = publisher_stamp > max(self._stamps.get(service, 0), cutoff) and stamp_ns <= now_ns
     if ordered:
       self._stamps[service] = publisher_stamp
@@ -104,13 +115,11 @@ class CerealVehicleSource:
     match service:
       case "deviceState":
         started = event.deviceState.started if valid else None
-        if started is not False:
-          self._invalidate_park()
+        self._update_park_epoch(self._latest.onroad, started, stamp_ns)
         return replace(self._latest, onroad=Signal(started, stamp_ns, max_age_ns) if started is not None else None)
       case "pandaStates":
         ignition = panda_ignition_status(stamp_ns, valid, event.pandaStates, now_ns)
-        if ignition is not False:
-          self._invalidate_park()
+        self._update_park_epoch(self._latest.ignition, ignition, stamp_ns)
         return replace(self._latest, ignition=Signal(ignition, stamp_ns, max_age_ns) if ignition is not None else None)
       case "carState":
         state = event.carState
@@ -123,7 +132,7 @@ class CerealVehicleSource:
           return self._latest
         onroad = self._latest.onroad
         ignition = self._latest.ignition
-        if (not valid or onroad is None or onroad.current(now_ns) is not False
+        if (not valid or stamp_ns <= self._park_after_ns or onroad is None or onroad.current(now_ns) is not False
             or ignition is None or ignition.current(now_ns) is not False):
           self._park_decoder.reset()
           return replace(self._latest, independent_park=None)
@@ -134,10 +143,13 @@ class CerealVehicleSource:
   def poll(self) -> Iterator[VehicleEvidence]:
     """Drain bounded non-conflated queues and expose each observed sample in order."""
     monotonic_ns = self._monotonic()
-    offset_ns = self._clock() - monotonic_ns
+    boot_ns = self._clock()
+    offset_ns = boot_ns - monotonic_ns
     if abs(offset_ns - self._offset_ns) >= SUSPEND_TOLERANCE_NS:
       self._offset_ns = offset_ns
       self._resume_mono_ns = monotonic_ns
+      # Both clock domains must provide reports after resume detection.
+      self._resume_boot_ns = boot_ns
       self._reset()
       yield self._latest
     try:
