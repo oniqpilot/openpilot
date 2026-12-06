@@ -1,11 +1,17 @@
 {
-  "version": "2026.12.4",
+  "version": "2026.12.5",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "부팅 안정성과 접속 점검 준비 작업이 들어갔어요. 화면에서 달라지는 점은 없어요."
+    "주행 화면에 신호등 인식 상태가 표시돼요. 인식 상태만 보여 주고 차를 세우지는 않아요.",
+    "시계에 날짜와 요일이 나오고, 주행 화면과 겹치던 문제를 고쳤어요.",
+    "아이오닉 9 연결 설정이 차량 기준으로 정리됐어요.",
+    "한글 글씨 크기와 화면 문구를 다듬고, 남아 있던 이전 이름을 오닉파일럿으로 바꿨어요."
   ],
   "notes_en": [
-    "Boot stability and diagnostics groundwork. Nothing changes on screen."
+    "Traffic-light recognition status is shown on the driving screen. It only shows status and does not stop the car.",
+    "The clock shows the date and weekday, and no longer overlaps the driving screen.",
+    "Ioniq 9 connection settings are now organized by vehicle.",
+    "Korean text sizing and wording were polished, and leftover old names were renamed to Oniqpilot."
   ]
 }
