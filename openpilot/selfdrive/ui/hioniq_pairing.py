@@ -15,7 +15,6 @@ from openpilot.selfdrive.hioniq.bridged import IFACE, PORT, TOKEN_BYTES, ensure_
 from openpilot.system.ui.lib.multilang import tr, tr_noop, trn
 
 REFRESH_S = 1.0
-PAIRING_QR_SIZE = 224
 
 RUNNING_STATES = ("starting", "serving", "no_wifi")  # only meaningful while the car is on
 STATUS_TEXTS = {

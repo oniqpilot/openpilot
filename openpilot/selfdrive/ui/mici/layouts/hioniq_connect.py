@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 import pyray as rl
 
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import BACKGROUND, FlipClock
-from openpilot.selfdrive.ui.hioniq_pairing import PAIRING_QR_SIZE, PairingState
+from openpilot.selfdrive.ui.hioniq_pairing import PairingState
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
@@ -67,10 +67,12 @@ class HioniqConnectPanel(Widget):
       x, width = rect.x + 109, qr_rect.x - rect.x - 119
       hint_y, brand_y, brand_size = 66, 88, 36
     else:
-      qr_rect = rl.Rectangle(rect.x + 24, rect.y + (rect.height - PAIRING_QR_SIZE) / 2, PAIRING_QR_SIZE, PAIRING_QR_SIZE)
+      qr_size = min(rect.height, (rect.width - 48) / 2)
+      qr_rect = rl.Rectangle(rect.x + 24, rect.y + (rect.height - qr_size) / 2, qr_size, qr_size)
       x = qr_rect.x + qr_rect.width + 4
       width = rect.x + rect.width - x - 24
-      hint_y, brand_y, brand_size = 28, 62, 60
+      hint_y = qr_rect.y - rect.y + qr_size * self._qr.quiet_zone_fraction
+      brand_y, brand_size = hint_y + 34, 60
     if not self._qr.render(qr_rect):
       rl.draw_rectangle_rounded(qr_rect, 0.08, 8, rl.Color(38, 38, 38, 255))
       self._unavailable.set_text(view.qr_unavailable_text)

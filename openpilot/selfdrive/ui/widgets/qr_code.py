@@ -5,6 +5,10 @@ import qrcode
 from openpilot.common.swaglog import cloudlog
 
 
+QR_BOX_SIZE = 10
+QR_BORDER = 4
+
+
 class QRCodeTexture:
   def __init__(self, *, light_on_dark: bool = False):
     self._light_on_dark = light_on_dark
@@ -14,6 +18,10 @@ class QRCodeTexture:
   @property
   def available(self) -> bool:
     return self._texture is not None and self._texture.id != 0
+
+  @property
+  def quiet_zone_fraction(self) -> float:
+    return QR_BORDER * QR_BOX_SIZE / self._texture.width if self.available else 0.0
 
   def set_data(self, data: str | None) -> bool:
     normalized = str(data or "")
@@ -28,8 +36,8 @@ class QRCodeTexture:
     try:
       qr = qrcode.QRCode(
         error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=10,
-        border=4,
+        box_size=QR_BOX_SIZE,
+        border=QR_BORDER,
       )
       qr.add_data(normalized)
       qr.make(fit=True)

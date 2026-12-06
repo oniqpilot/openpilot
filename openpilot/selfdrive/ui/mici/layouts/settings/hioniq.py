@@ -5,17 +5,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pyray as rl
 
-from openpilot.selfdrive.hioniq_setup.setupd import set_bridge_without_setup
+from openpilot.selfdrive.hioniq.bridged import ensure_token
+from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, param_revision, set_bridge_without_setup
 from openpilot.selfdrive.remote_debug.config import setup_authority
 from openpilot.selfdrive.remote_debug.protocol import STATUS_PARAM, request as remote_debug_request
 from openpilot.selfdrive.remote_debug.vehicle import boot_time
 from openpilot.selfdrive.ui.carrot_web import fit_single_line_font_size
-from openpilot.selfdrive.ui.hioniq_pairing import PAIRING_QR_SIZE, PairingState, ws_address
+from openpilot.selfdrive.ui.hioniq_pairing import PairingState, ws_address
+from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
-from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app, is_mici_korean
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -33,8 +35,9 @@ PLACEHOLDER_BG = rl.Color(38, 38, 38, 255)
 class _PairingCard(Widget):
   """QR on the left; status, address and token on the right."""
 
-  QR_SIZE = PAIRING_QR_SIZE
   GAP = 20
+  FIELD_HEIGHT = 54
+  FIELD_GAP = 2
 
   def __init__(self, state: PairingState):
     super().__init__()
@@ -42,6 +45,11 @@ class _PairingCard(Widget):
     self._state = state
     self._qr = QRCodeTexture(light_on_dark=True)
     self._status = UnifiedLabel("", font_size=28, font_weight=FontWeight.BOLD, text_color=WHITE, line_height=1.05)
+    self._manual = self._child(UnifiedLabel(tr("Show for manual entry"), font_size=20, font_weight=FontWeight.SEMI_BOLD,
+                                            alignment=TextAlignment.CENTER, alignment_vertical=TextAlignmentVertical.MIDDLE))
+    self._manual.set_click_callback(self._show_token)
+    self._manual.set_enabled(lambda: self.enabled)
+    self._manual.set_touch_valid_callback(self._touch_valid)
     self._no_qr = UnifiedLabel("", font_size=28, font_weight=FontWeight.SEMI_BOLD, text_color=GREY,
                                alignment=TextAlignment.CENTER, alignment_vertical=TextAlignmentVertical.MIDDLE)
 
@@ -54,24 +62,39 @@ class _PairingCard(Widget):
 
   def _render(self, rect: rl.Rectangle):
     view = self._state.view
-    qr_y = (rect.height - self.QR_SIZE) / 2
-    if self._qr.available:
-      # Keep the navigation handle above the four-module quiet zone.
-      qr_y = max(qr_y, NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1)
-    qr_rect = rl.Rectangle(rect.x, rect.y + qr_y, self.QR_SIZE, self.QR_SIZE)
+    # Reserve the navigation handle above the entire QR, including its quiet zone.
+    viewport_y = self._parent_rect.y if self._parent_rect is not None else 0
+    top = max(rect.y, viewport_y + NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1)
+    height = rect.y + rect.height - top
+    qr_size = min(height, (rect.width - self.GAP) / 2)
+    if qr_size <= 0:
+      return
+    qr_rect = rl.Rectangle(rect.x, top + (height - qr_size) / 2, qr_size, qr_size)
     if not self._qr.render(qr_rect):
       rl.draw_rectangle_rounded(qr_rect, 0.08, 8, PLACEHOLDER_BG)
       self._no_qr.render(rl.Rectangle(qr_rect.x + 16, qr_rect.y, qr_rect.width - 32, qr_rect.height))
 
     x = qr_rect.x + qr_rect.width + self.GAP
     width = rect.x + rect.width - x
-    status_top = 8
-    if is_mici_korean(self._status.text):
-      # The tall QR card can extend above the viewport when centered by the scroller.
-      status_top = max(status_top, NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1 - rect.y)
-    self._status.render(rl.Rectangle(x, rect.y + status_top, width, 120 - status_top))
-    self._field(x, rect.y + 124, width, tr("address"), ws_address(view.addr) if view.addr else "-")
-    self._field(x, rect.y + 180, width, tr("token"), view.token or "-")
+    # Use the visible modules as the text anchors, leaving the quiet zone empty.
+    quiet_zone = qr_size * self._qr.quiet_zone_fraction
+    status_top = qr_rect.y + quiet_zone
+    manual_height = 48
+    manual_y = qr_rect.y + qr_size - quiet_zone - manual_height
+    address_y = manual_y - self.FIELD_HEIGHT - self.FIELD_GAP
+    self._status.render(rl.Rectangle(x, status_top, width, address_y - status_top - self.GAP))
+    self._field(x, address_y, width, tr("address"), ws_address(view.addr) if view.addr else "-")
+    if view.token:
+      button = rl.Rectangle(x, manual_y, width, manual_height)
+      rl.draw_rectangle_rounded(button, 0.2, 8, PLACEHOLDER_BG)
+      if self._parent_rect is not None:
+        self._manual.set_parent_rect(self._parent_rect)
+      self._manual.render(button)
+
+  def _show_token(self):
+    from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
+    if token := self._state.view.token:
+      gui_app.push_widget(BigDialog(tr("token"), token))
 
   @staticmethod
   def _field(x: float, y: float, width: float, caption: str, value: str):
@@ -82,7 +105,7 @@ class _PairingCard(Widget):
     while size > 1 and measure_text_cached(font, value, size).x > width:
       size -= 1
     gui_label(rl.Rectangle(x, y + 24, width, 30), value, size, WHITE, font_weight=FontWeight.SEMI_BOLD,
-              alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.TOP, elide_right=False)
+              alignment=TextAlignment.LEFT, alignment_vertical=TextAlignmentVertical.BOTTOM, elide_right=False)
 
   def __del__(self):
     self._qr.destroy()
@@ -126,17 +149,19 @@ class HangulParamControl(BigParamControl):
 
 
 class HioniqBridgeToggle(BigToggle):
-  def __init__(self, toggle_callback: Callable[[bool], None]):
-    super().__init__(tr("Hioniq bridge"), initial_state=ui_state.params.get_bool("HioniqBridgeEnabled"),
-                     toggle_callback=lambda enabled: self._apply(enabled, toggle_callback))
+  def __init__(self):
+    super().__init__(tr("Hioniq bridge"), tr("Streams your drive to the Hioniq app"),
+                     initial_state=ui_state.params.get_bool("HioniqBridgeEnabled"), toggle_callback=self._apply)
+    self._sub_label.set_font_size(22)
     self._label.set_line_height(HANGUL_LINE_HEIGHT)
 
-  def _apply(self, enabled: bool, toggle_callback: Callable[[bool], None]):
+  def _apply(self, enabled: bool):
     params = ui_state.params
     set_bridge_without_setup(params, enabled)
     actual = params.get_bool("HioniqBridgeEnabled")
     self.set_checked(actual)
-    toggle_callback(actual)
+    if actual:
+      ensure_token(params)
 
 
 class _NewTokenButton(BigButton):
@@ -297,6 +322,9 @@ class HioniqConnectLayout(NavScroller):
   def __init__(self):
     super().__init__()
     self._state = PairingState(ui_state.params, started=lambda: ui_state.started)
+    self._setup = PhoneSetup(ui_state.params, completed=lambda: False)
+    self._window_revision = None
+    self._temporary_bridge_revision = None
     self._new_token_btn = _NewTokenButton()
     self._new_token_btn.set_click_callback(
       lambda: gui_app.push_widget(_NewTokenDialog(lambda: self._state.rotate(rl.get_time()))))
@@ -310,4 +338,29 @@ class HioniqConnectLayout(NavScroller):
 
   def show_event(self):
     super().show_event()
+    params = ui_state.params
+    with bridge_state_lock(params):
+      bridge_was_enabled = params.get_bool("HioniqBridgeEnabled")
+      if self._setup.open():
+        self._window_revision = param_revision(params, "HioniqSetupOpen")
+        if not bridge_was_enabled:
+          self._temporary_bridge_revision = param_revision(params, "HioniqBridgeEnabled")
     self._state.refresh(rl.get_time(), force=True)
+
+  def hide_event(self):
+    super().hide_event()
+    if self._window_revision is None:
+      return
+
+    params = ui_state.params
+    with bridge_state_lock(params):
+      # Leave a newer setup window or an explicit bridge setting change alone.
+      open_now = params.get_bool("HioniqSetupOpen")
+      owns_window = param_revision(params, "HioniqSetupOpen") == self._window_revision
+      if open_now and owns_window:
+        params.put_bool("HioniqSetupOpen", False)
+      if (not params.get_bool("HioniqSetupOpen") and self._temporary_bridge_revision is not None
+          and param_revision(params, "HioniqBridgeEnabled") == self._temporary_bridge_revision):
+        params.put_bool("HioniqBridgeEnabled", False)
+    self._window_revision = None
+    self._temporary_bridge_revision = None

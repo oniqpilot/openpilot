@@ -26,16 +26,16 @@ def drive(scenario: str, **env) -> dict:
   return json.loads(lines[-1][len("RESULT "):])
 
 
-def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
+def test_mici_pairing_is_first_in_toggles_and_restores_bridge_on_pop():
   r = drive("mici_panel")
-  assert r["start"] == [False, False, None]
-  assert r["stale_after_failure"] == [False, True, False]
-  assert r["tapped_on"] == [True, True, True], "the tap writes the param, makes a token and shows the button"
-  assert r["settings_no_setup"] == [False, False]
-  assert r["web_off"] == [False, False], "turned off in carrot web while the panel stays open"
-  assert r["web_on"] == [True, True]
-  assert r["terminal_tapped"] is True
-  assert r["opened"] == "HioniqConnectLayout"
+  assert r["developer_has_pairing"] is False
+  assert r["first"] == [True, True, True]
+  assert r["before"] == [False, False]
+  assert r["opened_False"] == r["opened_True"] == ["HioniqConnectLayout", True, True, True, ["직접 입력용 보기"]]
+  assert r["manual"] == "BigDialog"
+  assert r["after_dialog"] == [True, True]
+  assert r["closed_False"] == [False, False]
+  assert r["toggled_on"] == r["closed_True"] == [True, False]
 
 
 def test_mici_driving_hud_owns_its_view_and_keeps_alerts_and_clock_settings():
@@ -178,6 +178,7 @@ def test_the_qr_card_shows_the_payload_and_follows_address_and_token():
   assert r["qr_draws"] >= 3, "the card draws its QR texture at full size every frame"
   assert r["qr_light_on_dark"] is True
   assert min(r["qr_top_edges"]) >= r["nav_handle_bottom"], "the navigation handle must clear the QR quiet zone"
+  assert r["status_top"] == pytest.approx(r["qr_modules_top"], abs=0.01)
   assert r["moved"] == [r["expected"].replace("10.0.0.5", "10.0.0.6"), True]
   assert r["retokened"][0].endswith("&t=other-token-0001") and "10.0.0.6" in r["retokened"][0] and r["retokened"][1]
   assert r["no_wifi"] == ["", False]

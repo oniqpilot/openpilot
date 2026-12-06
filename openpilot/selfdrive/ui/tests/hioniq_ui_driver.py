@@ -101,44 +101,42 @@ def main(scenario: str) -> dict:
   from openpilot.selfdrive.ui.hioniq_pairing import connect_url
 
   if scenario == "mici_panel":
-    from openpilot.selfdrive.hioniq_setup.setupd import may_run
-    from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup
     from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
-
-    class FailingSetupParams:
-      def __getattr__(self, key):
-        return getattr(params, key)
-
-      def put_bool(self, key, value):
-        if (key, value) not in (("HioniqBridgeEnabled", True), ("HioniqSetupOpen", False)):
-          params.put_bool(key, value)
+    from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
 
     dev = DeveloperLayoutMici()
-    gui_app.push_widget(dev)
+    out["developer_has_pairing"] = hasattr(dev, "_hioniq_connect_btn") or hasattr(dev, "_hioniq_toggle")
+    toggles = TogglesLayoutMici()
+    gui_app.push_widget(toggles)
     run()
-    out["start"] = (dev._hioniq_toggle._checked, dev._hioniq_connect_btn.is_visible, params.get("HioniqBridgeToken"))
-    setup = PhoneSetup(FailingSetupParams(), lambda: False)
-    out["stale_after_failure"] = (setup.open(), params.get_bool("HioniqSetupOpen"), may_run(params, running=False))
-    dev._hioniq_toggle._handle_mouse_release(tap)
-    run()
-    out["tapped_on"] = (params.get_bool("HioniqBridgeEnabled"), bool(params.get("HioniqBridgeToken")),
-                        dev._hioniq_connect_btn.is_visible)
-    out["settings_no_setup"] = (params.get_bool("HioniqSetupOpen"), may_run(params, running=False))
-    params.put_bool("HioniqBridgeEnabled", False)  # carrot web, while the panel stays open
-    run(1.5)
-    out["web_off"] = (dev._hioniq_toggle._checked, dev._hioniq_connect_btn.is_visible)
-    params.put_bool("HioniqBridgeEnabled", True)
-    run(1.5)
-    out["web_on"] = (dev._hioniq_toggle._checked, dev._hioniq_connect_btn.is_visible)
-    dev._web_terminal_toggle._handle_mouse_release(tap)
-    out["terminal_tapped"] = params.get_bool("IonpilotWebTerminalAllowed")
-    dev._hioniq_connect_btn._click_callback()
-    run(0.5)
-    out["opened"] = top()
+    button, bridge = toggles._scroller.items[:2]
+    out["first"] = (button is toggles._hioniq_connect_btn, bridge is toggles._hioniq_toggle, button.is_visible)
+
+    def flags():
+      return (params.get_bool("HioniqBridgeEnabled"), params.get_bool("HioniqSetupOpen"))
+
+    out["before"] = flags()
+    for enabled in (False, True):
+      button._handle_mouse_release(tap)
+      layout = gui_app.get_active_widget()
+      layout._state._lookup = lambda _: "192.0.2.17"
+      layout._state.refresh(rl.get_time(), force=True)
+      run(0.4)
+      card = layout._scroller.items[0]
+      out[f"opened_{enabled}"] = (top(), *flags(), card._qr.available, card._manual.rendered_lines)
+      card._manual._handle_mouse_release(tap)
+      out["manual"] = top()
+      gui_app.pop_widget()
+      out["after_dialog"] = flags()
+      gui_app.pop_widget()
+      out[f"closed_{enabled}"] = flags()
+      if not enabled:
+        bridge._handle_mouse_release(tap)
+        out["toggled_on"] = flags()
     return out
 
   from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqConnectLayout
-  from openpilot.system.ui.widgets.nav_widget import NAV_BAR_MARGIN
+  from openpilot.system.ui.widgets.nav_widget import NAV_BAR_HEIGHT, NAV_BAR_MARGIN
 
   params.put_bool("HioniqBridgeEnabled", True)
   params.put("HioniqBridgeToken", TOKEN)
@@ -160,18 +158,22 @@ def main(scenario: str) -> dict:
     return real_draw(texture, source, dest, origin, rotation, tint)
   rl.draw_texture_pro = spy_draw
 
+  qr_size = gui_app.height - NAV_BAR_MARGIN - NAV_BAR_HEIGHT - 1
+
   def qr_draws() -> int:
     """QR-sized draws of the card's own texture in the next frames."""
     drawn.clear()
     run(count=3)
     texture = card._qr._texture
-    return sum(1 for tid, w, h, _ in drawn if texture is not None and tid == texture.id and (w, h) == (card.QR_SIZE, card.QR_SIZE))
+    return sum(1 for tid, w, h, _ in drawn if texture is not None and tid == texture.id and (w, h) == (qr_size, qr_size))
   out["qr_draws"] = qr_draws()
 
   if scenario == "qr_updates":
     out["qr_light_on_dark"] = card._qr._light_on_dark
     out["qr_top_edges"] = [y for tid, _, _, y in drawn if tid == card._qr._texture.id]
     out["nav_handle_bottom"] = NAV_BAR_MARGIN + layout._nav_bar.rect.height
+    out["status_top"] = card._status.rect.y - layout.rect.y
+    out["qr_modules_top"] = out["qr_top_edges"][-1] + qr_size * card._qr.quiet_zone_fraction
     addr[0] = "10.0.0.6"
     run(1.5)
     out["moved"] = (card._qr._data, card._qr.available)

@@ -1,10 +1,12 @@
+import time
+
 from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE, SHOW_SECONDS
-from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl
+from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl, HioniqBridgeToggle, HioniqConnectLayout
 from openpilot.system.ui.lib.multilang import tr
-from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -15,6 +17,11 @@ PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
 class TogglesLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
+
+    self._hioniq_connect_btn = BigButton(tr("connect Hioniq"))
+    self._hioniq_connect_btn.set_click_callback(lambda: gui_app.push_widget(HioniqConnectLayout()))
+    self._hioniq_toggle = HioniqBridgeToggle()
+    self._next_bridge_poll = 0.0
 
     personalities = [tr("aggressive"), tr("standard"), tr("relaxed"), tr("moreRelaxed")]
     self._personality_toggle = BigMultiParamToggle(tr("driving personality"), "LongitudinalPersonality", personalities)
@@ -34,6 +41,8 @@ class TogglesLayoutMici(NavScroller):
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
 
     self._scroller.add_widgets([
+      self._hioniq_connect_btn,
+      self._hioniq_toggle,
       clock_seconds,
       self._clock_date,
       self._personality_toggle,
@@ -71,6 +80,12 @@ class TogglesLayoutMici(NavScroller):
   def _update_state(self):
     super()._update_state()
 
+    # The web console can change the bridge setting while this screen is open.
+    now = time.monotonic()
+    if now >= self._next_bridge_poll:
+      self._next_bridge_poll = now + 1.0
+      self._hioniq_toggle.set_checked(ui_state.params.get_bool("HioniqBridgeEnabled"))
+
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
       if personality != ui_state.personality and ui_state.started:
@@ -97,6 +112,7 @@ class TogglesLayoutMici(NavScroller):
         ui_state.params.remove("ExperimentalMode")
 
     # Refresh toggles from params to mirror external changes
+    self._hioniq_toggle.set_checked(ui_state.params.get_bool("HioniqBridgeEnabled"))
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
