@@ -121,7 +121,8 @@ class PairingState:
     if not force and self._next is not None and now < self._next:
       return False
     self._next = now + self._refresh_s
-    if not (self._params.get_bool("HioniqBridgeEnabled") or self._pairing_open()):
+    bridge_enabled = self._params.get_bool("HioniqBridgeEnabled")
+    if not (bridge_enabled or self._pairing_open()):
       # Turned off while the screen is open (carrot web): no QR to a bridge the manager will not start.
       view = PairingView(enabled=False, token=self._params.get("HioniqBridgeToken") or "",
                          status=status_text(None, False, enabled=False))
@@ -129,8 +130,9 @@ class PairingState:
       token = ensure_token(self._params)  # the web UI can turn the bridge on without making one
       status = self._params.get("HioniqBridgeStatus")
       started = self._started()
-      addr = pairing_address(status, started, self._lookup)
-      view = PairingView(addr=addr, token=token, url=connect_url(addr, token), status=status_text(status, started))
+      addr = pairing_address(status, bridge_enabled and started, self._lookup)
+      view = PairingView(addr=addr, token=token, url=connect_url(addr, token),
+                         status=status_text(status, started, enabled=bridge_enabled))
     changed = view != self.view
     self.view = view
     return changed

@@ -303,7 +303,7 @@ def _translated_literals(path: Path) -> set[str]:
 @pytest.mark.parametrize("path,only_hioniq", [
   ("hioniq_pairing.py", False),
   ("mici/layouts/settings/hioniq.py", False),
-  ("mici/layouts/settings/developer.py", True),
+  ("mici/layouts/settings/toggles.py", True),
   ("layouts/settings/developer.py", True),
 ])
 def test_every_hioniq_string_on_screen_has_a_korean_entry(path, only_hioniq):

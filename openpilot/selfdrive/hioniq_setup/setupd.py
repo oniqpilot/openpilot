@@ -9,7 +9,7 @@ import signal
 import threading
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -162,8 +162,12 @@ async def serve(params: Any, token: str | Callable[[], str | None], cars_provide
     reasons.append(reason)
     stop.set()
 
+  # Use this daemon instance's lock for both apply and its nested close callback.
+  def write_lock():
+    return bridge_state_lock(params) if window_open is not None else nullcontext()
+
   app = make_app(params, cars_provider, clock, on_close, token, record,
-                 pairing_only=pairing_only, window_open=window_open, close=close)
+                 pairing_only=pairing_only, window_open=window_open, close=close, write_lock=write_lock)
   window = app[WINDOW]
   runner: Any = None
   host: str | None = None

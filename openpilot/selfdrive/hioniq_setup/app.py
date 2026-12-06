@@ -16,7 +16,7 @@ import hmac
 import os
 import re
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Protocol
 
 from aiohttp import web
@@ -29,7 +29,6 @@ from openpilot.selfdrive.hioniq_setup.cars import (
 )
 from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
 from openpilot.selfdrive.hioniq_setup.selection import Write, write_selection
-from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock
 
 IDLE_S = 15 * 60
 MAX_BODY = 4096
@@ -173,7 +172,8 @@ def _json(status: int, **body: Any) -> web.Response:
 
 def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float], on_close: Callable[[str], Any],
              token: str | Callable[[], str | None], record: Record, *, pairing_only: bool = False,
-             window_open: Callable[[], bool] | None = None, close: Callable[[], None] | None = None) -> web.Application:
+             window_open: Callable[[], bool] | None = None, close: Callable[[], None] | None = None,
+             write_lock: Callable[[], AbstractContextManager[None]] = nullcontext) -> web.Application:
   if not token:
     raise ValueError("an empty token would let every request in")
   window = Window(params, clock, on_close, close)
@@ -221,7 +221,7 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       checked = validate(body, cars_provider())
     except Invalid as e:
       return _json(400, error="invalid", field=e.field, message=e.message)
-    with connection_settings_lock(), (bridge_state_lock(params) if window_open is not None else nullcontext()):
+    with connection_settings_lock(), write_lock():
       if window.closed:
         return _json(410, error="closed")
       if (error := authorize(request)) is not None:

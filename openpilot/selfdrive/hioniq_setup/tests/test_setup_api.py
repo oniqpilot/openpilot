@@ -625,3 +625,37 @@ def test_pairing_window_only_allows_handshake_and_uses_current_token():
       assert response.status == 403
 
   rig.run(scenario)
+
+
+@pytest.mark.parametrize(("change", "expected"), [
+  ("close", (410, {"error": "closed"})),
+  ("rotate", (401, {"error": "token"})),
+])
+def test_first_run_apply_rechecks_authorization_after_reading_the_body(change, expected):
+  from openpilot.selfdrive.hioniq_setup.app import make_app
+
+  rig = Rig()
+  rig.params.put("HioniqBridgeToken", TOKEN)
+  checked_body = False
+
+  def cars_after_authorization():
+    nonlocal checked_body
+    checked_body = True
+    if change == "close":
+      rig.params.put_bool("HioniqSetupOpen", False)
+    else:
+      rig.params.put("HioniqBridgeToken", "rotated-token")
+    return {"Hyundai": [HKG]}
+
+  rig.app = make_app(rig.params, cars_after_authorization, rig.clock, rig.closed.append,
+                     lambda: rig.params.get("HioniqBridgeToken"), rig.record,
+                     window_open=lambda: rig.params.get_bool("HioniqSetupOpen"))
+  before = rig.snapshot()
+  assert rig.apply() == expected
+  assert checked_body
+  if change == "close":
+    before["HioniqSetupOpen"] = False
+  else:
+    before["HioniqBridgeToken"] = "rotated-token"
+  assert rig.snapshot() == before
+  assert not rig.record.done()

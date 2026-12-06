@@ -189,7 +189,7 @@ def test_the_qr_card_shows_the_payload_and_follows_address_and_token():
 def test_a_bridge_turned_off_on_the_web_keeps_the_settings_pairing_qr():
   r = drive("bridge_off")
   assert r["qr"][1] is True
-  assert r["off"][:2] == r["qr"]
+  assert r["off"] == [*r["qr"], "하이오닉 브리지가 꺼져 있어요"]
   assert r["off_draws"] >= 3
   assert r["qr_draws"] >= 3
 
