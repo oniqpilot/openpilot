@@ -338,10 +338,25 @@ def test_newer_update_can_be_downloaded_while_driving_with_an_older_build_staged
   assert r["staged_in_park"] == ["설치", True]
 
 
+@pytest.mark.parametrize("blocker", ["disabled", "clock"])
+def test_update_can_install_staged_build_when_newer_download_is_blocked(blocker):
+  r = drive("update_install_when_blocked", DOWNLOAD_BLOCKER=blocker)
+  assert r["before"] == ["받기", "2026.12.2"]
+  assert r["blocked"] == ["설치", "2026.12.1", True]
+  assert r["applied"] == [True, True, []]
+
+
 def test_channel_picker_accepts_selection_after_download_completes_before_refresh():
   r = drive("update_picker_after_fetch")
   assert r["before"] == ["받는 중…", "feature/staging"]
   assert r["after"] == ["IonpilotUpdateLayout", "release", {"id": 2, "kind": "check", "pick": "release"}, ["fetch", "check"]]
+
+
+def test_update_picker_preserves_fetch_that_started_after_the_display_timed_out():
+  r = drive("update_picker_during_late_fetch")
+  assert r["before"] == ["업데이트 프로그램이 응답하지 않아요", "feature/staging"]
+  assert r["after"] == ["BigDialog", "feature/staging", {"id": 1, "kind": "fetch", "pick": "feature/staging"}, ["fetch"]]
+  assert r["message"] == "받는 중…"
 
 
 def test_one_pick_sample_per_render():

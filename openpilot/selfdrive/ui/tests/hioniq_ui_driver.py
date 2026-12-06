@@ -86,9 +86,10 @@ def main(scenario: str) -> dict:
     return drive_device_cards(run)
 
   if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
-                  "update_stays_open", "update_newer_offer", "update_picker_after_fetch", "update_prompt", "update_settings_visibility",
-                  "update_settings_long_version", "update_settings_elided", "update_settings_note_displacement",
-                  "update_settings_changed_commit", "update_parked", "update_unrecognized"):
+                  "update_stays_open", "update_newer_offer", "update_install_when_blocked", "update_picker_after_fetch",
+                  "update_picker_during_late_fetch", "update_prompt", "update_settings_visibility", "update_settings_long_version",
+                  "update_settings_elided", "update_settings_note_displacement", "update_settings_changed_commit", "update_parked",
+                  "update_unrecognized"):
     return drive_update(scenario, params, run, top, tap)
 
   from openpilot.selfdrive.ui.hioniq_pairing import connect_url
@@ -1151,7 +1152,34 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     out["staged_in_park"] = (button.text, button.enabled)
     return out
 
-  if scenario == "update_picker_after_fetch":
+  if scenario == "update_install_when_blocked":
+    branch = "release"
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    ui_state.started = True
+    set_vehicle()
+    stage(branch, remote_c)
+    publish(branch, remote=remote_d)
+    release(branch, "2026.12.2", [], commit=remote_d)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    button = layout._primary_btn
+    run(0.5)
+    scroll_to_update_button(layout, button)
+    out["before"] = (button.text, button.value)
+
+    if os.environ["DOWNLOAD_BLOCKER"] == "disabled":
+      params.put_bool("DisableUpdates", True)
+    else:
+      screen.system_time_valid = lambda: False
+    layout._poll._next = 0
+    run()
+    out["blocked"] = (button.text, button.value, button.enabled)
+    queue_update_tap(button)
+    out["applied"] = (params.get_bool("DoReboot"), staged_record.consume_approval(str(finalized), branch, remote_c), signals.copy())
+    return out
+
+  if scenario in ("update_picker_after_fetch", "update_picker_during_late_fetch"):
     branch = "feature/staging"
     params.put("IonpilotUpdateMode", 1)
     params.put("UpdaterState", "idle")
@@ -1162,20 +1190,32 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     gui_app.push_widget(layout)
     run(0.5)
     queue_update_tap(layout._primary_btn, scroll=True)
-    params.put("UpdaterState", "downloading...")
-    params.put("IonpilotUpdateTaken", 1)
+    late_fetch = scenario == "update_picker_during_late_fetch"
+    if late_fetch:
+      upd.UPDATER_TIMEOUT = 0.0
+      layout._poll._next = 0
+      run()
+    else:
+      params.put("UpdaterState", "downloading...")
+      params.put("IonpilotUpdateTaken", 1)
     layout._open_channels()
     run(0.5)
     picker = gui_app.get_active_widget()
     layout._poll._next = float("inf")
-    out["before"] = (layout._card._view.busy_status, params.get("UpdaterTargetBranch"))
-    stage(branch, remote_c)
-    publish(branch)
-    params.put("UpdaterState", "idle")
+    out["before"] = (layout._card._view.status, params.get("UpdaterTargetBranch"))
+    if late_fetch:
+      params.put("UpdaterState", "downloading...")
+      params.put("IonpilotUpdateTaken", 1)
+    else:
+      stage(branch, remote_c)
+      publish(branch)
+      params.put("UpdaterState", "idle")
 
     picker._buttons["release"]._click_callback()
     run(0.8)
     out["after"] = (top(), params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateRequest"), signals.copy())
+    if top() == "BigDialog":
+      out["message"] = gui_app.get_active_widget()._card.value
     return out
 
   if scenario == "update_reopen":

@@ -452,7 +452,7 @@ class IonpilotUpdateLayout(NavScroller):
     action, text, version = None, tr("check now"), ""
     if view.busy_status:
       text = view.busy_status
-    elif view.can_fetch:
+    elif view.can_fetch and (not view.can_reboot or self._blocker() is None or not update_allowed()):
       action, text, version = "fetch", tr("download"), view.fetch_version
     elif view.can_reboot:
       action, text, version = "install", tr("Install update"), view.reboot_version
