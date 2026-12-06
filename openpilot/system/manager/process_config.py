@@ -89,10 +89,8 @@ def enable_dm(started, params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
 
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
-  # The session disable applies to driving. Offroad driver preview needs the model for overlays.
-  if started and params.get_bool("DriverMonitoringSessionDisabled"):
-    return False
-  return (started and params.get_bool("DriverMonitoringEnabled")) or params.get_bool("IsDriverViewEnabled")
+  return (started and params.get_bool("DriverMonitoringEnabled") and
+          not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
 
 #def enable_connect(started, params, CP: car.CarParams) -> bool:
 #  return params.get_int("EnableConnect") > 0

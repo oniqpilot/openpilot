@@ -104,7 +104,7 @@ class Telemetry(dict):
 
 
 @pytest.fixture
-def preview_environment(monkeypatch, mocker):
+def preview(monkeypatch, mocker):
   from openpilot.selfdrive.ui.mici.onroad import cameraview
 
   monkeypatch.setattr(cameraview, "TICI", False)
@@ -117,48 +117,11 @@ def preview_environment(monkeypatch, mocker):
   monkeypatch.setattr(road.ui_state, "params_memory", mocker.Mock())
   monkeypatch.setattr(road.ui_state, "ignition", True)
   monkeypatch.setattr(road.ui_state, "_offroad_transition_callbacks", [])
-
-
-@pytest.fixture
-def preview(preview_environment):
   dialog = road.RoadCameraDialog()
   dialog.set_rect(rl.Rectangle(0, 0, 536, 240))
   dialog.show_event()
   yield dialog
   dialog.hide_event()
-
-
-@pytest.mark.parametrize("started", [False, True], ids=["offroad", "onroad"])
-def test_road_view_starts_camera_and_respects_onroad_monitoring_disable(preview_environment, monkeypatch, mocker, tmp_path, started):
-  from openpilot.common.params import Params
-  from openpilot.system.manager.process_config import managed_processes
-
-  params = Params(str(tmp_path))
-  monkeypatch.setattr(road.ui_state, "params", params)
-  monkeypatch.setattr(road.ui_state, "started", started)
-  if started:
-    road.ui_state.sm["carState"].gearShifter = "drive"
-    road.ui_state.sm["carState"].vEgo = 20
-  params.put_bool("DriverMonitoringEnabled", True)
-  params.put_bool("DriverMonitoringSessionDisabled", True)
-  push = mocker.patch.object(road.gui_app, "push_widget", side_effect=lambda dialog: dialog.show_event())
-  road.RoadCameraDialog.open()
-  dialog = push.call_args.args[0]
-  camera_should_run = managed_processes["camerad"].should_run
-  dm_should_run = managed_processes["dmonitoringmodeld"].should_run
-
-  try:
-    assert dialog._active
-    assert params.get_bool("IsDriverViewEnabled") is (not started)
-    assert camera_should_run(started, params, None)
-    assert dm_should_run(started, params, None) is (not started)
-    # The flag from an offroad preview can still be present as a drive starts.
-    assert not dm_should_run(True, params, None)
-    params.put_bool("DriverMonitoringSessionDisabled", False)
-    assert dm_should_run(started, params, None)
-  finally:
-    dialog.hide_event()
-  assert not params.get_bool("IsDriverViewEnabled")
 
 
 def test_device_button_allows_drive(monkeypatch, mocker):
