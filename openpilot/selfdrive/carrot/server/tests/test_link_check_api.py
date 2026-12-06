@@ -217,9 +217,15 @@ async def test_start_rejects_cross_origin_and_non_json_without_cooldown(app, mon
     assert response.status == 403
     response = await client.post("/api/link_check/request", json={}, headers={"Origin": "http://second.example"})
     assert response.status == 403
+    response = await client.post("/api/link_check/request", json={}, headers={"Sec-Fetch-Site": "cross-site"})
+    assert response.status == 403
+    assert not starts
     response = await client.post("/api/link_check/request", data={"start": "1"}, headers={"Origin": origin})
     assert response.status == 415
     response = await client.post("/api/link_check/request", json=[], headers={"Origin": origin})
+    assert response.status == 400
+    assert not starts
+    response = await client.post("/api/link_check/request", data="{", headers={"Content-Type": "application/json", "Origin": origin})
     assert response.status == 400
     assert not starts
     response = await client.post("/api/link_check/request", json={}, headers={"Origin": origin})

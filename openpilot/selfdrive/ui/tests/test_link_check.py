@@ -71,9 +71,13 @@ def test_start_requires_live_recognized_park_and_disengagement(monkeypatch, mock
   assert can_start_check(sm, params) is allowed
 
 
-@pytest.mark.parametrize("changed", [*ADAS_SETTINGS, "EnableCornerRadar", "CarSelected3"])
+# Independent of CAPTURE_SETTINGS so a dropped production key is caught.
+TRACKED_SETTINGS = {**ADAS_SETTINGS, "EnableCornerRadar": 0, "CcncClusterDisplay": 0, "CcncTrafficBackground": 0, "HDPuse": 0}
+
+
+@pytest.mark.parametrize("changed", [*TRACKED_SETTINGS, "CarSelected3"])
 def test_cached_status_becomes_stale_after_connection_setting_changes(mocker, changed):
-  settings = {**ADAS_SETTINGS, "EnableCornerRadar": 0}
+  settings = TRACKED_SETTINGS
   snapshot = result(status="match", context={"recognition": "recognized", "selectedConnection": "adas", "settings": settings})
   store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", **settings}
   params = mocker.Mock()

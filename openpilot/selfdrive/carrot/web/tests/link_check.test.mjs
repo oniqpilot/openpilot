@@ -133,3 +133,20 @@ test("an HTTP 200 broker rejection leaves a readable error with the cached resul
   assert.match(page.at("notice").textContent, /점검을 요청할 수 없습니다/);
   assert.equal(page.find("details").id, "signal-details");
 });
+
+test("a cached findings object leaves the signal details visible", async () => {
+  const page = pageFixture({ state: "unavailable", result: { ...result, findings: camera } });
+  await page.settle();
+  assert.equal(page.find("details").id, "signal-details");
+  assert.equal(page.find("ul"), undefined);
+});
+
+test("a recommendation without a current value shows neither comparison nor apply", async () => {
+  const { current, ...unpaired } = camera;
+  const page = pageFixture({ ...display, result: { ...result, findings: [unpaired] } });
+  await page.settle();
+  const [finding] = page.find("ul").children;
+  assert.equal(finding.tag, "li");
+  assert.equal(finding.children.some(child => child.tag === "dl"), false);
+  assert.equal(page.find("button"), undefined);
+});
