@@ -9,7 +9,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.remote_debug.park_can import ParkCanDecoder, ParkCanProfile
 from openpilot.selfdrive.remote_debug.vehicle_gate import VehicleGate
 from openpilot.selfdrive.remote_debug.vehicle_source import (
-  MAX_EVENTS_PER_SERVICE, STATE_SERVICES, CerealVehicleSource,
+  DEVICE_STATE_MAX_AGE_NS, MAX_EVENTS_PER_SERVICE, STATE_SERVICES, CerealVehicleSource,
 )
 
 NOW = 5_000_000_000
@@ -275,6 +275,37 @@ def test_queued_park_frames_must_follow_return_to_offroad_and_ignition_off(trans
     for counter in (3, 4):
       i.tick(10)
       i.push(can(i.boot, frames(packer, counter)))
+    assert gate.acquire(i.boot + MS) is not None
+
+
+def test_queued_park_frames_must_follow_renewal_of_expired_offroad_report(packer):
+  i = qualified_input(packer)
+  assert list(i.source.poll())[-1].independent_park.current(i.boot) is True
+
+  while i.boot - NOW < DEVICE_STATE_MAX_AGE_NS:
+    i.tick(50)
+    i.push(panda(i.boot))
+    evidence = list(i.source.poll())[-1]
+    assert evidence.ignition.current(i.boot) is False
+  assert evidence.onroad.current(i.boot) is None
+
+  # Queue CAN while offroad evidence is expired. The renewed offroad report
+  # will be read first even though it was published after these CAN batches.
+  for counter in (3, 4):
+    i.tick(10)
+    i.push(can(i.boot, frames(packer, counter)))
+  i.tick(10)
+  i.push(device(i.mono))
+  with VehicleGate(i.source.poll, clock=lambda: i.boot) as gate:
+    assert gate.acquire(i.boot + MS) is None
+    snapshot = gate.snapshot()
+    assert snapshot.onroad is False and snapshot.ignition is False
+
+    i.tick(10)
+    i.push(can(i.boot, frames(packer, 5)))
+    assert gate.acquire(i.boot + MS) is None
+    i.tick(10)
+    i.push(can(i.boot, frames(packer, 6)))
     assert gate.acquire(i.boot + MS) is not None
 
 
