@@ -9,7 +9,7 @@ from openpilot.system.ui.widgets import Widget
 
 
 class DrivingOverlay(Widget):
-  """The device HUD, alerts and driver monitoring over the QR or clock."""
+  """The driving HUD, alerts and driver monitoring."""
 
   def __init__(self):
     super().__init__()

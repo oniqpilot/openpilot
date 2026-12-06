@@ -210,7 +210,7 @@ Defaults, ranges, and units are defined in the [settings catalog](../../../openp
 
 ## MICI flip clock
 
-The swipe panel shows the Hioniq pairing QR before initial setup and a 24-hour flip clock after setup. Turn on **Settings → Toggles → Show seconds** to display seconds. The setting defaults to off. **Show date**, next to it, is on by default and displays the month, day, and weekday above the clock. Turn it off to hide that line. The date follows the device’s local time and stays hidden while the device clock is invalid. The clock panel replaces forward video in the driving strip. Open the front or wide camera preview from device settings at any ignition state or speed. Web preview requires permission from the device and a PIN.
+The parked swipe panel shows the Hioniq pairing QR before initial setup and a 24-hour flip clock after setup. Turn on **Settings → Toggles → Show seconds** to display seconds. The setting defaults to off. **Show date**, next to it, is on by default and displays the month, day, and weekday above the clock. Turn it off to hide that line. The date follows the device’s local time and stays hidden while the device clock is invalid. The driving strip displays the driving HUD. Open the front or wide camera preview from device settings at any ignition state or speed. Web preview requires permission from the device and a PIN.
 
 ## Software updates
 

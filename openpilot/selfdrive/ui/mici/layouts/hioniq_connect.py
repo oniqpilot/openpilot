@@ -36,17 +36,15 @@ class HioniqConnectPanel(Widget):
       self._configured = self._setup_done()
       self._next_setup_check = now + 0.5
     self._last_frame = now
-    clock_rect = rect
     if self._driving_overlay is not None:
       rl.draw_rectangle_rec(rect, BACKGROUND)
-      # The wheel sits above the clock and the speed and DM displays sit below it.
-      clock_rect = rl.Rectangle(rect.x, rect.y + 36, rect.width, 104)
-    if self._configured:
-      self._clock.draw(clock_rect, now, self._show_seconds(), self._show_date())
+      if not self._configured:
+        self._render_pairing(rect, now)
+      self._driving_overlay.render(rect)
+    elif self._configured:
+      self._clock.draw(rect, now, self._show_seconds(), self._show_date())
     else:
       self._render_pairing(rect, now)
-    if self._driving_overlay is not None:
-      self._driving_overlay.render(rect)
 
   def _render_pairing(self, rect: rl.Rectangle, now: float):
     self._state.refresh(now)

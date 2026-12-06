@@ -38,11 +38,14 @@ def test_mici_panel_toggle_follows_the_web_and_opens_the_pairing_screen():
   assert r["opened"] == "HioniqConnectLayout"
 
 
-def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
+def test_mici_driving_hud_owns_its_view_and_keeps_alerts_and_clock_settings():
   result = drive("mici_clock", IONPILOT_UI_LANGUAGE="main_ko")
   weekdays = ("목요일", "금요일", "토요일", "일요일", "월요일", "화요일", "수요일")
   assert result["date_layouts"] == [f"12월 {day}일 {weekday}" for day, weekday in enumerate(weekdays, 25)] * 2
   assert result["date_state"] == "default"
+  assert {"eco", "41", "43"} <= set(result["eco_hud"])
+  assert not result["clock_on_eco_hud"]
+  assert not result["clock_on_driving_hud"]
   assert {"72", "92"} <= set(result["steady_speed_text"])
   assert result["steady_animation"] == []
   for animation in (result["first_animation"], result["seconds_animation"]):
@@ -60,7 +63,7 @@ def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
   assert qr_y < badge_y + badge_h and badge_y < qr_y + qr_h
   assert result["dragged_badges"] == []
   assert result["wheel"] and result["exclamation"]
-  assert result["safety_text"] == "pay attention" and result["alert_over_clock"]
+  assert result["safety_text"] == "pay attention" and result["alert_over_hud"]
   assert not result["dm_during_alert"]
   assert result["toggle_on"] and result["toggle_off"]
 

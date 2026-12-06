@@ -251,21 +251,23 @@ def drive_mici_clock(params):
   state.selfdriveState.enabled = True
   state.selfdriveState.active = True
 
+  plan = messaging.new_message("longitudinalPlan", valid=True)
+
   def feed():
     now = time.monotonic()
     driver.driverStateV2.frameId += 1
-    for msg in (car_state, driver, dm, state):
+    for msg in (car_state, driver, dm, state, plan):
       msg.logMonoTime = int(now * 1e9)
-    ui_state.sm.update_msgs(now, [msg.as_reader() for msg in (car_state, driver, dm, state)])
+    ui_state.sm.update_msgs(now, [msg.as_reader() for msg in (car_state, driver, dm, state, plan)])
 
   rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
   folder = os.environ.get("MICI_CLOCK_SHOTS")
 
-  def draw(name=None):
+  def draw(name=None, *, target=screen):
     feed()
     rl.begin_drawing()
     rl.clear_background(rl.BLACK)
-    screen.render(rect)
+    target.render(rect)
     if folder and name:
       rl.rl_draw_render_batch_active()
       image = rl.load_image_from_screen()
@@ -345,6 +347,7 @@ def drive_mici_clock(params):
       draws.append("alert")
       alert_text.append(labels.text)
 
+    observe(overlay._hud, "render", lambda *_: draws.append("hud"))
     observe(labels, "render", record_alert)
     draw("onroad-cruise-badges")
     first_animation = [item[1:4] for item in speed_draws if item[0] == "90" and item[-1] == "center"]
@@ -360,8 +363,26 @@ def drive_mici_clock(params):
     steady_speed_text = [item[0] for item in speed_draws if item[-1] == "left_top"]
     steady_animation = [item[0] for item in speed_draws if item[-1] == "center" and item[0] == "92"]
     dm_labels = [label for label in text if label.startswith("DM ")]
+    clock_on_driving_hud = "clock" in draws or bool(date_draws)
+    with MonkeyPatch.context() as clock_capture:
+      wall = int(time.mktime((2026, 12, 6, 15, 4, 0, 0, 0, -1)))
+      clock_capture.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall, localtime=time.localtime, strftime=time.strftime))
+      params.put_bool(SHOW_SECONDS, False)
+      params.put_bool(SHOW_DATE, False)
+      car_state.carState.vCruiseCluster = 41
+      plan.longitudinalPlan.cruiseTarget = 43
+      speed_draws.clear()
+      draws.clear()
+      draw(os.environ.get("MICI_CLOCK_OVERLAP_SHOT"))
+      eco_hud = [item[0] for item in speed_draws]
+      clock_on_eco_hud = "clock" in draws
+      plan.longitudinalPlan.cruiseTarget = 0
+      params.remove(SHOW_DATE)
+
     date_layouts = []
     with MonkeyPatch.context() as date_capture:
+      date_capture.setattr(ui_state, "started", False)
+      parked = screen._connect_layout
       wall = [0]
       date_capture.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall[0], localtime=time.localtime, strftime=time.strftime))
       date_state = "default" if params.get(SHOW_DATE) is None else "stored"
@@ -372,11 +393,11 @@ def drive_mici_clock(params):
           date_draws.clear()
           card_tops.clear()
           card_bottoms.clear()
-          draw(f"date-on-seconds-{'on' if seconds else 'off'}" if day == 31 else None)
+          draw(f"date-on-seconds-{'on' if seconds else 'off'}" if day == 31 else None, target=parked)
           [(label, x, y, width, height, size)] = date_draws
           assert 0 <= x < x + width <= rect.width
           assert 0 <= y < y + height < min(card_tops)
-          assert max(card_bottoms) <= 115
+          assert max(card_bottoms) <= rect.height
           assert size >= 18
           date_layouts.append(label)
 
@@ -384,12 +405,12 @@ def drive_mici_clock(params):
       for seconds in (False, True):
         params.put_bool(SHOW_SECONDS, seconds)
         date_draws.clear()
-        draw(f"date-off-seconds-{'on' if seconds else 'off'}")
+        draw(f"date-off-seconds-{'on' if seconds else 'off'}", target=parked)
         assert not date_draws
       params.remove(SHOW_DATE)
       wall[0] = 0
       date_draws.clear()
-      draw()
+      draw(target=parked)
       assert not date_draws
 
     params.put_bool("HioniqBridgeEnabled", True)
@@ -432,7 +453,7 @@ def drive_mici_clock(params):
     wheel = any(tint.r > tint.g for tint in wheel_tints)
     exclamation = overlay._hud._txt_exclamation_point.id in extra_textures
     safety_text = alert_text[-1] if alert_text else ""
-    alert_over_clock = "clock" in draws and draws[-1] == "alert"
+    alert_over_hud = "hud" in draws and draws[-1] == "alert"
     dm_during_alert = any(label.startswith("DM ") for label in text)
 
   params.put_bool(SHOW_SECONDS, False)
@@ -461,9 +482,10 @@ def drive_mici_clock(params):
           "centered_qr": centered_qr, "centered_badge": centered_badge,
           "dragged_qr": dragged_qr, "dragged_badges": dragged_badges,
           "wheel": wheel, "exclamation": exclamation,
-          "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
+          "safety_text": safety_text, "alert_over_hud": alert_over_hud, "dm_during_alert": dm_during_alert,
           "toggle_on": after_tap, "toggle_off": not Params().get_bool(SHOW_SECONDS),
-          "date_layouts": date_layouts, "date_state": date_state}
+          "date_layouts": date_layouts, "date_state": date_state,
+          "eco_hud": eco_hud, "clock_on_eco_hud": clock_on_eco_hud, "clock_on_driving_hud": clock_on_driving_hud}
 
 
 def drive_mici_parked_clock_date(params):
