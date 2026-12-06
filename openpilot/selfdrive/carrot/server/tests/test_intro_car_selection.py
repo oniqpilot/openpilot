@@ -26,10 +26,10 @@ def test_car_prompt_survives_existing_install(monkeypatch, selected, expected, c
   monkeypatch.setattr(state, 'HAS_PARAMS', True)
   values = {'CarSelected3': selected, 'SteerRatio': 15}
   monkeypatch.setattr(state, 'Params', lambda: SimpleNamespace(get=values.get, get_default_value=lambda key: 14))
-  monkeypatch.setattr(state, '_read_raw', lambda: {'completed': completed})
   monkeypatch.setattr(state, '_web_state_files', lambda: '')
   monkeypatch.setattr(state, 'get_settings_cached', lambda: ({}, {}, {'SteerRatio': {}}, []))
   writes = []
+  monkeypatch.setattr(state, '_read_raw', lambda: writes[-1] if writes else {'completed': completed})
   monkeypatch.setattr(state, '_write_raw', writes.append)
   result = state.intro_bootstrap()
   assert result['shouldShow'] is False
@@ -264,3 +264,51 @@ async def test_intro_car_save_preserves_the_previous_setup_record(monkeypatch, t
       assert response.status == 200, await response.text()
   assert (record_path.read_bytes() if record_path.exists() else None) == previous_record
   assert IntroRecord(str(record_path)).done() == bool(previous_record and b'"completed": true' in previous_record)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("completed", "blocked_write", "expected_attempts"), [
+  (True, ".connection_settings.lock", []),
+  (False, ".connection_settings.lock", [".connection_settings.lock"]),
+  (False, "intro.json.tmp", ["intro.json.tmp"]),
+])
+async def test_intro_state_remains_readable_with_an_unwritable_state_directory(
+  monkeypatch, tmp_path, completed, blocked_write, expected_attempts,
+):
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+  from openpilot.selfdrive.carrot.server.services import link_check
+
+  path = tmp_path / "intro.json"
+  record = {"version": 1, "completed": completed, "reason": "hioniq_setup" if completed else ""}
+  original = json.dumps(record)
+  path.write_text(original)
+  monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path))
+  monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(path))
+  monkeypatch.setattr(link_check, "CARROT_STATE_DIR", str(tmp_path))
+  monkeypatch.setattr(state, "Params", lambda: SimpleNamespace(get=lambda _: "MOCK"))
+  # Even if settings would indicate an existing installation, a denied lock
+  # must prevent inferring that, and a denied state write must leave it pending.
+  evidence_reads = []
+  monkeypatch.setattr(state, "_looks_already_onboarded", lambda: evidence_reads.append(True) or "setting_changed")
+  real_open = Path.open
+  attempts = []
+
+  def read_only_open(file, mode="r", *args, **kwargs):
+    if file == tmp_path / blocked_write and ("a" in mode or "w" in mode):
+      attempts.append(file.name)
+      raise PermissionError(f"read-only state: {file.name}")
+    return real_open(file, mode, *args, **kwargs)
+
+  monkeypatch.setattr(Path, "open", read_only_open)
+  app = web.Application()
+  routes.register(app)
+  async with TestClient(TestServer(app)) as client:
+    response = await client.get("/api/intro/state")
+    assert response.status == 200, await response.text()
+    body = await response.json()
+  assert body["state"]["completed"] is completed
+  assert body["shouldShow"] is not completed
+  assert body["reason"] == ("hioniq_setup" if completed else "fresh_install")
+  assert evidence_reads == ([True] if blocked_write == "intro.json.tmp" else [])
+  assert attempts == expected_attempts
+  assert path.read_text() == original

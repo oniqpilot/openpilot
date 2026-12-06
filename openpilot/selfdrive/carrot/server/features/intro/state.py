@@ -284,34 +284,39 @@ def mark_completed(reason: str = REASON_FINISHED) -> Dict[str, Any]:
   return data
 
 
-def intro_bootstrap() -> Dict[str, Any]:
-  """What static.py injects into window.__CARROT_BOOTSTRAP__.intro.
+def _bootstrap_result(state: dict[str, Any], existing: str = "") -> dict[str, Any]:
+  should_select_car = False
+  if HAS_PARAMS and Params is not None:
+    try:
+      should_select_car = not _car_chosen(Params())
+    except Exception:
+      pass
+  if state["completed"]:
+    return {"shouldShow": False, "shouldSelectCar": should_select_car,
+            "reason": existing or state["reason"] or "already_completed"}
+  if state["inProgress"]:
+    return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "setup_in_progress"}
+  return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "fresh_install"}
 
-  Shipping this in the bootstrap (instead of a separate fetch) lets the client
-  gate on the very first render, so the home page never flashes before the
-  intro takes over.
 
-  Side effect: the first time this runs on a device that was already in use,
-  it records completion so the scan never runs again."""
+def intro_bootstrap() -> dict[str, Any]:
+  """Serve recorded state directly and infer existing installs under the setup lock."""
+  state = read_intro_state()
+  if state["completed"] or state["inProgress"]:
+    return _bootstrap_result(state)
+
   # Phone setup holds this lock through its writes and any rollback. Decide
   # whether onboarding is complete from the committed settings only.
-  with connection_settings_lock():
-    should_select_car = False
-    if HAS_PARAMS and Params is not None:
-      try:
-        should_select_car = not _car_chosen(Params())
-      except Exception:
-        pass
-    state = read_intro_state()
-    if state["completed"]:
-      return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": state["reason"] or "already_completed"}
-
-    if state["inProgress"]:
-      return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "setup_in_progress"}
-
-    existing = _looks_already_onboarded()
-    if existing:
-      mark_completed(REASON_EXISTING)
-      return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": existing}
-
-    return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "fresh_install"}
+  try:
+    with connection_settings_lock():
+      state = read_intro_state()
+      existing = ""
+      if not state["completed"] and not state["inProgress"]:
+        existing = _looks_already_onboarded()
+        if existing:
+          mark_completed(REASON_EXISTING)
+          state = read_intro_state()
+      return _bootstrap_result(state, existing)
+  except OSError:
+    # Without the lock, serve the recorded state without inferring completion.
+    return _bootstrap_result(read_intro_state())
