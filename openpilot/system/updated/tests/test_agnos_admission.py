@@ -17,7 +17,12 @@ from openpilot.system.updated import updated
   pytest.param(False, False, 0., "park", "fresh", "off", False, True, id="delayed-parked-offroad"),
   pytest.param(True, False, 0., "park", "fresh", "on", False, True, id="delayed-parked-onroad"),
   pytest.param(False, False, 0., "park", "absent", "off", False, True, id="offroad-card-not-running"),
-  pytest.param(False, True, 0., "unknown", "absent", "off", False, False, id="offroad-mock-missing-speed"),
+  pytest.param(False, True, 0., "unknown", "absent", "off", False, True, id="offroad-mock-ignition-off"),
+  pytest.param(False, True, 0., "unknown", "absent", "stale", False, False, id="offroad-mock-stale-panda"),
+  pytest.param(False, True, 0., "unknown", "absent", "on", False, False, id="offroad-mock-can-ignition"),
+  pytest.param(False, True, 0., "unknown", "absent", "line", False, False, id="offroad-mock-line-ignition"),
+  pytest.param(False, True, 0., "unknown", "absent", "absent", False, False, id="offroad-mock-unknown-ignition"),
+  pytest.param(False, True, 1., "unknown", "fresh", "off", False, False, id="offroad-mock-observed-motion"),
   pytest.param(True, True, 0., "unknown", "absent", "on", False, False, id="onroad-missing-speed"),
   pytest.param(False, True, 0., "unknown", "invalid", "off", False, False, id="explicit-invalid-speed"),
   pytest.param(False, True, 0., "unknown", "stale", "off", False, False, id="explicit-stale-speed"),
@@ -50,6 +55,9 @@ def test_agnos_flash_waits_for_vehicle_evidence(monkeypatch, started, mock, spee
   device.deviceState.started = started
   panda = messaging.new_message("pandaStates", 1, valid=panda_status != "invalid")
   panda.logMonoTime = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+  if panda_status == "stale":
+    panda.logMonoTime = 1
+  panda.pandaStates[0].ignitionLine = panda_status == "line"
   panda.pandaStates[0].pandaType = "cuatro"
   panda.pandaStates[0].ignitionCan = panda_status == "on"
   state = messaging.new_message("carState", valid=car_status != "invalid")

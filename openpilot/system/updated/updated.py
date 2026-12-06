@@ -248,9 +248,10 @@ def agnos_installation_allowed(sm, params: Params) -> bool:
           return False
         return update_allowed(sm, params)
       # card runs only onroad. Absence is admissible only after the bounded wait,
-      # with explicit offroad ignition evidence (or the existing NOBOARD exception).
-      if (expired and not started and not car_is_unrecognized(params)
-          and not sm.seen["carState"] and offroad_source_ready(sm)):
+      # with fresh ignition-off evidence. NOBOARD still requires an unobserved
+      # vehicle and cannot substitute for ignition evidence on a known MOCK.
+      if (expired and not started and not sm.seen["carState"]
+          and (ignition is False or (not car_is_unrecognized(params) and offroad_source_ready(sm)))):
         return update_allowed(sm, params)
     if expired:
       return False
