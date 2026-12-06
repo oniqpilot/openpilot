@@ -128,7 +128,9 @@ class RoadCameraDialog(NavWidget):
   def show_event(self):
     super().show_event()
     ui_state.params_memory.remove(PAIRING_PARAM)
-    ui_state.params.put_bool("IsDriverViewEnabled", True)
+    # Offroad camerad needs the preview flag. Onroad it is already running.
+    if ui_state.is_offroad() or not ui_state.params.get_bool("DriverMonitoringSessionDisabled"):
+      ui_state.params.put_bool("IsDriverViewEnabled", True)
     device.set_override_interactive_timeout(300)
     self._active = True
 

@@ -50,6 +50,11 @@ class TestManager:
     assert not managed_processes["dmonitoringmodeld"].should_run(False, params, CP)
     assert not managed_processes["dmonitoringd"].should_run(False, params, CP)
 
+    params.put_bool("IsDriverViewEnabled", True)
+    assert managed_processes["dmonitoringmodeld"].should_run(False, params, CP)
+    assert not managed_processes["dmonitoringmodeld"].should_run(True, params, CP)
+    params.put_bool("IsDriverViewEnabled", False)
+
     params.remove("DriverMonitoringSessionDisabled")
     params.put_bool("DriverMonitoringEnabled", False)
     assert not managed_processes["dmonitoringmodeld"].should_run(True, params, CP)
