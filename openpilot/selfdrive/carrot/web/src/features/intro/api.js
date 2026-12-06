@@ -5,15 +5,12 @@
  * 인트로가 백엔드를 부르는 유일한 자리. step 파일은 fetch 를 직접 하지 않는다.
  *
  *   POST /api/web_settings          features/web_settings.py   (언어)
- *   POST /api/param_set             features/params.py:56      (HDA)
  *   POST /api/params_restore        features/params.py:107     (백업 복원, multipart)
  *   POST /api/intro/apply_preset    features/intro/routes.py   (프리셋 일괄 적용)
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
  *
- * 차량 목록과 차량 선택은 여기 없다. step2_car.js 가 기존 웹의
- * ensureCarsLoaded() / setParam() / applyCurrentCarLabel() 을 그대로 쓴다 —
- * 같은 CARS 캐시와 같은 라벨 상태를 공유해야 하므로 인트로가 따로
- * /api/cars 를 부르면 안 된다.
+ * 차량 목록은 기존 ensureCarsLoaded()의 CARS 캐시를 공유한다.
+ * 차량 선택과 HDA는 최종 apply_preset 요청에 포함한다.
  */
 
 globalThis.CarrotIntroApi = (() => {
@@ -37,26 +34,23 @@ globalThis.CarrotIntroApi = (() => {
     ? previewResult("set_language")
     : postJson("/api/web_settings", { web_language: lang });
 
-  /* 차량 선택 단계도 이 파사드를 통과시킨다. 프리뷰에서는 Params와
-     localStorage/설정 화면 라벨을 모두 그대로 둔다. */
-  async function setCar(fullName, label) {
-    if (isPreview()) return previewResult("set_car");
-    await setParam("CarSelected3", fullName);
-    applyCurrentCarLabel(label);
-    return { ok: true };
+  /* 차량과 HDA는 화면 상태에만 보관한다. 최종 적용 요청에서 서버가
+     차량과 연결 기본값을 함께 검증한 뒤 저장한다. */
+  async function applyPreset(preset) {
+    if (isPreview()) return previewResult("apply_preset");
+    const { car, hda } = CarrotIntro.ctx;
+    const result = await postJson("/api/intro/apply_preset", {
+      preset, car, ...(hda == null ? {} : { hda }),
+    });
+    const applied = { CarSelected3: car, ...(result.applied || {}) };
+    for (const [name, value] of Object.entries(applied)) {
+      window.dispatchEvent(new CustomEvent("carrot:paramchange", {
+        detail: { name, value, source: "intro" },
+      }));
+    }
+    applyCurrentCarLabel(stripMaker(applied.CarSelected3, applied.CarSelected3.split(" ", 1)[0]));
+    return result;
   }
-
-  /* HDA1/HDA2 → CanfdHDA2. HKG 가 아니면 아예 부르지 않는다(기존값 유지). */
-  const setHda = (v) => isPreview()
-    ? previewResult("set_hda")
-    : postJson("/api/param_set", { name: "CanfdHDA2", value: v });
-
-  /* 프리셋 적용. 값은 서버(features/intro/presets.py)가 갖고 있고 우리는
-     이름만 보낸다. param_set 을 7번 부르지 않는 이유: 중간에 실패하면
-     차량 제어 설정이 부분 적용된 채 남는다. */
-  const applyPreset = (preset) => isPreview()
-    ? previewResult("apply_preset")
-    : postJson("/api/intro/apply_preset", { preset });
 
   const complete = (reason) => isPreview()
     ? previewResult("complete")
@@ -76,5 +70,5 @@ globalThis.CarrotIntroApi = (() => {
     return j;
   }
 
-  return { isPreview, setLanguage, setCar, setHda, applyPreset, complete, restoreFile };
+  return { isPreview, setLanguage, applyPreset, complete, restoreFile };
 })();

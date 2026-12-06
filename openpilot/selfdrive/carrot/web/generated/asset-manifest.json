@@ -90,7 +90,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.js",
       "path": "js/generated/intro.js",
-      "hash": "95b40a8ff35f6b7c576b09aa5e8d27bc4df736d4ca9435c76c7c71c353b8bb85"
+      "hash": "f122a5aae88f45450da27483c094141797876f1f4aba49713c55b61fe493cc52"
     },
     {
       "id": "design-tokens.styles",

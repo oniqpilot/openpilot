@@ -1,29 +1,8 @@
 "use strict";
 
-/* 2단계 — 차량 선택 (제조사 → 모델)
- *
- * 기존 웹의 차량 선택과 같은 코드를 쓴다. 복제본이 아니다.
- * car.js 는 index.html 에서 인트로보다 먼저 로드되므로 아래를 그대로 쓴다:
- *
- *   ensureCarsLoaded()      car.js:355 — /api/cars 를 받아 CARS 전역에 채운다.
- *                           인트로가 미리 받아두면 나중에 사용자가 차량 페이지를
- *                           열 때도 이미 캐시돼 있다 (같은 CARS 를 공유).
- *   CARS                    shared/utils.js:7 — { ok, sources, makers }
- *   stripMaker(full, mk)    car.js:476 — "Hyundai Sonata 2020" → "Sonata 2020"
- *   applyCurrentCarLabel()  car.js:38 — 앱의 차량 라벨과 localStorage 캐시 갱신
- *   setParam()              shared/api.js:10 — carrot:paramchange 이벤트까지 발행
- *   escapeHtml()            shared/utils.js:35
- *
- * onSelectCar()(car.js:484)는 쓰지 않는다. 그건 차량 피커 전용이라 확인
- * 대화상자를 띄우고 곧바로 재부팅을 묻는다. 인트로는 재부팅을 마지막에
- * 한 번만 다룬다. 대신 그 함수가 하는 param 쓰기와 라벨 갱신은 같은
- * 함수로 그대로 수행한다.
- *
- * 목록 형식은 features/cars.py 가 주는 그대로다:
- *   { "Hyundai": ["Hyundai Elantra 2017-18", ...], "Kia": [...], ... }
- * 제조사 = 이름의 첫 토큰. 연식이 범위인 항목("2023-2024")도 그대로 나온다.
- *
- * 차량 저장 후 연결 방식을 선택한다. HDA 설정은 연결 방식 다음에 안내한다. */
+/* 차량을 선택해 연결 방식 단계로 이동한다.
+ * 차량과 HDA는 최종 프리셋 적용 전까지 ctx에만 보관한다.
+ * 목록은 기존 ensureCarsLoaded()/CARS 캐시를 공유한다. */
 
 /* 0단계에서 불러 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
    2단계 진입 때 목록이 뒤늦게 채워지며 튀지 않는다. */
@@ -139,28 +118,9 @@ CarrotIntro.register({
       list.querySelector("[data-up]")?.addEventListener("click", drawMakers);
 
       list.querySelectorAll("[data-car]").forEach((opt) => {
-        opt.addEventListener("click", async () => {
-          const full = opt.dataset.car;
-          const buttons = list.querySelectorAll("button");
+        opt.addEventListener("click", () => {
           if (ctx.savingCar) return;
-          ctx.savingCar = true;
-          buttons.forEach((button) => { button.disabled = true; });
-          el.querySelector(".intro-error")?.remove();
-          try {
-            await CarrotIntroApi.setCar(full, stripMaker(full, mk));
-          } catch (error) {
-            if (alive) {
-              const selectionRejected = error.status === 400 || error.status === 409;
-              CarrotIntroShell.error(ctx.carOnly && !selectionRejected
-                ? "차량을 저장하지 못했어요. 기기 연결을 확인하고 다시 시도해 주세요."
-                : error.message);
-              buttons.forEach((button) => { button.disabled = false; });
-            }
-            return;
-          } finally {
-            ctx.savingCar = false;
-          }
-          if (!alive) return;
+          const full = opt.dataset.car;
           ctx.car = full;
           ctx.maker = mk;
           if (!isHkg()) ctx.hda = null;

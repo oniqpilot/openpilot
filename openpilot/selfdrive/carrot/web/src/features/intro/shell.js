@@ -218,6 +218,7 @@ globalThis.CarrotIntroShell = (() => {
     if (closing || busy || deck.hidden || CarrotIntro.ctx.savingCar) return;
     closing = true;
     const wasPreview = CarrotIntro.ctx.preview === true;
+    const savedCar = currentId === "carSaved";
     if (cleanup) { cleanup(); cleanup = null; }
     curtain.className = "intro-curtain is-closing";
     setTimeout(() => {
@@ -239,6 +240,7 @@ globalThis.CarrotIntroShell = (() => {
          커튼이 덮인 동안 붙으므로 전환이 튀지 않는다. */
       try {
         window.bootstrapWebStartPage?.("intro");
+        if (savedCar) window.offerCarReboot?.();
       } catch (err) {
         console.error("[intro] bootstrapWebStartPage failed", err);
       }

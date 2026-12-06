@@ -43,6 +43,7 @@ test("the Tools shortcut opens the standalone car step for a selected car", () =
 
 function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
   const calls = [];
+  const events = [];
   const animations = [];
   const timers = [];
 
@@ -67,6 +68,7 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
         const element = new Element(tag);
         const classes = attributes.match(/\bclass="([^"]+)"/)?.[1];
         if (classes) element.className = classes;
+        element.disabled = /\bdisabled\b/.test(attributes);
         for (const [, property, value] of attributes.matchAll(/\bdata-([\w-]+)(?:="([^"]*)")?/g)) {
           const key = property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
           element.dataset[key] = value ?? "";
@@ -113,7 +115,9 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
       body: { dataset: {} },
     },
     navigator: { language: "ko" },
-    CARS: { makers },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    dispatchEvent: event => events.push({ ...event.detail }),
+    CARS: { makers, connectionPresets: { radar_long: true, camera_long: false }, ioniq9AdasDefaults: { CanfdHDA2: 1 } },
     ensureCarsLoaded: async () => {},
     escapeHtml: value => value,
     stripMaker: (full, maker) => full.slice(maker.length + 1),
@@ -121,14 +125,19 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
       calls.push([name, value]);
       if (blocked) throw Object.assign(new Error("주차 후 시동을 꺼 주세요."), { status: 409 });
     },
+    fetch: async (url, options) => {
+      calls.push([url, JSON.parse(options.body)]);
+      return { ok: !blocked, status: blocked ? 409 : 200,
+        json: async () => blocked ? { error: "주차 후 시동을 꺼 주세요." } : { ok: true } };
+    },
     applyCurrentCarLabel: label => calls.push(["label", label]),
     setTimeout: callback => timers.push(callback),
   };
   context.window = context;
-  for (const file of ["i18n", "registry", "api", "steps/car", "shell"]) {
+  for (const file of ["i18n", "registry", "api", "steps/car", "steps/control", "steps/hda", "steps/legal", "steps/outro", "shell"]) {
     runInNewContext(readSource(`src/features/intro/${file}.js`), context);
   }
-  for (const id of ["welcome", "hda", "control"]) {
+  for (const id of ["welcome"]) {
     context.CarrotIntro.register({ id, render() {} });
   }
 
@@ -142,7 +151,7 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
   }
 
   return {
-    deck, context, calls, settle,
+    deck, context, calls, events, settle,
     screen: () => deck.children[0]?.dataset.introStep,
     click: selector => deck.querySelector(selector).click(),
   };
@@ -168,7 +177,7 @@ test("saving from the actual picker opens connection selection and leaves full s
   await picker.click("[data-car]");
   await picker.settle();
   assert.equal(picker.screen(), "control");
-  assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"], ["label", "Ioniq 9"]]);
+  assert.deepEqual(picker.calls, []);
 
   picker.context.CarrotIntroShell.finish();
   await picker.settle();
@@ -183,16 +192,51 @@ test("saving from the actual picker opens connection selection and leaves full s
   assert.equal(picker.screen(), "welcome");
 });
 
-test("a rejected model click stays on the model list and allows retry", async () => {
+test("a rejected final apply stays on connection selection and allows retry", async () => {
   const picker = pickerFixture({ blocked: true });
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
   await picker.click("[data-car]");
   await picker.settle();
-  assert.equal(picker.screen(), "car");
+  assert.deepEqual(picker.calls, []);
+  await picker.click("[data-preset]");
+  assert.equal(picker.screen(), "control");
   assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "주차 후 시동을 꺼 주세요.");
-  assert.equal(picker.deck.querySelector("[data-car]")?.disabled, false);
-  assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"]]);
+  assert.equal(picker.deck.querySelector("[data-preset]")?.disabled, false);
+  assert.deepEqual(picker.calls, [["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }]]);
+});
+
+test("closing before connection applies no vehicle or control writes", async () => {
+  const picker = pickerFixture();
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  await picker.click("[data-car]");
+  await picker.settle();
+  picker.context.CarrotIntroShell.finish();
+  await picker.settle();
+  assert.deepEqual(picker.calls, []);
+});
+
+test("standalone apply writes once then offers reboot from the saved screen", async () => {
+  const picker = pickerFixture();
+  let rebootOffers = 0;
+  picker.context.offerCarReboot = async () => { rebootOffers++; };
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  await picker.click("[data-car]");
+  await picker.settle();
+  await picker.click("[data-preset]");
+  await picker.settle();
+  assert.equal(picker.screen(), "carSaved");
+  assert.deepEqual(picker.events, [{ name: "CarSelected3", value: "Hyundai Ioniq 9", source: "intro" }]);
+  assert.deepEqual(picker.calls, [
+    ["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }],
+    ["label", "Ioniq 9"],
+  ]);
+  await picker.click("[data-car-done]");
+  assert.equal(rebootOffers, 0, "wait for the curtain before displaying the reboot dialog");
+  await picker.settle();
+  assert.equal(rebootOffers, 1);
 });
 
 test("single-brand picker opens models directly without a brand back step", async () => {
@@ -268,4 +312,79 @@ test("modal picker skips a single brand and keeps multiple-brand navigation", ()
       assert.equal(context.appCarPickerClose.textContent, "Back");
     }
   }
+});
+
+test("real car-page navigation renders a single model and stages it before applying", async () => {
+  const carPage = readSource("js/pages/car.js");
+  const nav = readSource("js/shared/ui/navigation.js");
+  const screenStart = nav.indexOf("function showCarScreen(");
+  const screenEnd = nav.indexOf("\n}\n", screenStart) + 3;
+  const pane = () => {
+    const classes = new Set();
+    return { style: {}, classList: {
+      add: value => classes.add(value),
+      remove: value => classes.delete(value),
+      contains: value => classes.has(value),
+    } };
+  };
+  const writes = [];
+  const transitions = [];
+  const modelList = { children: [], appendChild(child) { this.children.push(child); } };
+  const context = {
+    CARS: { makers: { Hyundai: ["Hyundai Ioniq 9"] } },
+    CURRENT_MAKER: null, LANG: "ko",
+    UI_STRINGS: { ko: {} },
+    carScreenMakers: pane(), carScreenModels: pane(),
+    carScreenTransitionToken: 0, carScreenHideTimer: null,
+    clearPendingScreenHide() {}, requestAnimationFrame: callback => callback(),
+    history: { pushState() {} },
+    modelList, modelTitle: {}, modelMeta: {},
+    document: { createElement: () => ({}) },
+    setParam: (...args) => writes.push(args),
+    appConfirm: async () => true,
+    closeCarPicker() {},
+    CarrotIntro: { ctx: {} },
+    CarrotIntroShell: {
+      open: () => true,
+      goTo: id => transitions.push(id),
+    },
+    stripMaker: full => full.slice("Hyundai ".length),
+  };
+  context.window = context;
+  context.setTimeout = () => 1;
+  runInNewContext(
+    carPage.slice(carPage.indexOf("function renderModels(")) +
+    nav.slice(screenStart, screenEnd), context,
+  );
+  context.showCarScreen("makers");
+  assert.equal(context.CURRENT_MAKER, "Hyundai");
+  assert.equal(context.carScreenModels.classList.contains("hidden"), false);
+  assert.equal(context.carScreenMakers.classList.contains("hidden"), true);
+  assert.equal(modelList.children.length, 1);
+  assert.equal(modelList.children[0].textContent, "아이오닉 9");
+  await modelList.children[0].onclick();
+  assert.deepEqual(writes, []);
+  assert.equal(context.CarrotIntro.ctx.car, "Hyundai Ioniq 9");
+  assert.deepEqual(transitions, ["control"]);
+});
+
+test("full intro stages vehicle and HDA and applies them together on completion", async () => {
+  const picker = pickerFixture({ makers: { Hyundai: ["Hyundai Future Car"] } });
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  picker.context.CarrotIntro.ctx.carOnly = false;
+  await picker.click("[data-car]");
+  await picker.settle();
+  await picker.click("[data-preset]");
+  await picker.settle();
+  assert.equal(picker.screen(), "hda");
+  await picker.click("[data-hda]");
+  await picker.settle();
+  assert.deepEqual(picker.calls, []);
+  await picker.click("[data-ack]");
+  await picker.settle();
+  await picker.click("[data-done]");
+  assert.deepEqual(picker.calls[0], ["/api/intro/apply_preset", {
+    preset: "radar_long", car: "Hyundai Future Car", hda: 0,
+  }]);
 });

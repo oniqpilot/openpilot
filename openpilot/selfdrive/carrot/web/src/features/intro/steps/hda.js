@@ -38,7 +38,6 @@ CarrotIntro.register({
     el.querySelectorAll("[data-hda]").forEach((opt) => {
       opt.addEventListener("click", () => {
         ctx.hda = Number(opt.dataset.hda);
-        CarrotIntroApi.setHda(ctx.hda).catch(() => {});
         CarrotIntroShell.pick(opt, "legal");
       });
     });

@@ -384,27 +384,17 @@ async function onSelectCar(maker, modelOnly, fullLine) {
   const msg = (UI_STRINGS[LANG].confirm_car || "Select this car?") + `\n\n${maker} ${modelOnly}`;
   if (!await appConfirm(msg, { title: UI_STRINGS[LANG].car_select || "Car Select" })) return;
 
-  try {
-    await setParam("CarSelected3", fullLine);
-  } catch (e) {
-    await appAlert((UI_STRINGS[LANG].failed_set_car || "Failed to set car: ") + e.message, {
-      title: UI_STRINGS[LANG].error || "Error",
-    });
+  if (!window.CarrotIntroShell?.open({ carOnly: true })) {
+    await appAlert("차량 설정 화면을 불러오지 못했어요. 새로고침 후 다시 시도하세요.");
     return;
-  }
-
-  if (typeof applyCurrentCarLabel === "function") applyCurrentCarLabel(modelOnly);
-  else {
-    if (curCarLabelCar) curCarLabelCar.textContent = modelOnly;
   }
   closeCarPicker(true);
-  if (window.CarrotIntroShell?.open({ carOnly: true })) {
-    CarrotIntro.ctx.car = fullLine;
-    CarrotIntro.ctx.maker = maker;
-    CarrotIntroShell.goTo("control");
-    return;
-  }
+  CarrotIntro.ctx.car = fullLine;
+  CarrotIntro.ctx.maker = maker;
+  CarrotIntroShell.goTo("control");
+}
 
+window.offerCarReboot = async () => {
   const rb = await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
     title: UI_STRINGS[LANG].reboot || "Reboot",
   });
@@ -423,4 +413,4 @@ async function onSelectCar(maker, modelOnly, fullLine) {
       title: UI_STRINGS[LANG].error || "Error",
     });
   }
-}
+};

@@ -3,7 +3,7 @@
 /* 6단계 — 마무리 (마지막)
  *
  * 여기서 실제 쓰기가 일어난다:
- *   1. apply_preset  — 서버가 param 7개 일괄 적용 (복원 경로에서는 건너뜀)
+ *   1. apply_preset  — 서버가 차량과 연결 기본값을 함께 적용 (복원 경로에서는 건너뜀)
  *   2. complete      — /data/carrot/state/intro.json 에 완료 기록
  *
  * 복원으로 온 경우(ctx.restored)에는 프리셋을 적용하지 않는다.
