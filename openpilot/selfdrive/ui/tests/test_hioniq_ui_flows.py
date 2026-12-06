@@ -327,6 +327,23 @@ def test_download_asks_for_the_branch_of_the_offer_on_screen():
   assert r["signals"] == ["fetch"]
 
 
+def test_newer_update_can_be_downloaded_while_driving_with_an_older_build_staged():
+  r = drive("update_newer_offer")
+  assert r["initial"] == ["설치", True]
+  assert r["changed_during_press"] == ["받기", "2026.12.2", "fetch"]
+  assert r["released"] == [None, []], "releasing the held Install press must not request Download"
+  assert r["driving"] == ["받기", True]
+  assert r["downloaded_request"] == [{"id": 1, "kind": "fetch", "pick": "release"}, ["fetch"]]
+  assert r["staged_in_drive"] == ["설치", "2026.12.2", False]
+  assert r["staged_in_park"] == ["설치", True]
+
+
+def test_channel_picker_accepts_selection_after_download_completes_before_refresh():
+  r = drive("update_picker_after_fetch")
+  assert r["before"] == ["받는 중…", "feature/staging"]
+  assert r["after"] == ["IonpilotUpdateLayout", "release", {"id": 2, "kind": "check", "pick": "release"}, ["fetch", "check"]]
+
+
 def test_one_pick_sample_per_render():
   """Gate r4 open item a: the manager adopts beta between the screen's pick sample and the rest of the render. The card
   is LTS's offer and 받기 names LTS: one sample, never a card for one branch and a 받기 for another."""

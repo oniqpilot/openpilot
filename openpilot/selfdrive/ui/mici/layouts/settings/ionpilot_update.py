@@ -452,10 +452,10 @@ class IonpilotUpdateLayout(NavScroller):
     action, text, version = None, tr("check now"), ""
     if view.busy_status:
       text = view.busy_status
-    elif view.can_reboot:
-      action, text, version = "install", tr("Install update"), view.reboot_version
     elif view.can_fetch:
       action, text, version = "fetch", tr("download"), view.fetch_version
+    elif view.can_reboot:
+      action, text, version = "install", tr("Install update"), view.reboot_version
     elif view.can_check:
       action = "check"
     self._primary_btn.action = action
@@ -465,9 +465,13 @@ class IonpilotUpdateLayout(NavScroller):
       self._primary_btn.set_value(version)
 
   def _set_channel(self, branch: str) -> str | None:
-    """Returns why updated cannot check the new pick now; the pick stands either way."""
-    if self._card._view.busy_status and self._pending is not None and self._pending.kind == "fetch":
-      return self._card._view.busy_status
+    """Adopt the choice unless a download is still busy, and return any blocker to show."""
+    if self._pending is not None and self._pending.kind == "fetch":
+      self._follow_pending()
+      if self._pending is not None:
+        status = current_view(self._pending).busy_status
+        if status:
+          return status
     # the stock slot, as the stock selector and carrot web write it; the manager and updated adopt it
     ui_state.params.put("UpdaterTargetBranch", branch)
     self._refresh_settings()  # the row shows the choice at once, not at the next poll

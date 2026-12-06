@@ -86,8 +86,9 @@ def main(scenario: str) -> dict:
     return drive_device_cards(run)
 
   if scenario in ("update_screen", "update_entry", "update_feedback", "update_offer", "update_one_sample", "update_reopen",
-                  "update_stays_open", "update_prompt", "update_settings_visibility", "update_settings_long_version", "update_settings_elided",
-                  "update_settings_note_displacement", "update_settings_changed_commit", "update_parked", "update_unrecognized"):
+                  "update_stays_open", "update_newer_offer", "update_picker_after_fetch", "update_prompt", "update_settings_visibility",
+                  "update_settings_long_version", "update_settings_elided", "update_settings_note_displacement",
+                  "update_settings_changed_commit", "update_parked", "update_unrecognized"):
     return drive_update(scenario, params, run, top, tap)
 
   from openpilot.selfdrive.ui.hioniq_pairing import connect_url
@@ -772,8 +773,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     ui_state.started = True
     set_vehicle()
     stage(branch, remote_c)
-    publish(branch, remote=remote_d)
-    release(branch, "2026.12.2", ["펼쳐 보기 개선"], commit=remote_d)
+    publish(branch, remote=remote_c)
     params.put("UpdaterState", "idle")
     class Parent(Widget):
       def _render(self, rect):
@@ -808,11 +808,11 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     # Check settings callbacks immediately after shifting out of Park.
     picker._pick("release")
     adopt_target(params)
-    publish(branch, remote=remote_d)
+    publish(branch, remote=remote_c)
     layout._follow_pending()
     layout._show(screen.current_view(layout._pending))
     layout._request("fetch")
-    publish(branch, remote=remote_d)
+    publish(branch, remote=remote_c)
     layout._follow_pending()
     layout._show(screen.current_view(layout._pending))
     tap_update(layout._mode_toggle)
@@ -987,7 +987,6 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   if scenario == "update_settings_visibility":
     branch = "release"
     params.put("UpdaterState", "idle")
-    publish(branch, remote="e" * 40)
     stage(branch, remote_c)
     layout = screen.IonpilotUpdateLayout()
     gui_app.push_widget(layout)
@@ -1104,11 +1103,79 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     gui_app.push_widget(layout)
     run(1.0)
     out["offer"] = (layout._card._view.status.split(" · ")[0], layout._card._view.can_fetch)
+    scroll_to_update_button(layout, layout._primary_btn)
+    layout._poll._next = float("inf")
     params.put("UpdaterTargetBranch", "agnos-stock-test")  # the stock selector or carrot web
     adopt_target(params)  # the manager loop, before the screen's next refresh
-    queue_update_tap(layout._primary_btn, scroll=True)
+    queue_update_tap(layout._primary_btn)
     out["request"] = params.get("IonpilotUpdateRequest")
     out["signals"] = list(signals)
+    return out
+
+  if scenario == "update_newer_offer":
+    branch = "release"
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    ui_state.started = True
+    set_vehicle()
+    stage(branch, remote_c)
+    publish(branch)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.5)
+    button = layout._primary_btn
+    scroll_to_update_button(layout, button)
+    out["initial"] = (button.text, button.enabled)
+    button._handle_mouse_press(tap)
+
+    publish(branch, remote=remote_d)
+    release(branch, "2026.12.2", [], commit=remote_d)
+    layout._poll._next = 0
+    run()
+    out["changed_during_press"] = (button.text, button.value, button._input_action)
+    button._handle_mouse_release(tap)
+    out["released"] = (params.get("IonpilotUpdateRequest"), signals.copy())
+
+    set_vehicle("drive", speed=1)
+    run()
+    out["driving"] = (button.text, button.enabled)
+    queue_update_tap(button)
+    out["downloaded_request"] = (params.get("IonpilotUpdateRequest"), signals.copy())
+    stage(branch, remote_d, "2026.12.2")
+    publish(branch, remote=remote_d)
+    layout._poll._next = 0
+    run()
+    out["staged_in_drive"] = (button.text, button.value, button.enabled)
+    set_vehicle()
+    run()
+    out["staged_in_park"] = (button.text, button.enabled)
+    return out
+
+  if scenario == "update_picker_after_fetch":
+    branch = "feature/staging"
+    params.put("IonpilotUpdateMode", 1)
+    params.put("UpdaterState", "idle")
+    params.put("UpdaterTargetBranch", branch)
+    adopt_target(params)
+    publish(branch)
+    layout = screen.IonpilotUpdateLayout()
+    gui_app.push_widget(layout)
+    run(0.5)
+    queue_update_tap(layout._primary_btn, scroll=True)
+    params.put("UpdaterState", "downloading...")
+    params.put("IonpilotUpdateTaken", 1)
+    layout._open_channels()
+    run(0.5)
+    picker = gui_app.get_active_widget()
+    layout._poll._next = float("inf")
+    out["before"] = (layout._card._view.busy_status, params.get("UpdaterTargetBranch"))
+    stage(branch, remote_c)
+    publish(branch)
+    params.put("UpdaterState", "idle")
+
+    picker._buttons["release"]._click_callback()
+    run(0.8)
+    out["after"] = (top(), params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateRequest"), signals.copy())
     return out
 
   if scenario == "update_reopen":
@@ -1503,8 +1570,8 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   with MonkeyPatch.context() as patch:
     patch.setattr(rl, "draw_text_ex", capture_commit_row)
     run()
-  # Keep the staged builds and a newer offer available while testing the primary button.
-  publish("feature/staging", remote="e" * 40)
+  # The staged-build tests exercise Install across replacements without a separate remote offer.
+  publish("feature/staging", ok=False)
   run(1.0)
   scroll_to_update_button(layout, layout._primary_btn)
   out["settings_card_offscreen"] = not rl.check_collision_recs(layout._card.rect, layout._scroller.rect)
@@ -1546,6 +1613,7 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
   screen.apply_controller = screen.ApplyController()  # as after a boot: the confirmed reboot above never happened
   run()
   staged_record.clear_record(str(finalized))
+  publish("feature/staging")
   tap_update(layout._primary_btn)
   out["reboot_stale_tap"] = (params.get_bool("DoReboot"), layout._card._view.can_reboot, layout._card._view.can_fetch)
 
