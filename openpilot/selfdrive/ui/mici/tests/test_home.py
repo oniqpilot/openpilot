@@ -1,6 +1,11 @@
+import json
+from functools import partial
+
 import pytest
 import pyray as rl
 
+from openpilot.selfdrive.hioniq.release_info import local_release
+from openpilot.selfdrive.ui.mici.layouts import home
 from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.system.ui.lib.application import MousePos
 
@@ -51,3 +56,30 @@ def test_the_symbol_opens_the_web_dialog_and_the_rest_settings(pos, expected):
 
   assert calls == expected
   assert not layout._carrot_web_pressed
+
+
+@pytest.mark.parametrize("branch,metadata,expected", [
+  ("release", "valid", "Release v2026.12.1"),
+  ("ionpilot-beta", "valid", "Beta v2026.12.1"),
+  ("feature/home-version", "valid", "feature/home-version v0.11.1"),
+  ("release", "missing", "Release v0.11.1"),
+  ("release", "invalid", "Release v0.11.1"),
+  ("release", "nested", "Release v0.11.1"),
+  ("release", "blank", "Release v0.11.1"),
+  (None, "missing", "-"),
+])
+def test_home_version_line(monkeypatch, tmp_path, branch, metadata, expected):
+  path = tmp_path / "RELEASE.json"
+  if metadata in ("valid", "blank"):
+    version = "2026.12.1" if metadata == "valid" else " "
+    path.write_text(json.dumps({"version": version, "channel": "release", "carrot": "0.11.1", "notes_ko": []}))
+  elif metadata == "invalid":
+    path.write_text("{")
+  elif metadata == "nested":
+    path.write_text("[" * 2000 + "]" * 2000)
+
+  monkeypatch.setattr(home, "local_release", partial(local_release, path))
+  monkeypatch.setattr(home.ui_state, "params", {"GitBranch": branch, "Version": "0.11.1" if branch else None})
+  layout = object.__new__(MiciHomeLayout)
+
+  assert layout._get_version_text() == expected

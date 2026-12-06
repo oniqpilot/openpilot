@@ -11,7 +11,8 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.ionpilot_lang import brand_name
 from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.hioniq.channels import version_line
+from openpilot.selfdrive.hioniq.channels import INSTALLED_CHANNEL_NAMES, version_line
+from openpilot.selfdrive.hioniq.release_info import local_release
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
@@ -178,7 +179,12 @@ class MiciHomeLayout(Widget):
     self._did_long_press = False
 
   def _get_version_text(self) -> str:
-    return version_line(ui_state.params.get("GitBranch"), ui_state.params.get("Version"))
+    branch = ui_state.params.get("GitBranch")
+    if branch in INSTALLED_CHANNEL_NAMES:
+      release = local_release()
+      if release and (version := release.version.strip()):
+        return version_line(branch, version)
+    return version_line(branch, ui_state.params.get("Version")) or "-"
 
   def _render(self, _):
     text_x = self.rect.x + HOME_PADDING

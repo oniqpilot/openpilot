@@ -65,7 +65,7 @@ def parse_release(raw: bytes) -> Release | None:
     return None
   try:
     data = json.loads(raw.decode("utf-8"))
-  except (UnicodeDecodeError, ValueError):
+  except (UnicodeDecodeError, ValueError, RecursionError):
     return None
   if not isinstance(data, dict) or not all(_short_text(data.get(key)) for key in ("version", "channel", "carrot")):
     return None
