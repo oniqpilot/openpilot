@@ -23,7 +23,9 @@ from aiohttp import web
 from openpilot.selfdrive.carrot.server.services.link_check import connection_settings_lock
 from openpilot.selfdrive.carrot.server.services.param_changes import append_param_change
 from openpilot.selfdrive.carrot.server.services.settings import get_settings_cached
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9, connection_method_for_preset, vehicle_defaults
+from openpilot.selfdrive.hioniq_setup.cars import (
+  CONNECTION_METHOD_PARAM, IONIQ9, connection_method_available, connection_method_for_preset, vehicle_defaults,
+)
 from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
 from openpilot.selfdrive.hioniq_setup.selection import Write, write_selection
 
@@ -215,7 +217,7 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       writes = {key: (key, value, write) for key, value, write in checked}
       car_write = writes.pop("CarSelected3")
       transaction = list(writes.values())
-      if car == IONIQ9:
+      if car == IONIQ9 and connection_method_available(params):
         resolved = resolve_connection_preset(car, requested_preset)
         if resolved is not None:
           transaction.append((CONNECTION_METHOD_PARAM, connection_method_for_preset(resolved[0]), _put))

@@ -539,3 +539,69 @@ def test_validated_restore_rolls_back_when_only_hda_and_speed_differ(monkeypatch
   assert {failure["key"] for failure in result["result"]["fails"]} == {"CanfdHDA2", "SpeedFromPCM"}
   assert {key: store.get(key) for key in before} == before
   assert not history
+
+
+def test_unchanged_profile_keeps_saved_adas_method(monkeypatch, tmp_path):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.services import setting_profiles
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
+
+  store = Params(str(tmp_path / "params"))
+  store.put("CarSelected3", IONIQ9)
+  store.put(CONNECTION_METHOD_PARAM, "adas")
+  values = {"HyundaiCameraSCC": 1, "EnableRadarTracks": 0}
+  for key, value in values.items():
+    store.put_int(key, value)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  monkeypatch.setattr(setting_profiles, "CARROT_SETTING_PROFILES_PATH", str(tmp_path / "profiles.json"))
+  monkeypatch.setattr(setting_profiles, "read_git_profile_meta", dict)
+  monkeypatch.setattr(setting_profiles, "snapshot_current_setting_values", lambda: values)
+
+  profile = setting_profiles.create_setting_profile("ADAS")
+  assert profile["values"] == values
+  preview = setting_profiles.preview_setting_profile(profile["id"])
+  result = setting_profiles.apply_setting_profile(profile["id"])
+  assert preview == result["preview"]
+  assert {entry["key"] for entry in preview["entries"]} == values.keys()
+  assert result["result"] == {"ok_cnt": 0, "fail_cnt": 0, "fails": []}
+  assert store.get(CONNECTION_METHOD_PARAM) == "adas"
+
+
+def test_reset_defaults_does_not_infer_a_connection_method(monkeypatch, tmp_path):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
+
+  store = Params(str(tmp_path / "params"))
+  store.put("CarSelected3", IONIQ9)
+  store.put(CONNECTION_METHOD_PARAM, "adas")
+  store.put_int("HyundaiCameraSCC", 1)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+
+  result = params_service.restore_param_values_validated({"HyundaiCameraSCC": 0}, source="reset_defaults")
+  assert result["result"] == {"ok_cnt": 1, "fail_cnt": 0, "fails": []}
+  assert store.get("HyundaiCameraSCC") == 0
+  assert store.get(CONNECTION_METHOD_PARAM) == "adas"
+
+
+@pytest.mark.asyncio
+async def test_speed_only_restore_leaves_connection_method_unchanged(monkeypatch, tmp_path):
+  from types import SimpleNamespace
+
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.features import params
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
+
+  store = Params(str(tmp_path / "params"))
+  store.put("CarSelected3", IONIQ9)
+  store.put(CONNECTION_METHOD_PARAM, "adas")
+  store.put_int("HyundaiCameraSCC", 1)
+  store.put_int("SpeedFromPCM", 0)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+
+  async def body():
+    return {"values": {CONNECTION_METHOD_PARAM: "stock", "SpeedFromPCM": 2}, "keys": ["SpeedFromPCM"]}
+
+  response = await params.api_params_restore_json(SimpleNamespace(json=body))
+  assert response.status == 200
+  assert json.loads(response.text)["result"] == {"ok_cnt": 1, "fail_cnt": 0, "fails": []}
+  assert (store.get("SpeedFromPCM"), store.get("HyundaiCameraSCC"), store.get(CONNECTION_METHOD_PARAM)) == (2, 1, "adas")

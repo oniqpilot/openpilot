@@ -435,7 +435,7 @@ def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
   }
 
 
-def _restore_backup_values(values: dict[str, Any]) -> dict[str, Any]:
+def _restore_backup_values(values: dict[str, Any], source: str) -> dict[str, Any]:
   # Prefer the current spelling if both names were included in the same backup.
   restored = {
     BACKUP_PARAM_ALIASES.get(key, key): value
@@ -443,7 +443,7 @@ def _restore_backup_values(values: dict[str, Any]) -> dict[str, Any]:
     if key not in secret_param_names() and (key not in BACKUP_PARAM_ALIASES or BACKUP_PARAM_ALIASES[key] not in values)
   }
   if (restored.get(CONNECTION_METHOD_PARAM) == ""
-      or (CONNECTION_METHOD_PARAM not in restored and CONNECTION_BACKUP_KEYS & restored.keys())):
+      or (source == "restore" and CONNECTION_METHOD_PARAM not in restored and CONNECTION_BACKUP_KEYS & restored.keys())):
     # Native Params reads an empty file as absent. Use a nonempty marker so
     # this restore remains distinguishable from a device predating the key.
     restored[CONNECTION_METHOD_PARAM] = UNKNOWN_CONNECTION_METHOD
@@ -594,7 +594,7 @@ def _backup_param_type_map(names: Optional[List[str]] = None) -> Dict[str, Any]:
 def restore_param_values_from_backup(values: Dict[str, Any], source: str = "restore") -> Dict[str, Any]:
   from .link_check import connection_settings_write
 
-  restored = _restore_backup_values(values)
+  restored = _restore_backup_values(values, source)
   with connection_settings_write(restored):
     return _restore_param_values_from_backup(restored, source)
 
@@ -1401,7 +1401,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
     raise RuntimeError("Params/ParamKeyType not available")
 
   legacy_connection = values.get(CONNECTION_METHOD_PARAM, "") in ("", UNKNOWN_CONNECTION_METHOD)
-  values = _restore_backup_values(values)
+  values = _restore_backup_values(values, source)
   selected = {BACKUP_PARAM_ALIASES.get(key, key) for key in selected_keys or []}
   params = Params()
   definitions = _catalog_definitions()
@@ -1473,7 +1473,10 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
   dependent_keys = CONNECTION_BACKUP_KEYS if legacy_connection else CONNECTION_RESTORE_GROUP - {CONNECTION_METHOD_PARAM}
   connection = [entry for entry in entries if entry["key"] in dependent_keys]
   connection_error = None
-  if method is not None and (method["apply"] or any(entry["apply"] for entry in connection)):
+  # Selecting a vehicle default on its own never selects a connection method.
+  # When a connection setting does select the method, validate all its dependencies.
+  restoring_connection = any(entry["apply"] and entry["key"] in CONNECTION_BACKUP_KEYS for entry in connection)
+  if method is not None and (method["apply"] or restoring_connection):
     if method["status"] == "invalid":
       connection_error = "저장된 연결 방식을 확인할 수 없습니다."
     elif method["status"] == "changed":

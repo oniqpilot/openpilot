@@ -19,7 +19,8 @@ radar track values as well. Connection check uses the saved connection method
 to decide whether to show ADAS-specific warnings. The method travels with
 settings backups. Existing installations with no saved method retain their
 legacy ADAS guidance. Restoring a backup that omits the method saves an explicit
-unknown state until the owner applies a connection preset.
+unknown state until the owner applies a connection preset. Applying a settings
+profile or Reset Defaults preserves the saved method when their inputs omit it.
 
 Backup export snapshots the connection values together. Selectively restoring a
 connection setting also restores its saved method when compatible. If a

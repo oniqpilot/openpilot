@@ -29,10 +29,23 @@ def connection_method_for_preset(preset: str) -> str | None:
   return {"ioniq9_adas": "adas", "radar_long": "adas", "stock": "stock"}.get(preset)
 
 
+def connection_method_available(params: Any) -> bool:
+  # Native key tables can lag source files until the device is restarted.
+  check_key = getattr(params, "check_key", None)
+  if check_key is None:
+    return True
+  from openpilot.common.params import UnknownKeyName
+  try:
+    check_key(CONNECTION_METHOD_PARAM)
+  except UnknownKeyName:
+    return False
+  return True
+
+
 def connection_method(params: Any) -> str | None:
   if params.get("CarSelected3") != IONIQ9:
     return None
-  saved = params.get(CONNECTION_METHOD_PARAM)
+  saved = params.get(CONNECTION_METHOD_PARAM) if connection_method_available(params) else None
   # Missing records belong to installations predating method tracking. Backup
   # restore writes UNKNOWN_CONNECTION_METHOD when the source omits the method.
   if saved in (None, ""):

@@ -293,22 +293,25 @@ def intro_bootstrap() -> Dict[str, Any]:
 
   Side effect: the first time this runs on a device that was already in use,
   it records completion so the scan never runs again."""
-  should_select_car = False
-  if HAS_PARAMS and Params is not None:
-    try:
-      should_select_car = not _car_chosen(Params())
-    except Exception:
-      pass
-  state = read_intro_state()
-  if state["completed"]:
-    return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": state["reason"] or "already_completed"}
+  # Phone setup holds this lock through its writes and any rollback. Decide
+  # whether onboarding is complete from the committed settings only.
+  with connection_settings_lock():
+    should_select_car = False
+    if HAS_PARAMS and Params is not None:
+      try:
+        should_select_car = not _car_chosen(Params())
+      except Exception:
+        pass
+    state = read_intro_state()
+    if state["completed"]:
+      return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": state["reason"] or "already_completed"}
 
-  if state["inProgress"]:
-    return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "setup_in_progress"}
+    if state["inProgress"]:
+      return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "setup_in_progress"}
 
-  existing = _looks_already_onboarded()
-  if existing:
-    mark_completed(REASON_EXISTING)
-    return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": existing}
+    existing = _looks_already_onboarded()
+    if existing:
+      mark_completed(REASON_EXISTING)
+      return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": existing}
 
-  return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "fresh_install"}
+    return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "fresh_install"}

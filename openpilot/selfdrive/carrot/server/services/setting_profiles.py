@@ -259,7 +259,7 @@ def preview_setting_profile(profile_id: str, values: Optional[Dict[str, Any]] = 
   if profile is None:
     raise KeyError("profile not found")
   restore_values = _clean_values(values) if values is not None else profile["values"]
-  return preview_param_restore_values(restore_values)
+  return preview_param_restore_values(restore_values, source="profile")
 
 
 def apply_setting_profile(profile_id: str, values: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

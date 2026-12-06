@@ -1,5 +1,6 @@
 """Exercise the phone and web writers in separate processes with one state directory."""
 import asyncio
+import json
 import multiprocessing
 from types import SimpleNamespace
 
@@ -228,3 +229,44 @@ def test_backup_snapshot_waits_out_connection_preset_changes(monkeypatch, tmp_pa
   assert params.get(CONNECTION_METHOD_PARAM) == "stock"
   assert params.get("HyundaiCameraSCC") == 0
   assert params.get("SpeedFromPCM") == 2
+
+
+def _bootstrap_then_phone_retry(params_path, starting):
+  from openpilot.selfdrive.carrot.server.features.intro import routes, state
+  from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
+
+  state.Params = lambda: Params(params_path)
+  state._web_state_files = lambda: ""
+  starting.set()
+  response = asyncio.run(routes.api_state(None))
+  bootstrap = json.loads(response.text)
+  assert bootstrap["shouldShow"] and bootstrap["shouldSelectCar"]
+  assert bootstrap["reason"] == "fresh_install"
+  assert not bootstrap["state"]["completed"]
+  record = IntroRecord()
+  assert not record.done()
+  rig = Rig(params=Params(params_path), record=record)
+  assert rig.apply({**GOOD, "car": IONIQ9})[0] == 200
+  assert record.done()
+
+
+def test_bootstrap_waits_for_phone_rollback_before_reading_onboarding_evidence(monkeypatch, tmp_path):
+  monkeypatch.setenv("CARROT_DATA_DIR", str(tmp_path))
+  path = str(tmp_path / "params")
+  params = Params(path)
+  for key in params.all_keys():
+    default = params.get_default_value(key)
+    if default is not None:
+      params.put(key, default)
+  params.put("SupportedCars", IONIQ9)
+  params.put("CarSelected3", "MOCK")
+  ctx = multiprocessing.get_context("spawn")
+  paused, starting, release = ctx.Event(), ctx.Event(), ctx.Event()
+  phone = ctx.Process(target=_phone_failure, args=(path, paused, release))
+  bootstrap = ctx.Process(target=_bootstrap_then_phone_retry, args=(path, starting))
+
+  _run_in_sequence(phone, bootstrap, paused, starting, release)
+
+  assert params.get("CarSelected3") == IONIQ9
+  assert params.get("CanfdHDA2") == 1
+  assert params.get("SpeedFromPCM") == 0

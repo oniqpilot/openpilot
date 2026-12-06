@@ -19,7 +19,7 @@ from typing import Any
 from aiohttp import web
 
 from openpilot.selfdrive.hioniq_setup.cars import (
-  CONNECTION_METHOD_PARAM, CONNECTION_PRESETS, IONIQ9, connection_method_for_preset, selectable, vehicle_defaults,
+  CONNECTION_METHOD_PARAM, CONNECTION_PRESETS, IONIQ9, connection_method_available, connection_method_for_preset, selectable, vehicle_defaults,
 )
 from openpilot.selfdrive.hioniq_setup.selection import write_selection
 
@@ -49,7 +49,7 @@ def _apply_selection(params: Any, values: dict[str, int], car: str | None, *, so
   # Write the car last. It is the marker the next page load uses to decide
   # whether to prompt for setup. Verify each native write, including rollback.
   changes: dict[str, int | str] = dict(values)
-  if method is not None:
+  if method is not None and connection_method_available(params):
     changes[CONNECTION_METHOD_PARAM] = method
   if car is not None:
     changes["CarSelected3"] = car

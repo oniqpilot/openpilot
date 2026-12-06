@@ -321,3 +321,74 @@ async def test_failed_preset_restores_saved_connection_method(store):
   status, _ = await apply(preset="radar_long")
   assert status == 500
   assert store.values == before
+
+
+@pytest.mark.asyncio
+async def test_old_native_registry_keeps_legacy_guidance_and_applies_preset(store, monkeypatch):
+  from openpilot.common.params import UnknownKeyName
+  from openpilot.selfdrive.ioniq9_link_check import daemon
+  from openpilot.selfdrive.ioniq9_link_check.daemon import RuntimeContext
+
+  store.values = {"CarSelected3": cars.IONIQ9, "CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 0}
+  original_get = store.get
+
+  def old_check_key(key):
+    if key == cars.CONNECTION_METHOD_PARAM:
+      raise UnknownKeyName(key)
+    return key
+
+  def old_get(key):
+    old_check_key(key)
+    return original_get(key)
+
+  monkeypatch.setattr(store, "check_key", old_check_key, raising=False)
+  monkeypatch.setattr(store, "get", old_get)
+  monkeypatch.setattr(store, "get_bool", lambda key: bool(store.values.get(key)), raising=False)
+  monkeypatch.setattr(store, "get_int", lambda key: store.values.get(key, 0), raising=False)
+  monkeypatch.setattr(daemon, "publisher_epoch", lambda service: 0)
+  assert RuntimeContext(store)()["selectedConnection"] == "adas"
+
+  status, result = await apply(preset="radar_long")
+  assert status == 200, result
+  assert store.values == {"CarSelected3": cars.IONIQ9, **IONIQ9_ADAS}
+  assert cars.CONNECTION_METHOD_PARAM not in store.writes
+
+
+def test_connection_method_does_not_hide_native_read_failures():
+  class FailedParams:
+    def check_key(self, key):
+      raise OSError("registry unavailable")
+
+    def get(self, key):
+      return cars.IONIQ9
+
+  with pytest.raises(OSError, match="registry unavailable"):
+    cars.connection_method(FailedParams())
+
+
+def test_phone_setup_applies_with_an_old_native_registry():
+  from openpilot.common.params import UnknownKeyName
+  from openpilot.selfdrive.hioniq_setup.stub import MemoryParams, seeded_params
+  from openpilot.selfdrive.hioniq_setup.tests.rig import GOOD, Rig
+
+  class OldRegistry(MemoryParams):
+    def check_key(self, key):
+      if key == cars.CONNECTION_METHOD_PARAM:
+        raise UnknownKeyName(key)
+      return key
+
+    def get(self, key):
+      self.check_key(key)
+      return super().get(key)
+
+    def put(self, key, value):
+      self.check_key(key)
+      super().put(key, value)
+
+  memory = OldRegistry(seeded_params([cars.IONIQ9]).values)
+  rig = Rig(params=memory)
+  status, result = rig.apply({**GOOD, "car": cars.IONIQ9})
+  assert status == 200, result
+  assert {key: memory.get(key) for key in IONIQ9_ADAS} == IONIQ9_ADAS
+  assert memory.get("CarSelected3") == cars.IONIQ9
+  assert cars.CONNECTION_METHOD_PARAM not in memory.values
