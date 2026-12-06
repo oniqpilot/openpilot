@@ -3,9 +3,13 @@ import pyray as rl
 from openpilot.cereal import car
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.mici.onroad.calibration_progress import (
+  CALIBRATION_ADVISORIES, calibration_percent, draw_calibration_progress,
+)
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.traffic_light import TrafficLight
 from openpilot.selfdrive.ui.onroad.driver_preview import DriverPreview
+from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
 
 
@@ -27,6 +31,13 @@ class DrivingOverlay(Widget):
 
   def _render(self, rect: rl.Rectangle):
     alert, fading_out = self._alerts.will_render()
+    # Keep takeover, fault and engagement indications on the normal driving HUD.
+    if ui_state.started and not ui_state.engaged and (alert is None or alert.alert_type in CALIBRATION_ADVISORIES):
+      percent = calibration_percent(ui_state.sm, ui_state.started_frame)
+      if percent is not None:
+        draw_calibration_progress(rect, percent)
+        return
+
     steer_required = alert is not None and alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
     self._hud.set_can_draw_top_icons(alert is None)
     self._hud.set_wheel_critical_icon(steer_required and not fading_out)
