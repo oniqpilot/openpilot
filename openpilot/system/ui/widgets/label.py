@@ -498,7 +498,7 @@ class UnifiedLabel(Widget):
 
     if korean:
       self._draw_size, self._cached_wrapped_lines = _fit_korean_lines(
-        self._font, text.split("\n", 1)[0] if self._scroll else text,
+        self._font, text.replace("\n", " / ") if self._scroll else text,
         self._font_size, content_width, height, self._draw_line_height, self._letter_spacing,
         wrap=self._wrap_text and not self._korean_single_line, elide=not self._scroll)
       self._spacing_pixels = self._draw_size * self._letter_spacing

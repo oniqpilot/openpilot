@@ -83,6 +83,10 @@ def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
         now = 0.0
         clock.setattr(rl, "get_time", lambda: now)
         wifi = SimpleNamespace(connected_ssid=None, connecting_to_ssid=None, is_connection_saved=lambda _: False)
+        for ssid, rendered in (("가\n1", "가 / 1"), ("가\n2", "가 / 2")):
+          wifi_button = WifiButton(Network(ssid, 80, SecurityType.WPA2, False), wifi)
+          wifi_button.render()
+          assert wifi_button._label.rendered_lines == (rendered,)
         for suffix in ("1", "2"):
           ssid = "가" + "W" * 28 + suffix
           wifi_button = WifiButton(Network(ssid, 80, SecurityType.WPA2, False), wifi)
