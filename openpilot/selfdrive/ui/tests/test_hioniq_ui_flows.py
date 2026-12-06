@@ -513,6 +513,9 @@ def test_mici_home_symbol_opens_the_web_dialog_and_the_rest_opens_settings():
   x, y, w, h = r["web_rect"]
   sx, sy, sw, sh = r["symbol"]
   assert x <= sx and y <= sy and sx + sw <= x + w and sy + sh <= y + h, "the tap target covers the whole mark"
+  assert (x, y, w, h) == (sx, sy, sw, sh), "the hit-box is exactly the drawn mark: right/bottom edges do not grow"
+  assert r["tap_right_in"] == r["tap_bottom_in"] == "web"
+  assert r["tap_right_out"] == r["tap_bottom_out"] == "settings"
   assert x > 536 / 2 and y > 240 / 2, "the target sits bottom-right; the title and version keep tap-for-settings"
   assert r["tap_symbol"] == "web" and r["tap_symbol_edge"] == "web"
   assert r["tap_title"] == "settings" and r["tap_above_symbol"] == "settings"
@@ -689,3 +692,20 @@ def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title,
   assert r["onroad_first_frame"] == ["PhoneSetupGuide", True, True]
   assert r["ui_started"] is (onroad_signal == "standstill")
   assert r["completed_hidden"] and r["reset_visible"] and r["language_still_available"]
+
+
+def test_mici_home_symbol_crop_of_the_constructed_layout_covers_the_whole_mark():
+  from pathlib import Path
+
+  from PIL import Image
+
+  r = drive("mici_home")
+  image = Image.open(Path(__file__).parents[2] / "assets" / "ionpilot" / "symbol.png").convert("RGBA")
+  left, top, right, bottom = image.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+  canvas_w, canvas_h = r["symbol_canvas"]
+  sx, sy, sw, sh = r["symbol_source"]
+  scale = canvas_w / image.width
+  assert sx <= left * scale + 1 and sy <= top * scale + 1
+  assert sx + sw >= right * scale - 1 and sy + sh >= bottom * scale - 1
+  assert sx + sw <= canvas_w and sy + sh <= canvas_h
+  assert (sw, sh) == tuple(r["symbol"][2:]), "1:1 with the drawn size"
