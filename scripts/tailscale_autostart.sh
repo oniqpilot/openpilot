@@ -8,10 +8,15 @@ start_tailscale() {
     exec >> "$tailscale_dir/tailscaled.log" 2>&1
     exec nohup python3 -u - "$tailscale_dir" <<'PY'
 import fcntl
+import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
+
+# A staged update re-execs the launcher with its checkout lock still open.
+# Drop every other inherited descriptor before opening our own daemon lock.
+os.closerange(3, os.sysconf("SC_OPEN_MAX"))
 
 directory = Path(sys.argv[1])
 socket_path = directory / "ts.sock"
@@ -44,7 +49,7 @@ with (directory / "autostart.lock").open("a") as lock:
   if result.returncode:
     print(f"tailscaled exited with status {result.returncode}")
 PY
-  ) </dev/null >/dev/null 2>&1 &
+  ) </dev/null >/dev/null 2>&1 9>&- &
   return 0
 }
 

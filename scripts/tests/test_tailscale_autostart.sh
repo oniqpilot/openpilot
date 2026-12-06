@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tailscale_autostart.sh"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+script="$repo/scripts/tailscale_autostart.sh"
 root="$(mktemp -d /tmp/oniq-tailscale.XXXXXX)"
 trap 'touch "$root/stop"; wait; rm -rf "$root"' EXIT
 export TAILSCALE_AUTOSTART_DIR="$root/tailscale"
@@ -96,5 +97,51 @@ grep -q 'fake daemon failed' "$TAILSCALE_AUTOSTART_DIR/tailscaled.log"
 grep -q 'tailscaled exited with status 17' "$TAILSCALE_AUTOSTART_DIR/tailscaled.log"
 cat "$root/expected" "$root/expected" > "$root/expected-retry"
 cmp "$root/expected-retry" "$TAILSCALE_AUTOSTART_DIR/starts"
+
+# Exercise the production call site after re-exec with the checkout lock and
+# another unrelated lock inherited. Replace only the main launch function.
+(
+  export TAILSCALE_AUTOSTART_DIR="$root/reexec/tailscale"
+  mkdir -p "$TAILSCALE_AUTOSTART_DIR"
+  trap 'touch "$root/reexec/stop"' EXIT
+  cp "$root/tailscale/tailscaled" "$TAILSCALE_AUTOSTART_DIR/tailscaled"
+  {
+    cat <<'BASH'
+launch() { touch "$TAILSCALE_AUTOSTART_DIR/launch-called"; }
+BASH
+    sed -n '/^# shellcheck source=scripts\/tailscale_autostart\.sh$/,$p' "$repo/launch_chffrplus.sh"
+  } > "$root/launcher-tail.sh"
+  DIR="$repo" python3 - "$root" <<'PYTHON'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+for fd in (7, 9):
+  with (root / f"launcher-{fd}.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.dup2(lock.fileno(), fd, inheritable=True)
+os.execvp("bash", ["bash", str(root / "launcher-tail.sh")])
+PYTHON
+  test -f "$TAILSCALE_AUTOSTART_DIR/launch-called"
+  await_file "$TAILSCALE_AUTOSTART_DIR/ready"
+  test ! -e "$TAILSCALE_AUTOSTART_DIR/stopped"
+  python3 - "$root" <<'PYTHON'
+import fcntl
+from pathlib import Path
+import sys
+
+for fd in (9, 7):
+  with (Path(sys.argv[1]) / f"launcher-{fd}.lock").open("a") as lock:
+    try:
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+      sys.exit(f"Autostart worker still holds launcher lock on FD {fd}")
+PYTHON
+  test ! -e "$TAILSCALE_AUTOSTART_DIR/stopped"
+  touch "$root/reexec/stop"
+  await_file "$TAILSCALE_AUTOSTART_DIR/stopped"
+)
 
 echo "Tailscale autostart tests passed"
