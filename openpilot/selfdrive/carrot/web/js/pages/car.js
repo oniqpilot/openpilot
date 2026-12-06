@@ -179,7 +179,7 @@ function closeCarPicker(immediate = false) {
 function syncCarPickerChrome() {
   if (!appCarPickerTitle || !appCarPickerMeta || !appCarPickerClose) return;
   const currentLabel = String(curCarLabelCar?.textContent || "").trim() || "-";
-  if (carPickerMode === "models" && carPickerMaker) {
+  if (carPickerMode === "models" && carPickerMaker && Object.keys(CARS?.makers || {}).length > 1) {
     appCarPickerTitle.textContent = carPickerMaker;
     const arr = (CARS?.makers && CARS.makers[carPickerMaker]) ? CARS.makers[carPickerMaker] : [];
     appCarPickerMeta.textContent = `${arr.length} ${getUIText("models", "Models")}`;
@@ -200,6 +200,11 @@ function renderCarPickerMakers() {
 
   const makers = CARS && CARS.makers ? Object.keys(CARS.makers) : [];
   makers.sort((a, b) => a.localeCompare(b));
+
+  if (makers.length === 1) {
+    renderCarPickerModels(makers[0]);
+    return;
+  }
 
   for (const mk of makers) {
     const arr = CARS.makers[mk] || [];
@@ -259,6 +264,10 @@ async function runOpenCarPickerFlow() {
 }
 
 window.openCarPickerFlow = () => {
+  if (window.CarrotIntroShell) {
+    window.CarrotIntroShell.open({ carOnly: true });
+    return;
+  }
   runOpenCarPickerFlow().catch((e) => {
     closeCarPicker(true);
     appAlert(e?.message || String(e), { title: getUIText("error", "Error") });
@@ -277,7 +286,7 @@ window.CarrotCurrentCar = Object.freeze({
 if (appCarPickerBackdrop) appCarPickerBackdrop.onclick = () => closeCarPicker();
 if (appCarPickerClose) {
   appCarPickerClose.onclick = () => {
-    if (carPickerMode === "models") renderCarPickerMakers();
+    if (carPickerMode === "models" && Object.keys(CARS?.makers || {}).length > 1) renderCarPickerMakers();
     else closeCarPicker();
   };
 }
@@ -285,7 +294,7 @@ if (appCarPickerClose) {
 document.addEventListener("keydown", (ev) => {
   if (!appCarPicker || appCarPicker.hidden || ev.key !== "Escape") return;
   ev.preventDefault();
-  if (carPickerMode === "models") renderCarPickerMakers();
+  if (carPickerMode === "models" && Object.keys(CARS?.makers || {}).length > 1) renderCarPickerMakers();
   else closeCarPicker();
 });
 
@@ -296,7 +305,6 @@ async function loadCars(options = {}) {
       const sources = (CARS.sources || []).join(", ");
       carMeta.textContent = sources ? ("sources: " + sources) : "ok";
       renderMakers();
-      CURRENT_MAKER = null;
       showCarScreen("makers", false);
     }
     return CARS;
@@ -317,6 +325,7 @@ async function loadCars(options = {}) {
     const sources = (j.sources || []).join(", ");
     carMeta.textContent = sources ? ("sources: " + sources) : "ok";
     renderMakers();
+    showCarScreen("makers", false);
   } catch (e) {
     carMeta.textContent = "Failed: " + (e?.message || "unknown");
     return;
@@ -325,8 +334,11 @@ async function loadCars(options = {}) {
 
 function renderMakers() {
   makerList.innerHTML = "";
+  CURRENT_MAKER = null;
   const makers = CARS && CARS.makers ? Object.keys(CARS.makers) : [];
   makers.sort((a, b) => a.localeCompare(b));
+
+  if (makers.length === 1) return;
 
   for (const mk of makers) {
     const arr = CARS.makers[mk] || [];
@@ -360,6 +372,7 @@ function renderModels(maker) {
 }
 
 function stripMaker(fullLine, maker) {
+  if (fullLine === "Hyundai Ioniq 9" && LANG === "ko") return "아이오닉 9";
   const prefix = maker + " ";
   if (fullLine.startsWith(prefix)) return fullLine.slice(prefix.length).trim();
   const sp = fullLine.split(" ");
@@ -385,6 +398,12 @@ async function onSelectCar(maker, modelOnly, fullLine) {
     if (curCarLabelCar) curCarLabelCar.textContent = modelOnly;
   }
   closeCarPicker(true);
+  if (window.CarrotIntroShell?.open({ carOnly: true })) {
+    CarrotIntro.ctx.car = fullLine;
+    CarrotIntro.ctx.maker = maker;
+    CarrotIntroShell.goTo("control");
+    return;
+  }
 
   const rb = await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
     title: UI_STRINGS[LANG].reboot || "Reboot",

@@ -232,6 +232,24 @@
 }
 .intro-opt.is-picked { color: var(--md-primary); }
 
+.intro-opt:disabled {
+  color: var(--md-outline-var);
+  cursor: default;
+}
+
+.intro-connection-defaults {
+  width: 100%;
+  font-size: var(--intro-desc);
+  line-height: 1.5;
+  text-align: left;
+  color: var(--md-outline-var);
+}
+
+.intro-connection-defaults ul {
+  margin-block: var(--sp-xs);
+  padding-inline-start: var(--sp-lg);
+}
+
 /* 설명이 붙는 선택지는 좌측 정렬 — 문장이 길어 가운데 정렬이 읽기 나쁘다 */
 .intro-opt--desc { text-align: left; }
 .intro-opt__d {

@@ -41,7 +41,7 @@ test("the Tools shortcut opens the standalone car step for a selected car", () =
   assert.deepEqual(opened, [{ carOnly: true }]);
 });
 
-function pickerFixture({ blocked = false } = {}) {
+function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
   const calls = [];
   const animations = [];
   const timers = [];
@@ -113,7 +113,7 @@ function pickerFixture({ blocked = false } = {}) {
       body: { dataset: {} },
     },
     navigator: { language: "ko" },
-    CARS: { makers: { Hyundai: ["Hyundai Ioniq 9"] } },
+    CARS: { makers },
     ensureCarsLoaded: async () => {},
     escapeHtml: value => value,
     stripMaker: (full, maker) => full.slice(maker.length + 1),
@@ -156,23 +156,21 @@ test("a second setup click during the prompt exit cannot change the car-only flo
   await picker.settle();
   assert.equal(picker.screen(), "car");
   assert.ok(picker.deck.querySelector(".intro-close"));
-  picker.click("[data-maker]");
   await picker.click("[data-car]");
   await picker.settle();
-  assert.equal(picker.screen(), "carSaved");
+  assert.equal(picker.screen(), "control");
 });
 
-test("saving from the actual picker opens carSaved and leaves full setup reachable from Tools", async () => {
+test("saving from the actual picker opens connection selection and leaves full setup reachable from Tools", async () => {
   const picker = pickerFixture();
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
-  picker.click("[data-maker]");
   await picker.click("[data-car]");
   await picker.settle();
-  assert.equal(picker.screen(), "carSaved");
+  assert.equal(picker.screen(), "control");
   assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"], ["label", "Ioniq 9"]]);
 
-  picker.click("[data-car-done]");
+  picker.context.CarrotIntroShell.finish();
   await picker.settle();
   picker.context.window.__CARROT_BOOTSTRAP__ = { intro: { shouldSelectCar: false, shouldShow: false } };
   const tools = readSource("src/features/tools/runtime.js");
@@ -189,11 +187,85 @@ test("a rejected model click stays on the model list and allows retry", async ()
   const picker = pickerFixture({ blocked: true });
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
-  picker.click("[data-maker]");
   await picker.click("[data-car]");
   await picker.settle();
   assert.equal(picker.screen(), "car");
   assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "주차 후 시동을 꺼 주세요.");
   assert.equal(picker.deck.querySelector("[data-car]")?.disabled, false);
   assert.deepEqual(picker.calls, [["CarSelected3", "Hyundai Ioniq 9"]]);
+});
+
+test("single-brand picker opens models directly without a brand back step", async () => {
+  const picker = pickerFixture();
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  assert.equal(picker.deck.querySelector("[data-maker]"), null);
+  assert.equal(picker.deck.querySelector("[data-up]"), null);
+  assert.equal(picker.deck.querySelectorAll("[data-car]").length, 1);
+});
+
+test("multiple brands retain brand and model navigation", async () => {
+  const picker = pickerFixture({ makers: {
+    Hyundai: ["Hyundai Ioniq 9"], Kia: ["Kia Future Car"],
+  } });
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  assert.equal(picker.deck.querySelectorAll("[data-maker]").length, 2);
+  assert.equal(picker.deck.querySelector("[data-car]"), null);
+  picker.click("[data-maker]");
+  assert.equal(picker.deck.querySelectorAll("[data-car]").length, 1);
+  picker.click("[data-up]");
+  assert.equal(picker.deck.querySelectorAll("[data-maker]").length, 2);
+});
+
+test("a fake second model in the same brand still skips the brand step", async () => {
+  const picker = pickerFixture({ makers: {
+    Hyundai: ["Hyundai Ioniq 9", "Hyundai Future Car"],
+  } });
+  picker.context.CarrotIntroShell.open({ carOnly: true });
+  await picker.settle();
+  assert.equal(picker.deck.querySelector("[data-maker]"), null);
+  assert.equal(picker.deck.querySelectorAll("[data-car]").length, 2);
+});
+
+test("modal picker skips a single brand and keeps multiple-brand navigation", () => {
+  const carPage = readSource("js/pages/car.js");
+  const renderer = carPage.slice(
+    carPage.indexOf("function syncCarPickerChrome()"),
+    carPage.indexOf("async function ensureCarsLoaded()"),
+  );
+  for (const makers of [
+    { Hyundai: ["Hyundai Ioniq 9"] },
+    { Hyundai: ["Hyundai Ioniq 9"], Kia: ["Kia Future Car"] },
+  ]) {
+    const list = {
+      children: [],
+      set innerHTML(value) { this.children = []; },
+      appendChild(child) { this.children.push(child); },
+    };
+    const context = {
+      CARS: { makers },
+      carPickerMode: "makers", carPickerMaker: null,
+      appCarPickerTitle: {}, appCarPickerMeta: {}, appCarPickerClose: {},
+      curCarLabelCar: { textContent: "-" },
+      appCarPickerList: list,
+      document: { createElement: () => ({}) },
+      getUIText: (_key, fallback) => fallback,
+      stripMaker: (full, maker) => full.slice(maker.length + 1),
+      onSelectCar() {},
+    };
+    runInNewContext(renderer, context);
+    context.renderCarPickerMakers();
+    if (Object.keys(makers).length === 1) {
+      assert.equal(context.carPickerMode, "models");
+      assert.match(list.children[0].innerHTML, /Ioniq 9/);
+      assert.equal(context.appCarPickerClose.textContent, "Cancel");
+    } else {
+      assert.equal(context.carPickerMode, "makers");
+      assert.equal(list.children.length, 2);
+      list.children[0].onclick();
+      assert.equal(context.carPickerMode, "models");
+      assert.equal(context.appCarPickerClose.textContent, "Back");
+    }
+  }
 });

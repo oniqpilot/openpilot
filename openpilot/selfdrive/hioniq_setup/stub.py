@@ -17,7 +17,7 @@ from aiohttp import web
 
 from openpilot.selfdrive.hioniq_setup.app import make_app
 from openpilot.common.params import ParamKeyType
-from openpilot.selfdrive.hioniq_setup.cars import SUPPORTED_CARS_KEYS, cached, resolves
+from openpilot.selfdrive.hioniq_setup.cars import SUPPORTED_CARS_KEYS, cached
 from openpilot.selfdrive.hioniq_setup.intro import PRESET_NAMES, preset_writes
 
 FIXTURE = Path(__file__).parent / "tests" / "fixtures" / "supported_cars.json"
@@ -86,7 +86,7 @@ def main() -> None:
   parser.add_argument("--done", action="store_true", help="answer as a device already set up (410)")
   args = parser.parse_args()
   params = seeded_params(json.loads(FIXTURE.read_text()), args.onroad)
-  app = make_app(params, cached(params, resolves), time.monotonic,
+  app = make_app(params, cached(params), time.monotonic,
                  lambda reason: print(f"stub: window closed ({reason}); state {params.values}"), args.token,
                  MemoryRecord(args.done))
   web.run_app(app, host=args.host, port=args.port, access_log=None)

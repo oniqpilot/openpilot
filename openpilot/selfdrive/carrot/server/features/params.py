@@ -7,7 +7,7 @@ import time
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import resolves
+from openpilot.selfdrive.hioniq_setup.cars import SELECTABLE_CARS, resolves
 
 from ..config import PARAMS_BACKUP_PATH
 from ..services.param_changes import (
@@ -145,7 +145,7 @@ async def api_param_set(request: web.Request) -> web.Response:
     return web.json_response({"ok": False, "error": "missing name"}, status=400)
   if name == "CarSelected3":
     try:
-      selectable = isinstance(value, str) and resolves(value)
+      selectable = isinstance(value, str) and value in SELECTABLE_CARS and resolves(value)
     except Exception:
       selectable = False
     if not selectable:

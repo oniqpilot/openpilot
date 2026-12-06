@@ -1,6 +1,6 @@
 "use strict";
 
-/* 3단계 — HDA1 / HDA2  (현대·기아·제네시스 전용)
+/* 4단계 — HDA1 / HDA2  (현대·기아·제네시스 전용)
  *
  * CanfdHDA2: 0 = HDA1, 1 = HDA2   (params_keys.h:294)
  * HKG 가 아니면 이 단계 자체를 건너뛰고 param 도 건드리지 않는다.
@@ -39,7 +39,7 @@ CarrotIntro.register({
       opt.addEventListener("click", () => {
         ctx.hda = Number(opt.dataset.hda);
         CarrotIntroApi.setHda(ctx.hda).catch(() => {});
-        CarrotIntroShell.pick(opt, "control");
+        CarrotIntroShell.pick(opt, "legal");
       });
     });
   },

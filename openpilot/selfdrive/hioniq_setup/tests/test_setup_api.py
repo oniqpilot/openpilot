@@ -350,17 +350,23 @@ def test_cars_carry_the_web_intros_legal_notice_verbatim_in_korean_and_english()
     assert all(json.dumps(p, ensure_ascii=False) in source for p in legal[lang]["body"])
 
 
-def test_the_real_car_list_keeps_every_name_but_model_x_unchanged():
+def test_the_real_car_list_offers_only_ioniq9(monkeypatch):
+  from openpilot.selfdrive.hioniq_setup import cars
+  monkeypatch.setattr(cars, "resolves", lambda name: True)
   assert len(FIXTURE_NAMES) == 341
   rig = Rig(names=FIXTURE_NAMES)
-  from openpilot.selfdrive.hioniq_setup.cars import resolves
-  makers = load_cars(rig.params, resolves)
-  served = sorted(name for names in makers.values() for name in names)
-  assert served == sorted(set(FIXTURE_NAMES) - {MODEL_X})
-  assert "Tesla" in makers and MODEL_X not in makers["Tesla"]
-  assert {"Hyundai", "Kia", "Genesis", "Toyota"} <= set(makers)
-  assert all(name.split(" ", 1)[0] == maker for maker, names in makers.items() for name in names)
-  assert json.dumps(makers, ensure_ascii=False)
+  makers = load_cars(rig.params)
+  assert makers == {"Hyundai": ["Hyundai Ioniq 9"]}
+
+
+def test_phone_catalog_does_not_change_existing_selection(monkeypatch):
+  from openpilot.selfdrive.hioniq_setup import cars
+  monkeypatch.setattr(cars, "resolves", lambda name: True)
+  params = seeded_params(["Hyundai Ioniq 9", HKG])
+  params.values["CarSelected3"] = HKG
+  before = dict(params.values)
+  assert cars.cached(params)() == {"Hyundai": ["Hyundai Ioniq 9"]}
+  assert params.values == before
 
 
 def test_the_list_reads_every_supported_cars_param_and_ignores_blank_lines():

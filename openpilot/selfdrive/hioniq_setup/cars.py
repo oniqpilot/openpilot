@@ -9,6 +9,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+IONIQ9 = "Hyundai Ioniq 9"
+# Add one exact car_docs name here, plus a selection test row, to offer another model.
+SELECTABLE_CARS = frozenset({
+  IONIQ9,
+})
+# Add "camera_long" here when camera-harness setup is ready.
+CONNECTION_PRESETS = frozenset({"radar_long"})
+
 SUPPORTED_CARS_KEYS = (
   "SupportedCars", "SupportedCars_gm", "SupportedCars_toyota", "SupportedCars_mazda",
   "SupportedCars_ford", "SupportedCars_vw", "SupportedCars_tesla",
@@ -20,7 +28,12 @@ def resolves(name: str) -> bool:
   return get_selected_car_platform(name) is not None
 
 
-def load_cars(params: Any, can_select: Callable[[str], bool] = resolves) -> dict[str, list[str]]:
+def selectable(name: str) -> bool:
+  """Picker policy only. Saved identities continue through the full resolver."""
+  return name in SELECTABLE_CARS and resolves(name)
+
+
+def load_cars(params: Any, can_select: Callable[[str], bool] = selectable) -> dict[str, list[str]]:
   names: set[str] = set()
   for key in SUPPORTED_CARS_KEYS:
     for line in (params.get(key) or "").splitlines():
@@ -33,7 +46,7 @@ def load_cars(params: Any, can_select: Callable[[str], bool] = resolves) -> dict
   return dict(sorted(makers.items()))
 
 
-def cached(params: Any, can_select: Callable[[str], bool] = resolves) -> Callable[[], dict[str, list[str]]]:
+def cached(params: Any, can_select: Callable[[str], bool] = selectable) -> Callable[[], dict[str, list[str]]]:
   """The list is fixed for a boot, so it is read once, at the first request that needs it."""
   box: list[dict[str, list[str]]] = []
 

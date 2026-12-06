@@ -5,7 +5,9 @@ from typing import Dict, List, Tuple
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import resolves
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, SELECTABLE_CARS, resolves
+
+from .intro.presets import IONIQ9_ADAS_PRESET, get_preset
 
 
 SUPPORTED_CAR_GLOB = "/data/params/d/SupportedCars*"
@@ -56,7 +58,7 @@ def load_supported_cars() -> Tuple[List[str], Dict[str, List[str]]]:
 
   makers_sorted: Dict[str, List[str]] = {}
   for mk, s in makers.items():
-    selectable = sorted(name for name in s if resolves(name))
+    selectable = sorted(name for name in s if name in SELECTABLE_CARS and resolves(name))
     if selectable:
       makers_sorted[mk] = selectable
 
@@ -70,6 +72,8 @@ async def api_cars(request: web.Request) -> web.Response:
       "ok": True,
       "sources": sources,
       "makers": makers,
+      "connectionPresets": {name: name in CONNECTION_PRESETS for name in ("radar_long", "camera_long")},
+      "ioniq9AdasDefaults": get_preset(IONIQ9_ADAS_PRESET),
     })
   except Exception as e:
     return web.json_response({"ok": False, "error": str(e)}, status=500)

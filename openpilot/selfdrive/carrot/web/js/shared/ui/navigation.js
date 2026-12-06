@@ -843,6 +843,12 @@ function resetSettingPageToRoot() {
 }
 
 function showCarScreen(which, pushHistory = false) {
+  const makers = Object.keys(CARS?.makers || {});
+  if (which === "makers" && makers.length === 1) {
+    CURRENT_MAKER = makers[0];
+    renderModels(CURRENT_MAKER);
+    which = "models";
+  }
   const isMakers = (which === "makers");
   const showEl = isMakers ? carScreenMakers : carScreenModels;
   const hideEl = isMakers ? carScreenModels : carScreenMakers;

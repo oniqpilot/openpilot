@@ -22,8 +22,8 @@ Preset table (confirmed 2026-07-17):
 EnableCornerRadar is the ONLY axis separating radar_long from camera_long.
 Changing it makes the two presets identical — do not "tidy" it away.
 
-CanfdHDA2 is NOT part of a preset. It comes from the HDA step and is only
-written for Hyundai/Kia/Genesis; other brands keep whatever they had.
+The generic presets leave CanfdHDA2 to the HDA step. The Ioniq 9 ADAS
+preset includes HDA2 because that platform uses HDA II with LFA2.
 """
 from __future__ import annotations
 
@@ -63,11 +63,23 @@ PRESETS: Dict[str, Dict[str, int]] = {
 
 PRESET_NAMES = tuple(PRESETS.keys())
 
-# Set from the HDA step, not from a preset. Hyundai/Kia/Genesis only.
+# Ioniq 9 on the ADAS harness sees SCC_CONTROL on the camera bus. Mode 1
+# reads it there and uses openpilot longitudinal control. Keep the standard
+# SCC lead source and leave corner radar and automatic engagement independent.
+IONIQ9_ADAS_PRESET = "ioniq9_adas"
+IONIQ9_ADAS = {
+  "HyundaiCameraSCC": 1,
+  "CanfdHDA2": 1,
+  "SpeedFromPCM": 0,
+  "EnableRadarTracks": 0,
+}
+
+# Set separately for other Hyundai/Kia/Genesis vehicles.
 HDA_PARAM = "CanfdHDA2"
 
 
 def get_preset(name: str) -> Dict[str, int] | None:
   """Return a copy of the preset, or None when the name is unknown."""
-  values = PRESETS.get(str(name or "").strip())
+  key = str(name or "").strip()
+  values = IONIQ9_ADAS if key == IONIQ9_ADAS_PRESET else PRESETS.get(key)
   return dict(values) if values else None

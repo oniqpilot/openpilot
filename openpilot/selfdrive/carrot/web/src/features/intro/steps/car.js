@@ -23,7 +23,7 @@
  *   { "Hyundai": ["Hyundai Elantra 2017-18", ...], "Kia": [...], ... }
  * 제조사 = 이름의 첫 토큰. 연식이 범위인 항목("2023-2024")도 그대로 나온다.
  *
- * 현대·기아·제네시스면 3단계(HDA)로, 아니면 4단계(주행제어)로. */
+ * 차량 저장 후 연결 방식을 선택한다. HDA 설정은 연결 방식 다음에 안내한다. */
 
 /* 0단계에서 불러 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
    2단계 진입 때 목록이 뒤늦게 채워지며 튀지 않는다. */
@@ -41,7 +41,7 @@ CarrotIntro.register({
     el.innerHTML = `
       ${CarrotIntroIcons.car}
       <h2 class="intro-title">차량을 선택하세요</h2>
-      <p class="intro-sub">제조사와 모델을 선택해 차량 정보를 등록하세요.</p>
+      <p class="intro-sub">차량을 선택해 연결 설정을 시작하세요.</p>
       <button class="intro-cta" type="button" data-select-car>차량 선택</button>
       <button class="intro-ghost" type="button" data-select-later>나중에</button>
       ${CarrotIntro.ctx.offerSetup ? '<button class="intro-ghost" type="button" data-full-setup>처음 설정 시작</button>' : ""}`;
@@ -104,6 +104,8 @@ CarrotIntro.register({
         return;
       }
 
+      if (names.length === 1) { drawModels(names[0]); return; }
+
       list.innerHTML = names.map((mk) => `
         <button class="intro-opt" type="button" data-maker="${escapeHtml(mk)}">
           <span>${escapeHtml(mk)}</span>
@@ -118,22 +120,23 @@ CarrotIntro.register({
 
     function drawModels(mk) {
       mode = "models";
-      title.textContent = mk;
+      const multipleMakers = Object.keys(makersOf()).length > 1;
+      title.textContent = multipleMakers ? mk : t("carTitle");
       hint.hidden = true;
       list.classList.remove("intro-list--makers");
 
       /* 목록 첫 줄에 되돌아가는 행을 둔다. 상단 "이전" 은 화면 구석에
          고정이라 목록을 스크롤하고 있으면 손가락이 닿지 않는다. */
       const models = makersOf()[mk] || [];
-      list.innerHTML = `
+      list.innerHTML = (multipleMakers ? `
         <button class="intro-opt intro-opt--up" type="button" data-up>
           ${t("carBackToList")}
-        </button>` + models.map((full) => `
+        </button>` : "") + models.map((full) => `
         <button class="intro-opt" type="button" data-car="${escapeHtml(full)}">
-          <span>${escapeHtml(stripMaker(full, mk))}</span>
+          <span>${escapeHtml(full === "Hyundai Ioniq 9" && ctx.lang === "ko" ? "아이오닉 9" : stripMaker(full, mk))}</span>
         </button>`).join("");
 
-      list.querySelector("[data-up]").addEventListener("click", drawMakers);
+      list.querySelector("[data-up]")?.addEventListener("click", drawMakers);
 
       list.querySelectorAll("[data-car]").forEach((opt) => {
         opt.addEventListener("click", async () => {
@@ -161,7 +164,7 @@ CarrotIntro.register({
           ctx.car = full;
           ctx.maker = mk;
           if (!isHkg()) ctx.hda = null;
-          CarrotIntroShell.pick(opt, ctx.carOnly ? "carSaved" : (isHkg() ? "hda" : "control"));
+          CarrotIntroShell.pick(opt, "control");
         });
       });
       list.scrollTop = 0;
@@ -194,7 +197,7 @@ CarrotIntro.register({
          true 를 돌려주면 셸이 단계 이동을 하지 않는다. */
       onBack: () => {
         if (ctx.savingCar) return true;
-        if (mode === "models") { drawMakers(); return true; }
+        if (mode === "models" && Object.keys(makersOf()).length > 1) { drawMakers(); return true; }
         return false;
       },
     };

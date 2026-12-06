@@ -34,23 +34,17 @@ globalThis.CarrotIntroI18n = {
     ctrlTitle: "하네스 연결 위치",
     ctrlSub: "하네스를 어디에 연결했나요?",
 
-    /* ① 하네스가 ADAS/레이더에 있으면 코너레이더까지 쓴다 */
-    p1: "ADAS · 레이더 롱컨",
-    p1d: "ADAS·레이더에 연결 · 코너레이더까지",
-
-    /* ② 오닉파일럿 전용.
-       근거 — opendbc/car/hyundai/interface.py:179 의 `# carrot` 분기:
-       순정 openpilot 은 alpha_long 이 켜져야만 롱컨을 하는데,
-       오닉파일럿은 CAMERA_SCC 가 켜지면 그 게이트를 무시하고
-       openpilotLongitudinalControl 을 강제로 True 로 만든다.
-       SCC 메시지는 카메라 버스에서 읽는다 (carstate.py:228). */
-    p2: "카메라 롱컨",
-    p2d: "SCC 신호가 카메라로 가는 차량",
-
-    /* ③ HyundaiCameraSCC=0 이라 롱컨 강제가 없고,
-       SpeedFromPCM=2 로 커브/카메라 감속만 버튼으로 넣는다. */
-    p3: "순정",
-    p3d: "가감속은 순정 SCC · 조향만",
+    p1: "ADAS 연결",
+    p1d: "하네스를 ADAS(레이더) 쪽에 연결",
+    p2: "카메라 연결",
+    p2d: "하네스를 전방 카메라 쪽에 연결",
+    connectionPending: "준비 중",
+    adasDefaults: "아이오닉 9 기본 설정",
+    defaultsEditable: "적용 후 설정에서 바꿀 수 있어요.",
+    preset_HyundaiCameraSCC_1: "가감속 신호: 카메라 버스의 순정 신호 사용 (모드 1)",
+    preset_CanfdHDA2_1: "고속도로 주행 보조 세대: HDA2",
+    preset_SpeedFromPCM_0: "가감속 제어: 오닉파일럿",
+    preset_EnableRadarTracks_0: "앞차 감지: 순정 SCC 레이더, 신호가 없으면 카메라",
 
     legalTitle: "법적 고지",
     legalBody: [
@@ -93,14 +87,17 @@ globalThis.CarrotIntroI18n = {
     ctrlTitle: "Harness connection",
     ctrlSub: "Where is your harness connected?",
 
-    p1: "ADAS · radar long",
-    p1d: "On ADAS or radar · corner radar too",
-
-    p2: "Camera long",
-    p2d: "Acceleration and braking through the camera connection",
-
-    p3: "Stock",
-    p3d: "Stock SCC drives accel · steering only",
+    p1: "ADAS connection",
+    p1d: "Harness connected at the ADAS (radar) module",
+    p2: "Camera connection",
+    p2d: "Harness connected at the front camera",
+    connectionPending: "Coming soon",
+    adasDefaults: "Ioniq 9 defaults",
+    defaultsEditable: "You can change these later in Settings.",
+    preset_HyundaiCameraSCC_1: "Cruise signal: stock signal on the camera bus (mode 1)",
+    preset_CanfdHDA2_1: "Highway Driving Assist generation: HDA2",
+    preset_SpeedFromPCM_0: "Acceleration and braking: ONIQPILOT",
+    preset_EnableRadarTracks_0: "Lead vehicle detection: stock SCC radar with camera fallback",
 
     legalTitle: "Legal notice",
     legalBody: [

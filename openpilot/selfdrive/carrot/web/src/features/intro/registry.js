@@ -33,7 +33,7 @@ globalThis.CarrotIntro = (() => {
     car: "",
     maker: "",
     hda: null,     // 0 = HDA1, 1 = HDA2, null = 미선택/비HKG
-    preset: null,  // "radar_long" | "camera_long" | "stock"
+    preset: null,  // "radar_long" | "camera_long"
     restored: false, // 백업 복원으로 들어왔나 (프리셋 적용을 건너뛴다)
   };
 
@@ -51,11 +51,6 @@ globalThis.CarrotIntro = (() => {
      ⚠ 디바이스에서 GET /api/cars 응답으로 실제 키를 확인해야 확정된다. */
   const HKG_MAKERS = new Set(["Hyundai", "Kia", "Genesis"]);
   const isHkg = () => HKG_MAKERS.has(ctx.maker);
-
-  /* 프리셋 값은 여기 없다. server/features/intro/presets.py 가 단일 진실이고
-     클라이언트는 이름("radar_long" | "camera_long" | "stock")만 보낸다.
-     값을 두 곳에 두면 캐시된 구버전 JS 가 낡은 값을 쓰게 된다. */
-  const PRESET_NAMES = ["radar_long", "camera_long", "stock"];
 
   function register(step) {
     if (!step || !step.id) throw new TypeError("CarrotIntro.register: id 필요");
@@ -84,7 +79,7 @@ globalThis.CarrotIntro = (() => {
     } catch (_) {}
   }
 
-  return { steps, register, get, flow, ctx, reset, isHkg, PRESET_NAMES, t, br, applyLang };
+  return { steps, register, get, flow, ctx, reset, isHkg, t, br, applyLang };
 })();
 
 /* ═══════════════════════════════════════════════════════════

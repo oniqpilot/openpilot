@@ -19,9 +19,11 @@ from typing import Any, Dict
 
 from aiohttp import web
 
-from ...services.params import HAS_PARAMS, clamp_numeric, set_param_value
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, IONIQ9
+
+from ...services.params import HAS_PARAMS, clamp_numeric, get_param_value, set_param_value
 from ...services.settings import get_settings_cached
-from .presets import PRESET_NAMES, get_preset
+from .presets import IONIQ9_ADAS_PRESET, PRESET_NAMES, get_preset
 from .state import (
   REASON_FINISHED,
   intro_bootstrap,
@@ -107,13 +109,17 @@ async def api_apply_preset(request: web.Request) -> web.Response:
     return web.json_response({"ok": False, "error": "invalid json"}, status=400)
 
   preset = str((body or {}).get("preset") or "").strip()
-  if preset not in PRESET_NAMES:
+  if preset == "camera_long" and preset not in CONNECTION_PRESETS:
+    return web.json_response({"ok": False, "error": "카메라 연결은 준비 중입니다."}, status=400)
+  if preset not in PRESET_NAMES or (preset not in CONNECTION_PRESETS and preset != "stock"):
     return web.json_response(
-      {"ok": False, "error": f"unknown preset: {preset}", "known": list(PRESET_NAMES)},
+      {"ok": False, "error": f"unknown preset: {preset}", "known": sorted(CONNECTION_PRESETS | {"stock"})},
       status=400,
     )
 
   try:
+    if preset == "radar_long" and get_param_value("CarSelected3", "") == IONIQ9:
+      preset = IONIQ9_ADAS_PRESET
     result = await asyncio.to_thread(_apply_preset_sync, preset)
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)

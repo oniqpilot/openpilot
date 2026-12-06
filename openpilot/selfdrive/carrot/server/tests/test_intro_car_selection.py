@@ -251,11 +251,11 @@ def test_car_write_polls_ignition_after_catalog_read(monkeypatch, vehicle):
 
 def test_supported_cars_omits_unresolvable_names(monkeypatch, tmp_path):
   source = tmp_path / 'SupportedCars'
-  source.write_text('Hyundai Real Car\nTesla Unsupported Car\n')
+  source.write_text('Hyundai Ioniq 9\nTesla Unsupported Car\n')
   monkeypatch.setattr(cars, 'SUPPORTED_CAR_GLOB', str(source))
   monkeypatch.setattr(cars, 'SUPPORTED_CAR_BRANDS', ())
-  monkeypatch.setattr(cars, 'resolves', lambda name: name == 'Hyundai Real Car')
-  assert cars.load_supported_cars()[1] == {'Hyundai': ['Hyundai Real Car']}
+  monkeypatch.setattr(cars, 'resolves', lambda name: name == 'Hyundai Ioniq 9')
+  assert cars.load_supported_cars()[1] == {'Hyundai': ['Hyundai Ioniq 9']}
 
 
 def test_unresolvable_car_is_rejected_without_writes(monkeypatch):
@@ -286,3 +286,47 @@ def test_subscriber_failure_isolated_from_startup(monkeypatch, vehicle):
   params.init_car_selection_vehicle_state(app)
   assert app['car_selection_vehicle_state'] is None
   assert params._car_selection_error(SimpleNamespace(app=app)) == WAITING
+
+
+def test_picker_policy_keeps_ioniq9_and_resolver_keeps_existing_models(vehicle):
+  from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, SELECTABLE_CARS, CONNECTION_PRESETS, selectable, resolves
+  from opendbc.car.hyundai.values import CAR
+  from opendbc.car.selected_car import get_selected_car_platform
+  assert SELECTABLE_CARS == {IONIQ9}
+  assert CONNECTION_PRESETS == {"radar_long"}
+  assert get_selected_car_platform(IONIQ9) == CAR.HYUNDAI_IONIQ_9
+  assert selectable(IONIQ9)
+  other = "Hyundai Ioniq 5 (with HDA II) 2022-24"
+  assert resolves(other)
+  assert not selectable(other)
+
+
+@pytest.mark.asyncio
+async def test_cars_endpoint_exposes_only_ioniq9(monkeypatch, tmp_path, vehicle):
+  source = tmp_path / "SupportedCars"
+  source.write_text("Hyundai Ioniq 9\nHyundai Ioniq 5 (with HDA II) 2022-24\n")
+  monkeypatch.setattr(cars, "SUPPORTED_CAR_GLOB", str(source))
+  app = web.Application()
+  cars.register(app)
+  async with TestClient(TestServer(app)) as client:
+    response = await client.get("/api/cars")
+    body = await response.json()
+    assert response.status == 200
+    assert body["makers"] == {"Hyundai": ["Hyundai Ioniq 9"]}
+    assert body["connectionPresets"] == {"radar_long": True, "camera_long": False}
+    assert body["ioniq9AdasDefaults"] == cars.get_preset(cars.IONIQ9_ADAS_PRESET)
+
+
+def test_non_allowlisted_write_preserves_existing_selection(monkeypatch):
+  stored = {"CarSelected3": "Hyundai Ioniq 5 (with HDA II) 2022-24"}
+  before = stored.copy()
+  monkeypatch.setattr(params, "resolves", lambda name: True)
+  monkeypatch.setattr(params, "set_param_value", lambda name, value, *args: stored.update({name: value}))
+
+  async def body():
+    return {"name": "CarSelected3", "value": stored["CarSelected3"]}
+
+  response = asyncio.run(params.api_param_set(SimpleNamespace(json=body)))
+  assert response.status == 400
+  assert "지원하는 차량" in json.loads(response.body)["error"]
+  assert stored == before

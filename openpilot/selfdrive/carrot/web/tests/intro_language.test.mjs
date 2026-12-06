@@ -62,6 +62,7 @@ test("retry fetches manufacturers again after an empty car list", async () => {
   };
   const context = {
     CarrotIntro: intro, CarrotIntroIcons: { car: "" }, escapeHtml: value => value,
+    stripMaker: (full, maker) => full.slice(maker.length + 1),
     CARS: null, carsLoadPromise: null,
     getJson: async path => {
       paths.push(path);
@@ -74,7 +75,7 @@ test("retry fetches manufacturers again after an empty car list", async () => {
   assert.match(list.innerHTML, /data-retry/);
   await retry({ currentTarget: {} });
   assert.deepEqual(paths, ["/api/cars", "/api/cars"]);
-  assert.match(list.innerHTML, /data-maker="Hyundai"/);
+  assert.match(list.innerHTML, /data-car="Hyundai Ioniq 9"/);
   await context.ensureCarsLoaded();
   assert.equal(paths.length, 2, "reuse the populated catalog");
   view.cleanup();
