@@ -189,3 +189,100 @@ def test_retry_cleans_stage_left_by_manager_crash(tmp_path):
   instance.install(threading.Event(), lambda *_: None)
   assert not old_stage.exists()
   assert instance.installed()
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+@pytest.mark.parametrize('failure', ['cancel', 'replace', 'after_replace'])
+def test_activation_preserves_atomic_active_rollback_pair(tmp_path, monkeypatch, legacy, failure):
+  import json
+  import os
+
+  first = installer(tmp_path)
+  first.install(threading.Event(), lambda *_: None)
+  release_a = first.installed()
+  second = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'B'), ('tailscaled', tarfile.REGTYPE, b'B-daemon')]))
+  second.install(threading.Event(), lambda *_: None)
+  release_b = second.installed()
+  selection = first.root / 'selection.json'
+  before = json.loads(selection.read_text())
+  if legacy:
+    for name, record in before.items():
+      (first.root / (name + '.json')).write_text(json.dumps(record))
+    selection.unlink()
+    assert second.installed() == release_b
+
+  third = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'C'), ('tailscaled', tarfile.REGTYPE, b'C-daemon')]))
+  cancel = threading.Event()
+  replace_pointer = os.replace
+
+  def replacement(source, target):
+    if target == selection and failure == 'replace':
+      raise OSError('injected activation failure')
+    replace_pointer(source, target)
+    if target == selection and failure == 'after_replace':
+      raise OSError('injected directory durability failure')
+
+  write_pointer = third._write
+
+  def write(name, record, before_replace=lambda: None):
+    def check():
+      if failure == 'cancel':
+        cancel.set()
+      before_replace()
+    return write_pointer(name, record, before_replace=check)
+
+  monkeypatch.setattr(os, 'replace', replacement)
+  monkeypatch.setattr(third, '_write', write)
+  with pytest.raises(Cancelled if failure == 'cancel' else OSError):
+    third.install(cancel, lambda *_: None)
+
+  # A process restart reads one complete selection. Failure after rename has
+  # committed C/B; earlier failures preserve B/A, including legacy migration.
+  restarted = installer(tmp_path)
+  if failure == 'after_replace':
+    assert restarted.installed() not in (release_a, release_b)
+    expected_rollback = release_b
+  else:
+    assert restarted.installed() == release_b
+    expected_rollback = release_a
+  monkeypatch.undo()
+  restarted.rollback()
+  assert restarted.installed() == expected_rollback
+  assert (restarted.installed() / 'tailscale').is_file()
+  assert not list(first.root.glob('.pointer-*'))
+
+
+def test_invalid_combined_pointer_cannot_revive_legacy_install(tmp_path):
+  import json
+
+  instance = installer(tmp_path)
+  instance.install(threading.Event(), lambda *_: None)
+  selection = instance.root / 'selection.json'
+  record = json.loads(selection.read_text())['active']
+  (instance.root / 'active.json').write_text(json.dumps(record))
+  selection.write_text('invalid')
+  assert instance.installed() is None
+
+
+def test_remove_prevents_legacy_revival_after_interruption(tmp_path, monkeypatch):
+  import json
+  from pathlib import Path
+
+  instance = installer(tmp_path)
+  instance.install(threading.Event(), lambda *_: None)
+  selection = instance.root / 'selection.json'
+  record = json.loads(selection.read_text())['active']
+  legacy = instance.root / 'active.json'
+  legacy.write_text(json.dumps(record))
+  selection.unlink()
+  unlink = Path.unlink
+
+  def interrupted(path, *args, **kwargs):
+    if path == legacy:
+      raise OSError('injected interruption')
+    return unlink(path, *args, **kwargs)
+
+  monkeypatch.setattr(Path, 'unlink', interrupted)
+  with pytest.raises(OSError):
+    instance.remove()
+  assert installer(tmp_path).installed() is None

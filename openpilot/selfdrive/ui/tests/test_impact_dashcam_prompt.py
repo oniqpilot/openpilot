@@ -91,3 +91,44 @@ def test_cancelled_notice_cannot_restart_countdown_but_new_token_can():
   instance.render()
   assert ui.params_memory[FEEDBACK_KEY]['token'] == '456'
   assert draw
+
+
+def test_impact_prompt_gets_tap_before_remote_stop_overlay():
+  instance, ui, app, _, _ = prompt()
+  callbacks = []
+  app.add_nav_stack_tick = callbacks.append
+  app.init_window = lambda _: None
+  app.render = lambda: ()
+  ui.params.put_bool = ui.params.put
+  ui.params_memory.remove = lambda _: None
+  stops = []
+
+  def overlay_tick():
+    # A touch over the stop badge is normally consumed by the overlay.
+    if app.mouse_events:
+      app.mouse_events.clear()
+      stops.append(True)
+
+  def impact_prompt():
+    app.add_nav_stack_tick(instance.handle_touch)
+    return instance
+
+  no_op = lambda *_args, **_kwargs: None  # noqa: E731
+  ns = {
+    "ui_state": ui, "screen_params": lambda: ui.params_memory, "SCREEN_KEY": "screen",
+    "TICI": False, "DisplayScheduler": lambda *_args, **_kwargs: NS(update=no_op),
+    "gc": NS(disable=no_op), "set_core_affinity": no_op, "ensure_ui_sched_other": no_op,
+    "multilang": NS(change_language=no_op, language="ko"), "ionpilot_lang": NS(read=no_op),
+    "LanguageWatcher": no_op, "gui_app": app, "BIG_UI": False, "MiciMainLayout": no_op,
+    "ImpactDashcamPrompt": impact_prompt, "RemoteDebugStopOverlay": lambda: NS(tick=overlay_tick),
+    "setup_authority": lambda: "device.example",
+  }
+  path = Path(__file__).parents[1] / "ui.py"
+  main = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == "main")
+  exec(compile(ast.Module(body=[main], type_ignores=[]), str(path), "exec"), ns)
+  ns["main"]()
+  app.mouse_events.append(NS(left_down=False, left_pressed=True, left_released=False))
+  for callback in callbacks:
+    callback()
+  assert ui.params_memory[FEEDBACK_KEY] == {"token": "123", "cancel": True}
+  assert not stops and not app.mouse_events

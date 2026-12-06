@@ -41,6 +41,7 @@ def main():
   language_watcher = LanguageWatcher(ui_state.params, multilang.language)
 
   gui_app.init_window("UI")
+  impact_prompt = ImpactDashcamPrompt()
   remote_debug = None
   if BIG_UI:
     MainLayout()
@@ -49,7 +50,6 @@ def main():
       remote_debug = RemoteDebugStopOverlay()
       gui_app.add_nav_stack_tick(remote_debug.tick)
     MiciMainLayout()
-  impact_prompt = ImpactDashcamPrompt()
 
   for rendered in gui_app.render():
     ui_state.update()

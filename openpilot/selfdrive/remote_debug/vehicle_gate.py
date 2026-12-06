@@ -160,6 +160,15 @@ class VehicleGate:
       self._expire(self._clock())
       return self._snapshot
 
+  def permits_session_setup(self) -> bool:
+    """Allow an owner to confirm Park for a read-only session, without granting maintenance."""
+    with self._changed:
+      now_ns = self._clock()
+      self._expire(now_ns)
+      card = self._evidence.card_park
+      return (self._snapshot.onroad is False and self._snapshot.ignition is False
+              and (card is None or card.current(now_ns) is not False))
+
   def wait_for_change(self, revision: int, timeout: float | None = None) -> VehicleSnapshot:
     """Wait for a newer snapshot or return the current one at timeout/shutdown."""
     with self._changed:

@@ -16,6 +16,7 @@ from openpilot.selfdrive.remote_debug.config import SETUP as ROOT, load_setup
 ASSETS = Path(__file__).parent
 COOKIE = '__Host-remote_debug'
 CSRF = '__Host-remote_debug_csrf'
+CSRF_FORMAT = re.compile(r'[A-Za-z0-9_-]{43}')
 
 
 def manager_request(command, **data):
@@ -38,9 +39,12 @@ def create_app(authority: str, command=manager_request) -> web.Application:
                'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=31536000',
                'Content-Security-Policy': ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
                                             "frame-ancestors 'none'; form-action 'self'; base-uri 'none'")}
+    navigation = (request.method == 'GET' and request.path == '/'
+                  and request.headers.get('Sec-Fetch-Mode') == 'navigate'
+                  and request.headers.get('Sec-Fetch-Dest') == 'document')
     if request.scheme != 'https' or request.headers.getall('Host', []) != [authority]:
       result = response({'ok': False, 'reason': 'origin'}, 403)
-    elif request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+    elif not navigation and request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
       result = response({'ok': False, 'reason': 'origin'}, 403)
     elif request.method == 'POST' and (
       request.headers.getall('Origin', []) != [origin] or not request.cookies.get(CSRF)
@@ -62,6 +66,9 @@ def create_app(authority: str, command=manager_request) -> web.Application:
     return web.FileResponse(ASSETS / 'setup.html')
 
   async def bootstrap(request):
+    csrf = request.cookies.get(CSRF, '')
+    if CSRF_FORMAT.fullmatch(csrf):
+      return response({'csrf': csrf})
     csrf = secrets.token_urlsafe(32)
     result = response({'csrf': csrf})
     result.set_cookie(CSRF, csrf, secure=True, httponly=True, samesite='Strict', path='/')

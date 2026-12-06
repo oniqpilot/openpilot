@@ -87,7 +87,11 @@ class Supervisor:
     now = self.clock()
     if self.pair and (now >= self.pair[2] or not self.can_approve()):
       self._clear_pair()
-    if now >= self.token_expiry or (not self.connect_used and self.token and not self.can_approve()):
+    if not self.connect_used and self.token and not self.can_approve():
+      self.token_expiry = min(now, self.token_expiry)
+    # An in-flight operation retains its authenticated status and abort rights
+    # even after its approval for new work has expired.
+    if now >= self.token_expiry and self.worker is None:
       self.token = ""
     if self.state in ("joining", "connected"):
       if now >= self.deadline:
@@ -283,7 +287,7 @@ class Supervisor:
         return self._deny("cleanup_failed")
       if self.worker is not None:
         return self._deny("busy")
-      if self.connect_used:
+      if self.connect_used or self.clock() >= self.token_expiry:
         return self._deny("approval_required")
       if not self.can_approve():
         return self._deny("park_required")

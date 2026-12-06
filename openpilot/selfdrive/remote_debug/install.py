@@ -94,10 +94,14 @@ class Installer:
 
   def _read(self, name: str) -> dict | None:
     try:
-      path = self.root / name
+      selection = self.root / 'selection.json'
+      combined = selection.exists() or selection.is_symlink()
+      path = selection if combined else self.root / name
       if path.is_symlink() or path.stat().st_size > 4096:
         return None
       record = json.loads(path.read_text())
+      if combined:
+        record = record[name.removesuffix('.json')]
       version = record['directory']
       if not isinstance(version, str) or not version.startswith('release-') or Path(version).name != version:
         return None
@@ -119,13 +123,14 @@ class Installer:
     record = self._read('active.json')
     return self.root / record['directory'] if record else None
 
-  def _write(self, name: str, record: dict):
+  def _write(self, name: str, record: dict, before_replace=lambda: None):
     fd, temporary = tempfile.mkstemp(prefix='.pointer-', dir=self.root)
     try:
       with os.fdopen(fd, 'w') as f:
         json.dump(record, f)
         f.flush()
         os.fsync(f.fileno())
+      before_replace()
       os.replace(temporary, self.root / name)
       directory_fd = os.open(self.root, os.O_RDONLY)
       try:
@@ -195,10 +200,8 @@ class Installer:
         destination = self.root / record['directory']
         os.rename(binaries, destination)
         try:
-          if previous:
-            self._write('rollback.json', previous)
-          check()
-          self._write('active.json', record)
+          # Both selections change at the same rename, including the first legacy migration.
+          self._write('selection.json', {'active': record, 'rollback': previous}, before_replace=check)
         except BaseException:
           # A pointer replacement can succeed before a directory fsync fails.
           # Keep the referenced release in that case so restart remains usable.
@@ -258,14 +261,14 @@ class Installer:
       current = self._read('active.json')
       if not previous:
         raise InstallError('rollback_unavailable')
-      self._write('active.json', previous)
-      if current:
-        self._write('rollback.json', current)
+      self._write('selection.json', {'active': previous, 'rollback': current})
 
   def remove(self) -> None:
     if not self.root.exists():
       return
     with self._lock():
+      # Keep an atomic tombstone so a crash cannot revive legacy pointers.
+      self._write('selection.json', {'active': None, 'rollback': None})
       for name in ('active.json', 'rollback.json'):
         (self.root / name).unlink(missing_ok=True)
       self._prune()

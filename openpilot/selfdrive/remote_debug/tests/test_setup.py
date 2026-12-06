@@ -30,6 +30,12 @@ def test_origin_pairing_and_key(tmp_path):
     await server.start_server(ssl=context)
     async with TestClient(server, cookie_jar=CookieJar(unsafe=True)) as client:
       host = {'Host': 'localhost'}
+      for site in ('cross-site', 'same-site', 'none'):
+        navigation = {**host, 'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}
+        result = await client.get('/', headers=navigation, ssl=False)
+        assert result.status == 200
+        result = await client.get('/bootstrap', headers={**navigation, 'Sec-Fetch-Site': 'cross-site'}, ssl=False)
+        assert result.status == 403
       bootstrap = await client.get('/bootstrap', headers=host, ssl=False)
       csrf = (await bootstrap.json())['csrf']
       cookie = f'{CSRF}={csrf}'
@@ -54,6 +60,15 @@ def test_origin_pairing_and_key(tmp_path):
       assert calls[-1] == ('connect', {'token':'private-token','key':'one-use'})
       assert result.headers['Cache-Control'] == 'no-store'
       assert 'one-use' not in await result.text()
+      second_tab = await client.get('/bootstrap', headers={**host, 'Cookie': headers['Cookie']}, ssl=False)
+      assert (await second_tab.json())['csrf'] == csrf
+      assert CSRF not in second_tab.cookies
+      result = await client.post('/api/remote_debug/stop', json={}, headers=headers, ssl=False)
+      assert result.status == 200 and calls[-1][0] == 'stop'
+      result = await client.post('/api/remote_debug/stop', json={}, ssl=False, headers={
+        **headers, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document',
+      })
+      assert result.status == 403
       result = await client.post('/api/remote_debug/connect', data='x' * 4096, headers=headers, ssl=False)
       assert result.status == 415
   asyncio.run(run())

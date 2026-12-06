@@ -126,7 +126,8 @@ def hioniq_bridge_enabled(started, params, CP: car.CarParams) -> bool:
   return may_run(params, running=p.proc is not None and not p.shutting_down)
 
 def remote_debug_provisioned(started, params, CP):
-  return os.path.isfile("/data/tailscale/managed/setup/config.json")
+  return (TICI and HARDWARE.get_device_type() == "mici" and os.getenv("BIG") != "1"
+          and os.path.isfile("/data/tailscale/managed/setup/config.json"))
 
 
 def hioniq_setup_enabled(started, params, CP: car.CarParams) -> bool:

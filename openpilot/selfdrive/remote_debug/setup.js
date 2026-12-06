@@ -2,9 +2,19 @@
 const $ = id => document.getElementById(id);
 let csrf = '', challenge = '', approved = false, busy = false;
 const labels = { absent:'미설치', downloading:'다운로드 중', verifying:'설치 파일 확인 중', off:'원격 점검 꺼짐', installed:'설치됨', key_required:'인증 키 필요', joining:'연결 중', connected:'원격 점검 켜짐', stopping:'원격 연결 종료 중', failed:'연결을 확인해 주세요', blocked:'안전하게 주차한 뒤 다시 시도해 주세요.', approval_required:'기기 승인 필요' };
-async function call(action, data={}) {
+async function bootstrap() {
+  const result = await fetch('/bootstrap',{cache:'no-store'});
+  csrf = (await result.json()).csrf;
+  if (!csrf) throw Error('bootstrap');
+}
+async function call(action, data={}, retry=true) {
   const result = await fetch('/api/remote_debug/'+action, {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(data),cache:'no-store'});
-  return result.json();
+  const value = await result.json();
+  if (retry && result.status === 403 && value.reason === 'csrf') {
+    await bootstrap();
+    return call(action, data, false);
+  }
+  return value;
 }
 function render(value) {
   if(value.ok === false && ['approval','unauthorized','expired'].includes(value.reason)) approved=false;
@@ -66,8 +76,7 @@ async function poll(){
   } catch {$('error').textContent='연결을 확인해 주세요.';}
   setTimeout(poll,1500);
 }
-fetch('/bootstrap',{cache:'no-store'}).then(r=>r.json()).then(async value=>{
-  csrf=value.csrf;
+bootstrap().then(async ()=>{
   const status=await call('status');
   approved=!!status.ok;
   if(approved) render(status);

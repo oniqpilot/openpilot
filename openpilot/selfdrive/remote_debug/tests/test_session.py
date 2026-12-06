@@ -12,7 +12,7 @@ from openpilot.selfdrive.remote_debug.install import Cancelled
 from openpilot.selfdrive.remote_debug.manager import RpcServer
 from openpilot.selfdrive.remote_debug.protocol import LOCAL_COMMANDS, WEB_COMMANDS, request
 from openpilot.selfdrive.remote_debug.session import SESSION_SECONDS, Audit, Supervisor
-from openpilot.selfdrive.remote_debug.vehicle import session_admissible
+from openpilot.selfdrive.remote_debug.vehicle_gate import Capability, Signal, VehicleEvidence, VehicleGate
 
 
 class Installer:
@@ -210,25 +210,47 @@ def test_private_socket_command_scope():
 
 def test_vehicle_admission_is_fresh_and_separate_from_maintenance():
   now = 4_000_000_000
-  sm = {
-    "deviceState": SimpleNamespace(started=False),
-    "carState": SimpleNamespace(vEgo=0.0, gearShifter="park"),
-  }
+  gate = VehicleGate(lambda: (), clock=lambda: now)
 
-  class Messages(dict):
-    logMonoTime = {"deviceState": now, "carState": 0}
-    valid = {"deviceState": True, "carState": True}
+  def apply(ignition, card=None):
+    with gate._changed:
+      gate._last_poll_ns = now
+      gate._set_evidence(VehicleEvidence(onroad=Signal(False, now, 1_000_000_000),
+                                         ignition=ignition, card_park=card), now)
 
-  messages = Messages(sm)
-  assert session_admissible(messages, lambda _: False, lambda *_: False, now)
-  assert not session_admissible(messages, lambda _: None, lambda *_: False, now)
-  assert not session_admissible(messages, lambda _: True, lambda *_: False, now)
-  assert not session_admissible(messages, lambda _: False, lambda *_: False, now + 3_000_000_000)
-  sm["carState"].vEgo = 0.1
-  assert not session_admissible(messages, lambda _: False, lambda *_: True, now)
-  sm["carState"].vEgo = 0
-  sm["carState"].gearShifter = "drive"
-  assert not session_admissible(messages, lambda _: False, lambda *_: True, now)
+  off = Signal(False, now, 1_000_000_000)
+  apply(off)
+  assert gate.permits_session_setup()
+  assert not gate.snapshot().permits(Capability.PARKED_MAINTENANCE)
+  apply(None)
+  assert not gate.permits_session_setup()
+  apply(Signal(True, now, 1_000_000_000))
+  assert not gate.permits_session_setup()
+  apply(off, Signal(False, now, 100_000_000))
+  assert not gate.permits_session_setup()
+  apply(off)
+  now += 1_000_000_001
+  assert not gate.permits_session_setup()
+
+
+@pytest.mark.parametrize("abort", ["cancel", "stop"])
+@pytest.mark.parametrize("expire_by", ["time", "vehicle"])
+def test_install_progress_and_abort_survive_approval_expiry(abort, expire_by):
+  env = harness(installed=False)
+  token = pair(env)
+  env.installer.installing.set()
+  assert run(env, "install", token=token)["ok"]
+  assert env.installer.entered.wait(1)
+  if expire_by == "time":
+    env.clock += 181
+  else:
+    env.parked = False
+  assert run(env, "status", token=token)["progress"] == 42
+  assert not run(env, abort, token="unapproved")["ok"]
+  assert run(env, abort, token=token)["ok"]
+  eventually(lambda: env.manager.local_status()["state"] == "absent")
+  env.parked = True
+  assert not run(env, "install", token=token)["ok"]
 
 
 def test_manager_restart_invalidates_paired_setup():

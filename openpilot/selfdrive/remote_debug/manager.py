@@ -13,7 +13,8 @@ from openpilot.selfdrive.remote_debug.protocol import (
   LOCAL_COMMANDS, OWNER_SOCKET, ROOT, SOCKET_PATH, STATUS_PARAM, WEB_COMMANDS, peer_uid, read_frame, send_frame,
 )
 from openpilot.selfdrive.remote_debug.session import ACTIVE, Audit, Supervisor
-from openpilot.selfdrive.remote_debug.vehicle import boot_time, session_admissible
+from openpilot.selfdrive.remote_debug.vehicle import boot_time
+from openpilot.selfdrive.remote_debug.vehicle_gate import VehicleGate
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -75,10 +76,8 @@ def _is_private_directory(path):
 
 
 def main():
-  from openpilot.cereal import messaging
   from openpilot.common.params import Params
-  from openpilot.common.vehicle_parked import car_state_fresh
-  from openpilot.selfdrive.hioniq.parked_update import ignition_status
+  from openpilot.selfdrive.remote_debug.vehicle_source import CerealVehicleSource
 
   owner = os.getppid()
   if owner == 1 or not _is_private_directory(ROOT):
@@ -93,39 +92,35 @@ def main():
       return
     params = Params("/dev/shm/params")
     params.remove(STATUS_PARAM)
-    sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
-    allowed_until = 0.0
+    with VehicleGate(CerealVehicleSource.open_local().poll) as gate:
+      _serve(owner, params, gate)
 
-    def can_approve():
-      return boot_time() < allowed_until
 
-    supervisor = Supervisor(Installer(ROOT), join_isolated, can_approve, Audit(ROOT / "audit.jsonl"),
-                            legacy_active=legacy_active)
-    previous = {}
-    last_publish = 0.0
-    try:
-      with (RpcServer(SOCKET_PATH, WEB_COMMANDS, supervisor.command) as web,
-            RpcServer(OWNER_SOCKET, LOCAL_COMMANDS, supervisor.command) as mici,
-            selectors.DefaultSelector() as selector):
-        for server in (web, mici):
-          selector.register(server, selectors.EVENT_READ)
-        while os.getppid() == owner:
-          sm.update(0)
-          now = boot_time()
-          eligible = session_admissible(sm, ignition_status, car_state_fresh, int(now * 1e9))
-          allowed_until = now + 0.20 if eligible else 0.0
-          local = supervisor.local_status()
-          public = {key: local[key] for key in ("state", "reason", "deadline", "pairing_code") if key in local}
-          public["can_approve"] = eligible
-          live = public["state"] in ACTIVE or "pairing_code" in public
-          if public != previous or (live and now - last_publish >= 1):
-            params.put(STATUS_PARAM, {**public, "stamp": now})
-            previous = public
-            last_publish = now
-          for event, _mask in selector.select(timeout=0.10):
-            event.fileobj.handle_request()
-    except KeyboardInterrupt:
-      pass
-    finally:
-      supervisor.close()
-      params.remove(STATUS_PARAM)
+def _serve(owner, params, gate):
+  supervisor = Supervisor(Installer(ROOT), join_isolated, gate.permits_session_setup, Audit(ROOT / "audit.jsonl"),
+                          legacy_active=legacy_active)
+  previous = {}
+  last_publish = 0.0
+  try:
+    with (RpcServer(SOCKET_PATH, WEB_COMMANDS, supervisor.command) as web,
+          RpcServer(OWNER_SOCKET, LOCAL_COMMANDS, supervisor.command) as mici,
+          selectors.DefaultSelector() as selector):
+      for server in (web, mici):
+        selector.register(server, selectors.EVENT_READ)
+      while os.getppid() == owner:
+        now = boot_time()
+        local = supervisor.local_status()
+        public = {key: local[key] for key in ("state", "reason", "deadline", "pairing_code") if key in local}
+        public["can_approve"] = gate.permits_session_setup()
+        live = public["state"] in ACTIVE or "pairing_code" in public
+        if public != previous or (live and now - last_publish >= 1):
+          params.put(STATUS_PARAM, {**public, "stamp": now})
+          previous = public
+          last_publish = now
+        for event, _mask in selector.select(timeout=0.10):
+          event.fileobj.handle_request()
+  except KeyboardInterrupt:
+    pass
+  finally:
+    supervisor.close()
+    params.remove(STATUS_PARAM)
