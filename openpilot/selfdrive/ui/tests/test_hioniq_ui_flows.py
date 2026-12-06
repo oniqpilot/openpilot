@@ -65,6 +65,18 @@ def test_mici_clock_preserves_driving_hud_alert_and_settings_toggle():
   assert result["toggle_on"] and result["toggle_off"]
 
 
+def test_mici_parked_clock_hides_date_when_disabled():
+  result = drive("mici_parked_clock_date", IONPILOT_UI_LANGUAGE="main_ko")
+  assert result["enabled"] == ["12월 6일 일요일"]
+  assert result["disabled"] == []
+
+
+def test_mici_clock_date_toggle_refreshes_on_reopen():
+  result = drive("mici_clock_date_settings")
+  assert result["before"] is True
+  assert result["after"] is False
+
+
 def test_big_ui_toggles_write_their_params_and_make_the_token():
   r = drive("big_toggles", BIG="1", SCALE="0.5")
   assert r["bridge_on"] == [True, True]

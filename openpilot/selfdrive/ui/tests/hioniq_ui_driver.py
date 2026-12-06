@@ -62,6 +62,10 @@ def main(scenario: str) -> dict:
 
   if scenario == "mici_clock":
     return drive_mici_clock(params)
+  if scenario == "mici_parked_clock_date":
+    return drive_mici_parked_clock_date(params)
+  if scenario == "mici_clock_date_settings":
+    return drive_mici_clock_date_settings(params)
   if scenario == "mici_home":
     return drive_home(params, run)
   if scenario == "mici_driving_labels":
@@ -460,6 +464,63 @@ def drive_mici_clock(params):
           "safety_text": safety_text, "alert_over_clock": alert_over_clock, "dm_during_alert": dm_during_alert,
           "toggle_on": after_tap, "toggle_off": not Params().get_bool(SHOW_SECONDS),
           "date_layouts": date_layouts, "date_state": date_state}
+
+
+def drive_mici_parked_clock_date(params):
+  from types import SimpleNamespace
+
+  from pytest import MonkeyPatch
+
+  from openpilot.selfdrive.ui.mici.layouts import flip_clock
+  from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app
+
+  ui_state.started = False
+  params.put("CarSelected3", "test vehicle")
+  params.put_bool(flip_clock.SHOW_DATE, True)
+  panel = MiciMainLayout()._connect_layout
+  wall = int(time.mktime((2026, 12, 6, 17, 23, 0, 0, 0, -1)))
+  rect = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+  dates = []
+
+  def draw():
+    dates.clear()
+    rl.begin_drawing()
+    try:
+      panel.render(rect)
+    finally:
+      rl.end_drawing()
+    assert panel._clock.digits == "1723"
+    return dates.copy()
+
+  with MonkeyPatch.context() as patch:
+    patch.setattr(flip_clock, "time", SimpleNamespace(time=lambda: wall, localtime=time.localtime, strftime=time.strftime))
+    patch.setattr(flip_clock, "gui_label", lambda _, label, *args, **kwargs: dates.append(label))
+    enabled = draw()
+    Params().put_bool(flip_clock.SHOW_DATE, False)
+    disabled = draw()
+
+  return {"enabled": enabled, "disabled": disabled}
+
+
+def drive_mici_clock_date_settings(params):
+  from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE
+  from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.system.ui.widgets.label import UnifiedLabel
+
+  params.put_bool(SHOW_DATE, True)
+  gui_app.push_widget(UnifiedLabel(""))
+  toggles = TogglesLayoutMici()
+  gui_app.push_widget(toggles)
+
+  date_toggle = next(item for item in toggles._scroller.items if getattr(item, "param", None) == SHOW_DATE)
+  before = date_toggle._checked
+  Params().put_bool(SHOW_DATE, False)
+  gui_app.pop_widget()
+  gui_app.push_widget(toggles)
+  return {"before": before, "after": date_toggle._checked}
 
 
 def drive_phone_setup(params, run, top) -> dict:
