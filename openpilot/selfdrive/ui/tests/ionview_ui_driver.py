@@ -67,6 +67,15 @@ def main(scenario: str) -> dict:
   if scenario == "mici_driving_labels":
     return drive_driving_labels(params, run)
 
+  if scenario == "mici_personality_cycle":
+    return drive_personality_cycle(params, run, tap)
+  if scenario == "mici_metered_cycle":
+    return drive_metered_cycle(run, tap)
+  if scenario == "mici_reboot_dialog":
+    return drive_reboot_dialog(run, tap)
+  if scenario == "mici_home_address":
+    return drive_home_address(run)
+
   if scenario == "language_picker":
     return drive_language(params, run, top)
 
@@ -1577,6 +1586,122 @@ def drive_driving_labels(params, run) -> dict:
   run(0.6)
   result["experimental"] = experimental._label.rendered_lines
   return result
+
+
+def drive_personality_cycle(params, run, tap) -> dict:
+  from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
+  from openpilot.system.ui.lib.application import gui_app
+
+  key = "LongitudinalPersonality"
+  params.put(key, 0)
+  layout = TogglesLayoutMici()
+  gui_app.push_widget(layout)
+  run()
+  personality = layout._personality_toggle
+  layout._scroller.scroll_to(personality.rect.x - 20)
+  run(0.6)
+
+  persisted_labels = []
+  for index in range(4):
+    params.put(key, index)
+    personality._load_value()
+    run()
+    persisted_labels.append(personality._sub_label.rendered_lines)
+
+  # Start at the last persisted option and test the wrap and all three forward selections.
+  selections = []
+  for _ in range(4):
+    previous = params.get(key)
+    personality._handle_mouse_release(tap)
+    deadline = time.monotonic() + 1.0
+    while params.get(key) == previous and time.monotonic() < deadline:
+      run()
+    run()
+    selections.append((personality._sub_label.rendered_lines, params.get(key)))
+  return {"persisted_labels": persisted_labels, "selections": selections}
+
+
+def drive_metered_cycle(run, tap) -> dict:
+  from types import SimpleNamespace
+  from pytest import MonkeyPatch
+  from openpilot.selfdrive.ui.mici.layouts.settings.network import network_layout
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.system.ui.lib.wifi_manager import ConnectStatus, MeteredType, WifiState
+
+  wifi = SimpleNamespace(networks=[], wifi_state=WifiState("Test Wi-Fi", ConnectStatus.CONNECTED),
+                         ipv4_address="192.0.2.10", current_network_metered=MeteredType.UNKNOWN,
+                         is_tethering_active=lambda: False, set_active=lambda _: None, add_callbacks=lambda **_: None,
+                         set_ipv4_forward=lambda _: None, process_callbacks=lambda: None)
+  writes = []
+
+  def set_metered(value):
+    writes.append(value.name)
+    wifi.current_network_metered = value
+
+  wifi.set_current_network_metered = set_metered
+  with MonkeyPatch.context() as patch:
+    patch.setattr(network_layout, "WifiManager", lambda: wifi)
+    layout = network_layout.NetworkLayoutMici()
+  gui_app.push_widget(layout)
+  run()
+  toggle = layout._network_metered_btn
+  layout._scroller.scroll_to(toggle.rect.x - 20)
+  layout._on_network_updated(wifi.networks)
+  run(0.6)
+
+  labels = [toggle._sub_label.rendered_lines]
+  for _ in range(3):
+    assert toggle.enabled
+    toggle._handle_mouse_release(tap)
+    run()
+    labels.append(toggle._sub_label.rendered_lines)
+    layout._on_network_updated(wifi.networks)
+  return {"labels": labels, "writes": writes}
+
+
+def drive_reboot_dialog(run, tap) -> dict:
+  from pytest import MonkeyPatch
+  from openpilot.selfdrive.ui.mici.layouts.settings.device import DeviceLayoutMici, EngagedConfirmationCircleButton
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app
+
+  layout = DeviceLayoutMici()
+  gui_app.push_widget(layout)
+  run()
+  reboot, _power_off = [item for item in layout._scroller.items if isinstance(item, EngagedConfirmationCircleButton)]
+  with MonkeyPatch.context() as patch:
+    patch.setattr(type(ui_state), "engaged", property(lambda _: False))
+    reboot._handle_mouse_release(tap)
+    dialog = gui_app._nav_stack[-1]
+    run()
+    disengaged_text = dialog._slider._label.text
+    gui_app.pop_widget()
+
+    patch.setattr(type(ui_state), "engaged", property(lambda _: True))
+    reboot._handle_mouse_release(tap)
+    dialog = gui_app._nav_stack[-1]
+    run()
+    engaged_text = dialog._card.get_value()
+  return {"disengaged": disengaged_text, "engaged": engaged_text}
+
+
+def drive_home_address(run) -> dict:
+  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import gui_app
+
+  home = MiciHomeLayout()
+  gui_app.push_widget(home)
+  labels = []
+  for address in (None, "0.0.0.0", "192.0.2.10"):
+    if address is None:
+      ui_state.params_memory.remove("NetworkAddress")
+    else:
+      ui_state.params_memory.put("NetworkAddress", address)
+    home._last_refresh = rl.get_time() - 6.0
+    run()
+    labels.append(home._ip_label.rendered_lines)
+  return {"labels": labels}
 
 
 def drive_home(params, run) -> dict:

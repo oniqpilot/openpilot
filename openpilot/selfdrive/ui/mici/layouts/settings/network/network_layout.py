@@ -5,7 +5,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.lib.prime_state import PrimeType
-from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network, MeteredType
 
@@ -63,6 +63,8 @@ class NetworkLayoutMici(NavScroller):
     # TODO: disable when not connected
     self._network_metered_btn = BigMultiToggle(tr("network usage"), list(self._metered_labels.values()),
                                               select_callback=network_metered_callback)
+    if multilang.language == "ko":
+      self._network_metered_btn._sub_label.set_font_size(26)  # fit 「데이터 제한 없음」 beside the pills
     self._network_metered_btn.set_enabled(False)
 
     self._wifi_button = WifiNetworkButton(self._wifi_manager)

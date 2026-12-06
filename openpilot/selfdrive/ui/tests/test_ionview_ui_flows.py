@@ -384,6 +384,29 @@ def test_mici_driving_buttons_fit_translated_labels(language, personality, value
   assert r["experimental"] == experimental
 
 
+def test_mici_personality_persisted_indices_and_cycle_in_korean():
+  result = drive("mici_personality_cycle", IONPILOT_UI_LANGUAGE="main_ko")
+  labels = [["적극적"], ["표준"], ["여유롭게"], ["더 여유롭게"]]
+  assert result["persisted_labels"] == labels
+  assert result["selections"] == [[label, index] for index, label in enumerate(labels)]
+
+
+def test_mici_metered_cycle_writes_wifi_policy_in_korean():
+  result = drive("mici_metered_cycle", IONPILOT_UI_LANGUAGE="main_ko")
+  assert result["labels"] == [["기본"], ["데이터 제한"], ["데이터 제한 없음"], ["기본"]]
+  assert result["writes"] == ["YES", "NO", "UNKNOWN"]
+
+
+def test_mici_reboot_dialog_translates_both_paths_in_korean():
+  result = drive("mici_reboot_dialog", IONPILOT_UI_LANGUAGE="main_ko")
+  assert result == {"disengaged": "밀어서\n재부팅", "engaged": "주행 제어를 해제한 뒤 재부팅"}
+
+
+def test_mici_home_renders_network_address_in_korean():
+  result = drive("mici_home_address", IONPILOT_UI_LANGUAGE="main_ko")
+  assert result["labels"] == [["오프라인"], ["오프라인"], ["192.0.2.10"]]
+
+
 def test_device_settings_shows_the_update_entry_without_a_software_card():
   cards = drive("device_cards")["cards"]
   assert "IonpilotUpdateBigButton" in cards
