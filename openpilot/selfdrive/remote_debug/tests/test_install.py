@@ -320,22 +320,69 @@ def test_upgrade_preserves_legacy_targets_for_application_rollback_and_remove(tm
   first = installer(tmp_path)
   first.install(threading.Event(), lambda *_: None)
   release_a = first.installed()
-  record_a = json.loads((first.root / 'selection.json').read_text())['active']
-  (first.root / 'active.json').write_text(json.dumps(record_a))
-  (first.root / 'rollback.json').write_text(json.dumps(record_a))
-  (first.root / 'selection.json').unlink()
-  for content in (b'B', b'C', b'D'):
+  second = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'B'), ('tailscaled', tarfile.REGTYPE, b'B')]))
+  second.install(threading.Event(), lambda *_: None)
+  release_b = second.installed()
+  selection = second.root / 'selection.json'
+  legacy = json.loads(selection.read_text())
+  for name, record in legacy.items():
+    (second.root / (name + '.json')).write_text(json.dumps(record))
+  selection.unlink()
+
+  for content in (b'C', b'D'):
     newer = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, content), ('tailscaled', tarfile.REGTYPE, content)]))
     newer.install(threading.Event(), lambda *_: None)
-    assert newer.installed() != release_a
-    assert newer._read('active.json', legacy=True) == record_a
-    assert newer._read('rollback.json', legacy=True) == record_a
-  # A previous app ignores selection.json and still finds its verified legacy install.
-  old_pointer = json.loads((first.root / 'active.json').read_text())
-  assert first.root / old_pointer['directory'] == release_a
+    assert newer.installed() not in (release_a, release_b)
+  # C and D now occupy the new pointers. A survives through the legacy rollback alone.
+  selected = json.loads(selection.read_text())
+  assert release_a.name not in {record['directory'] for record in selected.values()}
+  assert newer._read('active.json', legacy=True) == legacy['active']
+  assert newer._read('rollback.json', legacy=True) == legacy['rollback']
   assert (release_a / 'tailscale').read_bytes() == b'cli'
+  assert (release_b / 'tailscale').read_bytes() == b'B'
   newer.remove()
   assert not (first.root / 'active.json').exists()
   assert not (first.root / 'rollback.json').exists()
   assert not list(first.root.glob('release-*'))
   assert newer.installed() is None
+
+
+def test_malformed_legacy_hash_list_does_not_fail_committed_install(tmp_path, caplog):
+  import json
+
+  first = installer(tmp_path)
+  first.install(threading.Event(), lambda *_: None)
+  release_a = first.installed()
+  selection = first.root / 'selection.json'
+  legacy = first.root / 'active.json'
+  record_a = json.loads(selection.read_text())['active']
+  legacy.write_text(json.dumps(record_a))
+  selection.unlink()
+
+  second = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'B'), ('tailscaled', tarfile.REGTYPE, b'B')]))
+  second.install(threading.Event(), lambda *_: None)
+  release_b = second.installed()
+  record_a['hashes'] = ['tailscale', 'tailscaled']
+  legacy.write_text(json.dumps(record_a))
+  assert second._read('active.json', legacy=True) is None
+
+  third = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'C'), ('tailscaled', tarfile.REGTYPE, b'C')]))
+  third.install(threading.Event(), lambda *_: None)
+  assert (third.installed() / 'tailscale').read_bytes() == b'C'
+  assert not release_a.exists()
+  assert 'release cleanup deferred' not in caplog.text
+  third.rollback()
+  assert third.installed() == release_b
+
+
+def test_prune_error_reports_success_after_selection_commit(tmp_path, monkeypatch, caplog):
+  instance = installer(tmp_path)
+
+  def fail_cleanup():
+    raise PermissionError('cleanup blocked')
+
+  monkeypatch.setattr(instance, '_prune', fail_cleanup)
+  instance.install(threading.Event(), lambda *_: None)
+  assert instance.installed() is not None
+  assert 'release cleanup deferred' in caplog.text
+  assert 'cleanup blocked' not in caplog.text

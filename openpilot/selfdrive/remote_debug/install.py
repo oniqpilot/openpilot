@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import platform
 import shutil
@@ -102,6 +103,8 @@ class Installer:
       record = json.loads(path.read_text())
       if combined:
         record = record[name.removesuffix('.json')]
+      if not isinstance(record, dict):
+        return None
       version = record['directory']
       if not isinstance(version, str) or not version.startswith('release-') or Path(version).name != version:
         return None
@@ -109,7 +112,7 @@ class Installer:
       if directory.is_symlink() or not directory.is_dir():
         return None
       hashes = record['hashes']
-      if set(hashes) != {'tailscale', 'tailscaled'}:
+      if not isinstance(hashes, dict) or hashes.keys() != {'tailscale', 'tailscaled'}:
         return None
       for binary, expected in hashes.items():
         p = directory / binary
@@ -209,7 +212,11 @@ class Installer:
           if not active or active['directory'] != record['directory']:
             shutil.rmtree(destination)
           raise
-        self._prune()
+        try:
+          self._prune()
+        except Exception:
+          # The selection is committed. Retry cleanup on a later operation.
+          logging.getLogger(__name__).warning("Remote diagnostics release cleanup deferred after activation")
 
   def _extract(self, archive: Path, destination: Path, check):
     prefix = self.manifest.archive_root
