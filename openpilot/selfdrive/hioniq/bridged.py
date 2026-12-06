@@ -43,7 +43,7 @@ CPU_WINDOW_S = 30.0
 CPU_LIMIT = 0.15  # of one core
 SHUTDOWN_TIMEOUT_S = 0.5  # open WebSocket handlers when a session stops
 # Launches per drive that opened the msgq subscriptions (HioniqBridgeStarts). Opening them claims a reader slot on each
-# of the 9 queues the bridge reads; msgq never frees a slot, even after a clean exit, and once a queue's 40 are used the
+# of the queues the bridge reads; msgq never frees a slot, even after a clean exit, and once a queue's 40 are used the
 # next subscriber evicts every reader of it, openpilot's own included (msgq_repo/msgq/msgq.h NUM_READERS, msgq.cc
 # msgq_init_subscriber). So the count never goes down in a drive, and at MAX_STARTS the gate refuses a new launch; a
 # running bridge is never stopped by it. 3 leaves openpilot's readers 2 slots more than a normal drive's 1 per queue.
@@ -195,9 +195,10 @@ class Session:
 
   async def start(self) -> None:
     from aiohttp import web
-    from openpilot.selfdrive.hioniq.hioniq_bridge.server import Broadcaster, play_live
+    from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
+    from openpilot.selfdrive.hioniq.hioniq_bridge.server import play_live
 
-    self._out = Broadcaster(self.token)
+    self._out = DiagnosticBroadcaster(self.token)
     app = web.Application()
     app.router.add_get("/", self._out.handle)
     # No access log: it prints each request line, ?token= included.
@@ -244,8 +245,8 @@ class SharedBus:
     if self._bus is None:
       make = self._make
       if make is None:
-        from openpilot.selfdrive.hioniq.hioniq_bridge.live import CerealBus
-        make = CerealBus
+        from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBus
+        make = DiagnosticBus
       if self._on_open is not None:
         self._on_open()  # counted before subscribing: a crash while subscribing still spent the slots
       self._bus = make(addr)
@@ -260,8 +261,8 @@ def live_session(params_dir: Path, bus: SharedBus | None = None) -> Callable[[st
   shared = bus or SharedBus()
 
   def make(host: str, port: int, token: str) -> Session:
-    from openpilot.selfdrive.hioniq.hioniq_bridge.live import LiveSource
-    return Session(host, port, token, LiveSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard)
+    from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
+    return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard)
   return make
 
 
