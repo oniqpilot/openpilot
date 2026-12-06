@@ -65,7 +65,7 @@ class AssistantSettings:
   def authorize(self, token, origin):
     digest = self._digest(token)
     if self.grants.get(digest) != origin:
-      raise PermissionError('Enable setting access in this Carrot Web connection first')
+      raise PermissionError('Enable setting access in this ONIQPILOT web connection first')
     return digest
 
   def revoke(self, token, origin):
@@ -89,7 +89,7 @@ class AssistantSettings:
       raise ValueError('Invalid current device value')
     return {'name': name, 'title': str(meta.get('title', name))[:160], 'current': int(current),
             'min': int(low), 'max': int(high), 'step': int(step),
-            'unit_note': 'Values are the integers displayed/stored by Carrot Web; honor any scale in the setting title.',
+            'unit_note': 'Values are the integers displayed/stored by ONIQPILOT web; honor any scale in the setting title.',
             'step_note': 'step is the web button increment, not a required multiple or an offset from min. Any in-range integer may be specified.',
             'stationary_required': False}
 
@@ -134,7 +134,7 @@ class AssistantSettings:
         delta = Decimal(str(amount))
         if mode == 'absolute':
           if delta != delta.to_integral_value():
-            raise ValueError('Specify an exact integer displayed/stored by Carrot Web')
+            raise ValueError('Specify an exact integer displayed/stored by ONIQPILOT web')
           target = delta
         elif mode in ('delta', 'percent'):
           if not snapshot['min'] <= current <= snapshot['max']:

@@ -71,19 +71,19 @@
     },
     "carrotMan": {
       "domain": "carrot_navigation",
-      "purpose": "기존 Carrot 내비·제한속도·회전·위치·교통·원격명령 요약값이다.",
+      "purpose": "기존 오닉파일럿 내비·제한속도·회전·위치·교통·원격명령 요약값이다.",
       "recommendedView": "안내 상태+위치/속도 그래프",
       "privacy": "route_location_remote"
     },
     "carrotNavi": {
       "domain": "carrot_navigation",
-      "purpose": "세션/신선도 메타와 차량, 현재/다음 안내, 차선, 속도/SDI, 신호, 교차로, 경로, 안내상태를 묶은 Carrot Navi v2 상태다.",
+      "purpose": "세션/신선도 메타와 차량, 현재/다음 안내, 차선, 속도/SDI, 신호, 교차로, 경로, 안내상태를 묶은 오닉 내비 v2 상태다.",
       "recommendedView": "중첩 상태/객체+지도",
       "privacy": "route_location"
     },
     "carrotNaviMedia": {
       "domain": "carrot_navigation_media",
-      "purpose": "교차로 등 Carrot Navi 미디어의 kind/name/sequence/timestamp/format/size/payload를 운반한다.",
+      "purpose": "교차로 등 오닉 내비 미디어의 kind/name/sequence/timestamp/format/size/payload를 운반한다.",
       "recommendedView": "이미지/미디어+메타",
       "privacy": "route_media"
     },
@@ -209,7 +209,7 @@
     },
     "lateralPlan": {
       "domain": "planning",
-      "purpose": "차선·경로·lane change, 곡률/곡률률 궤적, solver 결과와 Carrot debug 경로를 기록한다.",
+      "purpose": "차선·경로·lane change, 곡률/곡률률 궤적, solver 결과와 오닉파일럿 debug 경로를 기록한다.",
       "recommendedView": "경로/곡률 그래프+상태",
       "privacy": "driving"
     },
@@ -299,7 +299,7 @@
     },
     "longitudinalPlan": {
       "domain": "planning",
-      "purpose": "향후 속도·가속도·jerk 궤적, lead/FCW, stop/throttle/brake 허용, solver 및 Carrot 종방향 상태를 기록한다.",
+      "purpose": "향후 속도·가속도·jerk 궤적, lead/FCW, stop/throttle/brake 허용, solver 및 오닉파일럿 종방향 상태를 기록한다.",
       "recommendedView": "계획 곡선+상태/이벤트",
       "privacy": "driving"
     },
@@ -335,7 +335,7 @@
     },
     "navInstructionCarrot": {
       "domain": "carrot_navigation",
-      "purpose": "Carrot 경로 안내를 표준 NavInstruction 형태로 발행한다.",
+      "purpose": "오닉파일럿 경로 안내를 표준 NavInstruction 형태로 발행한다.",
       "recommendedView": "안내 카드+상태 전이",
       "privacy": "route_location"
     },
@@ -347,7 +347,7 @@
     },
     "navRoute": {
       "domain": "navigation",
-      "purpose": "Carrot 경로 좌표 polyline이다.",
+      "purpose": "오닉파일럿 경로 좌표 polyline이다.",
       "recommendedView": "지도 polyline",
       "privacy": "route_location"
     },

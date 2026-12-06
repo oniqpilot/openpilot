@@ -1072,7 +1072,7 @@ async def _safe_close_websocket(ws: web.WebSocketResponse, code: int, message: b
 
 async def index(request: web.Request) -> web.Response:
   return web.json_response({
-    "name": "Carrot Navi Receiver",
+    "name": "외부 내비 수신기",
     "port": DEFAULT_PORT,
     "protocol_version": PROTOCOL_VERSION,
     "health": "/health",
@@ -1264,7 +1264,7 @@ def run_receiver_app(
 
 
 def main() -> None:
-  parser = argparse.ArgumentParser(description="Carrot Navi WebSocket receiver")
+  parser = argparse.ArgumentParser(description="외부 내비 WebSocket 수신기")
   parser.add_argument("--host", default=DEFAULT_HOST)
   parser.add_argument("--port", type=int, default=DEFAULT_PORT)
   parser.add_argument("--advertise-ip", default=None)

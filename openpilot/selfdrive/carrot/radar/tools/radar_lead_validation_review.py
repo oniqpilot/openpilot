@@ -142,7 +142,7 @@ def parse_args() -> argparse.Namespace:
     type=int,
     default=None,
     help=(
-      "Carrot Radar CUT-IN sensitivity 0..5; otherwise use the validation "
+      "Radar cut-in sensitivity 0..5; otherwise use the validation "
       + "UI's saved level"
     ),
   )

@@ -92,8 +92,8 @@ test('the configured assistant dialog names the registered plugin when translati
   const reconnect = pairing.children.find(child => child.textContent.startsWith('Already installed:'));
   const approvalHelp = approval.children.find(child => child.textContent.startsWith('ONIQPILOT device access'));
   const approvalRefresh = approval.children.find(child => child.textContent.startsWith('If old confirmation'));
-  assert.match(reconnect.textContent, /Installed > CarrotAssist > Reconnect/);
-  assert.match(document.byId.get('assistantAccountHelp').textContent, /Name it CarrotAssist/);
-  assert.match(approvalHelp.textContent, /CarrotAssist > Permissions/);
-  assert.match(approvalRefresh.textContent, /refresh tools in CarrotAssist plugin settings/);
+  assert.match(reconnect.textContent, /Installed > your connected plugin > Reconnect/);
+  assert.match(document.byId.get('assistantAccountHelp').textContent, /Name it ONIQPILOT/);
+  assert.match(approvalHelp.textContent, /your connected plugin > Permissions/);
+  assert.match(approvalRefresh.textContent, /refresh tools in the settings for your connected plugin/);
 });

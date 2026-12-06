@@ -96,7 +96,7 @@ async def send_discord_webhook(url: str, payload: dict[str, Any]) -> dict[str, A
   if not url.startswith(("http://", "https://")):
     return {"configured": True, "ok": False, "error": "invalid webhook url"}
   body = {
-    "username": "Carrot Dashcam",
+    "username": "오닉파일럿 주행 영상",
     "content": discord_content(payload),
     "allowed_mentions": {"parse": []},
     "flags": 4,

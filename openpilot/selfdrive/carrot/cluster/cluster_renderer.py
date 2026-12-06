@@ -1228,7 +1228,7 @@ class ClusterUiRenderer:
         self,
         width: int = DESIGN_WIDTH,
         height: int = DESIGN_HEIGHT,
-        title: str = "carrotpilot cluster",
+        title: str = "오닉파일럿 클러스터",
         target_fps: int = 0,
         theme_mode: str = "auto",
         screen_mode: int = 0,

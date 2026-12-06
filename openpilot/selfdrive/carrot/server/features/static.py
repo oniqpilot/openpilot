@@ -45,7 +45,7 @@ _ASSET_RECOVERY_HTML: Final = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="refresh" content="1">
-  <title>Carrot Web</title>
+  <title>오닉파일럿 웹</title>
   <style>
     :root { color-scheme: dark; }
     body {
@@ -77,7 +77,7 @@ _ASSET_RECOVERY_HTML: Final = """<!doctype html>
 <body>
   <main role="status" aria-live="polite">
     <i aria-hidden="true"></i>
-    Carrot Web 업데이트 적용 중
+    오닉파일럿 웹 업데이트 적용 중
     <small>Applying update…</small>
   </main>
 </body>

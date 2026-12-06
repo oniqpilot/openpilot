@@ -410,7 +410,7 @@ async def get_stream(request: 'web.Request'):
         text=json.dumps({
           "ok": False,
           "code": CARROT_VISION_BUSY_CODE,
-          "error": "Carrot Vision is already active on another client",
+          "error": "Road-camera streaming is already active on another client",
         }),
         content_type="application/json",
       )
@@ -427,7 +427,7 @@ async def get_stream(request: 'web.Request'):
       except Exception:
         webrtcd_log("exception", "Failed stopping replaced session %s", getattr(old, "identifier", "?"))
         await session.post_run_cleanup()
-        raise web.HTTPInternalServerError(text="Failed replacing active Carrot Vision session") from None
+        raise web.HTTPInternalServerError(text="Failed to replace the active road-camera stream") from None
 
     stream_dict[session.identifier] = session
     _sync_carrot_vision_active(stream_dict)

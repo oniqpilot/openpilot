@@ -348,7 +348,7 @@ def _discord_upload_content(
   dongle_id = meta.get("dongleId") or "unknown"
   upload_path = f"vision_diag/{car_name} {dongle_id}/".strip()
   lines = [
-    "# Carrot Vision Diagnostic",
+    "# 오닉파일럿 도로 영상 진단",
     "### Upload",
     f"- Time: {uploaded_at}",
     f"- Path: {upload_path}",
@@ -402,7 +402,7 @@ async def upload_diagnostic_bundle_to_discord(
     console_upload_text = _limit_upload_text(str(console_text or ""))
     console_upload_bytes = console_upload_text.encode("utf-8", errors="replace")
   payload = {
-    "username": "Carrot Vision",
+    "username": "오닉파일럿 도로 영상",
     "content": _discord_upload_content(
       snapshot,
       meta,

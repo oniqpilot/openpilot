@@ -105,7 +105,7 @@ def _support_message(payload: dict[str, Any]) -> str:
   else:
     expires_text = f"{expires_text} min"
   lines = [
-    "# Carrot Remote Terminal",
+    "# 오닉파일럿 원격 터미널",
     "### Session",
     f"- Time: {payload.get('createdAt') or time.strftime('%Y-%m-%d %H:%M:%S')}",
     f"- Session ID: {payload.get('sessionId') or 'unknown'}",
@@ -139,7 +139,7 @@ async def send_support_webhook(session: ClientSession | None, payload: dict[str,
     return {"configured": False, "ok": False, "skipped": True, "error": optional_endpoints.WEBHOOK_NOT_CONFIGURED}
 
   body = {
-    "username": "Carrot Support",
+    "username": "오닉파일럿 지원",
     "content": _support_message(payload),
     "allowed_mentions": {"parse": []},
     "flags": 4,

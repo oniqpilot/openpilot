@@ -6,7 +6,7 @@ import vm from "node:vm";
 const root = new URL("../", import.meta.url);
 const pluginInstructions = new Set([
   "assistant_approval_refresh", "assistant_approval_help", "assistant_setup_reconnect",
-  "assistant_tools_enabled", "assistant_account_help",
+  "assistant_tools_enabled",
 ]);
 
 for (const language of ["ko", "en", "zh"]) {
@@ -20,12 +20,13 @@ for (const language of ["ko", "en", "zh"]) {
     assert.ok(copy.setting_tab_carrot);
     assert.ok(copy.carrot_vision_enabled_check_failed);
     for (const key of pluginInstructions) {
-      assert.match(copy[key], /\bCarrotAssist\b/, `${language}.${key} names the registered plugin`);
-      assert.doesNotMatch(copy[key], /ONIQPILOT Companion/, `${language}.${key} keeps the installed plugin name`);
+      assert.match(copy[key], /연결된 플러그인|connected plugin|已连接.*插件/, `${language}.${key} identifies the connected plugin`);
+
     }
+    assert.match(copy.assistant_account_help, /ONIQPILOT/, "registration suggests the current product name");
     for (const [key, value] of Object.entries(copy)) {
       if (typeof value === "string") {
-        const brandedText = pluginInstructions.has(key) ? value.replaceAll("CarrotAssist", "") : value;
+        const brandedText = value;
         assert.doesNotMatch(brandedText, /당근|Carrot|胡萝卜/, `${language}.${key}`);
       }
     }

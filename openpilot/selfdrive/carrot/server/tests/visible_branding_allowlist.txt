@@ -1,0 +1,306 @@
+# Exact source lines with legacy terms. Paths are relative to the repo root.
+# Allowed uses: comments/docstrings, developer logs, metadata, paths,
+# wire/storage/DOM identifiers, and literal executable names in command help.
+# An exact line repeated in the source must be listed the same number of times.
+openpilot/selfdrive/carrot/bluetooth/model.py	'laneLeft', 'laneRight', 'blinkerLeft', 'blinkerRight', 'paddleDecel', 'carrotCruise')
+openpilot/selfdrive/carrot/carrot_functions.py	#self.soft_hold_active = sm['carControl'].hudControl.softHoldActive # carrot 1
+openpilot/selfdrive/carrot/carrot_functions.py	self.soft_hold_active = sm['carState'].softHoldActive # carrot 2
+openpilot/selfdrive/carrot/carrot_man.py	################ CarrotNavi
+openpilot/selfdrive/carrot/carrot_man.py	'navInstruction', 'carrotNavi',
+openpilot/selfdrive/carrot/carrot_man.py	carrot_navi_service_active = self.sm.alive['carrotNavi'] and self.sm.valid['carrotNavi']
+openpilot/selfdrive/carrot/carrot_man.py	carrot_navi = parse_carrot_navi_control(self.sm['carrotNavi']) if carrot_navi_service_active else None
+openpilot/selfdrive/carrot/carrot_man.py	#print("Carrot GitBranch = {}, {}".format(Params().get("GitBranch"), Params().get("GitCommitDate")))
+openpilot/selfdrive/carrot/carrot_navi_cereal.py	self.pm = messaging_module.PubMaster(["carrotNavi", "carrotNaviMedia"])
+openpilot/selfdrive/carrot/carrot_navi_cereal.py	message = self.messaging.new_message("carrotNavi", valid=True)
+openpilot/selfdrive/carrot/carrot_navi_cereal.py	self.pm.send("carrotNavi", message)
+openpilot/selfdrive/carrot/carrot_serv.py	service_active = sm.alive['carrotNavi'] and sm.valid['carrotNavi']
+openpilot/selfdrive/carrot/carrot_serv.py	if service_active and not sm.updated['carrotNavi']:
+openpilot/selfdrive/carrot/carrot_serv.py	navi = parse_carrot_navi_control(sm['carrotNavi']) if service_active else None
+openpilot/selfdrive/carrot/carrot_serv.py	#print("Carrot GitBranch = {}, {}".format(Params().get("GitBranch"), Params().get("GitCommitDate")))
+openpilot/selfdrive/carrot/carrot_server.py	# pool used by Carrot WebRTC; its dedicated video encoder is pinned separately.
+openpilot/selfdrive/carrot/carrot_server.py	help="path to carrot_settings.json")
+openpilot/selfdrive/carrot/cluster/cluster_live.py	"carrotNavi",
+openpilot/selfdrive/carrot/cluster/cluster_live.py	print(f"Carrot navigation media IPC unavailable: {exc}", flush=True)
+openpilot/selfdrive/carrot/cluster/cluster_live.py	carrot_navi = self._service_data("carrotNavi")
+openpilot/selfdrive/carrot/cluster/cluster_live.py	self._service_alive("carrotNavi")
+openpilot/selfdrive/carrot/cluster/cluster_live.py	and self._service_valid("carrotNavi")
+openpilot/selfdrive/carrot/cluster/cluster_live.py	elif service == "carrotNavi":
+openpilot/selfdrive/carrot/kmap/kmap.js	if (data.source !== "carrot-vision") return;
+openpilot/selfdrive/carrot/kmap/kmap.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/radar/tools/radar_validation_replay.py	return root / "carrotpilot" / "radar_validation.json"
+openpilot/selfdrive/carrot/radar/tools/radar_validation_replay.py	# Carrot is the primary series under review, so keep it visible when both
+openpilot/selfdrive/carrot/radar_motion/predictor.py	"""Return the Carrot Radar CUT-IN policy; level 3 is the current behavior."""
+openpilot/selfdrive/carrot/realtime/compact_state.py	"""Compact display-field serialization for the client-rendered Carrot Web UI."""
+openpilot/selfdrive/carrot/realtime/compact_state.py	# ── carrotNavi (TMap) 압축 서브셋 ──────────────────────────────────
+openpilot/selfdrive/carrot/realtime/compact_state.py	# field consumed by Carrot Vision is retained, while unused model tensors and
+openpilot/selfdrive/carrot/realtime/compact_state.py	("carrotCruise", "i16"),
+openpilot/selfdrive/carrot/realtime/compact_state.py	# carrotNavi. cereal 은 멀티캐스트라 여기서 따로 구독해도 지도 뷰의
+openpilot/selfdrive/carrot/realtime/compact_state.py	"carrotNavi": (21, (
+openpilot/selfdrive/carrot/realtime/compact_state.py	"carrotNavi": 0.5,
+openpilot/selfdrive/carrot/realtime/compact_state.py	raise ValueError(f"unsupported Carrot Vision field spec: {spec!r}")
+openpilot/selfdrive/carrot/realtime/raw_services.py	"carrotNavi",
+openpilot/selfdrive/carrot/realtime/transports/raw_ws.py	"""One latest-only cereal relay shared by every Carrot Web client.
+openpilot/selfdrive/carrot/recovery/__init__.py	"""Minimal recovery web channel for Carrot."""
+openpilot/selfdrive/carrot/recovery/server.py	Goal: give the SAME terminal experience as the main Carrot web terminal, but
+openpilot/selfdrive/carrot/recovery/server.py	# recovery/server.py -> carrot/recovery -> carrot -> selfdrive -> <repo root>
+openpilot/selfdrive/carrot/recovery/server.py	# and Carrot Web. The helper is standard-library-only and works without the
+openpilot/selfdrive/carrot/recovery/server.py	# resolve to this standalone server (port 6999), never the main Carrot service.
+openpilot/selfdrive/carrot/server/app.py	Carrot web server composition root.
+openpilot/selfdrive/carrot/server/config.py	os.path.join(os.path.dirname(ROOT_DIR), "carrot_settings.json"),
+openpilot/selfdrive/carrot/server/config.py	# Carrot data dirs.
+openpilot/selfdrive/carrot/server/config.py	# session names such as "carrot-web" makes Ctrl+C/exit affect the web service
+openpilot/selfdrive/carrot/server/config.py	TMUX_WEB_SESSION = os.environ.get("CARROT_TMUX_WEB_SESSION", "carrot-terminal")
+openpilot/selfdrive/carrot/server/features/carrot_navi/bridge.py	self._state_socket = self.messaging.sub_sock("carrotNavi", conflate=True)
+openpilot/selfdrive/carrot/server/features/carrot_navi/routes.py	"feature": "carrotNavi",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot": 1_000_000_000,
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carState.carrotCruise", _int(value, "carrotCruise"), log_mono_ns,
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "carrot_cruise_changed",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	self._push(log_mono_ns, "carrot", "longitudinal_stopping")
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	self._push(log_mono_ns, "carrot", "longitudinal_starting")
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "lead_acquired", "lead_lost",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "planned_stop_start", "planned_stop_end",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "driving_mode_changed",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "carrot_mode_changed",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "carrot_speed_control_start", "carrot_speed_control_end",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot", "carrot_turn_control_start", "carrot_turn_control_end",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	"carrot",
+openpilot/selfdrive/carrot/server/features/dashcam/replay_events.py	else "CarrotNavi" if item.event_type.startswith((
+openpilot/selfdrive/carrot/server/features/dashcam/replay_semantics/policies.py	(r"nav|map|route|carrot", "navigation"),
+openpilot/selfdrive/carrot/server/features/dashcam/replay_semantics/services.v1.json	"carrotNavi": {
+openpilot/selfdrive/carrot/server/features/intro/presets.py	"""Carrot intro driving-control presets.
+openpilot/selfdrive/carrot/server/features/intro/routes.py	"""Carrot intro HTTP routes.
+openpilot/selfdrive/carrot/server/features/intro/state.py	"""Carrot intro state — decides whether the intro should be shown.
+openpilot/selfdrive/carrot/server/features/intro/state.py	params, rather than relying on the separate carrot_settings.json catalog.
+openpilot/selfdrive/carrot/server/features/intro/state.py	manager wrote. 159 of the 163 carrot settings have one. Any difference means
+openpilot/selfdrive/carrot/server/features/intro/state.py	"""Has a real car been picked in CarrotPilot?
+openpilot/selfdrive/carrot/server/features/intro/state.py	CarSelected3 is CarrotPilot's own param and defaults to "MOCK", so anything
+openpilot/selfdrive/carrot/server/features/intro/state.py	"""Any CarrotPilot setting moved off the value manager wrote at boot.
+openpilot/selfdrive/carrot/server/features/intro/state.py	"""Files that only exist once the CarrotPilot web app has been used."""
+openpilot/selfdrive/carrot/server/features/intro/state.py	CarrotPilot user who simply drove before opening the web — both would be
+openpilot/selfdrive/carrot/server/features/mapbox_tokens.py	request = urllib.request.Request(url, headers={"User-Agent": "CarrotPilot Mapbox token check"})
+openpilot/selfdrive/carrot/server/features/system.py	# Recording/upload/update/git state should not be reset by Carrot tuning reset.
+openpilot/selfdrive/carrot/server/features/terminal.py	return web.json_response({"ok": True, "command": "carrot", "commands": commands})
+openpilot/selfdrive/carrot/server/features/xiaoge.py	"""Serve ONNX diagnostics through Carrot Web; inference stays in xiaoge_data."""
+openpilot/selfdrive/carrot/server/live_runtime/runner.py	carrot = services.get("carrotMan") or {}
+openpilot/selfdrive/carrot/server/live_runtime/runner.py	"carrotReady": carrot is not None and carrot != {},
+openpilot/selfdrive/carrot/server/live_runtime/snapshot.py	p["carrotCruise"] = safe_int(safe_get(service, "carrotCruise"))
+openpilot/selfdrive/carrot/server/services/params.py	every parameter in carrot_settings.json is declared with integer bounds --
+openpilot/selfdrive/carrot/server/services/params.py	A parameter added to carrot_settings.json is usable from the web (single
+openpilot/selfdrive/carrot/server/services/popular_values.py	CarrotPilot uploaded a settings snapshot with the device id to a third-party
+openpilot/selfdrive/carrot/server/services/settings.py	# mtime-based cache for carrot_settings.json
+openpilot/selfdrive/carrot/server/services/vision_diag.py	"carrot",
+openpilot/selfdrive/carrot/server/services/vision_test.py	print("[vision_test] startup is still in progress; run 'carrot vision status'", file=sys.stderr)
+openpilot/selfdrive/carrot/server/services/vision_test.py	parser = argparse.ArgumentParser(prog="carrot vision", add_help=False)
+openpilot/selfdrive/carrot/server/services/web_settings.py	WEB_PRIMARY_PAGES = {"last", "carrot", "setting", "tools", "logs", "terminal"}
+openpilot/selfdrive/carrot/server/services/web_settings.py	# Environment only: stored values may still point at the CarrotPilot page.
+openpilot/selfdrive/carrot/server/services/web_settings.py	# Fresh installs show Carrot Vision full screen in both orientations: area 1
+openpilot/selfdrive/carrot/server/services/web_terminal.py	"""The carrot web's shell and command routes run only while the device screen allows it (IonpilotWebTerminalAllowed).
+openpilot/selfdrive/carrot/server/terminal_commands/bridge.py	SHELL_COMMAND_NAME = "carrot"
+openpilot/selfdrive/carrot/server/terminal_commands/cli.py	print("[terminal] run 'carrot help' to list available commands", file=sys.stderr)
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/help.py	usage="carrot help [command]",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/help.py	print(f"  carrot {command.name:<14} {command.summary}")
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/help.py	print("\n자세한 사용법: carrot help <명령>")
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	print("사용법: carrot vision <start|status|logs|stop> [--lines N]")
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	usage="carrot vision <start|status|logs|stop> [--lines N]",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	summary="Legacy alias for carrot vision start.",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	usage="carrot vision start",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	summary="Legacy alias for carrot vision stop.",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/vision_test.py	usage="carrot vision stop",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/web_intro.py	usage="carrot web-intro",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/web_intro.py	print("사용법: carrot web-intro")
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/web_lab.py	usage="carrot web-lab <on|off|status>",
+openpilot/selfdrive/carrot/server/terminal_commands/custom_commands/web_lab.py	print("사용법: carrot web-lab <on|off|status>")
+openpilot/selfdrive/carrot/signal_road_policy.py	if not (sm.seen['carrotNavi'] and sm.valid['carrotNavi'] and sm.alive['carrotNavi']):
+openpilot/selfdrive/carrot/signal_road_policy.py	if not 0 <= now - sm.recv_time['carrotNavi'] <= NAVI_TIMEOUT:
+openpilot/selfdrive/carrot/signal_road_policy.py	navi = sm['carrotNavi']
+openpilot/selfdrive/carrot/web/index.html	html[data-carrot-start-page="carrot"]:not([data-carrot-bootstrapped]) .topbar #btnHome,
+openpilot/selfdrive/carrot/web/index.html	<button type="button" class="setting-tab is-active" id="settingTabCarrot" data-setting-tab="carrot" role="tab" aria-selected="true">
+openpilot/selfdrive/carrot/web/index.html	<!-- ════════════ CARROT TEST ════════════ -->
+openpilot/selfdrive/carrot/web/index.html	<!-- 구 초록 HUD(#hudRoot)는 신규 Carrot HUD 오버레이로 대체되어 제거됨. #driveHudCard 셸은 boot(DriveVisionHudContent)에 필요해 유지. -->
+openpilot/selfdrive/carrot/web/js/app.js	if (st.page === "home" || st.page === "carrot") {
+openpilot/selfdrive/carrot/web/js/pages/setting.js	// carrot_settings.json; otherwise the kind is inferred from its range below.
+openpilot/selfdrive/carrot/web/js/pages/setting.js	// The unit is declared by the parameter itself in carrot_settings.json, so
+openpilot/selfdrive/carrot/web/js/pages/setting.js	// carrot_settings.json: { ko: [...], en: [...], zh: [...] } indexed from min.
+openpilot/selfdrive/carrot/web/js/pages/setting.js	carrot: getUIText("setting_search_source_carrot", "ONIQPILOT"),
+openpilot/selfdrive/carrot/web/js/pages/setting.js	await switchSettingTab("carrot");
+openpilot/selfdrive/carrot/web/js/pages/setting.js	if (typeof switchSettingTab === "function") await switchSettingTab("carrot");
+openpilot/selfdrive/carrot/web/js/pages/setting.js	// A "risk" field on the parameter (carrot_settings.json) renders a warning
+openpilot/selfdrive/carrot/web/js/pages/setting_device.js	let CURRENT_SETTING_TAB = "carrot";
+openpilot/selfdrive/carrot/web/js/pages/setting_device.js	CURRENT_SETTING_TAB = tab === "device" ? "device" : "carrot";
+openpilot/selfdrive/carrot/web/js/pages/setting_device.js	const nextTab = tab === "device" ? "device" : "carrot";
+openpilot/selfdrive/carrot/web/js/pages/setting_device.js	switchSettingTab("carrot").catch((err) => console.error("[DeviceTab]", err));
+openpilot/selfdrive/carrot/web/js/pages/setting_device.js	syncSettingTabState("carrot");
+openpilot/selfdrive/carrot/web/js/pages/vision_background.js	return document.body?.dataset?.page === "carrot" && !document.hidden;
+openpilot/selfdrive/carrot/web/js/realtime/app_realtime.js	return document.body?.dataset?.page === "carrot";
+openpilot/selfdrive/carrot/web/js/realtime/app_realtime.js	return document.body?.dataset?.page === "carrot"
+openpilot/selfdrive/carrot/web/js/realtime/app_realtime.js	if (ev?.detail?.page !== "carrot") return;
+openpilot/selfdrive/carrot/web/js/realtime/app_realtime.js	console.log("[perf] carrot drive data realtime -> active");
+openpilot/selfdrive/carrot/web/js/realtime/app_realtime.js	console.log("[perf] carrot drive data realtime -> idle");
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	return document.body?.dataset?.page === "carrot";
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	this.safePostMessage({ source: "carrot-vision", type: "debug-request" });
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	this.safePostMessage({ source: "carrot-vision", type: "zoom-bias", bias: this.zoomBias });
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	const empty = { source: "carrot-vision", type: "route", active: false, coordinates: [], count: 0, ts: Date.now() };
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	source: "carrot-vision",
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	if (sendRequest) this.safePostMessage({ source: "carrot-vision", type: "debug-request" });
+openpilot/selfdrive/carrot/web/js/realtime/carrot_map.js	this.safePostMessage({ source: "carrot-vision", type: "debug-request" });
+openpilot/selfdrive/carrot/web/js/realtime/home_drive.js	* CARROT VISION GRAPHICS - DO NOT CHANGE CASUALLY
+openpilot/selfdrive/carrot/web/js/realtime/home_drive.js	console.log("[carrot-vision] road camera profile:", {
+openpilot/selfdrive/carrot/web/js/realtime/home_drive.js	return document.body?.dataset?.page === "carrot"
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	carrotCruise: { kind: "int16", offset: 60 },      // @73 int16 slot 60
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	carrotNavi: CARROT_NAVI_SCHEMA,
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	[106, "carrotNavi"],
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	if (service === "carrotNavi") {
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	// LFA(측면제어) 활성 = openpilot engaged 신호. 신규 HUD 당근 아이콘용.
+openpilot/selfdrive/carrot/web/js/realtime/raw_capnp.js	steeringAngleDeg: Number(carState?.steeringAngleDeg), // 클러스터: 당근 아이콘 조향각 회전
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	"liveTracks", "cameraOdometry", "livePose", "carrotNavi",
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	carrotNavi: 500_000_000,
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	carrot: 1_000_000_000,
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	else if (service === "carrotNavi") this.ingestCarrotNavi(value, time);
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.changed("carState.carrotCruise", Number(value.carrotCruise) || 0, time, "carrot", "carrot_cruise_changed");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	if (controlState === "stopping") this.push(time, "carrot", "longitudinal_stopping");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	else if (controlState === "starting") this.push(time, "carrot", "longitudinal_starting");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.transition("longPlan.hasLead", Boolean(value.hasLead), time, "carrot", "lead_acquired", "lead_lost");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.transition("longPlan.shouldStop", Boolean(value.shouldStop), time, "carrot", "planned_stop_start", "planned_stop_end");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.changed("longPlan.drivingMode", Number(value.myDrivingMode) || 0, time, "carrot", "driving_mode_changed");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.push(time, "nav", type, { ...options, sourceTag: "CarrotNavi" });
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.changed("carrotMan.activeCarrot", Number(value.activeCarrot) || 0, time, "carrot", "carrot_mode_changed", [], "CarrotMan");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.transition("carrotMan.speedControl", Number(value.xSpdType) > 0, time, "carrot", "carrot_speed_control_start", "carrot_speed_control_end", null, "CarrotMan");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.transition("carrotMan.turnControl", turnInfo !== 0, time, "carrot", "carrot_turn_control_start", "carrot_turn_control_end", { turnInfo }, "CarrotMan");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	this.push(time, "carrot", "carrot_command_received", {
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	const naviEvents = events.filter((event) => event.service === "carrotNavi");
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	record.timeMs === 0 && record.frames.some((frame) => frame.service === "carrotNavi")
+openpilot/selfdrive/carrot/web/js/realtime/replay_log_worker.js	preRollServices: naviSeedFrame ? ["carrotNavi"] : [],
+openpilot/selfdrive/carrot/web/js/realtime/vision_compact.js	const AR_SERVICES = ["cameraOdometry", "livePose", "carrotNavi"];
+openpilot/selfdrive/carrot/web/js/realtime/vision_compact.js	["carrotCruise", "i16"], ["gearStep", "i16"], ["useLaneLineSpeed", "f32"],
+openpilot/selfdrive/carrot/web/js/realtime/vision_compact.js	[21, ["carrotNavi", [
+openpilot/selfdrive/carrot/web/js/realtime/vision_diag.js	// carrot:visionstatechange, and binds to the live <video> element. No edits to
+openpilot/selfdrive/carrot/web/js/realtime/vision_diag.js	if (!document.body || document.body.dataset.page !== "carrot") return;
+openpilot/selfdrive/carrot/web/js/realtime/vision_diag.js	carrotVision: window.CarrotVisionState || null,
+openpilot/selfdrive/carrot/web/js/realtime/vision_diag.js	btn.style.display = (document.body && document.body.dataset.page === "carrot") ? "block" : "none";
+openpilot/selfdrive/carrot/web/js/realtime/vision_raw.js	console.warn("[carrot] vision_compact.js 가 구버전입니다 — index.html 의 ?v= 를 올리세요. AR 입력이 비활성화됩니다.");
+openpilot/selfdrive/carrot/web/js/realtime/vision_raw.js	"carrotNavi",
+openpilot/selfdrive/carrot/web/js/realtime/vision_replay.js	if (document.body?.dataset?.page !== "carrot" || document.body?.classList.contains("dialog-open")) return;
+openpilot/selfdrive/carrot/web/js/realtime/vision_replay.js	if (typeof showPage === "function") showPage("carrot", true);
+openpilot/selfdrive/carrot/web/js/realtime/vision_replay.js	if (!state.active || event?.detail?.page === "carrot") return;
+openpilot/selfdrive/carrot/web/js/realtime/vision_webgl2.js	* CARROT VISION GRAPHICS - DO NOT CHANGE CASUALLY
+openpilot/selfdrive/carrot/web/js/shared/dom.js	carrot: document.getElementById("pageCarrot"),
+openpilot/selfdrive/carrot/web/js/shared/ui/effects.js	// Confetti easter egg — random sparkle on pointer-down + carrot:run:404 trigger.
+openpilot/selfdrive/carrot/web/js/shared/ui/media_transport.js	carrot: "M6 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm12-16a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM8 20c8 0 1-16 8-16",
+openpilot/selfdrive/carrot/web/js/shared/ui/media_transport.js	carrot: "--carrot-replay-event-carrot",
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	setElementClass(btnHome, "active", page === "carrot");
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (page === "carrot") return { page: "carrot" };
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	return { page: "carrot" };
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (page === "home" || (page === "carrot" && !window.CarrotVisionReplay?.isActive?.())) return "setting";
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (startPage === "carrot") window.DriveWorkspaceRuntime?.sync?.();
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (page === "carrot") window.DriveVisionFacade?.lifecycle?.refresh?.();
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (page === "carrot") {
+openpilot/selfdrive/carrot/web/js/shared/ui/navigation.js	if (page === "carrot" && !window.__CARROT_WEB_BOOTSTRAPPING) {
+openpilot/selfdrive/carrot/web/js/translations/en.js	carrot: "ONIQPILOT",
+openpilot/selfdrive/carrot/web/js/translations/ko.js	carrot: "오닉파일럿",
+openpilot/selfdrive/carrot/web/js/translations/zh.js	carrot: "ONIQPILOT",
+openpilot/selfdrive/carrot/web/src/features/drive/contents/carrot_navi/content.js	content = driveContentApi.create("carrot-navi", {
+openpilot/selfdrive/carrot/web/src/features/drive/contents/carrot_navi/runtime.js	return documentRoot.body.dataset.page === "carrot"
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/debug/panel.js	Promise.resolve(request).catch((error) => target.console?.error?.("[carrot AR debug] capture failed", error));
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/design_tokens.js	/* Carrot AR 표지 디자인 토큰.
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/frame_sync.js	*   carrotNavi      : { publishMonoTimeNanos, connected, navigationStatus }
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/frame_sync.js	: serviceReceiptAgeMs(nowMs, receipts, "carrotNavi");
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	target.console?.warn?.("[carrot] AR 워커 시작 실패 — AR 숨김:", error?.message || error);
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	target.console?.warn?.("[carrot] OffscreenCanvas 이전 실패 — AR 숨김:", error?.message || error);
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	// CarrotNavi's vehicle fix, route and event points are one map-matched
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	target.console?.error?.("[carrot AR debug] frame listener failed", error);
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	carrotNavi: overlayState.carrotNavi,
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/runtime.js	// cameraOdometry / livePose / carrotNavi 구독을 여는 임대.
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/three_adapter.js	// Carrot의 calibrated device projection은 일반 Three camera의 view-X와
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/three_adapter.js	/** Create a camera whose projection is supplied by the existing Carrot stage transform. */
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/tmap_catalog.js	// Only CarrotNavi carries an event distance plus route/point context suitable
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/tokens.js	* 색은 기존 Carrot HUD 계열(초록 accent)과 맞추되, 영상 위에서 뭉개지지 않도록
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/tokens.js	// 회전 안내: Carrot accent 계열
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/tracking_state.js	* route/geo 앵커는 carrotNavi 좌표와 model path만으로 만들어진다. 공간
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/ar/world_pose.js	/* Device-frame SE(3) dead reckoning for Carrot AR.
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/hud/index.js	/* 신규 Carrot HUD 오버레이(클러스터 룩) 조립·마운트.
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/hud/tokens.js	carrot: "#14bc68",   // GREEN (20,188,104)
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/hud_content.js	// Carrot HUD overlay (hud/); this module only owns activation, suppression, and
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/index.js	// HUD content owns activation/suppression and hands rendering to the Carrot HUD
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/index.js	// 신규 Carrot HUD 오버레이(클러스터 룩) 마운트. 스테이지 DOM 준비 전이면 내부에서 지연 재시도.
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/index.js	catch (e) { target.console?.error?.("[carrot hud overlay] install failed", e); }
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/road_overlay_geometry_renderer.js	* CARROT VISION GRAPHICS - DO NOT CHANGE CASUALLY
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/road_overlay_lead_model.js	const carrotCruise = finiteNumber(carState?.carrotCruise, 0) > 0;
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/road_overlay_lead_model.js	if (brakeHoldActive || softHoldActive || carrotCruise) {
+openpilot/selfdrive/carrot/web/src/features/drive/contents/vision/road_overlay_projection.js	* CARROT VISION GRAPHICS - DO NOT CHANGE CASUALLY
+openpilot/selfdrive/carrot/web/src/features/drive/core/workspace_runtime.js	return documentRoot.body?.dataset?.page === "carrot"
+openpilot/selfdrive/carrot/web/src/features/replay/insights.js	carrot: { labelKey: "replay_category_carrot", fallback: "ONIQPILOT" },
+openpilot/selfdrive/carrot/web/src/features/replay/insights.js	carrot: "--carrot-replay-insights-carrot",
+openpilot/selfdrive/carrot/web/src/features/replay/navigation_event.js	if (sourceTag === "CarrotNavi") return "Navi";
+openpilot/selfdrive/carrot/web/src/features/settings/derived_model.js	source: isProfile ? "profile" : "carrot",
+openpilot/selfdrive/carrot/web/src/features/settings/derived_model.js	carrot: sourceLabels.carrot || "ONIQPILOT",
+openpilot/selfdrive/carrot/web/src/features/settings/derived_model.js	entries.push(makeSearchEntry({ source: "carrot", group, item, sourceLabels: resolvedLabels }));
+openpilot/selfdrive/carrot/web/src/features/settings/derived_model.js	source: "carrot",
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	/^<!-- CARROT:GENERATED schema="1" locale="(ko|en|zh)" group="([A-Za-z][A-Za-z0-9_]*)" param="([A-Za-z][A-Za-z0-9_]*)" -->$/
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const settingBegin = oneLineIndex(lines, `<!-- CARROT:SETTING:BEGIN ${param} -->`, `${param} begin`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const settingEnd = oneLineIndex(lines, `<!-- CARROT:SETTING:END ${param} -->`, `${param} end`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const autoBegin = oneLineIndex(block, `<!-- CARROT:AUTO:BEGIN ${param} -->`, `${param} auto begin`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const autoEnd = oneLineIndex(block, `<!-- CARROT:AUTO:END ${param} -->`, `${param} auto end`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const manualBegin = oneLineIndex(block, `<!-- CARROT:MANUAL:BEGIN ${param} -->`, `${param} manual begin`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const manualEnd = oneLineIndex(block, `<!-- CARROT:MANUAL:END ${param} -->`, `${param} manual end`);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const sourceLines = block.filter((line) => line.startsWith("<!-- CARROT:AUTO:SOURCE "));
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	/^<!-- CARROT:AUTO:SOURCE facts="([a-f0-9]{64})" semantic="([a-f0-9]{64})" review="(current|needs_review)" -->$/
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const sectionBegin = /^<!-- CARROT:SECTION:BEGIN (OVERVIEW|BEHAVIOR|USAGE|REFERENCE) -->$/.exec(line);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	const sectionEnd = /^<!-- CARROT:SECTION:END (OVERVIEW|BEHAVIOR|USAGE|REFERENCE) -->$/.exec(line);
+openpilot/selfdrive/carrot/web/src/features/settings/published_documentation.js	if (line === `<a id="${param}"></a>` || /^<!-- CARROT:[A-Z:]+(?:\s.*)? -->$/.test(line)) return;
+openpilot/selfdrive/carrot/web/src/features/settings/risk.js	* Per-parameter risk level, declared in carrot_settings.json.
+openpilot/selfdrive/carrot/web/src/features/settings/search/results.js	key: "carrot",
+openpilot/selfdrive/carrot/web/src/features/settings/search/results.js	entries: matches.filter((entry) => entry.source === "carrot"),
+openpilot/selfdrive/carrot/web/src/features/tools/assistant_tools.js	window.location.assign(`carrotassist://phone/naver_map/${id}?expires=${expiresAt}`);
+openpilot/selfdrive/carrot/web/src/features/tools/bluetooth.js	single: "짧게 누르기", double: "더블클릭", long: "길게 누르기", carrotCruise: "ONIQPILOT cruise (가속 제한 진입)",
+openpilot/selfdrive/carrot/web/src/features/tools/bluetooth.js	single: "Short press", double: "Double click", long: "Long press", carrotCruise: "ONIQPILOT cruise (enter acceleration limit)",
+openpilot/selfdrive/carrot/web/src/features/tools/bluetooth_mapping.js	"laneLeft", "laneRight", "blinkerLeft", "blinkerRight", "paddleDecel", "carrotCruise"];
+openpilot/selfdrive/carrot/web/src/features/tools/settings_qr.js	console.info("[carrot][qr-dependency]", status);
+openpilot/selfdrive/carrot/web/src/features/tools/settings_qr.js	console.info("[carrot][qr-dependency]", result);
+openpilot/selfdrive/carrot/web/src/features/tools/settings_qr.js	console.info("[carrot][qr-backup]", {
+openpilot/selfdrive/carrot/web/src/features/tools/web_settings/drive_layout.js	// (Area 1 full screen) with Area 1 = Drive Vision and Area 2 = Carrot
+openpilot/selfdrive/carrot/web_port.py	"""Carrot web ports, read from web_port.env (the same file the launch scripts source)."""
+openpilot/selfdrive/carrot/web_upload.py	CarrotPilot may still store its upload host there.
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py	PARAM_POLL_S = 1.0  # carrot web can change these while the panel is open
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py	# Device only (carrot web cannot write it), and off again after every boot (CLEAR_ON_MANAGER_START).
+openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_language.py	The same param moves the screen text, soundd's voice and carrot web (see system/ui/lib/ionpilot_lang.py). A pick restarts
+openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_language.py	if not self._poll.due():  # the phone wizard and carrot web can change it while the panel is open
+openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py	REFRESH_S = 0.5  # updated and carrot web change these while the screen is open
+openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py	# the stock slot, as the stock selector and carrot web write it; the manager and updated adopt it
+openpilot/selfdrive/ui/mici/onroad/hud_renderer.py	sm.alive['carrotNavi']
+openpilot/selfdrive/ui/mici/onroad/hud_renderer.py	and sm.valid['carrotNavi']
+openpilot/selfdrive/ui/mici/onroad/hud_renderer.py	and getattr(sm['carrotNavi'], "connected", False)
+openpilot/selfdrive/ui/mici/onroad/model_renderer.py	"""Carrot: draw leadOne as outline rectangle."""
+openpilot/selfdrive/ui/mici/onroad/model_renderer.py	# Carrot: draw outline rectangles only (no fill)
+openpilot/selfdrive/hioniq_setup/cars.py	"""The selectable cars, read the way the carrot web reads them (selfdrive/carrot/server/features/cars.py): the
+openpilot/selfdrive/hioniq_setup/intro.py	"""What the phone setup shares with the carrot web's first-run intro (selfdrive/carrot), read from the web's own files so
+openpilot/selfdrive/hioniq_setup/intro.py	CARROT = Path(__file__).resolve().parents[1] / "carrot"
+openpilot/selfdrive/hioniq_setup/intro.py	PRESETS_PY = CARROT / "server" / "features" / "intro" / "presets.py"
+openpilot/selfdrive/hioniq_setup/intro.py	I18N_JS = CARROT / "web" / "src" / "features" / "intro" / "i18n.js"
+openpilot/selfdrive/hioniq/RELEASE.json	"carrot": "0.11.1",
+openpilot/system/webrtc/carrot_session.py	"""Carrot Vision session with idempotent, registry-aware cleanup."""
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("info", "Carrot stream session (%s) stop requested (started=%s done=%s)",
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Carrot stream session task failed while stopping")
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Failed stopping Carrot Vision WebRTC stream")
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Failed stopping Carrot Vision outgoing bridge")
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Failed stopping Carrot Vision state bridge")
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Failed closing Carrot Vision video track socket")
+openpilot/system/webrtc/carrot_session.py	self.logger.exception("Failed removing Carrot Vision session from registry")
+openpilot/system/webrtc/carrot_session.py	"Reclaiming stale Carrot Vision session %s reason=%s",
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("exception", "Failed stopping stale Carrot Vision session %s",
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("exception", "Carrot Vision stale session cleanup failed")
+openpilot/system/webrtc/carrot_session.py	stream_request_log = "Carrot Vision stream request from %s cameras=%s device=%s tab=%s attempt=%s takeover=%s old_sessions=%s"
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("warning", "Carrot Vision stream rejected busy owner=%s requester=%s",
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("exception", "Failed stopping replaced Carrot Vision session %s",
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("info", "Created Carrot Vision session %s active_sessions=%d",
+openpilot/system/webrtc/carrot_session.py	webrtcd.webrtcd_log("exception", "Failed stopping Carrot Vision session %s during shutdown",
+openpilot/system/webrtc/carrot_state.py	self.logger.exception("Carrot Vision compatibility state send failed for %s", service)
+openpilot/system/webrtc/carrot_webrtcd.py	parser = argparse.ArgumentParser(description="Carrot Vision WebRTC daemon")
+openpilot/system/webrtc/carrot_webrtcd.py	# This process is the only owner of Carrot Vision mode. The standard
+openpilot/system/webrtc/carrot_webrtcd.py	cloudlog.exception("[webrtcd] failed setting Carrot Vision core affinity")
+openpilot/system/webrtc/webrtcd.py	# Carrot Vision is a background web feature. Keep its Python RTP work on
+openpilot/system/webrtc/webrtcd.py	cloudlog.exception("[webrtcd] failed setting Carrot Vision core affinity")
+tools/carrot_assistant/server.mjs	const http = app.listen(port, host, () => console.log(`Carrot MCP ready on ${host}:${port}/mcp`));

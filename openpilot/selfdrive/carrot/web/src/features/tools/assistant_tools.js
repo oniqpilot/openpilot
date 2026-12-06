@@ -43,7 +43,7 @@ export function mountToolsAccess(container) {
     try {
       if (credential) await revokeToolsAccess();
       else remember((await local('enable', { confirmed: true }, null)).token);
-      result.textContent = credential ? t('tools_enabled', 'Allowed here. In ChatGPT, select Installed > CarrotAssist > Reconnect and select Tools access.') : t('tools_disabled', 'Tools access revoked');
+      result.textContent = credential ? t('tools_enabled', 'Allowed here. In ChatGPT, select Installed > your connected plugin > Reconnect and select Tools access.') : t('tools_disabled', 'Tools access revoked');
     } catch (error) { result.textContent = error.message; }
     finally { button.disabled = false; render(); }
   };

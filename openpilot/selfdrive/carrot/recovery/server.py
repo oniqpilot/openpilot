@@ -1075,7 +1075,7 @@ def _send_support_webhook(payload: dict) -> dict:
   if not url:
     return {"configured": False, "ok": False, "skipped": True}
   body = json.dumps({
-    "username": "Carrot Support",
+    "username": "오닉파일럿 지원",
     "content": _support_message(payload),
     "allowed_mentions": {"parse": []},
     "flags": 4,

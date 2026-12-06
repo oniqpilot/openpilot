@@ -5219,7 +5219,7 @@ class SimulatorUI:
       self._color(SCC_ACCEL_RGB),
     )
     self._draw_text(
-      f"Carrot aTarget {carrot_accel_text} m/s²",
+      f"ONIQPILOT aTarget {carrot_accel_text} m/s²",
       int(plot_left + 190.0),
       int(accel_top - 21.0),
       12,
@@ -5791,7 +5791,7 @@ class SimulatorUI:
     self.paused = paused or screenshot is not None
     self._pause_for_event(self.index - 1, self.index)
     rl.set_config_flags(rl.FLAG_WINDOW_RESIZABLE | rl.FLAG_VSYNC_HINT)
-    rl.init_window(1440, 1080, "carrotpilot radar video validation")
+    rl.init_window(1440, 1080, "오닉파일럿 레이더 영상 검증")
     self._load_font()
     rl.set_target_fps(60)
     local_screenshot: Path | None = None
@@ -5894,7 +5894,7 @@ def parse_args() -> argparse.Namespace:
     type=int,
     default=None,
     help=(
-      "Carrot Radar CUT-IN sensitivity 0..5; otherwise use the validation "
+      "Radar cut-in sensitivity 0..5; otherwise use the validation "
       + "UI's saved level (default 3)"
     ),
   )

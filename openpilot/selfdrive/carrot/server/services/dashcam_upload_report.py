@@ -103,7 +103,7 @@ def upload_message_lines(payload: dict[str, Any], max_results: int | None = None
   visible_items = result_items if max_results is None else result_items[:max_results]
   visible_uploaded = [item for item in visible_items if item.get("ok")]
   lines = [
-    "# Carrot Dashcam Upload",
+    "# 오닉파일럿 주행 영상 업로드",
     "### Upload",
     f"- Time: {payload.get('uploadedAt') or ''}",
     f"- Path: {public_upload_url(payload.get('remoteBasePath'))}",

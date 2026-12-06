@@ -2011,7 +2011,7 @@ def parse_args() -> argparse.Namespace:
         choices=("random", "gamepad", "route", "live", "navi"),
         default="random",
         help=(
-            "Input source. Use navi for the embedded TCP 7714 Carrot receiver, "
+            "Input source. Use navi for the embedded navigation receiver on TCP 7714, "
             "live for openpilot cereal data, or route to replay logs."
         ),
     )
@@ -2036,7 +2036,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--navi-overlay",
         action="store_true",
-        help="Receive live Carrot navigation while keeping the selected route/live vehicle input.",
+        help="선택한 경로 또는 실시간 차량 입력을 유지하면서 외부 내비 데이터를 받습니다.",
     )
     parser.add_argument(
         "--navi-publish-cereal",

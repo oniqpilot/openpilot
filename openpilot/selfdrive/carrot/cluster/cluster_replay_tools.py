@@ -168,7 +168,7 @@ def _run_replay_tools_window(state_queue: Any, command_queue: Any) -> None:
 
     pygame.init()
     screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.RESIZABLE)
-    pygame.display.set_caption("Carrot Cluster Replay Tools")
+    pygame.display.set_caption("오닉파일럿 클러스터 재생 도구")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("consolas", 16)
     small_font = pygame.font.SysFont("consolas", 14)

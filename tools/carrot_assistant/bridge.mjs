@@ -80,7 +80,7 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
   function lookup(map, key) {
     sweep();
     const s = map.get(digest(key));
-    if (!s) fail('Connection expired or invalid. Pair again in Carrot Web.', 401);
+    if (!s) fail('Connection expired or invalid. Pair again in ONIQPILOT Web.', 401);
     return s;
   }
   function status(s) {
@@ -120,7 +120,7 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
     accountDriveAction(id, fields) {
       const started = performance.now();
       const state = this.accountStatus(id);
-      if (!state.browser_online) return { status: 'blocked', submitted: false, reason: 'browser_offline', message: '당근웹이 오프라인이야.' };
+      if (!state.browser_online) return { status: 'blocked', submitted: false, reason: 'browser_offline', message: '오닉파일럿 웹이 오프라인이야.' };
       const queued = driving.queue(id, fields);
       if (queued.submitted === false) return queued;
       wake(id);
@@ -132,7 +132,7 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
     accountSettingStatus(id) { this.accountStatus(id); return settings.status(id); },
     accountToolsStatus(id) { this.accountStatus(id); return toolJobs.status(id); },
     async accountToolsAction(id, operation, fields = {}) {
-      if (!this.accountStatus(id).browser_online) fail('Carrot Web is offline. Open the app; do not retry automatically.', 409);
+      if (!this.accountStatus(id).browser_online) fail('ONIQPILOT Web is offline. Open the app; do not retry automatically.', 409);
       toolJobs.queue(id, operation, fields); wake(id);
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline && toolJobs.status(id).status === 'queued') await new Promise(resolve => setTimeout(resolve, 100));
@@ -150,7 +150,7 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
     // Internal OAuth interface: the identity comes only from validated credentials.
     accountStatus(id) {
       sweep(); const s = sessions.get(id);
-      if (!s?.controlHash) fail('Carrot Web disconnected. Authorize this device again.', 401);
+      if (!s?.controlHash) fail('ONIQPILOT Web disconnected. Authorize this device again.', 401);
       return status(s);
     },
     accountAction(id, operation, name) {
@@ -165,16 +165,16 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
     claimAccountCode(code) {
       sweep(); const hash = digest(String(code).replace(/[\s-]/g, '').toUpperCase());
       const link = accountCodes.get(hash), s = link && sessions.get(link.id);
-      if (!s || link.expiresAt <= now()) fail('Invalid or expired device code. Create a new code in Carrot Web.', 401);
+      if (!s || link.expiresAt <= now()) fail('Invalid or expired device code. Create a new code in ONIQPILOT Web.', 401);
       // Preserve the old conversation capability if already paired.
       const paired = { ...s, controlHash: s.controlHash || digest(token()), expiresAt: null };
       persist(paired); Object.assign(s, paired); controls.set(s.controlHash, s);
       accountCodes.delete(hash); codes.delete(s.codeHash);
       return { id: s.id, label: s.label };
     },
-    create(origin, label = 'Carrot Web') {
+    create(origin, label = 'ONIQPILOT Web') {
       sweep();
-      if (!allowedWebOrigin(origin)) fail('Open this from your local Carrot Web.', 403);
+      if (!allowedWebOrigin(origin)) fail('Open this from your local ONIQPILOT Web.', 403);
       if (sessions.size >= maxSessions) fail('Pairing capacity reached. Try later.', 429);
       const browserToken = token(), code = randomBytes(10).toString('hex').toUpperCase();
       const s = { id: token(), origin, label: String(label).slice(0, 80), browserHash: digest(browserToken),
@@ -202,7 +202,7 @@ export function createBridge({ now = Date.now, maxSessions = 1000, statePath, is
         fail('Another screen request is pending. Check status or cancel it first.', 409);
       }
       s.command = { id: token(), name, status: 'queued', expiresAt: now() + 90000 };
-      wake(s.id); return { ...status(s), note: 'Queued, not yet opened. Return to the paired Carrot Web tab. Only status opened confirms completion.' };
+      wake(s.id); return { ...status(s), note: 'Queued, not yet opened. Return to the paired ONIQPILOT Web tab. Only status opened confirms completion.' };
     },
     cancel(connection) {
       const s = lookup(controls, connection);

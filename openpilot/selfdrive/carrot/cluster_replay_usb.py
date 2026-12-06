@@ -87,7 +87,7 @@ def build_cluster_args(args: argparse.Namespace, passthrough: list[str]) -> list
 
 def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(
-        description="Replay an rlog/route through the carrot cluster renderer and send it to the USB cluster display.",
+        description="rlog 또는 경로를 재생해 USB 클러스터 화면에 표시합니다.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("route", type=Path, help="rlog.zst file, segment directory, or route directory")
@@ -180,10 +180,10 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument(
         "--navi-overlay",
         action="store_true",
-        help="Receive live Carrot navigation and merge it with replayed vehicle data",
+        help="실시간 외부 내비 데이터를 받아 재생 중인 차량 데이터와 합칩니다.",
     )
-    parser.add_argument("--navi-host", default="0.0.0.0", help="Carrot navigation receiver bind host")
-    parser.add_argument("--navi-port", type=int, default=7714, help="Carrot navigation receiver TCP port")
+    parser.add_argument("--navi-host", default="0.0.0.0", help="외부 내비 수신기가 바인딩할 호스트")
+    parser.add_argument("--navi-port", type=int, default=7714, help="외부 내비 수신기의 TCP 포트")
     parser.add_argument("--navi-advertise-ip", default=None, help="Address advertised to the Android navigation app")
     parser.add_argument("--navi-map-theme", choices=("dark", "auto", "light"), default="dark", help="Theme requested for the smartphone-rendered map")
     parser.add_argument("--navi-no-beacon", action="store_true", help="Disable UDP 7705 navigation discovery")

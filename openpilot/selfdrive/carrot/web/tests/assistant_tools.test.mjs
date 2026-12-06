@@ -110,7 +110,7 @@ test('successful Tools authorization names the registered plugin without a trans
     await button.onclick();
 
     assert.deepEqual(calls, [['/api/assistant/tools/enable', { confirmed: true }]]);
-    assert.match(feedback.textContent, /Installed > CarrotAssist > Reconnect/);
+    assert.match(feedback.textContent, /Installed > your connected plugin > Reconnect/);
   } finally {
     globalThis.document = previousDocument;
     globalThis.localStorage = previousStorage;

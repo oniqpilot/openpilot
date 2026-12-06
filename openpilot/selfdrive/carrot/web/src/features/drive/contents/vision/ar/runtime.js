@@ -1210,7 +1210,7 @@ export function createArRuntime(options = {}) {
       problems.push("presented-frame 신호가 들어오지 않음");
     }
     if (!provider) problems.push("CarrotDriveLiveStateProvider 없음");
-    if (!stage) problems.push("CarrotVisionStageTransform 없음 (영상이 렌더 중인지 확인)");
+    if (!stage) problems.push("도로 영상 좌표 변환 없음 (영상이 렌더 중인지 확인)");
     if (!modelV2) problems.push("modelV2 없음");
     else if (!Array.isArray(modelV2?.position?.x)) problems.push("modelV2.position.x 없음");
     if (!o.roadCameraState) problems.push("roadCameraState 없음");

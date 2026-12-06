@@ -1,26 +1,26 @@
-carrot (2026-06-22)
+이전 기반 소프트웨어 (2026-06-22)
 ========================
 * Update comma 4 system components (AGNOS, camera pipeline, and model runtime)
 * CD210 model
 * Use the model's 1.0-second future curvature for turn acceleration limits
 
-carrot (2026-04-21)
+이전 기반 소프트웨어 (2026-04-21)
 ========================
 * CD210 model
 
-Carrot2-v9 (2025-12-06)
+이전 기반 소프트웨어 v9 (2025-12-06)
 ========================
 * DarkSouls model
 * fix Angle Steering(HKG car)
 * fix LaneChange desire
 
-Carrot2-v9 (2025-12-06)
+이전 기반 소프트웨어 v9 (2025-12-06)
 ========================
 * PP(planplus) model
 * fixDM
 * fix angle steering torque(HKG car)
 
-Carrot2-v9 (2025-12-03)
+이전 기반 소프트웨어 v9 (2025-12-03)
 ========================
 * ST model
 * fix CasperEV FCA11
@@ -28,21 +28,21 @@ Carrot2-v9 (2025-12-03)
 * apply livePose
 * update sensor code
 
-Carrot2-v9 (2025-10-17)
+이전 기반 소프트웨어 v9 (2025-10-17)
 ========================
 * Nuggets In Dijon model
 * Setting: Adjust traffic stop distance
 * liveLocationKalman -> livePose
 * C3x lite
 
-Carrot2-v9 (2025-09-21)
+이전 기반 소프트웨어 v9 (2025-09-21)
 ========================
 * GWM Model
 * Lead + 1 detect (전전차 감지기능)
 * Improve radar vision matching
 * Auto safe-mode on stopped vehicle detection
 
-Carrot2-v9 (2025-09-xx)
+이전 기반 소프트웨어 v9 (2025-09-xx)
 ========================
 * TR16 Model
 * RadarTrack Option:3 (Cutin Detect, vision fail detection)
@@ -50,7 +50,7 @@ Carrot2-v9 (2025-09-xx)
 * Brake light (CANFD)
 
 
-Carrot2-v9 (2025-08-12)
+이전 기반 소프트웨어 v9 (2025-08-12)
 ========================
 * TombRaider16 v2 model.
 * Remove ShowPathMode CruiseOff
@@ -60,18 +60,18 @@ Carrot2-v9 (2025-08-12)
 * ScreenRecorder 3 -> 20min
 * fix RadarTrack processing
 
-Carrot2-v9 (2025-08-04)
+이전 기반 소프트웨어 v9 (2025-08-04)
 ========================
 * CruiseSpeedUnit
 * fix RadarTrack processing
 
-Carrot2-v9 (2025-08-03)
+이전 기반 소프트웨어 v9 (2025-08-03)
 ========================
 * IONIQ9 support
 * fix StockSCC bug.
 * fix CPU usage(card: core 4->6)
 
-Carrot2-v9 (2025-08-01)
+이전 기반 소프트웨어 v9 (2025-08-01)
 ========================
 * SpaceLab V3 model
 * RadarTracks support(CANFD)
