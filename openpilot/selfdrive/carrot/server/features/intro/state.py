@@ -317,10 +317,8 @@ def intro_bootstrap() -> dict[str, Any]:
           mark_completed(REASON_EXISTING)
       return _bootstrap_result(state, existing)
   except OSError:
-    # A denied lock gives no reliable view of Params during setup.
+    # Resume recorded setup without trying to infer or persist completion.
     state = read_intro_state()
-    if state["completed"]:
+    if state["completed"] or state["inProgress"]:
       return _bootstrap_result(state)
-    if state["inProgress"]:
-      return {"shouldShow": True, "shouldSelectCar": True, "reason": "setup_in_progress"}
     return {"shouldShow": False, "reason": "bootstrap_error"}

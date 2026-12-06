@@ -267,20 +267,34 @@ async def test_intro_car_save_preserves_the_previous_setup_record(monkeypatch, t
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("record", "blocked_write", "expected", "expected_attempts"), [
-  ({"completed": True, "reason": "hioniq_setup"}, ".connection_settings.lock",
-   {"shouldShow": False, "shouldSelectCar": False, "reason": "hioniq_setup"}, []),
-  (None, ".connection_settings.lock",
-   {"shouldShow": False, "reason": "bootstrap_error"}, [".connection_settings.lock"]),
-  (None, "intro.json.tmp",
-   {"shouldShow": False, "shouldSelectCar": False, "reason": "car_already_selected"}, ["intro.json.tmp"]),
-  ({"inProgress": "wizard"}, ".connection_settings.lock",
-   {"shouldShow": True, "shouldSelectCar": True, "reason": "setup_in_progress"}, [".connection_settings.lock"]),
-], ids=["complete", "selected-lock-denied", "selected-marker-denied", "in-progress-lock-denied"])
-async def test_intro_state_with_an_unwritable_state_directory(monkeypatch, tmp_path, record, blocked_write, expected, expected_attempts):
+@pytest.mark.parametrize(("record", "selected_car", "blocked_write", "expected", "expected_attempts"), [
+  pytest.param({"completed": True, "reason": "hioniq_setup"}, "Hyundai Ioniq 9", ".connection_settings.lock",
+               {"shouldShow": False, "shouldSelectCar": False, "reason": "hioniq_setup"}, [], id="complete"),
+  pytest.param({"completed": True, "reason": "hioniq_setup"}, "MOCK", ".connection_settings.lock",
+               {"shouldShow": False, "shouldSelectCar": True, "reason": "hioniq_setup"}, [], id="complete-without-selected-car"),
+  pytest.param(None, "Hyundai Ioniq 9", ".connection_settings.lock",
+               {"shouldShow": False, "reason": "bootstrap_error"}, [".connection_settings.lock"], id="selected-lock-denied"),
+  pytest.param(None, None, ".connection_settings.lock",
+               {"shouldShow": False, "reason": "bootstrap_error"}, [".connection_settings.lock"], id="unreadable-lock-denied"),
+  pytest.param(None, "Hyundai Ioniq 9", "intro.json.tmp",
+               {"shouldShow": False, "shouldSelectCar": False, "reason": "car_already_selected"}, ["intro.json.tmp"],
+               id="selected-marker-denied"),
+  pytest.param({"inProgress": "wizard"}, "Hyundai Ioniq 9", ".connection_settings.lock",
+               {"shouldShow": True, "shouldSelectCar": False, "reason": "setup_in_progress"}, [".connection_settings.lock"],
+               id="in-progress-with-selected-car"),
+  pytest.param({"inProgress": "wizard"}, "MOCK", ".connection_settings.lock",
+               {"shouldShow": True, "shouldSelectCar": True, "reason": "setup_in_progress"}, [".connection_settings.lock"],
+               id="in-progress-without-selected-car"),
+  pytest.param({"inProgress": "wizard"}, None, ".connection_settings.lock",
+               {"shouldShow": True, "shouldSelectCar": False, "reason": "setup_in_progress"}, [".connection_settings.lock"],
+               id="in-progress-unreadable-params"),
+])
+async def test_intro_state_with_an_unwritable_state_directory(
+  monkeypatch, tmp_path, record, selected_car, blocked_write, expected, expected_attempts,
+):
   from openpilot.selfdrive.carrot.server.features.intro import routes
   from openpilot.selfdrive.carrot.server.services import link_check
-  from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
+  from openpilot.common.params import Params
 
   path = tmp_path / "intro.json"
   original = json.dumps(record) if record is not None else None
@@ -290,7 +304,16 @@ async def test_intro_state_with_an_unwritable_state_directory(monkeypatch, tmp_p
   monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(path))
   monkeypatch.setattr(link_check, "CARROT_STATE_DIR", str(tmp_path))
   monkeypatch.setattr(state, "HAS_PARAMS", True)
-  monkeypatch.setattr(state, "Params", lambda: SimpleNamespace(get={"CarSelected3": IONIQ9}.get))
+  store = Params(str(tmp_path / "params"))
+  if selected_car is not None:
+    store.put("CarSelected3", selected_car)
+
+  def params_for_bootstrap():
+    if selected_car is None:
+      raise OSError("Params unavailable")
+    return store
+
+  monkeypatch.setattr(state, "Params", params_for_bootstrap)
   monkeypatch.setattr(state, "_web_state_files", lambda: "")
   real_open = Path.open
   attempts = []
