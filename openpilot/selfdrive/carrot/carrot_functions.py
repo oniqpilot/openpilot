@@ -59,10 +59,10 @@ A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_
 
 class CarrotPlanner:
   # A driver gas press during a signal stop keeps the stop target latched and restores it on release. Only driving
-  # past the latched stop point retires it; above this speed that also counts as a deliberate drive-through.
+  # past the latched stop point faster than this retires it (a deliberate drive-through); a creep never does.
   GAS_STOP_DRIVE_THROUGH_SPEED = 3.0  # m/s
-  # 「정지합니다」 waits until the model stop has held this long. Route 9: nine stop entries collapsed after 0.2-0.7 s
-  # (one on a side-lane red at a tunnel, one at 02:23 announced 84 m out and then dropped); real stops held > 4 s.
+  # 「정지합니다」 waits until the model stop has held this long. Route 9: stop entries collapsed after 0.2-0.7 s
+  # (02:23:08.6 announced 84 m out and dropped 0.2 s later); real stops held > 4 s.
   STOP_ANNOUNCE_DELAY = 0.8  # s
 
   def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None):
@@ -379,24 +379,30 @@ class CarrotPlanner:
       self._gas_stop_remaining = max(0.0, self.actual_stop_distance)
     self._gas_restore_await_red = False
 
-  def _update_gas_stop_latch(self, gas_pressed, v_ego, lead_detected):
-    """Dead-reckon the latched stop point under the pedal; restore the stop on release. True when restored."""
+  def _update_gas_stop_latch(self, gas_pressed, v_ego):
+    """Dead-reckon the latched stop point under the pedal; restore the stop on release. True when restored.
+
+    A creep past the point holds where the pedal is released (route 9: the model planned "go" while creeping at a
+    red). A lead is left to e2eStop's own lead_in_stop_range handover after the restore.
+    """
     if self._gas_stop_remaining is None:
       return False
     self._gas_stop_remaining -= v_ego * DT_MDL
-    if lead_detected or self._gas_stop_remaining < 0.0:
-      # A radar lead takes over, or the driver drove past the stop point.
-      if self._gas_stop_remaining < 0.0 and v_ego > self.GAS_STOP_DRIVE_THROUGH_SPEED:
+    if self._gas_stop_remaining < 0.0:
+      if v_ego > self.GAS_STOP_DRIVE_THROUGH_SPEED:
         self.traffic_starting_count = 10.0 / DT_MDL
-      self._gas_stop_remaining = None
-      return False
+        self._gas_stop_remaining = None
+        return False
+      self._gas_stop_remaining = 0.0
     if gas_pressed:
       return False
     self.xState = XState.e2eStop
     self.actual_stop_distance = self._gas_stop_remaining
     self._gas_stop_remaining = None
-    self._gas_restore_await_red = True
-    if v_ego >= self.GAS_STOP_DRIVE_THROUGH_SPEED:
+    if v_ego < self.GAS_STOP_DRIVE_THROUGH_SPEED:
+      self._gas_restore_await_red = True
+    else:
+      # At speed a green (e.g. after a tap that rejected a false red) releases the stop as on any approach.
       self._stop_announce_frames = 0
     return True
 
@@ -800,7 +806,7 @@ class CarrotPlanner:
         self.xState = XState.e2eCruise
     else: #XState.lead, XState.cruise, XState.e2eCruise
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
-      if self._update_gas_stop_latch(carstate.gasPressed, v_ego, lead_detected):
+      if self._update_gas_stop_latch(carstate.gasPressed, v_ego):
         stop_hold = True
         stop_model_x = 0.0
       elif lead_detected:

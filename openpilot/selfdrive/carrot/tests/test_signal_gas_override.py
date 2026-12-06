@@ -67,15 +67,14 @@ def test_gas_tap_while_rolling_restores_the_stop_on_release_without_a_lockout():
 
 def test_model_go_plan_under_the_pedal_does_not_release_the_red():
   # route 9 02:21:17: gas while braking for a red at 36 km/h, the model flipped to go, the car sped up to 44 km/h
+  # (the release frame there was red again; a green after release at speed is the false-red case below)
   p, sm = planner(), red_scene()
   run(p, sm)
   set_model(sm, 10., 'green')
   run(p, sm, n=5, gas=True)
-  run(p, sm, n=10, gas=False)
-  assert p.xState.name == 'e2eStop' and p.stop_dist < 300.
   set_model(sm, 10., 'red')
-  run(p, sm, n=5)
-  assert p.xState.name == 'e2eStop'
+  run(p, sm, n=10, gas=False)
+  assert p.xState.name == 'e2eStop' and p.stop_dist < 40.
 
 
 def test_creep_from_standstill_holds_again_where_the_driver_releases():
@@ -129,3 +128,50 @@ def test_lead_during_the_override_hands_over_to_lead_following():
   sm['radarState'].leadOne = NS(status=False, dRel=0., vLead=0.)
   run(p, sm, n=3)
   assert p.xState.name == 'e2eStop'  # a red without the lead enters normally again
+
+
+def test_creeping_up_to_and_past_the_latched_point_still_holds():
+  # the car rests ~5 m short of the model stop point and the driver creeps ~5 m to the line
+  p, sm = stopped_at_red()
+  p.actual_stop_distance = 5.
+  set_speed(sm, 1.)
+  set_model(sm, 1., 'green')
+  run(p, sm, n=120, gas=True)  # 6 m at 1 m/s
+  run(p, sm, n=1, gas=False)
+  assert p.xState.name == 'e2eStop' and p.stop_dist == 0.
+  set_speed(sm, 0.)
+  states = run(p, sm, n=60)
+  assert 'e2eCruise' not in states and p.v_cruise == 0
+
+
+def test_a_zero_latch_after_off_frames_at_standstill_still_holds():
+  p, sm = stopped_at_red()
+  set_model(sm, 0., 'green')
+  run(p, sm, n=8)  # long enough for an 'off' signal frame, too short for green: the stop distance is zeroed
+  assert p.xState.name == 'e2eStopped' and p.actual_stop_distance == 0.
+  set_speed(sm, 1.)
+  set_model(sm, 1., 'green')  # the model plans go during the creep
+  run(p, sm, n=20, gas=True)
+  run(p, sm, n=1, gas=False)
+  set_speed(sm, 0.)
+  states = run(p, sm, n=40)
+  assert 'e2eCruise' not in states and p.v_cruise == 0
+
+
+def test_a_lead_beyond_the_stop_point_does_not_drop_the_red():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  run(p, sm, n=3, gas=True)
+  sm['radarState'].leadOne = NS(status=True, dRel=80., vLead=0.)
+  run(p, sm, n=3)
+  run(p, sm, n=3, gas=False)
+  assert p.xState.name == 'e2eStop' and p.stop_dist < 40.
+
+
+def test_a_tap_at_speed_on_a_false_red_releases_once_the_model_drops_it():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  run(p, sm, n=5, gas=True)
+  set_model(sm, 10., 'green')
+  run(p, sm, n=20, gas=False)
+  assert p.xState.name == 'e2eCruise' and p.stop_dist >= 300.

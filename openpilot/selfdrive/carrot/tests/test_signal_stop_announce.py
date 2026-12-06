@@ -1,7 +1,7 @@
 """「정지합니다」 is announced only once a model signal stop has held, not on its first frame.
 
-Route 9 (2026-12-07): stop entries that collapsed after 0.2-0.7 s still announced, e.g. a side-lane red at a tunnel
-entrance and 02:23:08.6, 84 m out, dropped 0.2 s later. Entry and braking are unchanged; only the voice waits.
+Route 9 (2026-12-07) 02:23:08.6: announced 84 m out on the first stop frame, dropped 0.2 s later. Stop entries there
+collapsed after 0.2-0.7 s; real stops held > 4 s. Entry and braking are unchanged; only the voice waits.
 """
 from types import SimpleNamespace as NS
 
