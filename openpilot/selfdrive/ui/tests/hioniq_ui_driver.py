@@ -1850,6 +1850,7 @@ def drive_home_address(run) -> dict:
 
 
 def drive_home(params, run) -> dict:
+  from openpilot.selfdrive.hioniq.release_info import Release
   from openpilot.system.ui.lib.application import MousePos, gui_app
   from openpilot.system.ui.widgets.label import UnifiedLabel
   for key, value in (("Version", "1.4.5"), ("GitBranch", "release"), ("GitCommit", "14e868f0"),
@@ -1886,8 +1887,9 @@ def drive_home(params, run) -> dict:
     return real_v(texture, position, tint)
   rl.draw_texture_ex, rl.draw_texture_pro, rl.draw_texture_v = spy_ex, spy_pro, spy_v
 
-  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
-  home = MiciHomeLayout()
+  from openpilot.selfdrive.ui.mici.layouts import home as home_screen
+  home_screen.local_release = lambda: Release("2026.12.4", "release", "0.11.1", ())
+  home = home_screen.MiciHomeLayout()
   calls: list[str] = []
   home.set_callbacks(on_settings=lambda: calls.append("settings"), on_carrot_web=lambda: calls.append("web"))
   gui_app.push_widget(home)

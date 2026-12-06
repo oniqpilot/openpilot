@@ -18,7 +18,8 @@ def test_channel_name(branch, name):
 
 
 @pytest.mark.parametrize("branch,version,line", [
-  ("release", "2026.12.1", "Release v2026.12.1"),
+  ("release", "2026.12.4", "Release 2026.12.4"),
+  ("ionpilot-staging", "2027.1.1", "Test 2027.1.1"),
   ("ionpilot", "1.4.5", "Release v1.4.5"),
   ("ionpilot-beta", "1.4.5", "Beta v1.4.5"),
   ("ionpilot-staging", "1.4.5", "Test v1.4.5"),

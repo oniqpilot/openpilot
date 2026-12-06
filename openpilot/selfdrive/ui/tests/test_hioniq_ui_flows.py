@@ -387,7 +387,7 @@ def test_left_open_through_an_interrupted_download_the_poll_offers_download_agai
 def test_mici_home_shows_the_name_once_beside_the_symbol_with_channel_and_version():
   r = drive("mici_home")
   assert r["title"] == "오닉파일럿"
-  assert r["version"] == "Release v1.4.5"
+  assert r["version"] == "Release 2026.12.4"
   assert [t for t in r["texts"] if "오닉파일럿" in t] == ["오닉파일럿"], "the name appears once"
   assert len(r["brand_draws"]) == 1, "one symbol on the screen: the footer copy is gone"
   mark_x, mark_y, mark_w, mark_h = r["symbol"]

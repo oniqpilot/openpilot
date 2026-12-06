@@ -4,6 +4,8 @@ The names are the same English words in every language (user, 2026-12-04). Any o
 is shown as is.
 """
 
+import re
+
 from openpilot.selfdrive.hioniq.update_policy import CHANNEL_NAMES
 
 INSTALLED_CHANNEL_NAMES = {**CHANNEL_NAMES, "ionpilot": "Release", "ionpilot-beta": "Beta", "ionpilot-staging": "Test"}
@@ -14,8 +16,8 @@ def channel_name(branch: str | None) -> str:
 
 
 def version_line(branch: str | None, version: str | None) -> str:
-  """'Release v1.4.5': the channel, then the version with one leading v."""
+  """Show calendar releases as 'Release 2026.12.4' and keep the prefix for other builds."""
   version = version or ""
-  if version and not version.startswith("v"):
+  if version and not version.startswith("v") and not re.fullmatch(r"[0-9]{4}\.(?:[1-9]|1[0-2])\.[1-9][0-9]*", version):
     version = f"v{version}"
   return " ".join(part for part in (channel_name(branch), version) if part)

@@ -59,8 +59,8 @@ def test_the_symbol_opens_the_web_dialog_and_the_rest_settings(pos, expected):
 
 
 @pytest.mark.parametrize("branch,metadata,expected", [
-  ("release", "valid", "Release v2026.12.1"),
-  ("ionpilot-beta", "valid", "Beta v2026.12.1"),
+  ("release", "valid", "Release 2026.12.1"),
+  ("ionpilot-beta", "valid", "Beta 2026.12.1"),
   ("feature/home-version", "valid", "feature/home-version v0.11.1"),
   ("release", "missing", "Release v0.11.1"),
   ("release", "invalid", "Release v0.11.1"),
