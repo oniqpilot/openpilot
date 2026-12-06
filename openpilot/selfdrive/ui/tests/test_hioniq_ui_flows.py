@@ -64,6 +64,8 @@ def test_mici_driving_hud_owns_its_view_and_keeps_alerts_and_clock_settings():
   assert result["dragged_badges"] == []
   assert result["wheel"] and result["exclamation"]
   assert result["safety_text"] == "pay attention" and result["alert_over_hud"]
+  assert not result["clock_on_alert"]
+  assert not result["date_on_alert"]
   assert not result["dm_during_alert"]
   assert result["toggle_on"] and result["toggle_off"]
 

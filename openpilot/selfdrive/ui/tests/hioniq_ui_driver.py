@@ -444,6 +444,9 @@ def drive_mici_clock(params):
     wheel_tints.clear()
     extra_textures.clear()
     text.clear()
+    card_tops.clear()
+    card_bottoms.clear()
+    date_draws.clear()
     for _ in range(12 if folder else 1):
       draws.clear()
       draw()
@@ -453,7 +456,10 @@ def drive_mici_clock(params):
     wheel = any(tint.r > tint.g for tint in wheel_tints)
     exclamation = overlay._hud._txt_exclamation_point.id in extra_textures
     safety_text = alert_text[-1] if alert_text else ""
+    assert panel._configured
     alert_over_hud = "hud" in draws and draws[-1] == "alert"
+    clock_on_alert = bool(card_tops or card_bottoms)
+    date_on_alert = bool(date_draws)
     dm_during_alert = any(label.startswith("DM ") for label in text)
 
   params.put_bool(SHOW_SECONDS, False)
@@ -483,6 +489,7 @@ def drive_mici_clock(params):
           "dragged_qr": dragged_qr, "dragged_badges": dragged_badges,
           "wheel": wheel, "exclamation": exclamation,
           "safety_text": safety_text, "alert_over_hud": alert_over_hud, "dm_during_alert": dm_during_alert,
+          "clock_on_alert": clock_on_alert, "date_on_alert": date_on_alert,
           "toggle_on": after_tap, "toggle_off": not Params().get_bool(SHOW_SECONDS),
           "date_layouts": date_layouts, "date_state": date_state,
           "eco_hud": eco_hud, "clock_on_eco_hud": clock_on_eco_hud, "clock_on_driving_hud": clock_on_driving_hud}
