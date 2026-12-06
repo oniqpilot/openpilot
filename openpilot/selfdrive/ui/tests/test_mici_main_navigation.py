@@ -47,18 +47,18 @@ def layout(monkeypatch, mocker):
   screen = main.MiciMainLayout()
   scroller = screen._scroller
   scroller.set_rect(rl.Rectangle(0, 0, app.width, app.height))
-  scroller.scroll_panel.set_offset(-2 * app.width)
+  scroller.scroll_panel.set_offset(-app.width)  # parked start page is home, the middle of alerts - home - clock
   return screen, scroller, state, app
 
 
 def test_parked_swipe_panels_and_home_shortcuts(layout):
   screen, scroller, _, app = layout
   scroller._layout()
-  assert scroller._visible_items == [screen._connect_layout, screen._alerts_layout, screen._home_layout]
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._connect_layout]
   assert scroller.content_size == 3 * app.width
   assert screen._home_layout.rect.x == 0
-  assert screen._connect_layout.rect.x == -2 * app.width
   assert screen._alerts_layout.rect.x == -app.width
+  assert screen._connect_layout.rect.x == app.width
 
   callbacks = screen._home_layout.set_callbacks.call_args.kwargs
   callbacks["on_settings"]()
@@ -93,10 +93,10 @@ def test_clock_panel_opens_on_start_and_returns_home_from_debug(layout):
   state.started = False
   screen._handle_transitions()
   assert not scroller.is_auto_scrolling
-  assert scroller.scroll_panel.get_offset() == -2 * app.width
+  assert scroller.scroll_panel.get_offset() == -app.width
   scroller._update_state()
   scroller._layout()
-  assert scroller._visible_items == [screen._connect_layout, screen._alerts_layout, screen._home_layout]
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._connect_layout]
   assert -2 * app.width <= scroller.scroll_panel.get_offset() <= 0
   assert abs(screen._home_layout.rect.x) < app.width / 2
   for _ in range(120):
@@ -182,7 +182,7 @@ def test_settings_stay_open_through_ignition_and_motion(layout, covered):
   scroller._layout()
   assert screen._onroad_layout.rect.x == app.width
   assert not scroller.is_auto_scrolling
-  assert scroller.scroll_panel.get_offset() == -2 * app.width
+  assert scroller.scroll_panel.get_offset() == -app.width
 
 
 @pytest.mark.parametrize("transition", ["ignition", "motion"])
@@ -238,10 +238,10 @@ def test_initial_parked_panel(layout, monkeypatch, active_alerts):
 
   expected = screen._alerts_layout if active_alerts else screen._home_layout
   assert expected.rect.x == 0
-  assert scroller.scroll_panel.get_offset() == -(1 if active_alerts else 2) * app.width
+  assert scroller.scroll_panel.get_offset() == (0 if active_alerts else -app.width)
 
 
-@pytest.mark.parametrize("parked_index, onroad_index", [(0, 0), (1, 0), (2, 1)])
+@pytest.mark.parametrize("parked_index, onroad_index", [(0, 0), (1, 1), (2, 2)])
 def test_ignition_on_preserves_visible_parked_panel(layout, parked_index, onroad_index):
   screen, scroller, state, app = layout
   state.params.get_int.return_value = 0
@@ -261,14 +261,14 @@ def test_qr_clock_panel_does_no_work_outside_viewport(layout, mocker, started):
   screen, scroller, state, app = layout
   state.started = started
   panel = screen._onroad_layout if started else screen._connect_layout
-  scroller.scroll_panel.set_offset(-app.width if started else -2 * app.width)
+  scroller.scroll_panel.set_offset(-app.width)
   render = mocker.patch.object(panel, "render")
   scroller._layout()
 
   scroller._render_item(panel)
   render.assert_not_called()
 
-  scroller.scroll_panel.set_offset(-app.width - 12 if started else -app.width + 12)
+  scroller.scroll_panel.set_offset(-app.width - 12)
   scroller._layout()
   scroller._render_item(panel)
   render.assert_called_once()
@@ -384,3 +384,32 @@ def test_motion_waits_for_ignition_delay_before_scrolling_main(layout):
   state.time = main.ONROAD_DELAY
   screen._handle_transitions()
   assert scroller._scrolling_to[0] == -2 * app.width
+
+
+def test_strip_order_is_alerts_home_clock_then_driving_and_plot(layout):
+  screen, scroller, state, _ = layout
+  assert scroller.items == [screen._alerts_layout, screen._home_layout, screen._connect_layout, screen._onroad_layout, screen._debug_layout]
+  scroller._layout()
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._connect_layout]
+  state.started = True
+  scroller._layout()
+  assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._onroad_layout, screen._debug_layout]
+
+
+@pytest.mark.parametrize("target, index", [("_alerts_layout", 0), ("_home_layout", 1), ("_connect_layout", 2)])
+def test_parked_scroll_targets_follow_strip_order(layout, target, index):
+  screen, scroller, _, app = layout
+  scroller.scroll_panel.set_offset(-app.width if index == 0 else 0)  # start away from the target
+  scroller._layout()
+  screen._scroll_to(getattr(screen, target))
+  assert scroller._scrolling_to[0] == -index * app.width
+
+
+@pytest.mark.parametrize("target, index", [("_alerts_layout", 0), ("_home_layout", 1), ("_onroad_layout", 2), ("_debug_layout", 3)])
+def test_driving_scroll_targets_follow_strip_order(layout, target, index):
+  screen, scroller, state, app = layout
+  state.started = True
+  scroller.scroll_panel.set_offset(-app.width if index == 0 else 0)  # start away from the target
+  scroller._layout()
+  screen._scroll_to(getattr(screen, target))
+  assert scroller._scrolling_to[0] == -index * app.width

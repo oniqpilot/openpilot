@@ -84,3 +84,51 @@ def test_home_version_line(monkeypatch, tmp_path, branch, metadata, expected):
   layout = object.__new__(MiciHomeLayout)
 
   assert layout._get_version_text() == expected
+
+
+@pytest.fixture
+def home_render(monkeypatch, mocker):
+  """Render the home layout with stub labels; returns the layout and the draw call of the brand mark."""
+  layout = object.__new__(MiciHomeLayout)
+  layout._rect = rl.Rectangle(0, 0, 536, 240)
+  layout._version_text = "feature/a-very-long-branch-name-that-keeps-scrolling-past-the-edge-of-the-screen v0.11.1"
+  layout._ip_address = "192.168.43.10"
+  layout._experimental_mode = True
+  layout._symbol = object()
+  layout._symbol_source = rl.Rectangle(25, 44, 120, 82)
+  labels = {}
+  for name, size in (("_openpilot_label", 55), ("_version_label", 30), ("_ip_label", 26)):
+    label = mocker.Mock(font_size=size)
+    label.set_max_width.side_effect = lambda w, n=name: labels.setdefault(n, {}).update(width=w)
+    label.set_position.side_effect = lambda x, y, n=name: labels.setdefault(n, {}).update(x=x, y=y)
+    setattr(layout, name, label)
+  layout._experimental_icon = mocker.Mock()
+  layout._mic_icon = mocker.Mock()
+  layout._status_bar_layout = mocker.Mock()
+  monkeypatch.setattr(home.ui_state, "recording_audio", False, raising=False)
+  draw = mocker.patch.object(rl, "draw_texture_pro")
+  layout._render(layout._rect)
+  return layout, labels, draw
+
+
+def test_brand_mark_sits_bottom_right_at_35_percent(home_render):
+  layout, _, draw = home_render
+  _, source, dest, _, _, tint = draw.call_args.args
+  assert (dest.width, dest.height) == (120, 82)
+  assert dest.x + dest.width == 536 - 10 and dest.y + dest.height == 240 - 8
+  assert tint.a == int(255 * 0.35)
+  assert source.width / source.height == pytest.approx(dest.width / dest.height, rel=0.02)
+  assert (layout._web_entry_rect.x, layout._web_entry_rect.y) == (dest.x, dest.y)
+
+
+def test_title_starts_at_the_left_padding_and_text_stays_clear_of_the_mark(home_render):
+  layout, labels, _ = home_render
+  mark = layout._web_entry_rect
+  assert labels["_openpilot_label"]["x"] == home.HOME_PADDING
+  for name, label in labels.items():
+    mock = getattr(layout, name)
+    reaches_mark_rows = label["y"] + mock.font_size + 8 > mark.y
+    if reaches_mark_rows:
+      assert label["x"] + label["width"] <= mark.x - home.SYMBOL_TEXT_GAP + 1e-6
+  footer = layout._status_bar_layout.render.call_args.args[0]
+  assert footer.x + footer.width <= mark.x

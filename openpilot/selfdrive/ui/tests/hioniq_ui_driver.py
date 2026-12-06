@@ -2283,7 +2283,7 @@ def drive_home(params, run) -> dict:
           "tap_title": tap(title.rect.x + 20, title.rect.y + 20),
           "tap_version": tap(version.rect.x + 2, version.rect.y + 2),
           "tap_ip": tap(ip.rect.x + 2, ip.rect.y + 2),
-          "tap_below_symbol": tap(web.x + web.width / 2, web.y + web.height + 6)}
+          "tap_above_symbol": tap(web.x + web.width / 2, web.y - 6)}
 
 
 def drive_device_cards(run) -> dict:

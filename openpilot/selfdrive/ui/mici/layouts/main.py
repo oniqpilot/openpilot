@@ -65,9 +65,9 @@ class MiciMainLayout(Scroller):
       widget.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
     self._scroller.add_widgets([
-      self._connect_layout,
       self._alerts_layout,
       self._home_layout,
+      self._connect_layout,
       self._onroad_layout,
       self._debug_layout,
     ])
@@ -106,9 +106,8 @@ class MiciMainLayout(Scroller):
 
   def _render(self, _):
     if not self._setup:
-      target_x = self._connect_layout.rect.width if self._connect_layout.is_visible else 0
-      if self._alerts_layout.active_alerts() == 0:
-        target_x += self._alerts_layout.rect.width
+      # Strip order is alerts - home - clock/driving: start on home unless an alert is waiting.
+      target_x = self._alerts_layout.rect.width if self._alerts_layout.active_alerts() == 0 else 0
       self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + target_x)
       self._setup = True
 
@@ -135,17 +134,14 @@ class MiciMainLayout(Scroller):
 
       # Move the underlying strip while leaving any open settings or tools visible.
       if ui_state.started:
+        # The driving panel takes the parked clock panel's slot, so the strip does not shift.
         self._onroad_time_delay = rl.get_time()
-        # Removing the first panel shifts the remaining panels left by one width.
-        offset = self._scroller.scroll_panel.get_offset()
-        target = min(0, offset + self._connect_layout.rect.width)
-        self._scroller.scroll_to(offset - target)
       else:
         self._onroad_time_delay = None
         self._show_plot_mode = 0
         self._in_plot_mode = False
-        # The parked strip ends at home. Jump before the hidden panels disappear.
-        home_x = self._connect_layout.rect.width + self._alerts_layout.rect.width
+        # Jump to home before the hidden driving panels disappear.
+        home_x = self._alerts_layout.rect.width
         self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + home_x)
 
     ignition_delay_elapsed = self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY
