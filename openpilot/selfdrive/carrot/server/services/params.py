@@ -52,6 +52,12 @@ if HAS_PARAMS:
 # In-memory fallback store when Params is unavailable
 _mem_store: Dict[str, str] = {}
 
+BACKUP_PARAM_ALIASES = {
+  "IonviewBridgeEnabled": "HioniqBridgeEnabled",
+  "IonviewBridgeToken": "HioniqBridgeToken",
+  "IonviewSetupOpen": "HioniqSetupOpen",
+}
+
 DONT_LOG = 0x20  # common/params.h ParamKeyFlag
 PARAMS_KEYS_HEADER = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../..", "common", "params_keys.h"))
 
@@ -65,13 +71,13 @@ def _secret_names_from_header(path: str = PARAMS_KEYS_HEADER) -> frozenset[str]:
 def secret_param_names() -> frozenset[str]:
   """Keys flagged DONT_LOG (tokens, keys, the live destination). The web reads params by any name it is sent, so
   these are never read for it, in bulk, one by one or in a backup."""
-  if not HAS_PARAMS:
-    return frozenset()
-  params = Params()
+  params = Params() if HAS_PARAMS else None
   if hasattr(params, "get_key_flag"):
     keys = (k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in params.all_keys())
-    return frozenset(k for k in keys if params.get_key_flag(k) & DONT_LOG)
-  return _secret_names_from_header()  # params_pyx built before get_key_flag: the header it is built from
+    secrets = frozenset(k for k in keys if params.get_key_flag(k) & DONT_LOG)
+  else:
+    secrets = _secret_names_from_header()
+  return secrets | frozenset(old for old, new in BACKUP_PARAM_ALIASES.items() if new in secrets)
 
 QR_BACKUP_PREFIX_V1 = "CQR1"
 QR_BACKUP_PREFIX_V2 = "CQR2"
@@ -421,6 +427,15 @@ def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
   }
 
 
+def _restore_backup_values(values: dict[str, Any]) -> dict[str, Any]:
+  # Prefer the current spelling if both names were included in the same backup.
+  return {
+    BACKUP_PARAM_ALIASES.get(key, key): value
+    for key, value in values.items()
+    if key not in secret_param_names() and (key not in BACKUP_PARAM_ALIASES or BACKUP_PARAM_ALIASES[key] not in values)
+  }
+
+
 def read_param_backup_values(path: str) -> dict[str, Any]:
   with open(path, "r", encoding="utf-8") as f:
     values = json.load(f)
@@ -564,7 +579,7 @@ def restore_param_values_from_backup(values: Dict[str, Any], source: str = "rest
   fail_cnt = 0
   fails = []
 
-  for key, value in values.items():
+  for key, value in _restore_backup_values(values).items():
     if key in INTERNAL_SESSION_PARAMS:
       continue
     if source != "reset_defaults" and key in BACKUP_EXCLUDED_PARAMS:
@@ -1107,7 +1122,7 @@ def _parse_params_qr_payload_v2(compressed: bytes, checksum_text: str) -> Dict[s
   if not isinstance(fallback, dict):
     raise ValueError("bad QR backup fallback")
 
-  _, code_to_key = _build_param_code_maps(_backup_param_names())
+  _, code_to_key = _build_param_code_maps([*_backup_param_names(), *BACKUP_PARAM_ALIASES])
   values: Dict[str, Any] = {}
   for item in pairs:
     if not isinstance(item, list) or len(item) != 2:
@@ -1134,7 +1149,7 @@ def _parse_params_qr_binary(raw: bytes) -> Dict[str, Any]:
   if code_size < 1 or code_size > 8:
     raise ValueError("bad QR backup code size")
 
-  _, code_to_key = _build_param_code_maps_bytes(_backup_param_names(), code_size)
+  _, code_to_key = _build_param_code_maps_bytes([*_backup_param_names(), *BACKUP_PARAM_ALIASES], code_size)
   values: Dict[str, Any] = {}
   pair_count, pos = _read_varint(raw, pos)
   for _ in range(pair_count):
@@ -1318,7 +1333,8 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
-  selected = set(selected_keys or [])
+  values = _restore_backup_values(values)
+  selected = {BACKUP_PARAM_ALIASES.get(key, key) for key in selected_keys or []}
   params = Params()
   definitions = _catalog_definitions()
   current_values = get_param_values(list(values.keys()), {})

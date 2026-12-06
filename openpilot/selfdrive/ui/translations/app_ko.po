@@ -1825,7 +1825,7 @@ msgstr "나중에"
 
 #: openpilot/selfdrive/ui/mici/layouts/ionpilot_firstrun.py
 msgid "Scan QR code"
-msgstr "하이오닉로 스캔"
+msgstr "하이오닉으로 스캔"
 
 #: openpilot/selfdrive/ui/mici/layouts/ionpilot_firstrun.py
 msgid "Phone setup"
@@ -1837,7 +1837,7 @@ msgstr "휴대폰 설정을 열지 못했어요. 다시 시도해 주세요."
 
 #: openpilot/selfdrive/ui/mici/layouts/ionpilot_firstrun.py
 msgid "Open Hioniq on the same Wi-Fi."
-msgstr "같은 Wi-Fi에서 하이오닉로 스캔하세요."
+msgstr "같은 Wi-Fi에서 스캔하세요."
 
 #: openpilot/selfdrive/ui/mici/layouts/ionpilot_firstrun.py
 msgid "Continue the first setup in Hioniq. This turns on the Hioniq bridge."

@@ -508,7 +508,7 @@ def test_the_language_picker_writes_the_choice_and_restarts_the_screen_only_when
   assert r["english"][:2] == ["main_en", True], "English is written and the UI is asked to close for the manager to restart"
 
 @pytest.mark.parametrize(("language", "title", "action", "qr_title", "onroad_signal"), [
-  ("main_ko", "휴대폰으로 첫 설정", "휴대폰으로 설정", "하이오닉로 스캔", "standstill"),
+  ("main_ko", "휴대폰으로 첫 설정", "휴대폰으로 설정", "하이오닉으로 스캔", "standstill"),
   ("main_en", "Phone setup", "Set up on phone", "Scan QR code", "manager-only"),
 ])
 def test_phone_setup_guide_requires_a_tap_and_tracks_completion(language, title, action, qr_title, onroad_signal):

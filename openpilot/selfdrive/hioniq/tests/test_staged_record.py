@@ -387,12 +387,16 @@ def test_oversize_record_fails_the_pass_visibly(monkeypatch, tmp_path):
   assert not (finalized / RECORD).exists()
 
 
-def test_a_lone_surrogate_in_the_notes_still_stages_and_installs(device, tmp_path, monkeypatch):
+@pytest.mark.parametrize("manifest_path", [
+  "openpilot/selfdrive/hioniq/RELEASE.json",
+  "openpilot/selfdrive/ionview/RELEASE.json",
+])
+def test_a_lone_surrogate_in_the_notes_still_stages_and_installs(device, tmp_path, monkeypatch, manifest_path):
   """Gate r4 item 1, end to end: a manifest the parser accepts, with notes_ko ["\\ud83d"] (escaped in the JSON). The
   download writes the staged record and the launcher installs the build."""
   from openpilot.system.updated import updated
   install, finalized, params, _ = device(record=None)
-  manifest = finalized / "openpilot/selfdrive/hioniq/RELEASE.json"
+  manifest = finalized / manifest_path
   manifest.parent.mkdir(parents=True)
   manifest.write_bytes(b'{"version": "2026.12.1", "channel": "lts", "carrot": "0.11.1", "notes_ko": ["\\ud83d"]}')
   subprocess.run([*GIT, "-C", str(finalized), "add", "-A"], check=True)

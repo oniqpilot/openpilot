@@ -6,6 +6,7 @@ import ssl
 import subprocess
 import threading
 import time
+from urllib.error import HTTPError
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -277,7 +278,8 @@ def test_the_replacement_draws_on_the_device():
   assert 0xFFFD not in base and 0xFFFD not in unifont
 
 
-def test_fetch_reads_the_exact_commit_from_a_local_checkout(tmp_path, monkeypatch):
+@pytest.mark.parametrize("manifest", release_info.RELEASE_PATHS)
+def test_fetch_reads_the_exact_commit_from_a_local_checkout(tmp_path, monkeypatch, manifest):
   repo = tmp_path / "repo"
   repo.mkdir()
   def git(*args):
@@ -285,7 +287,7 @@ def test_fetch_reads_the_exact_commit_from_a_local_checkout(tmp_path, monkeypatc
   git("init", "-q")
   git("config", "user.name", "Release test")
   git("config", "user.email", "release@example.invalid")
-  path = repo / release_info.RELEASE_PATH
+  path = repo / manifest
   path.parent.mkdir(parents=True)
   path.write_text(json.dumps(GOOD))
   git("add", ".")
@@ -349,6 +351,31 @@ def test_missing_git_object_uses_bounded_canonical_metadata(net, monkeypatch, ov
   release = release_info.fetch_release(NEW)
   assert release is None if oversized else release.version == GOOD["version"]
   assert calls == ([MAX_BYTES + 1] if oversized else [MAX_BYTES + 1, MAX_BYTES + 1 - len(json.dumps(GOOD).encode())])
+
+
+def test_remote_lookup_tries_old_manifest_after_a_404(net, monkeypatch):
+  net(FakeGit(error=subprocess.CalledProcessError(128, ["git", "cat-file"])))
+  calls = []
+
+  def remote(url, *, timeout):
+    calls.append(url)
+    if url.endswith(release_info.RELEASE_PATH):
+      raise HTTPError(url, 404, "Not Found", None, io.BytesIO())
+    assert 0 < timeout <= release_info.TIMEOUT_S
+    return io.BytesIO(json.dumps(GOOD).encode())
+
+  monkeypatch.setattr(release_info, "_urlopen", remote)
+  assert release_info.fetch_release(NEW).version == GOOD["version"]
+  assert calls == [
+    release_info.RELEASE_URL.format(commit=NEW),
+    release_info.RELEASE_URL.format(commit=NEW).removesuffix(release_info.RELEASE_PATH) + release_info.LEGACY_RELEASE_PATH,
+  ]
+
+
+def test_legacy_manifest_is_a_regular_byte_identical_copy():
+  legacy = release_info.REPO_ROOT / release_info.LEGACY_RELEASE_PATH
+  assert not legacy.is_symlink()
+  assert legacy.read_bytes() == (release_info.REPO_ROOT / release_info.RELEASE_PATH).read_bytes()
 
 
 @pytest.mark.parametrize("git_environment", ["overlay", "GIT_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"])

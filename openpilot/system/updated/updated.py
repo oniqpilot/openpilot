@@ -319,7 +319,7 @@ class Updater:
     return False
 
   def record_staged(self, branch: str) -> None:
-    release = local_release(Path(FINALIZED, "openpilot/selfdrive/hioniq/RELEASE.json"))
+    release = local_release(Path(FINALIZED))
     write_record(FINALIZED, branch, self.get_commit_hash(FINALIZED), release.version if release else None,
                  release.notes_ko if release else (), notes_en=release.notes_en if release else None)
 

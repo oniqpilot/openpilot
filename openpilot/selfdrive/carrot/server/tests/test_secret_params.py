@@ -14,6 +14,8 @@ from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.selfdrive.carrot.server.services import params as service
 
 TOKEN = "secret-token-123"
+LEGACY_TOKEN_KEY = "IonviewBridgeToken"
+LEGACY_ENABLED_KEY = "IonviewBridgeEnabled"
 SECRETS = ("HioniqBridgeToken", "AccessToken", "SecOCKey", "NavDestinationTemporary", "LiveTorqueParameters")
 
 
@@ -29,11 +31,17 @@ def test_the_secret_set_is_every_dont_log_key():
   assert set(SECRETS) <= secrets
   assert not {"HioniqBridgeEnabled", "LanguageSetting", "IsMetric", "DongleId", "GithubUsername"} & secrets
   params = Params()
-  assert secrets == {k.decode() for k in params.all_keys() if params.get_key_flag(k) & ParamKeyFlag.DONT_LOG}
+  assert secrets == {k.decode() for k in params.all_keys() if params.get_key_flag(k) & ParamKeyFlag.DONT_LOG} | {LEGACY_TOKEN_KEY}
 
 
-def test_an_old_params_library_gets_the_same_set_from_the_header():
-  assert service._secret_names_from_header() == service.secret_param_names()
+def test_an_old_params_library_gets_the_same_set_from_the_header(monkeypatch):
+  expected = service.secret_param_names()
+  monkeypatch.setattr(service, "Params", object)
+  service.secret_param_names.cache_clear()
+  try:
+    assert service.secret_param_names() == expected
+  finally:
+    service.secret_param_names.cache_clear()
 
 
 def test_reads_by_name_never_return_a_secret():
@@ -80,6 +88,7 @@ def client(tmp_path, monkeypatch, recorded):
   monkeypatch.setattr(param_changes, "PARAM_CHANGES_PATH", str(tmp_path / "changes.jsonl"), raising=False)
   routes = _load_params_routes()
   monkeypatch.setattr(routes, "append_param_change", lambda *a, **k: recorded.append((a, k)))
+  monkeypatch.setattr(routes, "PARAMS_BACKUP_PATH", str(tmp_path / "params_backup.json"))
   monkeypatch.setattr(routes, "is_drive_engaged", lambda request: False)
   app = web.Application()
   routes.register(app)
@@ -210,3 +219,62 @@ def test_multipart_bridge_restore_writes_only_a_changed_value(client, already_en
   after = param_revision(params, "HioniqBridgeEnabled")
   assert after is not None
   assert (after == before) is already_enabled
+
+
+def test_backup_download_redacts_legacy_and_current_secrets(client, tmp_path):
+  loop, c = client
+  data = {LEGACY_TOKEN_KEY: "synthetic-legacy-token", **dict.fromkeys(SECRETS, TOKEN), "IsMetric": "1"}
+  (tmp_path / "params_backup.json").write_text(json.dumps(data))
+
+  async def go():
+    response = await c.get("/download/params_backup.json")
+    return response.status, await response.json()
+
+  assert loop.run_until_complete(go()) == (200, {"IsMetric": "1"})
+
+
+@pytest.mark.parametrize("current_value", [None, False])
+def test_legacy_backup_restores_enablement_but_never_replaces_the_token(client, current_value):
+  params = Params()
+  params.put("HioniqBridgeToken", TOKEN)
+  values = {LEGACY_ENABLED_KEY: True, LEGACY_TOKEN_KEY: "synthetic-legacy-token", "IonviewSetupOpen": True}
+  if current_value is not None:
+    values["HioniqBridgeEnabled"] = current_value
+  status, body = _multipart_restore(client, values)
+  assert (status, body) == (200, {"ok": True, "result": {"ok_cnt": 1, "fail_cnt": 0, "fails": []}})
+  assert params.get_bool("HioniqBridgeEnabled") is (current_value is None)
+  assert params.get("HioniqBridgeToken") == TOKEN
+  assert not params.get_bool("HioniqSetupOpen")
+
+
+def test_legacy_preview_and_validated_restore_use_current_names_and_redact_tokens(client):
+  loop, c = client
+
+  async def go():
+    data = {"values": {LEGACY_ENABLED_KEY: True, LEGACY_TOKEN_KEY: TOKEN}, "keys": [LEGACY_ENABLED_KEY]}
+    preview = await c.post("/api/params_restore_preview", json=data)
+    restore = await c.post("/api/params_restore_json", json=data)
+    return (preview.status, await preview.json()), (restore.status, await restore.json())
+
+  (preview_status, preview), (restore_status, restore) = loop.run_until_complete(go())
+  assert preview_status == restore_status == 200
+  assert TOKEN not in json.dumps([preview, restore])
+  entries = preview["preview"]["entries"]
+  assert [(entry["key"], entry["apply"]) for entry in entries] == [("HioniqBridgeEnabled", True)]
+  assert restore["result"]["ok_cnt"] == 1
+  assert Params().get_bool("HioniqBridgeEnabled")
+  assert Params().get("HioniqBridgeToken") is None
+
+
+
+def test_legacy_qr_backup_restores_the_hashed_bridge_key(monkeypatch):
+  current_names = service._backup_param_names()
+  legacy_names = [LEGACY_ENABLED_KEY if name == "HioniqBridgeEnabled" else name for name in current_names]
+  with monkeypatch.context() as patch:
+    patch.setattr(service, "_backup_param_names", lambda: legacy_names)
+    payload = service.build_params_qr_payload({LEGACY_ENABLED_KEY: "1"})["payload"]
+
+  decoded = service.parse_params_qr_payload(payload)
+  result = service.restore_param_values_validated(decoded)
+  assert result["result"]["ok_cnt"] == 1
+  assert Params().get_bool("HioniqBridgeEnabled")

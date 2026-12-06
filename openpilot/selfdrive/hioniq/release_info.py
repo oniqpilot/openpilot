@@ -12,6 +12,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +20,9 @@ from pathlib import Path
 from openpilot.common.swaglog import cloudlog
 
 RELEASE_PATH = "openpilot/selfdrive/hioniq/RELEASE.json"
+LEGACY_RELEASE_PATH = "openpilot/selfdrive/ionview/RELEASE.json"
+RELEASE_PATHS = (RELEASE_PATH, LEGACY_RELEASE_PATH)
 REPO_ROOT = Path(__file__).resolve().parents[3]
-LOCAL_RELEASE = Path(__file__).with_name("RELEASE.json")
 RELEASE_URL = "https://raw.githubusercontent.com/oniqpilot/openpilot/{commit}/" + RELEASE_PATH
 TIMEOUT_S = 10
 MAX_BYTES = 8 * 1024
@@ -74,16 +76,20 @@ def parse_release(raw: bytes) -> Release | None:
   return Release(_writable(data["version"]), _writable(data["channel"]), _writable(data["carrot"]), notes_ko, notes_en)
 
 
-def local_release(path: Path = LOCAL_RELEASE) -> Release | None:
-  """The running tree's own release."""
-  try:
-    return parse_release(path.read_bytes())
-  except OSError:
-    return None
+def local_release(root: Path = REPO_ROOT) -> Release | None:
+  """Read the release of a running or staged tree, using the old path if needed."""
+  for path in RELEASE_PATHS:
+    try:
+      return parse_release((root / path).read_bytes())
+    except FileNotFoundError:
+      continue
+    except OSError:
+      return None
+  return None
 
 
-def _git_release(commit: str, repo: Path) -> bytes:
-  target = f"{commit}:{RELEASE_PATH}"
+def _git_release(commit: str, repo: Path, path: str) -> bytes:
+  target = f"{commit}:{path}"
   size = subprocess.run(
     ["git", "cat-file", "-s", target], cwd=repo, capture_output=True, timeout=TIMEOUT_S, check=True,
   )
@@ -201,7 +207,19 @@ def _http_release(commit: str) -> Release | None:
   def read_metadata() -> None:
     _http_request.current = request
     try:
-      with _urlopen(RELEASE_URL.format(commit=commit), timeout=TIMEOUT_S) as response:
+      url = RELEASE_URL.format(commit=commit)
+      try:
+        response = _urlopen(url, timeout=TIMEOUT_S)
+      except urllib.error.HTTPError as error:
+        error.close()
+        if error.code != 404:
+          raise
+        remaining = deadline - time.monotonic()
+        if request.cancelled.is_set() or remaining <= 0:
+          return
+        response = _urlopen(url.removesuffix(RELEASE_PATH) + LEGACY_RELEASE_PATH, timeout=remaining)
+
+      with response:
         raw = bytearray()
         read = getattr(response, "read1", response.read)
         while not request.cancelled.is_set() and time.monotonic() < deadline:
@@ -242,13 +260,14 @@ def fetch_release(commit: str, repo_dir: str | Path | None = None) -> Release | 
   for repo in repos:
     if not repo.is_dir():
       continue
-    try:
-      return parse_release(_git_release(commit, repo))
-    except subprocess.CalledProcessError:
-      continue  # ls-remote can name an object that has not been fetched yet.
-    except Exception:
-      cloudlog.exception(f"ionpilot: cannot read release info for {commit[:7]}")
-      return None
+    for path in RELEASE_PATHS:
+      try:
+        return parse_release(_git_release(commit, repo, path))
+      except subprocess.CalledProcessError:
+        continue  # The path or the commit object is absent.
+      except Exception:
+        cloudlog.exception(f"ionpilot: cannot read release info for {commit[:7]}")
+        return None
   return _http_release(commit)
 
 
