@@ -219,8 +219,29 @@ test("closing before connection applies no vehicle or control writes", async () 
 
 test("standalone apply writes once then offers reboot from the saved screen", async () => {
   const picker = pickerFixture();
-  let rebootOffers = 0;
-  picker.context.offerCarReboot = async () => { rebootOffers++; };
+  const confirmations = [];
+  const rebootRequests = [];
+  const { applyCurrentCarLabel, fetch, stripMaker } = picker.context;
+  Object.assign(picker.context, {
+    LANG: "ko",
+    UI_STRINGS: { ko: { confirm_reboot: "기기를 재부팅할까요?" } },
+    addEventListener() {},
+    appCarPickerBackdrop: null,
+    appCarPickerClose: null,
+    appConfirm: async message => { confirmations.push(message); return true; },
+    appAlert: async message => assert.fail(message),
+    showAppToast() {},
+  });
+  runInNewContext(readSource("js/pages/car.js"), picker.context);
+  Object.assign(picker.context, {
+    applyCurrentCarLabel,
+    stripMaker,
+    fetch: async (url, options) => {
+      if (url === "/api/intro/apply_preset") return fetch(url, options);
+      rebootRequests.push([url, options.method]);
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  });
   picker.context.CarrotIntroShell.open({ carOnly: true });
   await picker.settle();
   await picker.click("[data-car]");
@@ -234,9 +255,10 @@ test("standalone apply writes once then offers reboot from the saved screen", as
     ["label", "Ioniq 9"],
   ]);
   await picker.click("[data-car-done]");
-  assert.equal(rebootOffers, 0, "wait for the curtain before displaying the reboot dialog");
+  assert.deepEqual(confirmations, [], "wait for the curtain before displaying the reboot dialog");
   await picker.settle();
-  assert.equal(rebootOffers, 1);
+  assert.deepEqual(confirmations, ["기기를 재부팅할까요?"]);
+  assert.deepEqual(rebootRequests, [["/api/reboot", "POST"]]);
 });
 
 test("single-brand picker opens models directly without a brand back step", async () => {

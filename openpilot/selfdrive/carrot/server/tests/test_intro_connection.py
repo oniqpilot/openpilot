@@ -7,6 +7,9 @@ from types import ModuleType
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from opendbc.car import selected_car
+
+from openpilot.selfdrive.hioniq_setup import cars
 
 # Import only the relevant HTTP routes on hosts without native messaging.
 package = "openpilot.selfdrive.carrot.server.features"
@@ -48,13 +51,15 @@ def store(monkeypatch, definitions, tmp_path):
       self.failure = lambda *_: False
 
     def get(self, key):
-      return self.values.get(key)
+      value = self.values.get(key)
+      return None if value == "" else value
 
     def get_param_path(self, key):
       return str(tmp_path / key)
 
     def remove(self, key):
-      self.values.pop(key)
+      self.values.pop(key, None)
+      (tmp_path / key).unlink(missing_ok=True)
 
     def write(self, params, key, value, definition):
       assert params is self
@@ -66,7 +71,7 @@ def store(monkeypatch, definitions, tmp_path):
   fake = Store()
   monkeypatch.setattr(routes, "HAS_PARAMS", True)
   monkeypatch.setattr(routes, "Params", lambda: fake)
-  monkeypatch.setattr(routes, "selectable", lambda car: car == "Hyundai Ioniq 9")
+  monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: object() if car == cars.IONIQ9 else None)
   monkeypatch.setattr(routes, "_car_selection_error", lambda request: None)
   monkeypatch.setattr(routes, "get_settings_cached", lambda: ({}, {}, definitions, []))
   monkeypatch.setattr(routes, "put_typed", fake.write)
@@ -111,6 +116,55 @@ async def test_selection_writes_requested_car_after_preset(store):
   assert result["applied"] == IONIQ9_ADAS
   assert store.values == {"CarSelected3": "Hyundai Ioniq 9", **IONIQ9_ADAS}
   assert store.writes == [*IONIQ9_ADAS, "CarSelected3"]
+
+
+@pytest.fixture
+def empty_car_file(store):
+  path = Path(store.get_param_path("CarSelected3"))
+  path.touch()
+  store.values["CarSelected3"] = ""
+  assert store.get("CarSelected3") is None
+  return path
+
+
+@pytest.mark.asyncio
+async def test_selection_replaces_empty_native_car_value_when_parked(store, empty_car_file):
+  status, result = await apply(car=cars.IONIQ9, preset="radar_long")
+  assert status == 200
+  assert result["applied"] == IONIQ9_ADAS
+  assert store.values == {"CarSelected3": cars.IONIQ9, **IONIQ9_ADAS}
+
+
+@pytest.mark.asyncio
+async def test_failed_car_write_rolls_back_empty_native_car_value_as_absent(store, empty_car_file):
+  def fail_after_car_write(key, value):
+    if key == "CarSelected3":
+      store.values[key] = value
+      raise OSError("injected post-write failure")
+    return False
+
+  store.failure = fail_after_car_write
+  status, _ = await apply(car=cars.IONIQ9, preset="radar_long")
+  assert status == 500
+  assert store.values == {}
+  assert not empty_car_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_ioniq9_selection_requires_resolvable_platform(monkeypatch, store):
+  checked = []
+  store.values = {"CarSelected3": "MOCK"}
+
+  def unresolvable(car):
+    checked.append(car)
+    return None
+
+  monkeypatch.setattr(selected_car, "get_selected_car_platform", unresolvable)
+  status, _ = await apply(car=cars.IONIQ9, preset="radar_long")
+  assert status == 400
+  assert checked == [cars.IONIQ9]
+  assert not store.writes
+  assert store.values == {"CarSelected3": "MOCK"}
 
 
 @pytest.mark.asyncio

@@ -45,10 +45,18 @@ def _apply_selection(request: web.Request, params: Any, values: dict[str, int], 
   changes: dict[str, int | str] = dict(values)
   if car is not None:
     changes["CarSelected3"] = car
-  previous = {key: params.get(key) for key in changes}
-  for key, value in previous.items():
-    if value is None and Path(params.get_param_path(key)).exists():
-      raise ValueError(f"Cannot snapshot {key}")
+  previous = {}
+  for key in changes:
+    value = params.get(key)
+    if value is None or value == "":
+      # Native Params returns None for a zero-byte value as well as a missing key.
+      try:
+        if Path(params.get_param_path(key)).stat().st_size:
+          raise ValueError(f"Cannot snapshot {key}")
+      except FileNotFoundError:
+        pass
+      value = None
+    previous[key] = value
   if car is not None and (error := _car_selection_error(request)):
     return error
 
