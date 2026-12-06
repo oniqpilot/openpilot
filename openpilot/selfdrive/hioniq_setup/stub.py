@@ -82,7 +82,7 @@ def main() -> None:
   parser.add_argument("--host", default="127.0.0.1")
   parser.add_argument("--port", type=int, default=8766)
   parser.add_argument("--token", required=True)
-  parser.add_argument("--onroad", action="store_true", help="answer every request as a moving car would (409)")
+  parser.add_argument("--onroad", action="store_true", help="simulate an onroad device")
   parser.add_argument("--done", action="store_true", help="answer as a device already set up (410)")
   args = parser.parse_args()
   params = seeded_params(json.loads(FIXTURE.read_text()), args.onroad)

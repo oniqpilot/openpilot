@@ -9,7 +9,7 @@ from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, DeviceActionConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.pairing_dialog import PairingDialog
 from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
 from openpilot.selfdrive.ui.mici.onroad.road_camera_dialog import RoadCameraDialog
@@ -38,12 +38,22 @@ class ReviewTermsPage(TermsPage, NavScroller):
 
 
 class ReviewTrainingGuide(TrainingGuide):
+  def __init__(self, completed_callback: Callable[[], None]):
+    super().__init__(completed_callback)
+    self._return_to_settings = completed_callback
+
+  def _close_onroad(self):
+    if not ui_state.is_offroad():
+      self._return_to_settings()
+
   def show_event(self):
     super().show_event()
     device.set_override_interactive_timeout(300)
+    gui_app.add_nav_stack_tick(self._close_onroad)
 
   def hide_event(self):
     super().hide_event()
+    gui_app.remove_nav_stack_tick(self._close_onroad)
     device.set_override_interactive_timeout(None)
     ui_state.params.put_bool_nonblocking("IsDriverViewEnabled", False)
 
@@ -78,7 +88,7 @@ def _engaged_confirmation_click(callback: Callable, action_text: str, icon: rl.T
         callback()
 
     title = tr("slide to\n{action}").format(action=tr(action_text).lower())
-    gui_app.push_widget(BigConfirmationDialog(title, icon, confirm_callback, exit_on_confirm=exit_on_confirm, red=red))
+    gui_app.push_widget(DeviceActionConfirmationDialog(title, icon, confirm_callback, exit_on_confirm=exit_on_confirm, red=red))
   else:
     gui_app.push_widget(BigDialog("", tr("Disengage to {action}").format(action=tr(action_text))))
 
@@ -344,7 +354,6 @@ class DeviceLayoutMici(NavScroller):
 
     road_cam_btn = BigButton(tr("road camera preview"), "", gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64))
     road_cam_btn.set_click_callback(RoadCameraDialog.open)
-    road_cam_btn.set_enabled(RoadCameraDialog.can_open)
 
     review_training_guide_btn = BigButton(tr("review\ntraining guide"), "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     review_training_guide_btn.set_click_callback(lambda: gui_app.push_widget(ReviewTrainingGuide(completed_callback=lambda: gui_app.pop_widgets_to(self))))

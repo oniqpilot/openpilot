@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
 from openpilot.selfdrive.ui.mici.layouts.update_prompt import PromptTick
 from openpilot.selfdrive.ui.mici.onroad.driving_overlay import DrivingOverlay
+from openpilot.selfdrive.ui.mici.widgets.dialog import DeviceActionConfirmationDialog
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.b1_badge import draw as draw_b1_badge
@@ -125,8 +126,7 @@ class MiciMainLayout(Scroller):
     if ui_state.started != self._prev_onroad:
       self._prev_onroad = ui_state.started
 
-      # onroad: after delay, pop nav stack and scroll to onroad
-      # offroad: immediately scroll to home, but don't pop nav stack (can stay in settings)
+      # Move the underlying strip while leaving any open settings or tools visible.
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
         # Removing the first panel shifts the remaining panels left by one width.
@@ -141,9 +141,16 @@ class MiciMainLayout(Scroller):
         home_x = self._connect_layout.rect.width + self._alerts_layout.rect.width
         self._scroller.scroll_to(self._scroller.scroll_panel.get_offset() + home_x)
 
-    # FIXME: these two pops can interrupt user interacting in the settings
-    if self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY:
-      gui_app.pop_widgets_to(self, lambda: self._scroll_to(self._onroad_layout))
+    ignition_delay_elapsed = self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY
+    standstill = ui_state.sm["carState"].standstill
+    started_moving = ui_state.started and self._prev_standstill and not standstill
+    self._prev_standstill = standstill
+    if ignition_delay_elapsed or started_moving:
+      if isinstance(gui_app.get_active_widget(), DeviceActionConfirmationDialog):
+        gui_app.pop_widgets_to(self, lambda: self._scroll_to(self._onroad_layout))
+      elif ignition_delay_elapsed:
+        self._scroll_to(self._onroad_layout)
+    if ignition_delay_elapsed:
       self._onroad_time_delay = None
 
     if ui_state.started:
@@ -159,12 +166,6 @@ class MiciMainLayout(Scroller):
           # The ignition tick runs before the newly visible panel has a position.
           self._show_plot_mode = effective_plot_mode
           self._scroll_to(self._debug_layout)
-
-    # When car leaves standstill, pop nav stack and scroll to onroad
-    CS = ui_state.sm["carState"]
-    if ui_state.started and not CS.standstill and self._prev_standstill:
-      gui_app.pop_widgets_to(self, lambda: self._scroll_to(self._onroad_layout))
-    self._prev_standstill = CS.standstill
 
   def _on_interactive_timeout(self):
     # Don't pop if onboarding

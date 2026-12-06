@@ -183,7 +183,7 @@ def test_a_done_record_that_does_not_land_is_a_500_with_setup_still_open_and_a_r
   assert rig.apply()[0] == 200 and rig.record.done() and rig.closed == ["applied"]
 
 
-def test_the_car_starting_after_the_read_back_is_a_409_and_setup_is_not_recorded():
+def test_the_car_starting_after_the_read_back_finishes_setup():
   rig = Rig()
   real_get = rig.params.get
 
@@ -192,8 +192,8 @@ def test_the_car_starting_after_the_read_back_is_a_409_and_setup_is_not_recorded
       rig.params.values["IsOnroad"] = True
     return real_get(key)
   rig.params.get = get
-  assert rig.apply() == (409, {"error": "onroad", "written": WRITTEN})
-  assert not rig.record.done() and rig.closed == []
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert rig.record.done() and rig.closed == ["applied"]
 
 
 def test_a_failed_write_answers_500_with_the_keys_so_far_and_a_retry_finishes():
@@ -212,37 +212,37 @@ def test_a_failed_write_answers_500_with_the_keys_so_far_and_a_retry_finishes():
   assert rig.closed == ["applied"]
 
 
-@pytest.mark.parametrize("onroad_path", [("GET", "/setup/state"), ("GET", "/setup/cars"), ("POST", "/setup/apply"), ("GET", "/nothing")])
-def test_onroad_every_request_is_a_409_and_the_params_do_not_change(onroad_path):
-  method, path = onroad_path
+@pytest.mark.parametrize("method,path,status", [
+  ("GET", "/setup/state", 200), ("GET", "/setup/cars", 200), ("POST", "/setup/apply", 200), ("GET", "/nothing", 404),
+])
+def test_onroad_requests_reach_their_routes(method, path, status):
   rig = Rig(onroad=True)
-  before = rig.snapshot()
   kwargs = {"json": GOOD} if method == "POST" else {}
-  assert rig.request(method, path, **kwargs) == (409, {"error": "onroad"})
-  assert rig.snapshot() == before
-  assert rig.closed == []
+  assert rig.request(method, path, **kwargs)[0] == status
+  if method == "POST":
+    assert rig.record.done() and rig.closed == ["applied"]
+  if path == "/setup/state":
+    assert rig.request(method, path)[1]["offroad"] is False
 
 
-def test_onroad_is_answered_before_the_body_is_read_or_checked():
+def test_onroad_still_validates_the_body():
   rig = Rig(onroad=True)
   before = rig.snapshot()
-  assert rig.request("POST", "/setup/apply", data=b"{not json") == (409, {"error": "onroad"})
-  assert rig.request("POST", "/setup/apply", data=b"x" * 10_000) == (409, {"error": "onroad"})
+  assert rig.request("POST", "/setup/apply", data=b"{not json")[0] == 400
+  assert rig.request("POST", "/setup/apply", data=b"x" * 10_000)[0] == 413
   assert rig.snapshot() == before
 
 
-def test_the_car_going_onroad_between_requests_stops_the_next_one():
+def test_the_car_going_onroad_between_requests_allows_setup():
   rig = Rig()
   assert rig.request("GET", "/setup/state")[0] == 200
   rig.params.values["IsOnroad"] = True
-  before = rig.snapshot()
-  assert rig.apply() == (409, {"error": "onroad"})
-  assert rig.snapshot() == before
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert rig.record.done()
 
 
-def test_the_car_going_onroad_while_the_body_is_checked_writes_nothing():
+def test_the_car_going_onroad_while_the_body_is_checked_allows_setup():
   rig = Rig()
-  before = rig.snapshot()
   provider = cached(rig.params, lambda name: name != MODEL_X)
 
   def cars_then_onroad() -> dict[str, list[str]]:
@@ -251,9 +251,8 @@ def test_the_car_going_onroad_while_the_body_is_checked_writes_nothing():
 
   from openpilot.selfdrive.hioniq_setup.app import make_app
   rig.app = make_app(rig.params, cars_then_onroad, rig.clock, rig.closed.append, TOKEN, rig.record)
-  assert rig.apply() == (409, {"error": "onroad", "written": []})
-  assert {k: v for k, v in rig.snapshot().items() if k != "IsOnroad"} == {k: v for k, v in before.items() if k != "IsOnroad"}
-  assert rig.closed == []
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert rig.record.done() and rig.closed == ["applied"]
 
 
 @pytest.mark.parametrize("headers", [
@@ -280,7 +279,7 @@ def test_a_token_in_the_query_string_is_ignored():
   assert rig.snapshot() == before
 
 
-def test_the_token_is_checked_before_the_onroad_answer():
+def test_onroad_requests_still_require_the_token():
   rig = Rig(onroad=True)
   assert rig.request("GET", "/setup/state", headers=None) == (401, {"error": "token"})
 
@@ -472,7 +471,7 @@ def test_an_apply_that_waited_out_another_apply_gets_a_410_and_the_first_values_
   assert rig.closed == ["applied"]
 
 
-def test_the_car_starting_during_the_first_write_stops_the_rest():
+def test_the_car_starting_during_the_first_write_finishes_setup():
   class StartsDuringFirstWrite(MemoryParams):
     def put(self, key, value):
       super().put(key, value)
@@ -481,14 +480,11 @@ def test_the_car_starting_during_the_first_write_stops_the_rest():
 
   rig = Rig(params=seeded_params(SMALL_LIST, False))
   rig.params.__class__ = StartsDuringFirstWrite
-  before = rig.snapshot()
-  assert rig.apply() == (409, {"error": "onroad", "written": ["LanguageSetting"]})
-  assert rig.params.values["CarSelected3"] == before["CarSelected3"]
-  assert rig.params.values["CanfdHDA2"] == before["CanfdHDA2"]
-  assert rig.closed == [] and rig.params.values["HioniqSetupOpen"] is True
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert rig.record.done() and rig.closed == ["applied"]
 
 
-def test_the_car_starting_during_the_last_write_is_a_409_not_a_200():
+def test_the_car_starting_during_the_last_write_finishes_setup():
   class StartsDuringLastWrite(MemoryParams):
     def put_int(self, key, value):
       super().put_int(key, value)
@@ -497,9 +493,8 @@ def test_the_car_starting_during_the_last_write_is_a_409_not_a_200():
 
   rig = Rig(params=seeded_params(SMALL_LIST, False))
   rig.params.__class__ = StartsDuringLastWrite
-  assert rig.apply() == (409, {"error": "onroad", "written": WRITTEN, "reason": "onroad during apply"})
-  assert not rig.record.done()
-  assert rig.closed == [] and rig.params.values["HioniqSetupOpen"] is True
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert rig.record.done() and rig.closed == ["applied"]
 
 
 @pytest.mark.parametrize("car,hda", [(HKG, 0), ("Kia EV6 2022", 0), ("Genesis G80 2018", 0), (OTHER, None)])

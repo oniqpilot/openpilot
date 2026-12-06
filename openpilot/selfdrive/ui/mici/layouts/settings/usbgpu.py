@@ -6,7 +6,7 @@ import pyray as rl
 from openpilot.common.file_chunker import get_manifest_path
 from openpilot.selfdrive.modeld.helpers import active_usbgpu_compiled_path
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import DeviceActionConfirmationDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import check_usbgpu, get_usbgpu_device, usbgpu_status
 from openpilot.system.ui.lib.multilang import tr
@@ -99,4 +99,4 @@ class UsbGpuLayoutMici(NavScroller):
       ui_state.params.put_bool("DoReboot", True, block=True)
 
     icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70)
-    gui_app.push_widget(BigConfirmationDialog(tr("slide to reboot and compile"), icon, reboot, exit_on_confirm=False))
+    gui_app.push_widget(DeviceActionConfirmationDialog(tr("slide to reboot and compile"), icon, reboot, exit_on_confirm=False))

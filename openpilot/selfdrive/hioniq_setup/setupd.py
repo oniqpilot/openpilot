@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""hioniq_setupd: the phone setup window. Offroad only, opened by the device guide, closed by an apply or by idling.
+"""hioniq_setupd: the phone setup window. Opened by the device guide, closed by an apply or by idling.
 
 The hioniq bridge is read-only and onroad (selfdrive/hioniq), so the writes the setup wizard needs live here, in
-their own process, which the manager only runs offroad while HioniqBridgeEnabled and HioniqSetupOpen are both set.
+their own process, which the manager runs while HioniqBridgeEnabled and HioniqSetupOpen are both set.
 The device guide's "set up from phone" tap sets both. This process serves selfdrive/hioniq_setup/app.py on wlan0's
 IPv4 address only, with the bridge's token, and when the window closes it clears HioniqSetupOpen and exits.
 
@@ -84,8 +84,8 @@ def bridge_state_lock(params: Any):
 
 def window_id(params: Any) -> tuple[int, int]:
   """Which setup window is open: the HioniqSetupOpen file's inode and mtime. Every Params write replaces the file
-  (write to a temp file, then rename), so each tap that opens a window gives a new id, and a window cleared by an onroad
-  transition or a close and opened again is a new window even when no manager pass saw it closed."""
+  (write to a temp file, then rename), so each tap that opens a window gives a new id. A window closed and opened
+  again is a new window even when no manager pass saw it closed."""
   st = os.stat(params.get_param_path("HioniqSetupOpen"))
   return st.st_ino, st.st_mtime_ns
 
@@ -115,7 +115,7 @@ def set_bridge_without_setup(params: Any, enabled: bool, *, reaffirm: bool = Tru
 
 
 def may_run(params: Any, running: bool) -> bool:
-  """process_config's gate beyond offroad. `running`: the manager's handle holds a live process that isn't being stopped.
+  """process_config's setup gate. `running`: the manager's handle holds a live process that isn't being stopped.
 
   A launch needs the bridge enabled and the window open, and at most MAX_LAUNCHES per window: a daemon that keeps
   dying would otherwise be relaunched on every manager pass. Past the cap the window is closed, so the device guide

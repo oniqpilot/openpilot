@@ -176,11 +176,11 @@ function start() {
   };
   ws.onclose = () => {
     sessionPin = "";
-    if (current === generation) stop(placeholder.hidden ? "연결이 종료되었습니다. 정차 상태를 확인하고 다시 시작해 주세요." : status.textContent);
+    if (current === generation) stop(placeholder.hidden ? "연결이 종료되었습니다. 기기의 웹 앞 카메라 허용과 PIN을 확인하고 다시 시작해 주세요." : status.textContent);
   };
   ws.onerror = () => {
     sessionPin = "";
-    if (current === generation) stop("연결할 수 없습니다. 기기의 웹 앞 카메라 허용과 PIN, 정차 상태를 확인하세요. PIN을 5회 틀리면 기기에서 다시 허용해야 합니다.");
+    if (current === generation) stop("연결할 수 없습니다. 기기의 웹 앞 카메라 허용과 PIN을 확인하세요. PIN을 5회 틀리면 기기에서 다시 허용해야 합니다.");
   };
 }
 

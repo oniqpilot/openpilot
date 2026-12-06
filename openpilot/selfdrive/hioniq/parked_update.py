@@ -70,13 +70,14 @@ def recent(stamp, now: int) -> bool:
   return type(stamp) is int and 0 <= now - stamp < LEASE_MS
 
 
-def parked_screen_active(params: Params, ui_running: bool, parked: bool) -> bool:
+def update_screen_active(params: Params, ui_running: bool) -> bool:
   stamp = params.get(SCREEN_KEY)
   if not ui_running:
     if stamp is not None:
       params.remove(SCREEN_KEY)
     return False
-  return parked and recent(stamp, monotonic_ms())
+  # A live screen permits checking and staging onroad. Apply has its own fresh vehicle checks.
+  return recent(stamp, monotonic_ms())
 
 
 class UpdateScreenLease:
@@ -84,8 +85,8 @@ class UpdateScreenLease:
     self.params = params
     self.last_write: int | None = None
 
-  def update(self, parked: bool, now: int) -> None:
-    if parked:
+  def update(self, visible: bool, now: int) -> None:
+    if visible:
       if self.last_write is None or now - self.last_write >= RENEW_MS:
         self.params.put(SCREEN_KEY, now)
         self.last_write = now

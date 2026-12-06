@@ -43,8 +43,8 @@ def test_setupd_is_a_managed_python_process_that_is_not_restarted_on_crash():
 
 
 @pytest.mark.parametrize("started,enabled,open_", list(itertools.product([False, True], repeat=3)))
-def test_setupd_runs_only_offroad_with_the_bridge_enabled_and_the_window_open(started, enabled, open_):
-  assert gate(started, enabled, open_) == (not started and enabled and open_)
+def test_setupd_runs_with_the_bridge_enabled_and_the_window_open(started, enabled, open_):
+  assert gate(started, enabled, open_) == (enabled and open_)
 
 
 def test_legacy_setup_completion_survives_without_opening_a_hioniq_session(tmp_path):
@@ -83,15 +83,14 @@ def test_one_window_gets_three_launches_then_closes():
   assert params.get_bool("HioniqSetupOpen") is False
 
 
-def test_a_window_cleared_by_a_drive_does_not_use_up_the_next_windows_launches():
-  # Open, launch, and start driving before any offroad manager pass sees the window cleared; three times over.
-  params = device(open_=False)
+def test_a_drive_preserves_the_window_and_its_launch_budget():
+  params = device()
   for _ in range(3):
-    params.put_bool("HioniqSetupOpen", True)
     assert setupd.may_run(params, running=False) is True
     params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
-  params.put_bool("HioniqSetupOpen", True)
-  assert [setupd.may_run(params, running=False) for _ in range(4)] == [True, True, True, False]
+    assert params.get_bool("HioniqSetupOpen") is True
+  assert setupd.may_run(params, running=False) is False
+  assert params.get_bool("HioniqSetupOpen") is False
 
 
 def test_a_window_closed_and_reopened_between_two_passes_is_a_new_window():

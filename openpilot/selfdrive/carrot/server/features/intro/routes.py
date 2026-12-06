@@ -23,7 +23,6 @@ from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable
 from ...services.param_changes import append_param_change
 from ...services.params import HAS_PARAMS, Params, put_typed
 from ...services.settings import get_settings_cached
-from ..params import _car_selection_error
 from .presets import HDA_PARAM, resolve_connection_preset
 from .state import (
   REASON_FINISHED,
@@ -33,7 +32,7 @@ from .state import (
 )
 
 
-def _apply_selection(request: web.Request, params: Any, values: dict[str, int], car: str | None) -> str | None:
+def _apply_selection(params: Any, values: dict[str, int], car: str | None) -> None:
   _, _, settings, _ = get_settings_cached()
   for key, value in values.items():
     setting = settings.get(key)
@@ -57,8 +56,6 @@ def _apply_selection(request: web.Request, params: Any, values: dict[str, int], 
         pass
       value = None
     previous[key] = value
-  if car is not None and (error := _car_selection_error(request)):
-    return error
 
   attempted = []
   try:
@@ -87,7 +84,6 @@ def _apply_selection(request: web.Request, params: Any, values: dict[str, int], 
 
   if car is not None and previous["CarSelected3"] != car:
     append_param_change("CarSelected3", previous["CarSelected3"], car)
-  return None
 
 
 async def api_state(_request: web.Request) -> web.Response:
@@ -149,9 +145,7 @@ async def api_apply_preset(request: web.Request) -> web.Response:
 
     # Keep the transaction on the event loop alongside the other web Param
     # writers so another request cannot interleave with this snapshot/rollback.
-    error = _apply_selection(request, params, values, car if has_car else None)
-    if error:
-      return web.json_response({"ok": False, "error": error}, status=409)
+    _apply_selection(params, values, car if has_car else None)
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)
   return web.json_response({"ok": True, "preset": preset, "applied": values, "failed": {}})

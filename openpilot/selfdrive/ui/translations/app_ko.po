@@ -1876,10 +1876,6 @@ msgid "Scan with the Hioniq app"
 msgstr "하이오닉 앱에서 스캔"
 
 #: openpilot/selfdrive/ui/mici/onroad/road_camera_dialog.py
-msgid "Vehicle not recognized. Use this preview only while stopped."
-msgstr "차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요"
-
-#: openpilot/selfdrive/ui/mici/onroad/road_camera_dialog.py
 msgid "Wide camera is for reference. Use the main camera for alignment."
 msgstr "광각은 참고용 — 위치 맞춤은 주 카메라 기준"
 

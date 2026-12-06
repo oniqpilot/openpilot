@@ -479,3 +479,33 @@ def test_a_git_failure_reading_the_pick_is_a_failed_pass_not_a_crash(monkeypatch
   fake.begin_pass = broken_begin
   run_main(monkeypatch, tmp_path, fake=fake, passes=2, checks=1)
   assert [ok for ok, _ in fake.published] == [False, True]
+
+
+@pytest.mark.parametrize("allowed,published", [(False, True), (True, True), (True, False)])
+def test_os_flash_requires_fresh_park_admission(monkeypatch, allowed, published):
+  from types import SimpleNamespace
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.hioniq import parked_update
+  from openpilot.system.hardware.tici import agnos
+
+  calls = []
+  params = Params()
+  monkeypatch.setattr(updated.HARDWARE, "get_os_version", lambda: "old")
+  monkeypatch.setattr(updated, "run", lambda *_: "new\nmanifest.json")
+  monkeypatch.setattr(updated, "set_consistent_flag", lambda _: None)
+  monkeypatch.setattr(updated, "set_offroad_alert", lambda key, active: params.put(key, {"text": "OS"}) if active and published else params.remove(key))
+  sm = SimpleNamespace(update=lambda timeout: calls.append(("sample", timeout)))
+  monkeypatch.setattr(messaging, "SubMaster", lambda services: sm)
+  def admission(sample, _params):
+    assert sample is sm and params.get("Offroad_NeosUpdate") is not None
+    return allowed
+  monkeypatch.setattr(parked_update, "update_allowed", admission)
+  monkeypatch.setattr(agnos, "get_target_slot_number", lambda: 1)
+  monkeypatch.setattr(agnos, "flash_agnos_update", lambda *_: calls.append("flash"))
+  if allowed and published:
+    updated.handle_agnos_update()
+  else:
+    with pytest.raises(RuntimeError, match="주차해야 합니다" if published else "설치 상태를 기록할 수 없습니다"):
+      updated.handle_agnos_update()
+  assert calls == ([("sample", 1000)] + (["flash"] if allowed else []) if published else [])
+  assert params.get("Offroad_NeosUpdate") is None

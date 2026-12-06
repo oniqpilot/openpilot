@@ -1,8 +1,8 @@
-"""The phone setup API: a token-gated, offroad-only, allow-listed write path for the hioniq wizard.
+"""The phone setup API: a token-gated, allow-listed write path for the hioniq wizard.
 
 make_app() is the whole server and takes everything it touches (params, car list, clock, close hook, the done record),
 so the device daemon, the Mac stub and the tests build the same app. Every request goes token check, then done (410),
-then IsOnroad, then routing, so an onroad device answers 409 before its body is read and nothing is ever written onroad.
+then routing. Settings may be written while driving and take effect through their normal consumers.
 
 First setup happens once per device: a successful apply writes the done record (the web intro's own file, intro.py), and
 from then on every request is a 410, so the phone only pairs. A device wipe clears the record and setup is open again.
@@ -176,14 +176,12 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
     window.touch()
     if record.done():  # set up once already: the phone only pairs; changes go through the web or a device reset
       return _json(410, error="done")
-    if params.get_bool("IsOnroad"):
-      return _json(409, error="onroad")
     return await handler(request)
 
   async def state(request: web.Request) -> web.Response:
     car = params.get("CarSelected3")
     car = None if car in (None, "", "MOCK") else car
-    return _json(200, offroad=True, language=params.get("LanguageSetting"), car=car,
+    return _json(200, offroad=not params.get_bool("IsOnroad"), language=params.get("LanguageSetting"), car=car,
                  hda=_stored_hda(params) if car is not None and maker_of(car) in HDA_MAKERS else None)
 
   async def cars(request: web.Request) -> web.Response:
@@ -202,19 +200,11 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       return _json(410, error="closed")
     written: list[str] = []
     for key, value, write in checked:
-      if params.get_bool("IsOnroad"):  # before each write: the car may start between any two of them
-        return _json(409, error="onroad", written=written)
       try:
         write(params, key, value)
       except Exception:
         return _json(500, error="write", written=written, bad=[key])
       written.append(key)
-    # A known limit, not closed here: a write already under way when the car starts still lands, and no check per key
-    # can stop that. What holds it: writes happen only offroad, only after the device's 「휴대폰으로 설정」 tap, and the
-    # car reads these params at its next car init, not mid-drive. The reply stays honest: a start during the writes is a
-    # 409 like the one above, never a 200.
-    if params.get_bool("IsOnroad"):
-      return _json(409, error="onroad", written=written, reason="onroad during apply")
     bad: list[str] = []
     for key, value, _ in checked:
       try:
@@ -224,9 +214,7 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
         bad.append(key)
     if bad:  # the native Params bindings drop I/O errors, so only a read-back proves a write; the window stays open for a retry
       return _json(500, error="write", written=written, bad=bad)
-    # Done is recorded last, once every setting has landed, so a 409 or 500 above leaves setup open for the retry.
-    if params.get_bool("IsOnroad"):
-      return _json(409, error="onroad", written=written)
+    # Record completion only after every setting has landed. Failed writes leave setup open for retry.
     try:
       record.mark()
       recorded = record.done()

@@ -72,9 +72,12 @@ def signal_color_observer(started: bool, params: Params, CP: car.CarParams) -> b
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
-def enable_updated(started: bool, params: Params, CP: car.CarParams, *, parked_session: bool = False,
+def enable_updated(started: bool, params: Params, CP: car.CarParams, *, screen_active: bool = False,
                    parked_status: bool | None = None, offroad_source_ok: bool = False) -> bool:
-  return (parked_session or offroad_update_allowed(started, parked_status, offroad_source_ok)) and params.get_bool("SoftwareMenu")
+  if params.get("Offroad_NeosUpdate") is not None:
+    # An OS flash retains the original vehicle admission and motion cancellation.
+    screen_active = screen_active and parked_status is True
+  return (screen_active or offroad_update_allowed(started, parked_status, offroad_source_ok)) and params.get_bool("SoftwareMenu")
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)
@@ -211,8 +214,8 @@ procs = [
 
   # ionpilot: hioniq bridge, display-only, off by default (selfdrive/hioniq/bridged.py).
   PythonProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", and_(only_onroad, hioniq_bridge_enabled)),
-  # ionpilot: offroad phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
-  PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", and_(only_offroad, hioniq_setup_enabled)),
+  # ionpilot: phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
+  PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", hioniq_setup_enabled),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

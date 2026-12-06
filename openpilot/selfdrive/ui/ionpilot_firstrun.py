@@ -14,18 +14,14 @@ def is_unconfigured(params: Any) -> bool:
 
 
 class PhoneSetup:
-  def __init__(self, params: Any, offroad: Callable[[], bool], completed: Callable[[], bool],
+  def __init__(self, params: Any, completed: Callable[[], bool],
                lookup: Callable[[str], str | None] = iface_ipv4):
     self._params = params
-    self._offroad = offroad
     self._completed = completed
     self._lookup = lookup
 
-  def parked(self) -> bool:
-    return self._offroad() and not self._params.get_bool("IsOnroad")
-
   def eligible(self) -> bool:
-    return self.parked() and not self._completed()
+    return not self._completed()
 
   def open(self) -> bool:
     """Only a tap opens the window. Read back writes because Params can silently fail."""

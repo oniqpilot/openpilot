@@ -6,7 +6,7 @@
       "kind": "bundle",
       "source": "src/entries/road_camera.js",
       "path": "js/generated/road-camera.js",
-      "hash": "d6354c44421997c43fb7af979d4cceddea7b89b3322a746428560f30ee700ee4"
+      "hash": "0fb66b023d63f49d9d30f80f2f725549ee25c3756085279fe6cab1b364a14e04"
     },
     {
       "id": "road-camera.styles",

@@ -41,10 +41,6 @@ def parked(valid, speed, gear) -> bool:
   return valid and math.isfinite(speed) and speed <= 0 and gear == "park"
 
 
-def preview_allowed(ignition, fresh, valid, speed, gear):
-  return parked(valid, speed, gear) if fresh else not ignition
-
-
 def car_state_park_status(sm) -> bool | None:
   """Fresh Park verdict, or None if there is no current sample."""
   if not car_state_fresh(sm, time.monotonic_ns()):

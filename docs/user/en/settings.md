@@ -210,4 +210,8 @@ Defaults, ranges, and units are defined in the [settings catalog](../../../openp
 
 ## MICI flip clock
 
-The swipe panel shows the Hioniq pairing QR before initial setup and a 24-hour flip clock after setup. Turn on **Settings → Toggles → Show seconds** to display seconds. The setting defaults to off. The clock panel replaces forward video in the driving strip. The forward-camera preview remains available in device settings while parked.
+The swipe panel shows the Hioniq pairing QR before initial setup and a 24-hour flip clock after setup. Turn on **Settings → Toggles → Show seconds** to display seconds. The setting defaults to off. The clock panel replaces forward video in the driving strip. Open the front or wide camera preview from device settings at any ignition state or speed. Web preview requires permission from the device and a PIN.
+
+## Software updates
+
+Open Software Update to check for and download a release while driving. Applying the staged release and installing a required AGNOS update still require a parked or eligible ignition-off state.

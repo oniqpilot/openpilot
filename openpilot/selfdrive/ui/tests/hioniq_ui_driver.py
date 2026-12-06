@@ -109,7 +109,7 @@ def main(scenario: str) -> dict:
     gui_app.push_widget(dev)
     run()
     out["start"] = (dev._hioniq_toggle._checked, dev._hioniq_connect_btn.is_visible, params.get("HioniqBridgeToken"))
-    setup = PhoneSetup(FailingSetupParams(), lambda: True, lambda: False)
+    setup = PhoneSetup(FailingSetupParams(), lambda: False)
     out["stale_after_failure"] = (setup.open(), params.get_bool("HioniqSetupOpen"), may_run(params, running=False))
     dev._hioniq_toggle._handle_mouse_release(tap)
     run()
@@ -442,7 +442,7 @@ def drive_phone_setup(params, run, top) -> dict:
     params.remove("HasAcceptedTerms")
     params.remove("CompletedTrainingVersion")
     ip = [None]
-    setup = PhoneSetup(params, ui_state.is_offroad, record.done, lookup=lambda _: ip[0])
+    setup = PhoneSetup(params, record.done, lookup=lambda _: ip[0])
     patch.setattr(screen, "phone_setup", lambda: setup)
     patch.setattr(main_module, "IntroRecord", lambda: record)
 
@@ -803,12 +803,13 @@ def drive_update(scenario: str, params, run, top, tap) -> dict:
     layout._open_channels()
     picker = gui_app.get_active_widget()
     set_vehicle("drive")
-    # Call the handler directly before a disabled frame is drawn.
+    # Check settings callbacks immediately after shifting out of Park.
     picker._pick("release")
     layout._request("fetch")
     tap_update(layout._mode_toggle)
-    out["blocked_inputs"] = params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateMode"), signals.copy()
-    gui_app.pop_widget()
+    out["driving_inputs"] = params.get("UpdaterTargetBranch"), params.get("IonpilotUpdateMode"), signals.copy()
+    if gui_app.get_active_widget() is picker:
+      gui_app.pop_widget()
     run()
     out["drive"] = status()
 

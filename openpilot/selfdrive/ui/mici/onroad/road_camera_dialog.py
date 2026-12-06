@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from time import monotonic, monotonic_ns
+from time import monotonic
 
 import capnp
 import pyray as rl
@@ -10,8 +10,7 @@ from openpilot.common.road_camera_pairing import PAIRING_PARAM, RoadCameraPairin
 from openpilot.common.road_camera_preview import FRAME_TIMEOUT, calibrated_rpy, camera_guide_geometry
 from openpilot.common.road_camera_preview import horizon_y as horizon_y
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
-from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
-from openpilot.common.vehicle_parked import preview_allowed as preview_allowed
+from openpilot.common.vehicle_parked import car_is_unrecognized
 from openpilot.selfdrive.locationd.calibrationd import PITCH_LIMITS
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
@@ -21,7 +20,6 @@ from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 
 
-UNRECOGNIZED_NOTICE = tr_noop("Vehicle not recognized. Use this preview only while stopped.")
 WIDE_NOTICE = tr_noop("Wide camera is for reference. Use the main camera for alignment.")
 WIDE_UNAVAILABLE = tr_noop("Wide camera feed unavailable")
 CAR_SELECTION_HINT = tr_noop("No vehicle selected. Select your vehicle in the Hioniq app.")
@@ -80,13 +78,6 @@ def draw_wide_guide(rect, show_center):
 class RoadCameraDialog(NavWidget):
   _web_pairing: RoadCameraPairing | None = None
 
-  @staticmethod
-  def can_pair():
-    if car_is_unrecognized(ui_state.params):
-      return unrecognized_speed_allows_access(ui_state.sm, monotonic_ns())
-    parked = car_state_park_status(ui_state.sm)
-    return parked is True or (parked is None and not ui_state.ignition and not ui_state.started)
-
   def _stop_web_pairing(self):
     if self._web_pairing is not None:
       ui_state.params_memory.remove(PAIRING_PARAM)
@@ -95,7 +86,7 @@ class RoadCameraDialog(NavWidget):
   def _toggle_web_pairing(self):
     if self._web_pairing is not None:
       self._stop_web_pairing()
-    elif self.can_pair():
+    else:
       pairing = RoadCameraPairing.issue(pairing_time_ns(), ui_state.ignition)
       ui_state.params_memory.put(PAIRING_PARAM, asdict(pairing))
       self._web_pairing = pairing
@@ -114,19 +105,9 @@ class RoadCameraDialog(NavWidget):
     self._last_frame_at = monotonic()
     self._wide_unavailable = False
 
-  @staticmethod
-  def can_open():
-    sm = ui_state.sm
-    if car_is_unrecognized(ui_state.params):
-      return unrecognized_speed_allows_access(sm, monotonic_ns())
-    cs = sm["carState"]
-    return preview_allowed(ui_state.ignition or ui_state.started, sm.alive["carState"], sm.valid["carState"],
-                           cs.vEgo, cs.gearShifter)
-
   @classmethod
   def open(cls):
-    if cls.can_open():
-      gui_app.push_widget(cls())
+    gui_app.push_widget(cls())
 
   def __init__(self):
     super().__init__()
@@ -165,15 +146,13 @@ class RoadCameraDialog(NavWidget):
 
   def _update_state(self):
     if pairing := self._web_pairing:
-      if not self.can_pair() or not pairing.valid(pairing_time_ns(), ui_state.ignition):
+      if not pairing.valid(pairing_time_ns(), ui_state.ignition):
         self._stop_web_pairing()
       else:
         refreshed = pairing.after_session(ui_state.params_memory)
         if refreshed is not pairing:
           ui_state.params_memory.put(PAIRING_PARAM, asdict(refreshed))
           self._web_pairing = refreshed
-    if not self.can_open():
-      self._stop_preview()
     if not self._active:
       if gui_app.get_active_widget() is self:
         self._finish_dismissal()
@@ -228,8 +207,6 @@ class RoadCameraDialog(NavWidget):
     if car_is_unrecognized(ui_state.params):
       notice = rl.Rectangle(rect.x, rect.y + 44, rect.width, 47)
       rl.draw_rectangle_rec(notice, rl.Color(0, 0, 0, 220))
-      gui_label(rl.Rectangle(notice.x, notice.y, notice.width, 24), tr(UNRECOGNIZED_NOTICE),
-                font_size=13, color=rl.GOLD, alignment=TextAlignment.CENTER)
       gui_label(rl.Rectangle(notice.x, notice.y + 24, notice.width, 23), tr(CAR_SELECTION_HINT),
                 font_size=15, alignment=TextAlignment.CENTER)
 

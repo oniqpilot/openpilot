@@ -29,21 +29,34 @@ def test_guide_projects_pitch_and_centers_on_video(monkeypatch, mocker):
   assert draw_line.call_args.args[0][1] == pytest.approx(road.horizon_y(140, focal, 0.1))
 
 
-@pytest.mark.parametrize("ignition,fresh,valid,speed,gear,allowed", [
-  (False, False, False, 0, "unknown", True),
-  (True, True, True, 0, "park", True),
-  (True, True, True, 0.01, "park", False),
-  (True, True, True, 0, "drive", False),
-  (False, True, True, 0, "reverse", False),
-  (True, True, False, 0, "park", False),
-  (True, False, True, 0, "park", False),
+@pytest.mark.parametrize("ignition,fresh,valid,speed,gear", [
+  (False, False, False, 0, "unknown"),
+  (True, True, True, 0, "park"),
+  (True, True, True, 10, "park"),
+  (True, True, True, 10, "drive"),
+  (False, True, True, 0, "reverse"),
+  (True, True, False, 0, "park"),
+  (True, False, True, 0, "park"),
 ])
-def test_preview_safety(ignition, fresh, valid, speed, gear, allowed):
-  assert road.preview_allowed(ignition, fresh, valid, speed, gear) is allowed
+def test_preview_available_for_all_vehicle_states(monkeypatch, mocker, ignition, fresh, valid, speed, gear):
+  sm = Telemetry(gear)
+  sm["carState"].vEgo = speed
+  sm.valid["carState"] = valid
+  sm.alive["carState"] = fresh
+  monkeypatch.setattr(road.ui_state, "sm", sm)
+  monkeypatch.setattr(road.ui_state, "ignition", ignition)
+  monkeypatch.setattr(road.RoadCameraDialog, "__init__", lambda self: None)
+  push = mocker.patch.object(road.gui_app, "push_widget")
+  road.RoadCameraDialog.open()
+  push.assert_called_once()
+  dialog = push.call_args.args[0]
+  monkeypatch.setattr(road.ui_state, "params_memory", mocker.Mock())
+  dialog._toggle_web_pairing()
+  assert dialog._web_pairing is not None
 
 
-@pytest.mark.parametrize("unsafe", [False, True])
-def test_close_releases_camera_and_resets_param(monkeypatch, mocker, unsafe):
+@pytest.mark.parametrize("close_first", [False, True])
+def test_close_releases_camera_and_resets_param(monkeypatch, mocker, close_first):
   monkeypatch.setattr(road.NavWidget, "show_event", mocker.Mock())
   monkeypatch.setattr(road.NavWidget, "hide_event", mocker.Mock())
   monkeypatch.setattr(road, "device", mocker.Mock())
@@ -54,12 +67,8 @@ def test_close_releases_camera_and_resets_param(monkeypatch, mocker, unsafe):
   dialog.show_event()
   road.ui_state.params.put_bool.assert_called_once_with("IsDriverViewEnabled", True)
 
-  if unsafe:
-    monkeypatch.setattr(dialog, "can_open", lambda: False)
-    road.gui_app.get_active_widget.return_value = dialog
-    monkeypatch.setattr(dialog, "_finish_dismissal", road.gui_app.pop_widget)
-    dialog._update_state()
-    road.gui_app.pop_widget.assert_called_once()
+  if close_first:
+    dialog._stop_preview()
   dialog.hide_event()
 
   assert road.ui_state.params.put_bool.call_count == 2
@@ -115,37 +124,45 @@ def preview(monkeypatch, mocker):
   dialog.hide_event()
 
 
-def test_device_button_rejects_drive(monkeypatch, mocker):
+def test_device_button_allows_drive(monkeypatch, mocker):
   sm = Telemetry("drive")
   monkeypatch.setattr(road.ui_state, "sm", sm)
   monkeypatch.setattr(road.ui_state, "ignition", True)
   monkeypatch.setattr(road.RoadCameraDialog, "__init__", lambda self: None)
   push = mocker.patch.object(road.gui_app, "push_widget")
   road.RoadCameraDialog.open()
-  push.assert_not_called()
+  push.assert_called_once()
   sm["carState"].gearShifter = "park"
   road.RoadCameraDialog.open()
-  push.assert_called_once()
+  assert push.call_count == 2
 
 
-def test_mock_preview_and_pairing_follow_fresh_speed(preview, monkeypatch):
+def test_mock_preview_and_pairing_allow_motion_and_missing_state(preview, monkeypatch):
   params = road.ui_state.params
   monkeypatch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()})
   sm = road.ui_state.sm
   sm["carState"].gearShifter = "unknown"
   sm["carState"].vEgo = 0.5
-  assert preview.can_open() and preview.can_pair()
+  preview._toggle_web_pairing()
+  assert preview._web_pairing is not None
+  preview._stop_web_pairing()
   sm["carState"].vEgo = 0.51
-  assert not preview.can_open() and not preview.can_pair()
+  preview._toggle_web_pairing()
+  assert preview._web_pairing is not None
+  preview._stop_web_pairing()
   sm.logMonoTime["carState"] = time.monotonic_ns() - 300_000_000
-  assert preview.can_open() and preview.can_pair()
+  preview._toggle_web_pairing()
+  assert preview._web_pairing is not None
+  preview._stop_web_pairing()
   monkeypatch.setattr(road.ui_state, "params", {"CarParams": car.CarParams.new_message(brand="hyundai").to_bytes()})
-  assert not preview.can_open() and not preview.can_pair()
+  preview._toggle_web_pairing()
+  assert preview._web_pairing is not None
+  preview._stop_web_pairing()
   monkeypatch.setattr(road.ui_state, "params", params)
 
 
 @pytest.mark.parametrize("moving", [False, True])
-def test_auto_close_keeps_navigation_correct(preview, mocker, moving):
+def test_motion_keeps_preview_open_until_explicit_close(preview, mocker, moving):
   from openpilot.system.ui.widgets import nav_widget
 
   device_screen = object()
@@ -163,13 +180,15 @@ def test_auto_close_keeps_navigation_correct(preview, mocker, moving):
   else:
     cs.gearShifter = "drive"
   preview._update_state()
+  assert preview._active
+  app.pop_widget.assert_not_called()
   preview._handle_mouse_release(rl.Vector2(505, 20))
   assert onroad_scroll.call_count == int(moving)
   app.pop_widget.assert_called_once()
   assert stack == [device_screen]
 
 
-def test_close_while_parked_completes_delayed_onroad_navigation(preview, monkeypatch, mocker):
+def test_ignition_transition_keeps_camera_open_and_close_returns_to_device(preview, monkeypatch, mocker):
   from openpilot.selfdrive.ui.mici.layouts import main
   from openpilot.system.ui.widgets import nav_widget
 
@@ -199,9 +218,9 @@ def test_close_while_parked_completes_delayed_onroad_navigation(preview, monkeyp
   app.pop_widgets_to.assert_not_called()
   clock.return_value += main.ONROAD_DELAY
   main.MiciMainLayout._handle_transitions(layout)
-  app.pop_widgets_to.assert_called_once()
-  layout._scroll_to.assert_not_called()
-  assert preview.can_open() and preview._active and preview.is_dismissing
+  app.pop_widgets_to.assert_not_called()
+  layout._scroll_to.assert_called_once_with(layout._onroad_layout)
+  assert preview._active and not preview.is_dismissing
 
   preview._handle_mouse_release(rl.Vector2(505, 20))
 
@@ -243,10 +262,8 @@ def test_live_calibration_moves_horizon_and_tap_hides_guide(preview, mocker):
 
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("language, expected", [
-  ("ko", {"차량이 인식되지 않아 정차 여부를 확인할 수 없습니다. 정차한 상태에서만 사용하세요",
-          "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요", "웹 앞 카메라 허용"}),
-  ("en", {"Vehicle not recognized. Use this preview only while stopped.",
-          "No vehicle selected. Select your vehicle in the Hioniq app.", "Allow web camera"}),
+  ("ko", {"차량 미선택 — 하이오닉 앱에서 차량을 선택하세요", "웹 앞 카메라 허용"}),
+  ("en", {"No vehicle selected. Select your vehicle in the Hioniq app.", "Allow web camera"}),
 ])
 def test_mock_preview_draws_both_notices(preview, monkeypatch, mocker, wide, language, expected):
   translations = Multilang()
@@ -303,6 +320,8 @@ def test_web_pairing_device_opt_in_and_revoke(preview, monkeypatch, mocker):
   road.ui_state.sm["carState"].gearShifter = "drive"
   mocker.patch.object(preview, "_finish_dismissal")
   preview._update_state()
+  assert preview._web_pairing is not None
+  preview._stop_web_pairing()
   memory.remove.assert_called_with(road.PAIRING_PARAM)
   assert preview._web_pairing is None
 

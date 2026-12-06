@@ -66,6 +66,10 @@ class BigConfirmationDialog(BigDialogBase):
     self._slider.render(self._rect)
 
 
+class DeviceActionConfirmationDialog(BigConfirmationDialog):
+  """A reboot, power-off, uninstall, or calibration confirmation dismissed by driving transitions."""
+
+
 class BigInputDialog(BigDialogBase):
   BACK_TOUCH_AREA_PERCENTAGE = 0.2
   BACKSPACE_RATE = 25  # hz

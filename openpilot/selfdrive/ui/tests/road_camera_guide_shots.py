@@ -64,7 +64,6 @@ def main(output: Path, unrecognized: bool = False):
       if unrecognized:
         road.ui_state.params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
         road.ui_state.ignition = True
-        assert dialog.can_open() and dialog.can_pair()
       cases = (("preview-unrecognized", None), ("wide-preview-unrecognized", None)) if unrecognized else (
         ("guide-on-target", None), ("guide-on-calibrated", (0, 0.09, 0)), ("guide-off", None))
       for name, rpy in cases:

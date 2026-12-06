@@ -20,7 +20,7 @@ REFRESH_S = 0.5
 
 
 def phone_setup() -> PhoneSetup:
-  return PhoneSetup(ui_state.params, ui_state.is_offroad, IntroRecord().done)
+  return PhoneSetup(ui_state.params, IntroRecord().done)
 
 
 class PhoneSetupGuide(NavWidget):
@@ -35,7 +35,7 @@ class PhoneSetupGuide(NavWidget):
     self._copy = UnifiedLabel("", font_size=25, font_weight=FontWeight.MEDIUM, text_color=GREY, line_height=1.1)
     self._open_button = self._child(Button(tr("Set up on phone"), self._open, font_size=25, button_style=ButtonStyle.PRIMARY))
     self._close_button = self._child(Button(tr("Not now"), self.dismiss, font_size=24))
-    self._open_button.set_enabled(lambda: self.enabled and not self.is_dismissing and ui_state.is_offroad())
+    self._open_button.set_enabled(lambda: self.enabled and not self.is_dismissing)
     self._close_button.set_enabled(lambda: self.enabled and not self.is_dismissing)
 
   def _open(self) -> None:
@@ -71,12 +71,6 @@ class PhoneSetupGuide(NavWidget):
     self._refresh()
 
   def _update_state(self):
-    if not self._setup.parked():
-      self._qr.set_data(None)
-      if gui_app.get_active_widget() is self:
-        self._finish_dismissal()
-        self.set_enabled(False)
-      return
     super()._update_state()
     if time.monotonic() >= self._next:
       self._refresh()
@@ -114,7 +108,6 @@ class PhoneSetupButton(BigButton):
     self._next = 0.0
     self._available = False
     self.set_visible(self._visible)
-    self.set_enabled(ui_state.is_offroad)
     self.set_click_callback(self._open)
 
   def _visible(self) -> bool:

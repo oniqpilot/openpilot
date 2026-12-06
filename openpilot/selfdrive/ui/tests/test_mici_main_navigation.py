@@ -4,6 +4,7 @@ import pyray as rl
 import pytest
 
 from openpilot.selfdrive.ui.mici.layouts import main
+from openpilot.selfdrive.ui.mici.layouts.settings import device as device_settings
 from openpilot.system.ui.lib.scroll_panel2 import ScrollState
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller import Scroller
@@ -18,7 +19,6 @@ class Panel(Widget):
 def layout(monkeypatch, mocker):
   app = mocker.Mock(width=536, height=240, target_fps=60, mouse_events=[])
   app.widget_in_stack.return_value = False
-  app.pop_widgets_to.side_effect = lambda widget, callback: callback()
   monkeypatch.setattr(main, "gui_app", app)
   monkeypatch.setattr("openpilot.system.ui.widgets.scroller.gui_app", app)
   monkeypatch.setattr("openpilot.system.ui.lib.scroll_panel2.gui_app", app)
@@ -77,7 +77,7 @@ def test_clock_panel_opens_on_start_and_returns_home_from_debug(layout):
   assert scroller._visible_items == [screen._alerts_layout, screen._home_layout, screen._onroad_layout, screen._debug_layout]
   state.time = main.ONROAD_DELAY
   screen._handle_transitions()
-  app.pop_widgets_to.assert_called_once()
+  app.pop_widgets_to.assert_not_called()
   assert scroller._scrolling_to[0] == -2 * app.width
   scroller.scroll_panel.set_offset(-2 * app.width)
   scroller._layout()
@@ -148,27 +148,52 @@ def test_persisted_plot_opens_after_first_onroad_layout(layout):
   assert scroller._scrolling_to[0] == -3 * app.width
 
 
-def test_late_settings_dismissal_cannot_scroll_to_hidden_onroad_panel(layout):
+def test_settings_stay_open_through_ignition_and_motion(layout):
   screen, scroller, state, app = layout
   state.params.get_int.return_value = 0
   state.params.get_bool.return_value = False
-  app.pop_widgets_to.side_effect = None
   app.push_widget(screen._settings_layout)
   state.started = True
   screen._handle_transitions()
   scroller._layout()
   state.time = main.ONROAD_DELAY
   screen._handle_transitions()
-  app.pop_widgets_to.assert_called_once()
-  callback = app.pop_widgets_to.call_args.args[1]
+  app.pop_widgets_to.assert_not_called()
+  assert scroller._scrolling_to[0] == -2 * app.width
+
+  state.sm["carState"].standstill = True
+  screen._handle_transitions()
+  state.sm["carState"].standstill = False
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_not_called()
 
   state.started = False
   screen._handle_transitions()
   scroller._layout()
   assert screen._onroad_layout.rect.x == app.width
-  callback()
   assert not scroller.is_auto_scrolling
   assert scroller.scroll_panel.get_offset() == -2 * app.width
+
+
+@pytest.mark.parametrize("transition", ["ignition", "motion"])
+def test_device_action_confirmation_closes_on_driving_transition(layout, transition):
+  screen, scroller, state, app = layout
+  state.params.get_int.return_value = 0
+  state.params.get_bool.return_value = False
+  state.started = True
+  state.sm["carState"].standstill = True
+  screen._handle_transitions()
+  scroller._layout()
+
+  if transition == "motion":
+    state.time = main.ONROAD_DELAY
+    screen._handle_transitions()
+    state.sm["carState"].standstill = False
+  else:
+    state.time = main.ONROAD_DELAY
+  app.get_active_widget.return_value = object.__new__(main.DeviceActionConfirmationDialog)
+  screen._handle_transitions()
+  app.pop_widgets_to.assert_called_once()
 
 
 def test_ignition_off_settles_on_home_during_fling(layout, monkeypatch):
@@ -237,3 +262,29 @@ def test_qr_clock_panel_does_no_work_outside_viewport(layout, mocker, started):
   scroller._layout()
   scroller._render_item(panel)
   render.assert_called_once()
+
+
+def test_training_review_closes_onroad(monkeypatch, mocker):
+  app = mocker.Mock()
+  device = mocker.Mock()
+  state = mocker.Mock()
+  monkeypatch.setattr(device_settings, "gui_app", app)
+  monkeypatch.setattr(device_settings, "device", device)
+  monkeypatch.setattr(device_settings, "ui_state", state)
+  mocker.patch.object(device_settings.TrainingGuide, "show_event")
+  mocker.patch.object(device_settings.TrainingGuide, "hide_event")
+  guide = object.__new__(device_settings.ReviewTrainingGuide)
+  guide._return_to_settings = mocker.Mock()
+  guide.show_event()
+  tick = app.add_nav_stack_tick.call_args.args[0]
+
+  state.is_offroad.return_value = True
+  tick()
+  guide._return_to_settings.assert_not_called()
+  state.is_offroad.return_value = False
+  tick()
+  guide._return_to_settings.assert_called_once_with()
+
+  guide.hide_event()
+  app.remove_nav_stack_tick.assert_called_once_with(tick)
+  state.params.put_bool_nonblocking.assert_called_once_with("IsDriverViewEnabled", False)

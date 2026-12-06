@@ -67,6 +67,9 @@ def test_restart_rebuilds_interrupted_overlay_and_keeps_completed_stage(tmp_path
 
 def test_interrupted_agnos_flash_clears_update_alert(monkeypatch):
   from openpilot.system.hardware.tici import agnos
+  from openpilot.selfdrive.hioniq import parked_update
+  from openpilot.cereal import messaging
+  from types import SimpleNamespace
 
   params = Params()
   alert = "Offroad_NeosUpdate"
@@ -75,6 +78,8 @@ def test_interrupted_agnos_flash_clears_update_alert(monkeypatch):
   monkeypatch.setattr(updated, "run", lambda *_: "new\nagnos.json")
   monkeypatch.setattr(updated, "set_consistent_flag", lambda _: None)
   monkeypatch.setattr(agnos, "get_target_slot_number", lambda: 1)
+  monkeypatch.setattr(messaging, "SubMaster", lambda _: SimpleNamespace(update=lambda timeout: None))
+  monkeypatch.setattr(parked_update, "update_allowed", lambda *_: True)
 
   def interrupt_flash(manifest, slot, _logger):
     assert manifest == f"{updated.OVERLAY_MERGED}/agnos.json" and slot == 1

@@ -57,12 +57,12 @@ def test_state_and_cars_read_the_real_params():
   assert rig.request("GET", "/setup/cars")[1]["makers"]["Kia"] == ["Kia EV6 2022"]
 
 
-def test_onroad_refuses_and_writes_nothing_to_the_real_params():
+def test_onroad_setup_writes_to_the_real_params():
   rig = device()
   Params().put_bool("IsOnroad", True)
-  assert rig.apply() == (409, {"error": "onroad"})
-  assert Params().get("CarSelected3") == "MOCK"
-  assert Params().get("LanguageSetting") != GOOD["language"]
+  assert rig.apply() == (200, {"ok": True, "written": WRITTEN})
+  assert Params().get("CarSelected3") == HKG
+  assert Params().get("LanguageSetting") == GOOD["language"]
 
 
 def test_the_window_key_is_not_persistent_and_the_gate_reads_the_real_keys():
@@ -72,9 +72,9 @@ def test_the_window_key_is_not_persistent_and_the_gate_reads_the_real_keys():
   params.put_bool("HioniqBridgeEnabled", True)
   gate = managed_processes["hioniq_setupd"]
   cp = car.CarParams.new_message()
-  assert gate.should_run(False, params, cp) and not gate.should_run(True, params, cp)
+  assert gate.should_run(False, params, cp) and gate.should_run(True, params, cp)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
-  assert params.get_bool("HioniqSetupOpen") is False and not gate.should_run(False, params, cp)
+  assert params.get_bool("HioniqSetupOpen") is True and gate.should_run(True, params, cp)
   params.put_bool("HioniqSetupOpen", True)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   assert params.get_bool("HioniqSetupOpen") is False

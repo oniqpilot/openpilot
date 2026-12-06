@@ -123,12 +123,12 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
     stripMaker: (full, maker) => full.slice(maker.length + 1),
     setParam: async (name, value) => {
       calls.push([name, value]);
-      if (blocked) throw Object.assign(new Error("주차 후 시동을 꺼 주세요."), { status: 409 });
+      if (blocked) throw Object.assign(new Error("지원하는 연결 방식을 선택하세요."), { status: 400 });
     },
     fetch: async (url, options) => {
       calls.push([url, JSON.parse(options.body)]);
-      return { ok: !blocked, status: blocked ? 409 : 200,
-        json: async () => blocked ? { error: "주차 후 시동을 꺼 주세요." } : { ok: true } };
+      return { ok: !blocked, status: blocked ? 400 : 200,
+        json: async () => blocked ? { error: "지원하는 연결 방식을 선택하세요." } : { ok: true } };
     },
     applyCurrentCarLabel: label => calls.push(["label", label]),
     setTimeout: callback => timers.push(callback),
@@ -201,7 +201,7 @@ test("a rejected final apply stays on connection selection and allows retry", as
   assert.deepEqual(picker.calls, []);
   await picker.click("[data-preset]");
   assert.equal(picker.screen(), "control");
-  assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "주차 후 시동을 꺼 주세요.");
+  assert.equal(picker.deck.querySelector(".intro-error")?.textContent, "지원하는 연결 방식을 선택하세요.");
   assert.equal(picker.deck.querySelector("[data-preset]")?.disabled, false);
   assert.deepEqual(picker.calls, [["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }]]);
 });

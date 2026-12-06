@@ -14,10 +14,8 @@ from aiohttp import WSMsgType, web
 
 from openpilot.common.road_camera_pairing import FAILURES_PARAM, PARAMS_PATH, RoadCameraPairing, pairing_attempts, pairing_time_ns
 from openpilot.common.road_camera_preview import FRAME_TIMEOUT, WIDE_UNAVAILABLE, calibrated_rpy, guide_geometry
-from openpilot.common.vehicle_parked import CAR_STATE_MAX_AGE_NS, car_is_unrecognized, preview_allowed, unrecognized_speed_allows_access
+from openpilot.common.vehicle_parked import car_is_unrecognized
 
-PARK_REQUIRED = "영상이 중지되었습니다. 차량을 완전히 정차하고 기어를 P에 놓은 뒤 다시 연결하세요."
-STOP_REQUIRED = "영상이 중지되었습니다. 차량을 완전히 정차한 뒤 다시 연결하세요."
 CAMERA_UNAVAILABLE = "앞 카메라 영상을 받을 수 없습니다. 기기가 대기 중이라면 기기에서 앞 카메라 미리보기를 먼저 여세요."
 PAIRING_REQUIRED = "기기에서 웹 앞 카메라를 허용한 뒤 PIN을 확인하세요."
 PROTOCOL = "road-camera-v2"
@@ -47,7 +45,7 @@ def state_is_fresh(sm, service, now_ns, max_age_ns):
   return sm.seen[service] and 0 <= now_ns - sm.logMonoTime[service] <= max_age_ns
 
 
-def can_stream(sm, now_ns, boot_ns, pairing=None, *, unrecognized=False):
+def can_stream(sm, now_ns, boot_ns, pairing=None):
   # pandad publishes in boot time; hardwared and card use Python monotonic time.
   for service, clock, age in (("pandaStates", boot_ns, 500_000_000), ("deviceState", now_ns, 1_500_000_000)):
     if not state_is_fresh(sm, service, clock, age) or not sm.valid[service]:
@@ -59,20 +57,12 @@ def can_stream(sm, now_ns, boot_ns, pairing=None, *, unrecognized=False):
   ignition = any(panda.ignitionLine or panda.ignitionCan for panda in pandas)
   if pairing is not None and pairing.ignition is not ignition:
     return False
-  if unrecognized:
-    return unrecognized_speed_allows_access(sm, now_ns)
-  car = sm["carState"]
-  if state_is_fresh(sm, "carState", now_ns, CAR_STATE_MAX_AGE_NS):
-    return preview_allowed(ignition, True, sm.valid["carState"], car.vEgo, car.gearShifter)
-
-  # After receiving any carState, losing that signal always ends this session.
-  return preview_allowed(ignition or sm["deviceState"].started or sm.seen["carState"],
-                         False, False, 0, "")
+  return True
 
 
 def make_subscriber():
   from openpilot.cereal import messaging
-  return messaging.SubMaster(["carState", "deviceState", "pandaStates", "liveCalibration", "roadCameraState"])
+  return messaging.SubMaster(["deviceState", "pandaStates", "liveCalibration", "roadCameraState"])
 
 
 def saved_calibration(params):
@@ -89,14 +79,13 @@ def saved_calibration(params):
   return None
 
 
-def stream_error(sm, params, pairing, vehicle_params):
+def stream_error(sm, params, pairing):
   if (pairing != RoadCameraPairing.read(params) or not pairing.valid(pairing_time_ns(), pairing.ignition)
       or not pairing.owner_alive()):
     return PAIRING_REQUIRED
   sm.update(0)
-  unrecognized = car_is_unrecognized(vehicle_params)
-  if not can_stream(sm, time.monotonic_ns(), time.clock_gettime_ns(PANDA_CLOCK), pairing, unrecognized=unrecognized):
-    return STOP_REQUIRED if unrecognized else PARK_REQUIRED
+  if not can_stream(sm, time.monotonic_ns(), time.clock_gettime_ns(PANDA_CLOCK), pairing):
+    return PAIRING_REQUIRED
   return None
 
 
@@ -211,13 +200,13 @@ async def ws_road_camera(request):
     done, _ = await asyncio.wait({reader}, timeout=0.65)
     if done:
       return ws
-    if error := stream_error(sm, params, pairing, vehicle_params):
+    if error := stream_error(sm, params, pairing):
       await status(ws, error, unrecognized=car_is_unrecognized(vehicle_params))
       return ws
     last_guide = None
     pending_camera = camera
     while True:
-      if error := stream_error(sm, params, pairing, vehicle_params):
+      if error := stream_error(sm, params, pairing):
         await status(ws, error)
         break
       if pending_camera is not None:
@@ -247,7 +236,7 @@ async def ws_road_camera(request):
           process = frame = None
           pending_camera = selected
           continue
-      if error := stream_error(sm, params, pairing, vehicle_params):
+      if error := stream_error(sm, params, pairing):
         await status(ws, error)
         break
       if frame is not None and (time.monotonic() - last_frame > FRAME_TIMEOUT or
@@ -270,7 +259,7 @@ async def ws_road_camera(request):
         if guide != last_guide:
           await asyncio.wait_for(ws.send_json({"type": "guide", **guide}), 0.3)
           last_guide = guide
-        if error := stream_error(sm, params, pairing, vehicle_params):
+        if error := stream_error(sm, params, pairing):
           await status(ws, error)
           break
         await asyncio.wait_for(ws.send_bytes(jpeg), 0.3)

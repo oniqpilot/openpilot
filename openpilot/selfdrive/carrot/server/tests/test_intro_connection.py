@@ -72,7 +72,6 @@ def store(monkeypatch, definitions, tmp_path):
   monkeypatch.setattr(routes, "HAS_PARAMS", True)
   monkeypatch.setattr(routes, "Params", lambda: fake)
   monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: object() if car == cars.IONIQ9 else None)
-  monkeypatch.setattr(routes, "_car_selection_error", lambda request: None)
   monkeypatch.setattr(routes, "get_settings_cached", lambda: ({}, {}, definitions, []))
   monkeypatch.setattr(routes, "put_typed", fake.write)
   monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: None)
@@ -209,14 +208,21 @@ async def test_invalid_preset_value_writes_nothing(monkeypatch, store):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("car", "preset", "guard", "expected"), [
-  ("Hyundai Ioniq 5", "radar_long", None, 400),
-  ("Hyundai Ioniq 9", "camera_long", None, 400),
-  ("Hyundai Ioniq 9", "stock", None, 400),
-  ("Hyundai Ioniq 9", "radar_long", "ignition on", 409),
+@pytest.mark.parametrize(("car", "preset"), [
+  ("Hyundai Ioniq 5", "radar_long"),
+  ("Hyundai Ioniq 9", "camera_long"),
+  ("Hyundai Ioniq 9", "stock"),
 ])
-async def test_rejected_selection_writes_nothing(monkeypatch, store, car, preset, guard, expected):
-  monkeypatch.setattr(routes, "_car_selection_error", lambda request: guard)
+async def test_rejected_selection_writes_nothing(store, car, preset):
   status, _ = await apply(car=car, preset=preset)
-  assert status == expected
+  assert status == 400
   assert not store.writes
+
+
+@pytest.mark.asyncio
+async def test_valid_selection_saves_with_ignition_on(store):
+  store.values["IsOnroad"] = True
+  status, _ = await apply(car="Hyundai Ioniq 9", preset="radar_long")
+  assert status == 200
+  assert store.values["CarSelected3"] == "Hyundai Ioniq 9"
+  assert store.values["IsOnroad"] is True

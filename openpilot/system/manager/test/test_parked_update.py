@@ -90,8 +90,8 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
 
   def may_run(sm, ui_running=True, started=True, offroad_source_ok=False):
     status = car_state_park_status(sm)
-    active = parked_update.parked_screen_active(params, ui_running, status is True)
-    return enable_updated(started, params, cp, parked_session=active, parked_status=status, offroad_source_ok=offroad_source_ok)
+    active = parked_update.update_screen_active(params, ui_running)
+    return enable_updated(started, params, cp, screen_active=active, parked_status=status, offroad_source_ok=offroad_source_ok)
 
   assert may_run(parked, started=False, offroad_source_ok=True)
   unsafe = car_state("drive", valid=False)
@@ -104,8 +104,8 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   assert not may_run(parked)
   screen.update(True, now)
   assert may_run(parked)
-  assert not may_run(moving)
-  assert not may_run(car_state(stamp=1))
+  assert may_run(moving)
+  assert may_run(car_state(stamp=1))
   screen.update(True, now + 499)
   assert params.get(parked_update.SCREEN_KEY) == now
   now += 500
@@ -289,7 +289,7 @@ def test_manager_mock_updater_and_reboot(run_manager, monkeypatch, tmp_path, sta
     return device_snapshot(started=started, ignition_on=ignition_on, danger=not started,
                            gear="unknown", speed=speed, car_stamp=age, panda_stamp=panda_stamp)
 
-  assert run_manager(lambda: device_snapshot(started=True, ignition_on=True), mock_snapshot, ui_running=True) == [False, allowed]
+  assert run_manager(lambda: device_snapshot(started=True, ignition_on=True), mock_snapshot, ui_running=True) == [False, True]
   assert params.get(parked_update.APPLY_KEY) is None
   assert params.get_bool("DoReboot") is allowed
   assert (finalized / staged_record.APPROVAL).exists() is allowed
@@ -306,3 +306,14 @@ def test_manager_thermal_fault_waits_for_confirmed_ignition_off(run_manager):
     lambda: device_snapshot(car_valid=False, car_stamp=1),
   )
   assert decisions == [False, False, False, False, False, True]
+
+
+def test_os_flash_revokes_screen_permission_on_motion(tmp_path):
+  params = Params(str(tmp_path))
+  params.put("SoftwareMenu", 1)
+  cp = car.CarParams.new_message()
+  assert enable_updated(True, params, cp, screen_active=True, parked_status=False)
+  params.put("Offroad_NeosUpdate", {"text": "OS update"})
+  assert enable_updated(True, params, cp, screen_active=True, parked_status=True)
+  assert not enable_updated(True, params, cp, screen_active=True, parked_status=False)
+  assert not enable_updated(True, params, cp, screen_active=True, parked_status=None)

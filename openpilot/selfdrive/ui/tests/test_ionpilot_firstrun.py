@@ -39,7 +39,7 @@ def test_only_consent_opens_the_setup_window_and_qr_reuses_the_pairing_token(tmp
   params = CountingParams()
   record = IntroRecord(str(tmp_path / "intro.json"))
   addresses = ["192.168.1.7"]
-  setup = PhoneSetup(params, lambda: True, record.done, lookup=lambda _: addresses[0])
+  setup = PhoneSetup(params, record.done, lookup=lambda _: addresses[0])
   assert setup.eligible() and not setup.active()
   assert params.window_writes == 0 and not params.get_bool("HioniqBridgeEnabled")
   assert setup.open() and setup.active()
@@ -54,20 +54,20 @@ def test_only_consent_opens_the_setup_window_and_qr_reuses_the_pairing_token(tmp
   assert setup.qr() is None
 
 
-@pytest.mark.parametrize(("ui_offroad", "manager_onroad"), [(False, False), (True, True)])
-def test_phone_setup_refuses_onroad_from_either_signal(ui_offroad, manager_onroad):
+@pytest.mark.parametrize("manager_onroad", [False, True])
+def test_phone_setup_allows_consent_in_either_ignition_state(manager_onroad):
   params = CountingParams()
   params.put_bool("IsOnroad", manager_onroad)
-  setup = PhoneSetup(params, lambda: ui_offroad, lambda: False)
-  assert not setup.open()
-  assert params.window_writes == 0 and not params.get_bool("HioniqBridgeEnabled")
-  assert not params.get("HioniqBridgeToken")
+  setup = PhoneSetup(params, lambda: False)
+  assert setup.open() and setup.active()
+  assert params.window_writes == 1 and params.get_bool("HioniqBridgeEnabled")
+  assert params.get("HioniqBridgeToken")
 
 
 def test_completed_setup_is_hidden_and_a_wipe_makes_it_available_again(tmp_path):
   params = CountingParams()
   record = IntroRecord(str(tmp_path / "intro.json"))
-  setup = PhoneSetup(params, lambda: True, record.done)
+  setup = PhoneSetup(params, record.done)
   record.mark()
   assert not setup.eligible() and not setup.open()
   assert params.window_writes == 0
@@ -82,7 +82,7 @@ def test_unpersisted_window_never_enables_the_bridge(bridge_was_enabled):
   params.put_bool("HioniqBridgeEnabled", bridge_was_enabled)
   params.ignore_window = True
   params.ignored_bridge_values.add(False)
-  setup = PhoneSetup(params, lambda: True, lambda: False)
+  setup = PhoneSetup(params, lambda: False)
   assert not setup.open() and not setup.active()
   assert params.window_writes == 1
   assert params.get_bool("HioniqBridgeEnabled") is bridge_was_enabled
@@ -91,22 +91,22 @@ def test_unpersisted_window_never_enables_the_bridge(bridge_was_enabled):
 def test_unpersisted_bridge_enable_closes_the_verified_window():
   params = CountingParams()
   params.ignored_bridge_values.add(True)
-  setup = PhoneSetup(params, lambda: True, lambda: False)
+  setup = PhoneSetup(params, lambda: False)
   assert not setup.open() and not setup.active()
   assert params.window_writes == 2
   assert not params.get_bool("HioniqSetupOpen")
 
 
-def test_onroad_transition_during_bridge_enable_rolls_back_setup():
-  class OnroadDuringEnable(CountingParams):
+def test_window_closure_during_bridge_enable_rolls_back_setup():
+  class CloseDuringEnable(CountingParams):
     def put_bool(self, key, value):
       super().put_bool(key, value)
       if key == "HioniqBridgeEnabled" and value:
         self.params.put_bool("IsOnroad", True)
         self.params.put_bool("HioniqSetupOpen", False)
 
-  params = OnroadDuringEnable()
-  setup = PhoneSetup(params, lambda: True, lambda: False)
+  params = CloseDuringEnable()
+  setup = PhoneSetup(params, lambda: False)
   assert not setup.open() and not setup.active()
   assert params.get_bool("IsOnroad")
   assert not params.get_bool("HioniqSetupOpen")
@@ -145,7 +145,7 @@ def test_bridge_operations_wait_for_setup_rollback(monkeypatch, pause_before_wri
   if operation != "web":
     other_params.ignored_bridge_values.add(True)
   monkeypatch.setattr(web_params, "Params", lambda: other_params)
-  setup = PhoneSetup(params, lambda: True, lambda: False)
+  setup = PhoneSetup(params, lambda: False)
 
   def change_bridge():
     operation_started.set()

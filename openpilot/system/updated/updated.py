@@ -237,7 +237,6 @@ source launch_env.sh && printf '%s\n%s' "$AGNOS_VERSION" "$AGNOS_MANIFEST_PATH"
   set_consistent_flag(False)
 
   cloudlog.info(f"Beginning background installation for AGNOS {updated_version}")
-  set_offroad_alert("Offroad_NeosUpdate", True)
 
   if not staged_manifest:
     staged_manifest = "openpilot/system/hardware/tici/agnos.json"
@@ -254,6 +253,18 @@ source launch_env.sh && printf '%s\n%s' "$AGNOS_VERSION" "$AGNOS_MANIFEST_PATH"
   print(f"[agnos] manifest_path: {manifest_path}", flush=True)
   target_slot_number = get_target_slot_number()
   try:
+    set_offroad_alert("Offroad_NeosUpdate", True)
+    params = Params()
+    if params.get("Offroad_NeosUpdate") is None:
+      raise RuntimeError("AGNOS 설치 상태를 기록할 수 없습니다.")
+    # Manager revokes the update-screen permission while this alert marks an OS flash.
+    # Publish the marker before sampling so motion cannot gain admission through the screen lease.
+    from openpilot.cereal import messaging
+    from openpilot.selfdrive.hioniq.parked_update import update_allowed
+    sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
+    sm.update(1000)
+    if not update_allowed(sm, params):
+      raise RuntimeError("AGNOS를 설치하려면 주차해야 합니다.")
     flash_agnos_update(manifest_path, target_slot_number, cloudlog)
   finally:
     set_offroad_alert("Offroad_NeosUpdate", False)
@@ -499,6 +510,9 @@ def main() -> None:
       fcntl.flock(ov_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as e:
       raise RuntimeError("couldn't get overlay lock; is another instance running?") from e
+
+    # A terminated flash leaves its marker fail-closed until a safely admitted restart owns the lock.
+    set_offroad_alert("Offroad_NeosUpdate", False)
 
     # Set low io priority
     proc = psutil.Process()

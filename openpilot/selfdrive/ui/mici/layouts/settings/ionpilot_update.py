@@ -329,8 +329,6 @@ class UpdateModeToggle(BigMultiToggle):
     self.set_value(self._options[MANUAL if ui_state.params.get("IonpilotUpdateMode") == MANUAL else AUTO])
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
-    if not update_allowed():
-      return
     super()._handle_mouse_release(mouse_pos)
     ui_state.params.put("IonpilotUpdateMode", self._options.index(self.value))
 
@@ -357,14 +355,13 @@ class _ChannelPicker(NavScroller):
     self._buttons = {}
     for branch in CHANNEL_BRANCHES:
       button = _HangulButton(channel_name(branch), tr("current channel") if branch == current else "")
-      button.set_enabled(update_allowed)
       button.set_click_callback(lambda branch=branch: self._pick(branch))
       self._buttons[branch] = button
     self._scroller.add_widgets(list(self._buttons.values()))
 
   def _pick(self, choice: str):
     branch = channel_branch(choice)
-    if branch is None or not update_allowed():
+    if branch is None:
       return
     blocker = self._on_pick(branch)  # written now; why updated cannot check it opens once the picker is gone
     self.dismiss(lambda: blocker is not None and gui_app.push_widget(BigDialog("", blocker)))
@@ -392,8 +389,7 @@ class IonpilotUpdateLayout(NavScroller):
     self._channel_btn._sub_label.set_font_size(28)
     self._channel_btn.set_click_callback(self._open_channels)
 
-    for item in (self._check_btn, self._fetch_btn, self._reboot_btn, self._mode_toggle, self._channel_btn):
-      item.set_enabled(update_allowed)
+    self._reboot_btn.set_enabled(update_allowed)
 
     self._lease = UpdateScreenLease(screen_params())
     self._pending: PendingRequest | None = None
@@ -414,8 +410,6 @@ class IonpilotUpdateLayout(NavScroller):
     self._show(current_view(self._pending))
 
   def _request(self, kind: str):
-    if not update_allowed():
-      return
     blocker = self._blocker()
     if blocker is not None:
       gui_app.push_widget(BigDialog("", blocker))
@@ -431,8 +425,6 @@ class IonpilotUpdateLayout(NavScroller):
 
   def _set_channel(self, branch: str) -> str | None:
     """Returns why updated cannot check the new pick now; the pick stands either way."""
-    if not update_allowed():
-      return None
     # the stock slot, as the stock selector and carrot web write it; the manager and updated adopt it
     ui_state.params.put("UpdaterTargetBranch", branch)
     self._refresh_settings()  # the row shows the choice at once, not at the next poll
@@ -448,8 +440,7 @@ class IonpilotUpdateLayout(NavScroller):
       self._show(current_view(self._pending))
 
   def _open_channels(self):
-    if update_allowed():
-      gui_app.push_widget(_ChannelPicker(self._current_branch(), self._set_channel))
+    gui_app.push_widget(_ChannelPicker(self._current_branch(), self._set_channel))
 
   @staticmethod
   def _current_branch() -> str:
@@ -461,8 +452,7 @@ class IonpilotUpdateLayout(NavScroller):
     self._channel_btn.set_value(channel_value(shown_pick(ui_state.params, DEVICE_TYPE)))
 
   def _update_state(self):
-    self._lease.update(not self.is_dismissing and parked_update.update_park_status(ui_state.sm, ui_state.params) is True,
-                       monotonic_ms())
+    self._lease.update(not self.is_dismissing, monotonic_ms())
     super()._update_state()
     if self._pending is not None and not self._pending.responded:
       # every frame until updated picks it up: a quick check could start and finish between two polls
@@ -478,7 +468,7 @@ class IonpilotUpdateLayout(NavScroller):
 
   def show_event(self):
     super().show_event()
-    self._lease.update(parked_update.update_park_status(ui_state.sm, ui_state.params) is True, monotonic_ms())
+    self._lease.update(True, monotonic_ms())
     self._follow_pending()  # a pass may have finished while the screen was away
     self._show(current_view(self._pending))
     self._refresh_settings()

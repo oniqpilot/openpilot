@@ -48,12 +48,12 @@ class VehicleState:
 
 @pytest.mark.parametrize("speed,gear,valid,age,allowed", [
   (0, "park", True, 0, True),
-  (0.01, "park", True, 0, False),
-  (0, "drive", True, 0, False),
-  (0, "park", False, 0, False),
-  (0, "park", True, 300_000_000, False),
-  (0, "park", True, -1, False),
-  (float("-inf"), "park", True, 0, False),
+  (0.01, "park", True, 0, True),
+  (0, "drive", True, 0, True),
+  (0, "park", False, 0, True),
+  (0, "park", True, 300_000_000, True),
+  (0, "park", True, -1, True),
+  (float("-inf"), "park", True, 0, True),
 ])
 def test_gate(speed, gear, valid, age, allowed):
   sm = VehicleState()
@@ -67,7 +67,7 @@ def test_gate(speed, gear, valid, age, allowed):
 
 @pytest.mark.parametrize("speed,valid,age,allowed", [
   (0.5, True, 0, True),
-  (0.51, True, 0, False),
+  (0.51, True, 0, True),
   (1., False, 0, True),
   (1., True, 300_000_000, True),
 ])
@@ -78,8 +78,8 @@ def test_mock_gate(speed, valid, age, allowed):
   sm.valid["carState"] = valid
   sm.car_age_ns = age
   sm.update(0)
-  assert road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"], unrecognized=True) is allowed
-  assert not road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"] + 600_000_000, unrecognized=True)
+  assert road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"]) is allowed
+  assert not road_camera.can_stream(sm, sm.logMonoTime["deviceState"], sm.logMonoTime["pandaStates"] + 600_000_000)
 
 
 def test_idle_needs_current_device_and_ignition_evidence():
@@ -87,9 +87,9 @@ def test_idle_needs_current_device_and_ignition_evidence():
   now = sm.logMonoTime["deviceState"]
   boot = sm.logMonoTime["pandaStates"]
   sm.seen["carState"] = False
-  assert not road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
+  assert road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
   sm["pandaStates"][0].ignitionLine = False
-  assert not road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
+  assert road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
   sm["deviceState"].started = False
   assert road_camera.can_stream(sm, now, sm.logMonoTime["pandaStates"])
   assert not road_camera.can_stream(sm, now, boot + 600_000_000)
@@ -315,7 +315,7 @@ async def start_fake_camera(_camera):
 
 
 @pytest.mark.parametrize("camera", ["road", "wide"])
-@pytest.mark.parametrize("action", ["denied", "shift", "stale", "ignition", "revoked", "expiry", "close", "shutdown"])
+@pytest.mark.parametrize("action", ["moving", "shift", "stale", "ignition", "revoked", "expiry", "close", "shutdown"])
 def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
   async def exercise():
     sm = VehicleState()
@@ -332,7 +332,7 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
       return worker
 
     monkeypatch.setattr(road_camera, "start_camera", start)
-    if action == "denied":
+    if action == "moving":
       sm["carState"].vEgo = 1
 
     app = web.Application()
@@ -340,12 +340,6 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
     async with TestClient(TestServer(app)) as client, client.ws_connect(f"/ws/camera/{camera}", protocols=protocols) as ws:
       await send_proof(ws, pairing.pin, await read_challenge(ws))
       assert (await ws.receive_json(timeout=2))["type"] == "status"
-      if action == "denied":
-        assert (await ws.receive_json(timeout=2))["message"] == road_camera.PARK_REQUIRED
-        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
-        assert workers == []
-        return
-
       assert (await ws.receive_json(timeout=2))["type"] == "status"
       guide = await ws.receive_json(timeout=2)
       assert guide["type"] == "guide"
@@ -358,22 +352,22 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
       assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
       assert len(workers) == 1
       assert not workers[0].stopped.is_set()
-      if action in ("shift", "stale", "ignition", "revoked", "expiry"):
-        if action == "shift":
-          sm["carState"].gearShifter = "drive"
-        elif action == "stale":
-          sm.car_age_ns = 300_000_000
-        elif action == "ignition":
+      if action in ("ignition", "revoked", "expiry"):
+        if action == "ignition":
           sm["pandaStates"][0].ignitionLine = False
         elif action == "revoked":
           pairing_store.pop(PAIRING_PARAM)
         else:
           current_clock = pairing_time_ns()
           monkeypatch.setattr(road_camera, "pairing_time_ns", lambda: current_clock + 601_000_000_000)
-        expected = road_camera.PAIRING_REQUIRED if action in ("revoked", "expiry") else road_camera.PARK_REQUIRED
-        assert (await ws.receive_json(timeout=2))["message"] == expected
+        assert (await ws.receive_json(timeout=2))["message"] == road_camera.PAIRING_REQUIRED
         assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
-      elif action == "close":
+      elif action in ("shift", "stale", "moving", "close"):
+        sm["carState"].gearShifter = "drive"
+        sm["carState"].vEgo = 10
+        sm.car_age_ns = 300_000_000
+        workers[0].stdout.feed_data(struct.pack(">I", 14) + b"synthetic jpeg")
+        assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
         await ws.close()
       else:
         await road_camera.stop_stream(app)
@@ -385,7 +379,7 @@ def test_camera_websocket_lifecycle(monkeypatch, pairing_store, action, camera):
 
 @pytest.mark.parametrize("camera", ["road", "wide"])
 @pytest.mark.parametrize("moving_at_start", [False, True])
-def test_mock_stream_warns_and_stops_on_movement(monkeypatch, pairing_store, camera, moving_at_start):
+def test_mock_stream_warns_and_continues_on_movement(monkeypatch, pairing_store, camera, moving_at_start):
   async def exercise():
     sm = VehicleState()
     sm["carState"].gearShifter = "unknown"
@@ -393,7 +387,12 @@ def test_mock_stream_warns_and_stops_on_movement(monkeypatch, pairing_store, cam
     sm["carState"].vEgo = 0.51
     pairing = enable_pairing(pairing_store)
     monkeypatch.setattr(road_camera, "make_subscriber", lambda: sm)
-    monkeypatch.setattr(road_camera, "start_camera", start_fake_camera)
+    worker = CameraProcess()
+
+    async def start(_camera):
+      return worker
+
+    monkeypatch.setattr(road_camera, "start_camera", start)
     app = web.Application()
     with pytest.warns(web.NotAppKeyWarning):
       app["params"] = {"CarParams": car.CarParams.new_message(brand="mock").to_bytes()}
@@ -401,18 +400,14 @@ def test_mock_stream_warns_and_stops_on_movement(monkeypatch, pairing_store, cam
     async with TestClient(TestServer(app)) as client, client.ws_connect(f"/ws/camera/{camera}", protocols=(road_camera.PROTOCOL,)) as ws:
       await send_proof(ws, pairing.pin, await read_challenge(ws))
       assert (await ws.receive_json(timeout=2))["unrecognized"] is True
-      if moving_at_start:
-        denied = await ws.receive_json(timeout=2)
-        assert (denied["message"], denied["unrecognized"]) == (road_camera.STOP_REQUIRED, True)
-        assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
-        return
       assert (await ws.receive_json(timeout=2))["unrecognized"] is True
       assert (await ws.receive_json(timeout=2))["unrecognized"] is True
       assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
       sm.valid["carState"] = True
       sm["carState"].vEgo = 0.51
-      assert (await ws.receive_json(timeout=2))["message"] == road_camera.STOP_REQUIRED
-      assert (await ws.receive(timeout=2)).type == WSMsgType.CLOSE
+      worker.stdout.feed_data(struct.pack(">I", 14) + b"synthetic jpeg")
+      assert await ws.receive_bytes(timeout=2) == b"synthetic jpeg"
+      await ws.close()
 
   asyncio.run(exercise())
 
