@@ -31,7 +31,10 @@ CarrotIntro.register({
       cta.disabled = true;
 
       try {
-        if (ctx.preset && !ctx.restored) await CarrotIntroApi.applyPreset(ctx.preset);
+        if (ctx.preset && !ctx.restored) {
+          const saved = await CarrotIntroApi.applyPreset(ctx.preset);
+          ctx.offerLinkCheck ||= saved?.offerLinkCheck === true;
+        }
         await CarrotIntroApi.complete(ctx.restored ? "restored_file" : "user_finished");
       } catch (err) {
         /* 완료 기록에 실패하면 다음 접속에 인트로가 또 뜬다.
@@ -42,7 +45,8 @@ CarrotIntro.register({
         return;
       }
 
-      CarrotIntroShell.finish();
+      if (ctx.offerLinkCheck) CarrotIntroShell.goTo("linkCheckOffer");
+      else CarrotIntroShell.finish();
     });
   },
 });

@@ -100,7 +100,7 @@ globalThis.CarrotIntroShell = (() => {
     }
 
     /* 첫 화면에서는 돌아갈 데가 없다 */
-    back.hidden = currentId === "carSaved" || (history.length === 0 && !backHandler);
+    back.hidden = currentId === "carSaved" || currentId === "linkCheckOffer" || (history.length === 0 && !backHandler);
 
     if (CarrotIntro.ctx.carOnly) p.lang = CarrotIntro.ctx.lang;
 

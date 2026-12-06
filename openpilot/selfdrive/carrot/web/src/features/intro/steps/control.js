@@ -54,7 +54,7 @@ CarrotIntro.register({
           buttons.forEach((button) => { button.disabled = true; });
           el.querySelector(".intro-error")?.remove();
           try {
-            await CarrotIntroApi.applyPreset(preset);
+            ctx.offerLinkCheck = (await CarrotIntroApi.applyPreset(preset))?.offerLinkCheck === true;
           } catch (error) {
             CarrotIntroShell.error(error.message);
             buttons.forEach((button) => { button.disabled = !enabled[button.dataset.preset]; });

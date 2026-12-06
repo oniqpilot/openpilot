@@ -7,6 +7,7 @@ from aiohttp import web
 from openpilot.selfdrive.hioniq_setup.cars import SELECTABLE_CARS, resolves
 
 from ..config import PARAMS_BACKUP_PATH
+from ..services.link_check import RESULT_KEY
 from ..services.param_changes import (
   append_param_change,
   count_changes_since,
@@ -36,6 +37,7 @@ from ..services.params import (
   set_param_value,
 )
 from ..services.settings import get_settings_cached
+from . import link_check
 from .system import is_drive_engaged
 
 
@@ -44,7 +46,7 @@ async def api_params_bulk(request: web.Request) -> web.Response:
   if not names:
     return web.json_response({"ok": False, "error": "missing names"}, status=400)
 
-  req_names = [n for n in names.split(",") if n]
+  req_names = [n for n in names.split(",") if n and n != RESULT_KEY]
   try:
     _, _, by_name, _ = get_settings_cached()
   except Exception:
@@ -81,11 +83,17 @@ async def api_param_set(request: web.Request) -> web.Response:
   except Exception:
     return web.json_response({"ok": False, "error": "invalid json"}, status=400)
 
+  if not isinstance(body, dict):
+    return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+  if body.get("operation") == "link_check_apply":
+    return link_check.apply(request, body)
   name = body.get("name")
   value = body.get("value")
   source = body.get("source")
+  if source == "link_check":
+    return web.json_response({"ok": False, "error": "권장값 적용에는 확인이 필요합니다."}, status=400)
 
-  if not name:
+  if not isinstance(name, str) or not name:
     return web.json_response({"ok": False, "error": "missing name"}, status=400)
   if name == "CarSelected3":
     try:

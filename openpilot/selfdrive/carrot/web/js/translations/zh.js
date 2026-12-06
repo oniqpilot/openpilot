@@ -740,6 +740,7 @@ window.CarrotTranslations.register("zh", {
     setting_history_source_profile: "应用配置档",
     setting_history_source_restore: "恢复备份",
     setting_history_source_reset: "恢复默认",
+    setting_history_source_link_check: "连接检查",
     setting_history_source_intro: "初始设置",
     setting_history_source_undo: "撤销",
     setting_history_source_device: "设备端更改",

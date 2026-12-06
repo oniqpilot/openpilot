@@ -55,3 +55,38 @@ test("Ioniq 9 shows the applied defaults with ADAS as the only available connect
   assert.deepEqual(writes, ["radar_long"]);
   assert.deepEqual(transitions, ["legal", "carSaved"]);
 });
+
+test("the one-time check offer follows a successful save and setup completion", async () => {
+  const source = path => readFileSync(new URL(`../src/features/intro/${path}`, import.meta.url), "utf8");
+  const steps = new Map();
+  const callbacks = new Map();
+  const screen = { querySelector: key => ({ addEventListener: (_, fn) => callbacks.set(key, fn) }) };
+  const events = [];
+  const ctx = { preset: "radar_long" };
+  let offerLinkCheck = true;
+  const context = {
+    CarrotIntro: { ctx, t: x => x, br: x => x, register: step => steps.set(step.id, step) },
+    CarrotIntroApi: {
+      applyPreset: async () => { events.push("save"); return { offerLinkCheck }; },
+      complete: async () => events.push("complete"),
+    },
+    CarrotIntroIcons: { chill: "" },
+    CarrotIntroShell: {
+      goTo: step => events.push(step),
+      finish: () => events.push("finish"),
+    },
+  };
+  runInNewContext(source("steps/outro.js"), context);
+  runInNewContext(source("steps/link_check.js"), context);
+  steps.get("outro").render(screen);
+  await callbacks.get("[data-done]")();
+  assert.deepEqual(events, ["save", "complete", "linkCheckOffer"]);
+  steps.get("linkCheckOffer").render(screen);
+  assert.match(screen.innerHTML, /href="\/link-check\.html">연결 상태 확인/);
+  callbacks.get("[data-car-done]")();
+  assert.equal(events.at(-1), "finish");
+  ctx.offerLinkCheck = false;
+  offerLinkCheck = false;
+  await callbacks.get("[data-done]")();
+  assert.deepEqual(events.slice(-3), ["save", "complete", "finish"]);
+});

@@ -2365,3 +2365,79 @@ msgstr "비밀번호 오류"
 
 msgid "{:.1f}s"
 msgstr "{:.1f}초"
+
+#: openpilot/selfdrive/ui/link_check.py openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "No connection check yet"
+msgstr "점검 기록 없음"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Run the connection check again"
+msgstr "다시 점검해 주세요"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "{minutes} min ago"
+msgstr "{minutes}분 전"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Just now"
+msgstr "방금"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Repeat check needed"
+msgstr "다시 점검 필요"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Vehicle recognition in progress"
+msgstr "차량 확인 중"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Reception status only"
+msgstr "수신 상태만 표시"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Check communication"
+msgstr "통신 상태 확인 필요"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Settings match"
+msgstr "설정 일치"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "Check connection settings"
+msgstr "연결 설정 확인 필요"
+
+#: openpilot/selfdrive/ui/link_check.py
+msgid "View check result"
+msgstr "점검 결과 확인"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connection check"
+msgstr "연결 점검"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Start connection check"
+msgstr "연결 점검 시작"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Turn on the ignition"
+msgstr "시동을 켜 주세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Check requested"
+msgstr "점검 요청됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Try again in the web console"
+msgstr "웹 콘솔에서 다시 시도해 주세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Requesting check"
+msgstr "점검 요청 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connection check details"
+msgstr "연결 점검 자세히 보기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Wait before checking again"
+msgstr "잠시 후 다시 점검해 주세요"

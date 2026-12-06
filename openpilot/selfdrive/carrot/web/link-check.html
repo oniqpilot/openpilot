@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>연결 점검 · ONIQPILOT</title>
+  <link rel="stylesheet" href="/css/generated/design-tokens.css">
+  <link rel="stylesheet" href="/css/generated/link-check.css">
+</head>
+<body>
+  <main>
+    <a class="back" href="/?page=tools">도구로 돌아가기</a>
+    <header>
+      <h1>연결 점검</h1>
+      <p>차량 신호를 읽어 ADAS 연결 상태와 설정을 확인합니다.</p>
+    </header>
+    <section class="check" aria-labelledby="status-title">
+      <div role="status">
+        <p id="result-age" class="age" hidden></p>
+        <h2 id="status-title">점검 상태를 불러오는 중</h2>
+        <p id="status-detail"></p>
+      </div>
+      <progress id="progress" max="100" aria-label="차량 신호 확인 진행률" hidden></progress>
+      <div class="actions">
+        <button id="start" type="button" disabled>점검 시작</button>
+        <span id="cooldown" class="secondary"></span>
+      </div>
+    </section>
+    <div id="notice" role="status"></div>
+    <section id="results" aria-label="점검 결과" hidden></section>
+  </main>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+    <h2 id="confirm-title">권장값 적용</h2>
+    <p id="confirm-detail"></p>
+    <p id="confirm-error" role="alert"></p>
+    <form method="dialog" class="actions">
+      <button value="cancel" class="secondary-button" autofocus>취소</button>
+      <button id="confirm" type="button">적용</button>
+    </form>
+  </dialog>
+  <script src="/js/generated/link-check.js" defer></script>
+</body>
+</html>

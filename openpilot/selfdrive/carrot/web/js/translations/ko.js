@@ -848,6 +848,7 @@ window.CarrotTranslations.register("ko", {
     setting_history_source_profile: "프로필 적용",
     setting_history_source_restore: "백업 복원",
     setting_history_source_reset: "전체 초기화",
+    setting_history_source_link_check: "연결 점검",
     setting_history_source_intro: "초기 설정",
     setting_history_source_undo: "되돌리기",
     setting_history_source_device: "기기에서 변경",

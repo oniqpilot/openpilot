@@ -28,6 +28,7 @@ globalThis.CarrotIntro = (() => {
     lang: detectCarrotIntroLang(),
     carOnly: false,
     offerSetup: false,
+    offerLinkCheck: false,
     savingCar: false,
     preview: false, // 터미널에서 연 실제 흐름의 dry-run. 장치/브라우저 상태를 쓰지 않는다.
     car: "",
@@ -41,7 +42,7 @@ globalThis.CarrotIntro = (() => {
     Object.assign(ctx, {
       lang: detectCarrotIntroLang(),
       carOnly: false, offerSetup: false, savingCar: false, preview: false,
-      car: "", maker: "", hda: null, preset: null, restored: false,
+      car: "", maker: "", hda: null, preset: null, restored: false, offerLinkCheck: false,
     });
   }
 

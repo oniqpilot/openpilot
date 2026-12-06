@@ -447,19 +447,22 @@ def read_param_backup_values(path: str) -> dict[str, Any]:
 def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -> None:
   if name in INTERNAL_SESSION_PARAMS:
     raise ValueError(f"{name} is controlled internally")
-  if not HAS_PARAMS:
-    _mem_store[name] = str(value)
-    return
-  params = Params()
-  try:
-    put_typed(params, name, value, p)
-  except Exception as exc:
-    if p is None or UnknownKeyName is None or not isinstance(exc, UnknownKeyName):
-      raise
-    _put_unregistered_setting(params, name, value, p)
+  from .link_check import connection_settings_write
 
-  if name == "DriverMonitoringEnabled" and not _coerce_bool(value) and not params.get_bool("IsOnroad"):
-    params.remove("Offroad_DriverMonitoringUncertain")
+  with connection_settings_write((name,)):
+    if not HAS_PARAMS:
+      _mem_store[name] = str(value)
+      return
+    params = Params()
+    try:
+      put_typed(params, name, value, p)
+    except Exception as exc:
+      if p is None or UnknownKeyName is None or not isinstance(exc, UnknownKeyName):
+        raise
+      _put_unregistered_setting(params, name, value, p)
+
+    if name == "DriverMonitoringEnabled" and not _coerce_bool(value) and not params.get_bool("IsOnroad"):
+      params.remove("Offroad_DriverMonitoringUncertain")
 
 # -----------------------
 # Bulk backup / restore
@@ -566,6 +569,13 @@ def _backup_param_type_map(names: Optional[List[str]] = None) -> Dict[str, Any]:
 
 
 def restore_param_values_from_backup(values: Dict[str, Any], source: str = "restore") -> Dict[str, Any]:
+  from .link_check import connection_settings_write
+
+  with connection_settings_write(values):
+    return _restore_param_values_from_backup(values, source)
+
+
+def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> dict[str, Any]:
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 

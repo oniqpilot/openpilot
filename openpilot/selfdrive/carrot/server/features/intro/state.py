@@ -72,6 +72,16 @@ CARROT_INTRO_STATE_PATH = os.path.join(CARROT_STATE_DIR, "intro.json")
 
 STATE_VERSION = 1
 
+
+def claim_link_check_offer() -> bool:
+  # Separate from intro.json so rerunning setup cannot re-offer the check.
+  try:
+    os.makedirs(CARROT_STATE_DIR, exist_ok=True)
+    with open(os.path.join(CARROT_STATE_DIR, "ioniq9_link_check_offered"), "x", encoding="utf-8"):
+      return True
+  except OSError:
+    return False
+
 REASON_FINISHED = "user_finished"
 REASON_RESTORED = "restored_file"
 REASON_SKIPPED = "skipped"

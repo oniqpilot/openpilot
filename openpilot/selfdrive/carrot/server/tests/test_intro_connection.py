@@ -18,6 +18,7 @@ namespace.__path__ = [str(Path(__file__).resolve().parents[1] / "features")]
 with pytest.MonkeyPatch.context() as patch:
   patch.setitem(sys.modules, package, namespace)
   routes = importlib.import_module(package + ".intro.routes")
+  state = importlib.import_module(package + ".intro.state")
 
 IONIQ9_ADAS = {
   "HyundaiCameraSCC": 1,
@@ -69,6 +70,7 @@ def store(monkeypatch, definitions, tmp_path):
         self.values[key] = value
 
   fake = Store()
+  monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path / "intro-state"))
   monkeypatch.setattr(routes, "HAS_PARAMS", True)
   monkeypatch.setattr(routes, "Params", lambda: fake)
   monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: object() if car == cars.IONIQ9 else None)
@@ -101,7 +103,8 @@ async def test_apply_preset_uses_stored_car_and_validates_catalog(store, car, na
   status, result = await apply(preset=name)
   assert status == (200 if resolved else 400)
   if resolved:
-    assert result == {"ok": True, "preset": resolved, "applied": expected, "failed": {}}
+    offer = {"offerLinkCheck": True} if resolved == "ioniq9_adas" else {}
+    assert result == {"ok": True, "preset": resolved, "applied": expected, "failed": {}, **offer}
   else:
     assert result["ok"] is False
   assert store.values == {"CarSelected3": car, **expected}
@@ -226,3 +229,17 @@ async def test_valid_selection_saves_with_ignition_on(store):
   assert status == 200
   assert store.values["CarSelected3"] == "Hyundai Ioniq 9"
   assert store.values["IsOnroad"] is True
+
+
+@pytest.mark.asyncio
+async def test_adas_link_check_only_offered_after_first_successful_save(store):
+  store.values["CarSelected3"] = cars.IONIQ9
+  store.failure = lambda key, value: key == "CanfdHDA2"
+  status, failed = await apply(preset="radar_long")
+  assert status == 500 and "offerLinkCheck" not in failed
+
+  store.failure = lambda *_: False
+  status, first = await apply(preset="radar_long")
+  assert status == 200 and first["offerLinkCheck"] is True
+  status, repeated = await apply(preset="radar_long")
+  assert status == 200 and repeated["offerLinkCheck"] is False

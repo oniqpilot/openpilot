@@ -1,5 +1,7 @@
 """「하이오닉 연결」: the QR, address and token to pair the Hioniq phone app, the bridge's status, and 「토큰 새로 만들기」."""
 from collections.abc import Callable
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pyray as rl
 
@@ -136,6 +138,65 @@ class _NewTokenButton(BigButton):
     self._label.set_line_height(HANGUL_LINE_HEIGHT)
 
 
+class LinkCheckStatus(Widget):
+  """One cached status line. Only refreshed while this panel is visible."""
+
+  def __init__(self):
+    super().__init__()
+    self.set_rect(rl.Rectangle(0, 0, gui_app.width - 40, 52))
+    self._text = tr("Connection check") + " / " + tr("No connection check yet")
+    self._next_refresh = 0.0
+
+  def _update_state(self):
+    from openpilot.selfdrive.ui.link_check import cached_result, result_status
+    now = time.monotonic()
+    if now >= self._next_refresh:
+      self._text = tr("Connection check") + " / " + result_status(cached_result(ui_state.params), time.time() * 1000)  # noqa: TID251 - cached result uses Unix timestamps for display age
+      self._next_refresh = now + 1.0
+
+  def _render(self, rect):
+    gui_label(rect, self._text, 24, GREY, alignment=TextAlignment.LEFT)
+
+
+class _LinkCheckButton(BigButton):
+  def __init__(self):
+    super().__init__(tr("Start connection check"))
+    from openpilot.selfdrive.ui.link_check import can_start_check
+    self.set_enabled(lambda: can_start_check(ui_state.sm, ui_state.params))
+    self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="link-check")
+    self._pending = None
+    self.set_click_callback(self._request)
+
+  def _update_state(self):
+    super()._update_state()
+    if self._pending is not None and self._pending.done():
+      try:
+        result = self._pending.result()
+        waiting = result.get("state") == "waiting"
+        if result.get("ok"):
+          if result.get("state") not in ("waiting", "running") and result.get("retryAfterMs", 0) > 0:
+            self.set_value(tr("Wait before checking again"))
+          else:
+            self.set_value(tr("Turn on the ignition") if waiting else tr("Check requested"))
+        else:
+          self.set_value(tr("Try again in the web console"))
+      except (ImportError, OSError, RuntimeError):
+        self.set_value(tr("Try again in the web console"))
+      self._pending = None
+
+  def _request(self):
+    from openpilot.selfdrive.ui.link_check import can_start_check
+    if not can_start_check(ui_state.sm, ui_state.params):
+      return
+    if self._pending is not None:
+      return
+    def request():
+      from openpilot.selfdrive.carrot.server.services.link_check import request_check
+      return request_check()
+    self._pending = self._executor.submit(request)
+    self.set_value(tr("Requesting check"))
+
+
 class HioniqConnectLayout(NavScroller):
   def __init__(self):
     super().__init__()
@@ -143,7 +204,13 @@ class HioniqConnectLayout(NavScroller):
     self._new_token_btn = _NewTokenButton()
     self._new_token_btn.set_click_callback(
       lambda: gui_app.push_widget(_NewTokenDialog(lambda: self._state.rotate(rl.get_time()))))
-    self._scroller.add_widgets([_PairingCard(self._state), self._new_token_btn])
+    from openpilot.selfdrive.ui.widgets.carrot_web_dialog import CarrotWebDialog
+    self._link_status = LinkCheckStatus()
+    self._link_start = _LinkCheckButton()
+    self._link_details = BigButton(tr("Connection check details"))
+    self._link_details.set_click_callback(lambda: gui_app.push_widget(CarrotWebDialog()))
+    self._scroller.add_widgets([_PairingCard(self._state), self._new_token_btn,
+                               self._link_status, self._link_start, self._link_details])
 
   def show_event(self):
     super().show_event()

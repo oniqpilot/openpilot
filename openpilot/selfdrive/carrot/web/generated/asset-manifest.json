@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "assets": [
     {
+      "id": "link-check.runtime",
+      "kind": "bundle",
+      "source": "src/entries/link_check.js",
+      "path": "js/generated/link-check.js",
+      "hash": "843904ded32f0b746f9f4766ef03b20f12900d02b160b9121d6acdb48f714b9c"
+    },
+    {
+      "id": "link-check.styles",
+      "kind": "bundle",
+      "source": "src/entries/link_check.css",
+      "path": "css/generated/link-check.css",
+      "hash": "3ec74a3aeb0aa7d846efe7fb2f7d6935f803ac1be2edf06aa00f8c0b4bd10934"
+    },
+    {
       "id": "road-camera.runtime",
       "kind": "bundle",
       "source": "src/entries/road_camera.js",
@@ -41,7 +55,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "f94217f19845d12fbf99dddecb029ef387c99439310f314a755db5c3a483df9b"
+      "hash": "3904f796bf06a60633027eca3e397804562e0bf0f14f80c920d19eeb1139527a"
     },
     {
       "id": "tools.runtime",
@@ -90,7 +104,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.js",
       "path": "js/generated/intro.js",
-      "hash": "f122a5aae88f45450da27483c094141797876f1f4aba49713c55b61fe493cc52"
+      "hash": "5dbc9dc72b6a636d48d45a9a7fd7334ff0b82b05f08a748f6078ab34605adced"
     },
     {
       "id": "design-tokens.styles",

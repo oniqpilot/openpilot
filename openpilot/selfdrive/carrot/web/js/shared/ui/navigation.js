@@ -358,6 +358,7 @@ requestAnimationFrame(() => { void refreshTerminalNavigationPermission(); });
 window.setInterval(() => { void refreshTerminalNavigationPermission(); }, 5000);
 
 function requestedWebStartPage() {
+  if (window.location?.search && new URLSearchParams(window.location.search).get("page") === "tools") return "tools";
   const fallback = "setting";
   let page = fallback;
   try {

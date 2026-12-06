@@ -20,12 +20,14 @@ from aiohttp import web
 
 from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable
 
+from ...services.link_check import connection_settings_write
 from ...services.param_changes import append_param_change
 from ...services.params import HAS_PARAMS, Params, put_typed
 from ...services.settings import get_settings_cached
-from .presets import HDA_PARAM, resolve_connection_preset
+from .presets import HDA_PARAM, IONIQ9_ADAS_PRESET, resolve_connection_preset
 from .state import (
   REASON_FINISHED,
+  claim_link_check_offer,
   intro_bootstrap,
   mark_completed,
   read_intro_state,
@@ -145,10 +147,14 @@ async def api_apply_preset(request: web.Request) -> web.Response:
 
     # Keep the transaction on the event loop alongside the other web Param
     # writers so another request cannot interleave with this snapshot/rollback.
-    _apply_selection(params, values, car if has_car else None)
+    with connection_settings_write(values):
+      _apply_selection(params, values, car if has_car else None)
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)
-  return web.json_response({"ok": True, "preset": preset, "applied": values, "failed": {}})
+  response = {"ok": True, "preset": preset, "applied": values, "failed": {}}
+  if preset == IONIQ9_ADAS_PRESET:
+    response["offerLinkCheck"] = claim_link_check_offer()
+  return web.json_response(response)
 
 
 def register(app: web.Application) -> None:

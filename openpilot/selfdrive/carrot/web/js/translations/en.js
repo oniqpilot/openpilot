@@ -834,6 +834,7 @@ window.CarrotTranslations.register("en", {
     setting_history_source_profile: "Profile applied",
     setting_history_source_restore: "Backup restored",
     setting_history_source_reset: "Reset to defaults",
+    setting_history_source_link_check: "Connection check",
     setting_history_source_intro: "First-run setup",
     setting_history_source_undo: "Undo",
     setting_history_source_device: "Changed on device",

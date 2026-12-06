@@ -26,6 +26,7 @@
         var setting = (webSettings && webSettings.start_page) || "setting";
         var lastPage = localStorage.getItem("carrot_web_last_page");
         var requested = setting === "last" ? lastPage : setting;
+        if (new URLSearchParams(location.search).get("page") === "tools") requested = "tools";
         startPage = primaryPages[requested] ? requested : "setting";
       } catch (e) {}
       document.documentElement.dataset.carrotStartPage = startPage;
@@ -325,6 +326,7 @@
         </dialog>
 
         <div id="toolsPrimaryActions" class="tools-primary-actions ui-action-grid ui-action-grid--quick mb-md" role="group" aria-label="Tools shortcuts">
+          <a class="btn" href="/link-check.html">연결 점검</a>
           <a class="btn" href="/road-camera.html">앞 카메라 맞추기</a>
           <a class="btn" href="/navigation" target="_blank" rel="noopener">Nav Map / 지도 검색</a>
           <button id="btnToolsCarSelect" class="btn" type="button">차량 선택</button>

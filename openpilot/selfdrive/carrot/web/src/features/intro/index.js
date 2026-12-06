@@ -8,4 +8,5 @@ import "./steps/control.js";
 import "./steps/hda.js";
 import "./steps/legal.js";
 import "./steps/outro.js";
+import "./steps/link_check.js";
 import "./shell.js";
