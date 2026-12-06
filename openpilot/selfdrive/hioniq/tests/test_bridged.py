@@ -577,3 +577,22 @@ def test_a_rotation_turns_the_old_token_away_and_serves_the_new_one_without_a_ne
   assert len(opened) == 1, "one set of sub sockets for both sessions"
   assert params.get_int("HioniqBridgeStarts") == 1
   assert params.get_int("HioniqBridgeLaunches") == 1
+
+
+def test_default_shared_bus_subscribes_to_and_reads_diagnostics(monkeypatch):
+  from types import SimpleNamespace
+
+  from openpilot.selfdrive.hioniq.hioniq_bridge import live
+
+  messages = {service: object() for service in ("longitudinalPlan", "carControl", "liveCalibration")}
+
+  def sub_sock(service, *, addr, conflate=False):
+    assert addr == "127.0.0.1"
+    if service in messages:
+      assert conflate
+    return SimpleNamespace(receive=lambda *, non_blocking: messages.get(service))
+
+  messaging = SimpleNamespace(sub_sock=sub_sock, log_from_bytes=lambda raw: raw, drain_sock_raw=lambda _: [])
+  monkeypatch.setattr(live, "_cereal", lambda: (None, messaging))
+  bus = bridged.SharedBus()("127.0.0.1")
+  assert bus.receive() == list(messages.values())

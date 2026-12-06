@@ -78,10 +78,14 @@ class Diagnostics:
 
   def receive(self) -> list[Any]:
     scene_events = []
-    for event in self.bus.receive():
+    events = self.bus.receive()
+    now_ns = time.monotonic_ns()
+    for event in events:
       service = event.which()
       if service not in SERVICES:
         scene_events.append(event)
+        continue
+      if not 0 < event.logMonoTime <= now_ns:
         continue
       previous = self.samples.get(service)
       if previous is None or previous.logMonoTime <= event.logMonoTime:
