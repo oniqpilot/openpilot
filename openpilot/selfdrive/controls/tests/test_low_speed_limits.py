@@ -1,0 +1,109 @@
+import ast
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from openpilot.selfdrive.controls.lib import low_speed_limits
+from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
+from openpilot.selfdrive.controls.lib.low_speed_limits import DOWNHILL_MIN_ACCEL, limit_accel_downhill
+from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
+from openpilot.selfdrive.modeld.constants import ModelConstants
+
+TIMES = np.asarray(ModelConstants.T_IDXS)
+RAMP_PITCH = math.radians(-7.5)  # Route 9 apartment ramp, 02:50:46-02:50:48.
+
+
+@pytest.mark.parametrize("pitch_deg", [4.0, 0.0, -1.0, -2.0])
+def test_flat_uphill_and_gentle_downhill_keep_the_ceiling(pitch_deg):
+  assert limit_accel_downhill(1.9, math.radians(pitch_deg)) == 1.9
+
+
+def test_ramp_ceiling_leaves_room_for_gravity():
+  # Planned +1.9 on the -7.5 deg ramp becomes about 0.6; gravity adds about 1.3.
+  assert limit_accel_downhill(1.9, RAMP_PITCH) == pytest.approx(1.9 - 9.81 * math.sin(math.radians(7.5)), abs=1e-6)
+  assert limit_accel_downhill(1.9, RAMP_PITCH) == pytest.approx(0.62, abs=0.01)
+
+
+def test_ceiling_phases_in_without_a_step():
+  pitches = np.radians(np.arange(-1.5, -4.6, -0.05))
+  ceilings = [limit_accel_downhill(1.9, p) for p in pitches]
+  assert all(b <= a + 1e-9 for a, b in zip(ceilings, ceilings[1:], strict=False))
+  assert max(abs(b - a) for a, b in zip(ceilings, ceilings[1:], strict=False)) < 0.05
+  assert limit_accel_downhill(1.9, math.radians(-3.0)) == pytest.approx(1.9 - 0.5 * 9.81 * math.sin(math.radians(3.0)))
+
+
+def test_steep_ramp_standstill_can_still_pull_away():
+  assert limit_accel_downhill(1.6, math.radians(-10.0)) == DOWNHILL_MIN_ACCEL
+  assert limit_accel_downhill(0.2, math.radians(-10.0)) == 0.2  # Never raises a lower ceiling.
+
+
+@pytest.mark.parametrize("pitch", [math.nan, math.inf])
+def test_invalid_pitch_keeps_the_ceiling(pitch):
+  assert limit_accel_downhill(1.9, pitch) == 1.9
+
+
+def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None):
+  # Execute the production update() up to the MPC limits, as test_turn_accel does.
+  path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'LongitudinalPlanner')
+  update = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == 'update')
+  namespace = {'np': np, 'CV': SimpleNamespace(KPH_TO_MS=1/3.6, MS_TO_KPH=3.6), 'V_CRUISE_MAX': 145.,
+               'V_CRUISE_UNSET': 255., 'LongCtrlState': SimpleNamespace(off='off'), 'ACCEL_MAX': 2., 'A_CRUISE_MIN': -2.,
+               'get_coast_accel': lambda pitch: 0., 'get_future_curvature': get_future_curvature,
+               'limit_accel_in_turns': limit_accel_in_turns, 'get_cutin_predecel_accel_limit': lambda _: None,
+               'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
+               **{name: getattr(low_speed_limits, name) for name in dir(low_speed_limits) if not name.startswith('_')}}
+  exec(compile(ast.Module(body=[update], type_ignores=[]), str(path), 'exec'), namespace)
+  speed = v_ego if model_v is None else model_v
+  model = SimpleNamespace(
+    position=SimpleNamespace(x=TIMES * speed, y=np.zeros_like(TIMES), z=np.zeros_like(TIMES)),
+    velocity=SimpleNamespace(x=np.full_like(TIMES, speed)), orientationRate=SimpleNamespace(z=np.zeros_like(TIMES)),
+    action=SimpleNamespace(desiredVelocity=speed))
+  sm = {'modelV2': model, 'selfdriveState': SimpleNamespace(experimentalMode=False),
+        'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=False),
+        'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
+        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)}
+  carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode='acc', soft_hold_active=False,
+                           v_cruise=v_cruise_kph / 3.6, get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
+                           lane_change_active=False)
+  captured = []
+
+  class StopBeforeSolver(Exception):
+    pass
+
+  def stop(*args):
+    raise StopBeforeSolver
+
+  planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True),
+                            mpc=SimpleNamespace(set_accel_limits=lambda *args: captured.extend(args), set_cur_state=stop),
+                            a_desired=a_desired, reset_decel_timer=0, output_should_stop=False,
+                            coasting_param_time=0., dt=0.05, vCluRatio=1., v_cruise_kph=0.,
+                            v_desired_filter=SimpleNamespace(update=lambda value: value),
+                            parse_model=lambda _: (0., 0., 0., 0., 1.), update_lead_tracks=lambda _: (0, 0))
+  with pytest.raises(StopBeforeSolver):
+    namespace['update'](planner, sm, carrot)
+  return SimpleNamespace(accel_max=captured[1], planner=planner, carrot=carrot)
+
+
+def test_planner_ramp_ceiling_follows_the_existing_slew_limit():
+  # Entering the ramp with the flat-road plan at +1.9, the ceiling falls at the existing 0.05 per plan step.
+  a_desired, ceilings = 1.9, []
+  for _ in range(40):
+    a_desired = run_planner_until_mpc([0., RAMP_PITCH, 0.], a_desired).accel_max
+    ceilings.append(a_desired)
+  assert ceilings[0] == pytest.approx(1.85)
+  assert all(b <= a for a, b in zip(ceilings, ceilings[1:], strict=False))
+  assert ceilings[-1] == pytest.approx(limit_accel_downhill(1.9, RAMP_PITCH))
+
+
+@pytest.mark.parametrize("orientation", [[0., 0., 0.], [0., math.radians(3.5), 0.], []])
+def test_planner_keeps_flat_uphill_and_missing_pose_ceiling(orientation):
+  assert run_planner_until_mpc(orientation, 0.).accel_max == pytest.approx(1.9)
+
+
+def test_planner_launch_on_ramp_uses_the_downhill_ceiling():
+  assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0.).accel_max == pytest.approx(0.62, abs=0.01)
