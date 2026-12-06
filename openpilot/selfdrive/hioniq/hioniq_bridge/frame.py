@@ -226,6 +226,8 @@ class LatestMessages:
     selfdriveState: Any = None
     can: dict[int, CanSample] = field(default_factory=dict)
     radar_history: dict[int, tuple[SlotFrame, ...]] = field(default_factory=dict)  # per front radar slot, oldest first
+    # Keep the ID across empty frames, including multiple slot transitions in one CAN batch.
+    _last_radar_life: dict[int, int] = field(default_factory=dict, repr=False, compare=False)
     # front_copies of the last message: one object that live's filtered views (dataclasses.replace) share
     _copies: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
@@ -263,7 +265,10 @@ class LatestMessages:
     def _record_radar_frame(self, slot: int, sample: CanSample) -> None:
         history = self.radar_history.get(slot, ())
         previous = history[-1] if history else None
-        self.radar_history[slot] = (*history, SlotFrame(sample, slot_life(previous, sample)))[-RADAR_HISTORY:]
+        life = slot_life(previous, sample, last_life=self._last_radar_life.get(slot))
+        if life is not None:
+            self._last_radar_life[slot] = life
+        self.radar_history[slot] = (*history, SlotFrame(sample, life))[-RADAR_HISTORY:]
 
 
 def _finite(value: float, default: float = 0.0) -> float:
@@ -462,12 +467,13 @@ def _openpilot(selfdrive: Any) -> Openpilot | None:
 
 def build_frame(
     t: float, latest: LatestMessages, car_state_age_ms: int | None = None, now_ns: int | None = None,
-    tick_ns: int | None = None,
+    tick_ns: int | None = None, *, car_state_valid: bool = True,
 ) -> SceneFrame:
     if not latest.ready():
         raise ValueError("build_frame needs carState and modelV2")
     model = latest.modelV2
-    v_ego = _finite(latest.carState.vEgo)
+    raw_v_ego = float(latest.carState.vEgo)
+    v_ego = _finite(raw_v_ego)
     radar = latest.radarState
     leads = () if radar is None else (_lead(radar.leadOne), _lead(radar.leadTwo))
     lead_cars = [] if radar is None else _lead_cars(radar)
@@ -496,5 +502,6 @@ def build_frame(
         carStateAgeMs=car_state_age_ms,
         rearZones=side_zones(latest.can, can_ns, "rear"),
         frontZones=side_zones(latest.can, can_ns, "front"),
-        oncoming=oncoming_cars(latest.radar_history, can_ns, v_ego),
+        oncoming=oncoming_cars(latest.radar_history, can_ns, v_ego)
+        if car_state_valid and math.isfinite(raw_v_ego) else (),
     )

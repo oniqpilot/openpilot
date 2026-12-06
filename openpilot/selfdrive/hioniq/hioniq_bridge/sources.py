@@ -87,7 +87,7 @@ class FrameClock:
         age_ms = None if car_state_ns is None else (tick_ns - car_state_ns) // 1_000_000
         scene = build_frame(
             (tick_ns - self.start_ns) / 1e9, self.latest if latest is None else latest, car_state_age_ms=age_ms,
-            now_ns=None if car_state_ns is None else tick_ns, tick_ns=tick_ns,
+            now_ns=None if car_state_ns is None else tick_ns, tick_ns=tick_ns, car_state_valid=car_state_ns is not None,
         )
         pilot = scene.openpilot
         fresh = age_ms is not None and age_ms <= 1000 and selfdrive_ns is not None and tick_ns - selfdrive_ns <= 1e9

@@ -42,7 +42,7 @@ class Oncoming:
     yRel: float
     vRel: float
     sample: int  # the CAN frame this reading came in: its log time in microseconds. A slot's frame resent is the same sample.
-    life: int  # the object's life in its slot (slot_life): the sample of the life's first frame
+    life: int  # the object's monotonically increasing life ID within its slot (slot_life)
 
     def to_wire(self) -> dict[str, float]:
         return asdict(self)
@@ -77,10 +77,10 @@ class SlotFrame:
     life: int | None
 
 
-def slot_life(previous: SlotFrame | None, sample: CanSample) -> int | None:
+def slot_life(previous: SlotFrame | None, sample: CanSample, *, last_life: int | None = None) -> int | None:
     """The life `sample` belongs to, after the slot's `previous` frame: a nonzero VALID_CNT continues the previous life
-    unless the count restarted (from 0, or down) or no frame came for RADAR_MAX_AGE_NS; a new life is named by its first
-    frame's sample (µs). VALID_CNT 0 is the empty slot."""
+    unless the count restarted (from 0, or down) or no frame came for RADAR_MAX_AGE_NS. A new life uses its first
+    sample in µs, raised above the last ID if the same batch contains two lives. VALID_CNT 0 is the empty slot."""
     count = sample.data[5]
     if count == 0:
         return None
@@ -88,7 +88,10 @@ def slot_life(previous: SlotFrame | None, sample: CanSample) -> int | None:
         previous is None or previous.life is None or count < previous.sample.data[5]
         or sample.log_ns - previous.sample.log_ns > RADAR_MAX_AGE_NS
     ):
-        return sample.log_ns // 1000
+        if last_life is None and previous is not None:
+            last_life = previous.life
+        sample_us = sample.log_ns // 1000
+        return sample_us if last_life is None else max(sample_us, last_life + 1)
     return previous.life
 
 
@@ -109,10 +112,10 @@ def decode_slot(data: bytes) -> RadarSlot:
 def copied_frame(history: Sequence[SlotFrame], d: float, y: float, v: float, at_ns: int) -> SlotFrame | None:
     """The slot's CAN frame a liveTracks point logged at `at_ns` copies: carrot publishes slot n's
     LONG_DIST, LAT_DIST and REL_SPEED unchanged as track 32 + n, and only while VALID_CNT passes its gate
-    (radar_interface.py), so the three raw values of one of the slot's last COPY_WINDOW frames logged by then that passed
-    the gate identify the frame. None when none has them."""
+    (radar_interface.py), so the three raw values of one of the slot's last COPY_WINDOW fresh frames logged by then
+    that passed the gate identify the frame. None when no fresh frame matches."""
     raw = (round(d / _D_SCALE), round(y / _Y_SCALE), round(v / _V_SCALE))
-    logged = [f for f in history if f.sample.log_ns <= at_ns][-COPY_WINDOW:]
+    logged = [f for f in history if 0 <= at_ns - f.sample.log_ns <= RADAR_MAX_AGE_NS][-COPY_WINDOW:]
     for f in reversed(logged):
         if _raw(f.sample.data) == raw and f.sample.data[5] > _VALID_CNT_MIN:
             return f
