@@ -101,6 +101,7 @@ def main(scenario: str) -> dict:
   from openpilot.selfdrive.ui.hioniq_pairing import connect_url
 
   if scenario == "mici_panel":
+    from openpilot.selfdrive.hioniq_setup.setupd import pairing_open
     from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
     from openpilot.selfdrive.ui.mici.layouts.settings.toggles import TogglesLayoutMici
 
@@ -113,8 +114,9 @@ def main(scenario: str) -> dict:
     out["first"] = (button is toggles._hioniq_connect_btn, bridge is toggles._hioniq_toggle, button.is_visible)
 
     def flags():
-      return (params.get_bool("HioniqBridgeEnabled"), params.get_bool("HioniqSetupOpen"))
+      return (params.get_bool("HioniqBridgeEnabled"), params.get_bool("HioniqSetupOpen"), pairing_open(params))
 
+    params.put("HioniqBridgeToken", TOKEN)
     out["before"] = flags()
     for enabled in (False, True):
       button._handle_mouse_release(tap)
@@ -125,11 +127,14 @@ def main(scenario: str) -> dict:
       card = layout._scroller.items[0]
       out[f"opened_{enabled}"] = (top(), *flags(), card._qr.available, card._manual.rendered_lines)
       card._manual._handle_mouse_release(tap)
-      out["manual"] = top()
+      out["manual"] = (top(), gui_app.get_active_widget()._card.get_value())
       gui_app.pop_widget()
       out["after_dialog"] = flags()
+      if enabled:
+        # A web update immediately before the pop must be visible before another frame.
+        params.put_bool("HioniqBridgeEnabled", False)
       gui_app.pop_widget()
-      out[f"closed_{enabled}"] = flags()
+      out[f"closed_{enabled}"] = (*flags(), bridge._checked)
       if not enabled:
         bridge._handle_mouse_release(tap)
         out["toggled_on"] = flags()

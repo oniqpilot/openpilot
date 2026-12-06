@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""hioniq_setupd: the phone setup window. Opened by the device guide, closed by an apply or by idling.
-
-The hioniq bridge is read-only and onroad (selfdrive/hioniq), so the writes the setup wizard needs live here, in
-their own process, which the manager runs while HioniqBridgeEnabled and HioniqSetupOpen are both set.
-The device guide's "set up from phone" tap sets both. This process serves selfdrive/hioniq_setup/app.py on wlan0's
-IPv4 address only, with the bridge's token, and when the window closes it clears HioniqSetupOpen and exits.
-
-Its only writes: the allow-listed setup keys in app.py, the Hioniq* keys, and the web intro's done file (intro.py).
-"""
+"""Serve first-run setup and an expiring, read-only Settings pairing window on wlan0."""
 from __future__ import annotations
 
 import asyncio
@@ -32,6 +24,9 @@ if TYPE_CHECKING:
   from openpilot.selfdrive.hioniq_setup.app import Record
 
 PORT = 8766
+SETUP_WINDOW = "HioniqSetupOpen"
+PAIRING_WINDOW = "HioniqPairingUntil"
+PAIRING_WINDOW_S = 15 * 60
 CHECK_S = 5.0  # wlan0 address
 TICK_S = 1.0  # idle timer
 SHUTDOWN_TIMEOUT_S = 0.5
@@ -82,14 +77,6 @@ def bridge_state_lock(params: Any):
         held.remove(path)
 
 
-def window_id(params: Any) -> tuple[int, int]:
-  """Which setup window is open: the HioniqSetupOpen file's inode and mtime. Every Params write replaces the file
-  (write to a temp file, then rename), so each tap that opens a window gives a new id. A window closed and opened
-  again is a new window even when no manager pass saw it closed."""
-  st = os.stat(params.get_param_path("HioniqSetupOpen"))
-  return st.st_ino, st.st_mtime_ns
-
-
 def param_revision(params: Any, key: str) -> tuple[int, int] | None:
   try:
     stat = os.stat(params.get_param_path(key))
@@ -114,25 +101,43 @@ def set_bridge_without_setup(params: Any, enabled: bool, *, reaffirm: bool = Tru
             and (not enabled or param_revision(params, "HioniqBridgeEnabled") != before))
 
 
-def may_run(params: Any, running: bool) -> bool:
-  """process_config's setup gate. `running`: the manager's handle holds a live process that isn't being stopped.
+def pairing_open(params: Any) -> bool:
+  return (params.get(PAIRING_WINDOW) or 0) > time.monotonic()
 
-  A launch needs the bridge enabled and the window open, and at most MAX_LAUNCHES per window: a daemon that keeps
-  dying would otherwise be relaunched on every manager pass. Past the cap the window is closed, so the device guide
-  has to open it again; if that write does not land, the same window stays capped. Runs in the manager loop, so it
-  never raises; if Params fail it leaves things as they are.
-  """
+
+def active_window(params: Any) -> str | None:
+  if pairing_open(params):
+    return PAIRING_WINDOW
+  if params.get_bool(SETUP_WINDOW) and params.get_bool("HioniqBridgeEnabled"):
+    return SETUP_WINDOW
+  return None
+
+
+def close_window(params: Any, key: str, revision: tuple[int, int]) -> None:
+  with bridge_state_lock(params):
+    if param_revision(params, key) == revision:
+      if key == PAIRING_WINDOW:
+        params.remove(key)
+      else:
+        params.put_bool(key, False)
+
+
+def may_run(params: Any, running: bool) -> bool:
+  """Cap daemon launches per window, while allowing a running daemon to finish."""
   global _window
   try:
-    if not (params.get_bool("HioniqBridgeEnabled") and params.get_bool("HioniqSetupOpen")):
+    key = active_window(params)
+    if key is None:
       return False
     if running:
       return True
-    current = window_id(params)
+    revision = param_revision(params, key)
+    if revision is None:
+      return False
+    current = (key, revision)
     launches = _window[1] if _window is not None and _window[0] == current else 0
     if launches >= MAX_LAUNCHES:
-      _window = (current, launches)
-      params.put_bool("HioniqSetupOpen", False)
+      close_window(params, key, revision)
       return False
     _window = (current, launches + 1)
     return True
@@ -140,10 +145,11 @@ def may_run(params: Any, running: bool) -> bool:
     return running
 
 
-async def serve(params: Any, token: str, cars_provider: Callable[[], dict[str, list[str]]], record: Record,
+async def serve(params: Any, token: str | Callable[[], str | None], cars_provider: Callable[[], dict[str, list[str]]], record: Record,
                 lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, port: int = PORT,
                 clock: Callable[[], float] = time.monotonic, check_s: float = CHECK_S, tick_s: float = TICK_S,
-                stop: asyncio.Event | None = None) -> str:
+                stop: asyncio.Event | None = None, *, pairing_only: bool = False,
+                window_open: Callable[[], bool] | None = None, close: Callable[[], None] | None = None) -> str:
   """Serves until the window closes or `stop` is set; returns why ("applied", "idle" or "stopped")."""
   from aiohttp import web
 
@@ -156,13 +162,14 @@ async def serve(params: Any, token: str, cars_provider: Callable[[], dict[str, l
     reasons.append(reason)
     stop.set()
 
-  app = make_app(params, cars_provider, clock, on_close, token, record)
+  app = make_app(params, cars_provider, clock, on_close, token, record,
+                 pairing_only=pairing_only, window_open=window_open, close=close)
   window = app[WINDOW]
   runner: Any = None
   host: str | None = None
   next_check = clock()
   try:
-    while not stop.is_set():
+    while not stop.is_set() and (window_open is None or window_open()):
       now = clock()
       if now >= next_check:
         next_check = now + check_s
@@ -197,19 +204,32 @@ def main() -> None:
   from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
 
   params = Params()
+  with bridge_state_lock(params):
+    key = active_window(params)
+    revision = param_revision(params, key) if key else None
+    if key is None or revision is None:
+      return
+    ensure_token(params)
+
+  def window_open():
+    return active_window(params) == key and param_revision(params, key) == revision
+
+  def close():
+    close_window(params, key, revision)
 
   async def run() -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
       loop.add_signal_handler(sig, stop.set)
-    await serve(params, ensure_token(params), cached(params), IntroRecord(), stop=stop)
+    await serve(params, lambda: params.get("HioniqBridgeToken"), cached(params), IntroRecord(), stop=stop,
+                pairing_only=key == PAIRING_WINDOW, window_open=window_open, close=close)
 
   try:
     asyncio.run(run())
   except Exception:
     try:
-      params.put_bool("HioniqSetupOpen", False)  # else the manager relaunches the crashed daemon on its next pass
+      close()
     except Exception:
       pass
     raise

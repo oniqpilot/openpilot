@@ -1,8 +1,8 @@
 """The phone setup API: a token-gated, allow-listed write path for the hioniq wizard.
 
 make_app() is the whole server and takes everything it touches (params, car list, clock, close hook, the done record),
-so the device daemon, the Mac stub and the tests build the same app. Every request goes token check, then done (410),
-then routing. Settings may be written while driving and take effect through their normal consumers.
+so the device daemon, the Mac stub and the tests build the same app. The Settings pairing window serves only the
+authenticated pairing handshake. First-run setup writes take effect through their normal consumers.
 
 First setup happens once per device: a successful apply writes the done record (the web intro's own file, intro.py), and
 from then on every request is a 410, so the phone only pairs. A device wipe clears the record and setup is open again.
@@ -16,6 +16,7 @@ import hmac
 import os
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from typing import Any, Protocol
 
 from aiohttp import web
@@ -28,6 +29,7 @@ from openpilot.selfdrive.hioniq_setup.cars import (
 )
 from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
 from openpilot.selfdrive.hioniq_setup.selection import Write, write_selection
+from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock
 
 IDLE_S = 15 * 60
 MAX_BODY = 4096
@@ -140,8 +142,9 @@ def validate(body: Any, cars: dict[str, list[str]]) -> list[Write]:
 class Window:
   """The setup window: open until an apply succeeds or IDLE_S passes with no authenticated request."""
 
-  def __init__(self, params: Any, clock: Callable[[], float], on_close: Callable[[str], Any]) -> None:
-    self.params = params
+  def __init__(self, params: Any, clock: Callable[[], float], on_close: Callable[[str], Any],
+               close: Callable[[], None] | None = None) -> None:
+    self.close_param = close or (lambda: params.put_bool("HioniqSetupOpen", False))
     self.clock = clock
     self.on_close = on_close
     self.last_seen = clock()
@@ -159,7 +162,7 @@ class Window:
       return
     self.closed = True
     try:
-      self.params.put_bool("HioniqSetupOpen", False)
+      self.close_param()
     finally:
       self.on_close(reason)
 
@@ -169,19 +172,35 @@ def _json(status: int, **body: Any) -> web.Response:
 
 
 def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float], on_close: Callable[[str], Any],
-             token: str, record: Record) -> web.Application:
+             token: str | Callable[[], str | None], record: Record, *, pairing_only: bool = False,
+             window_open: Callable[[], bool] | None = None, close: Callable[[], None] | None = None) -> web.Application:
   if not token:
     raise ValueError("an empty token would let every request in")
-  window = Window(params, clock, on_close)
+  window = Window(params, clock, on_close, close)
+
+  def authorize(request: web.Request) -> web.Response | None:
+    match = _BEARER.fullmatch(request.headers.get("Authorization", ""))
+    current_token = token() if callable(token) else token
+    if not current_token or match is None or not hmac.compare_digest(
+        match.group(1).encode("utf-8", "surrogateescape"), current_token.encode()):
+      return _json(401, error="token")
+    if window_open is not None and not window_open():
+      return _json(410, error="closed")
+    if pairing_only:
+      # The phone treats authenticated GET /setup/state with 410 as the pair-only handshake.
+      if request.method == "GET" and request.path == "/setup/state":
+        window.touch()
+        return _json(410, error="done")
+      return _json(403, error="pairing_only")
+    if record.done():
+      return _json(410, error="done")
+    return None
 
   @web.middleware
   async def guard(request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
-    match = _BEARER.fullmatch(request.headers.get("Authorization", ""))
-    if match is None or not hmac.compare_digest(match.group(1).encode("utf-8", "surrogateescape"), token.encode()):
-      return _json(401, error="token")
+    if (error := authorize(request)) is not None:
+      return error
     window.touch()
-    if record.done():  # set up once already: the phone only pairs; changes go through the web or a device reset
-      return _json(410, error="done")
     return await handler(request)
 
   async def state(request: web.Request) -> web.Response:
@@ -202,14 +221,14 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       checked = validate(body, cars_provider())
     except Invalid as e:
       return _json(400, error="invalid", field=e.field, message=e.message)
-    with connection_settings_lock():
+    with connection_settings_lock(), (bridge_state_lock(params) if window_open is not None else nullcontext()):
+      if window.closed:
+        return _json(410, error="closed")
+      if (error := authorize(request)) is not None:
+        return error
       return apply_checked(body["car"], body["preset"], checked)
 
   def apply_checked(car: str, requested_preset: str, checked: list[Write]) -> web.StreamResponse:
-    if window.closed:  # another apply finished while this body was read: its settings stand
-      return _json(410, error="closed")
-    if record.done():
-      return _json(410, error="done")
     defaults = vehicle_defaults(car)
     written: list[str] = []
     if defaults:

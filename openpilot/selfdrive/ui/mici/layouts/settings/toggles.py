@@ -19,7 +19,7 @@ class TogglesLayoutMici(NavScroller):
     super().__init__()
 
     self._hioniq_connect_btn = BigButton(tr("connect Hioniq"))
-    self._hioniq_connect_btn.set_click_callback(lambda: gui_app.push_widget(HioniqConnectLayout()))
+    self._hioniq_connect_btn.set_click_callback(lambda: gui_app.push_widget(HioniqConnectLayout(self._refresh_bridge)))
     self._hioniq_toggle = HioniqBridgeToggle()
     self._next_bridge_poll = 0.0
 
@@ -84,7 +84,7 @@ class TogglesLayoutMici(NavScroller):
     now = time.monotonic()
     if now >= self._next_bridge_poll:
       self._next_bridge_poll = now + 1.0
-      self._hioniq_toggle.set_checked(ui_state.params.get_bool("HioniqBridgeEnabled"))
+      self._refresh_bridge()
 
     if ui_state.sm.updated["selfdriveState"]:
       personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
@@ -112,7 +112,10 @@ class TogglesLayoutMici(NavScroller):
         ui_state.params.remove("ExperimentalMode")
 
     # Refresh toggles from params to mirror external changes
-    self._hioniq_toggle.set_checked(ui_state.params.get_bool("HioniqBridgeEnabled"))
+    self._refresh_bridge()
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+
+  def _refresh_bridge(self):
+    self._hioniq_toggle.set_checked(ui_state.params.get_bool("HioniqBridgeEnabled"))

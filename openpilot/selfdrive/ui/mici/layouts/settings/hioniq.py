@@ -6,13 +6,14 @@ from concurrent.futures import ThreadPoolExecutor
 import pyray as rl
 
 from openpilot.selfdrive.hioniq.bridged import ensure_token
-from openpilot.selfdrive.hioniq_setup.setupd import bridge_state_lock, param_revision, set_bridge_without_setup
+from openpilot.selfdrive.hioniq_setup.setupd import (
+  PAIRING_WINDOW, PAIRING_WINDOW_S, bridge_state_lock, close_window, pairing_open, param_revision, set_bridge_without_setup,
+)
 from openpilot.selfdrive.remote_debug.config import setup_authority
 from openpilot.selfdrive.remote_debug.protocol import STATUS_PARAM, request as remote_debug_request
 from openpilot.selfdrive.remote_debug.vehicle import boot_time
 from openpilot.selfdrive.ui.carrot_web import fit_single_line_font_size
 from openpilot.selfdrive.ui.hioniq_pairing import PairingState, ws_address
-from openpilot.selfdrive.ui.ionpilot_firstrun import PhoneSetup
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -94,7 +95,9 @@ class _PairingCard(Widget):
   def _show_token(self):
     from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
     if token := self._state.view.token:
-      gui_app.push_widget(BigDialog(tr("token"), token))
+      addr = self._state.view.addr
+      details = f"{ws_address(addr)}\n{token}" if addr else token
+      gui_app.push_widget(BigDialog(tr("token"), details))
 
   @staticmethod
   def _field(x: float, y: float, width: float, caption: str, value: str):
@@ -319,12 +322,12 @@ class _RemoteDebugApproval(BigButton):
 
 
 class HioniqConnectLayout(NavScroller):
-  def __init__(self):
+  def __init__(self, on_close: Callable[[], None] | None = None):
     super().__init__()
-    self._state = PairingState(ui_state.params, started=lambda: ui_state.started)
-    self._setup = PhoneSetup(ui_state.params, completed=lambda: False)
+    self._on_close = on_close
+    self._state = PairingState(ui_state.params, started=lambda: ui_state.started,
+                               pairing_open=lambda: pairing_open(ui_state.params))
     self._window_revision = None
-    self._temporary_bridge_revision = None
     self._new_token_btn = _NewTokenButton()
     self._new_token_btn.set_click_callback(
       lambda: gui_app.push_widget(_NewTokenDialog(lambda: self._state.rotate(rl.get_time()))))
@@ -340,27 +343,15 @@ class HioniqConnectLayout(NavScroller):
     super().show_event()
     params = ui_state.params
     with bridge_state_lock(params):
-      bridge_was_enabled = params.get_bool("HioniqBridgeEnabled")
-      if self._setup.open():
-        self._window_revision = param_revision(params, "HioniqSetupOpen")
-        if not bridge_was_enabled:
-          self._temporary_bridge_revision = param_revision(params, "HioniqBridgeEnabled")
+      ensure_token(params)
+      params.put_int(PAIRING_WINDOW, int(time.monotonic()) + PAIRING_WINDOW_S)
+      self._window_revision = param_revision(params, PAIRING_WINDOW)
     self._state.refresh(rl.get_time(), force=True)
 
   def hide_event(self):
     super().hide_event()
-    if self._window_revision is None:
-      return
-
-    params = ui_state.params
-    with bridge_state_lock(params):
-      # Leave a newer setup window or an explicit bridge setting change alone.
-      open_now = params.get_bool("HioniqSetupOpen")
-      owns_window = param_revision(params, "HioniqSetupOpen") == self._window_revision
-      if open_now and owns_window:
-        params.put_bool("HioniqSetupOpen", False)
-      if (not params.get_bool("HioniqSetupOpen") and self._temporary_bridge_revision is not None
-          and param_revision(params, "HioniqBridgeEnabled") == self._temporary_bridge_revision):
-        params.put_bool("HioniqBridgeEnabled", False)
-    self._window_revision = None
-    self._temporary_bridge_revision = None
+    if self._window_revision is not None:
+      close_window(ui_state.params, PAIRING_WINDOW, self._window_revision)
+      self._window_revision = None
+    if self._on_close is not None:
+      self._on_close()

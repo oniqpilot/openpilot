@@ -13,7 +13,7 @@ from openpilot.common.params import ParamKeyFlag, Params
 from openpilot.selfdrive.hioniq_setup import setupd
 from openpilot.selfdrive.hioniq_setup.cars import cached
 from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
-from openpilot.selfdrive.hioniq_setup.stub import MemoryParams, MemoryRecord, seeded_params
+from openpilot.selfdrive.hioniq_setup.stub import MemoryRecord, seeded_params
 from openpilot.selfdrive.hioniq_setup.tests.rig import AUTH, GOOD, HKG, SMALL_LIST, TOKEN, WRITTEN, Clock
 from openpilot.system.manager.process import PythonProcess, ensure_running
 from openpilot.system.manager.process_config import managed_processes
@@ -152,8 +152,7 @@ def test_a_daemon_that_keeps_crashing_is_launched_three_times_then_the_window_cl
 
 
 def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
-  params = MemoryParams({"HioniqBridgeEnabled": True, "HioniqSetupOpen": True})
-  monkeypatch.setattr("openpilot.common.params.Params", lambda: params)
+  params = device()
 
   async def boom(*args, **kwargs):
     raise RuntimeError("serve died")
@@ -162,7 +161,7 @@ def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
   monkeypatch.setattr("openpilot.selfdrive.hioniq_setup.cars.cached", lambda p: dict)
   with pytest.raises(RuntimeError, match="serve died"):
     setupd.main()
-  assert params.values["HioniqSetupOpen"] is False
+  assert params.get_bool("HioniqSetupOpen") is False
 
 
 def test_the_window_key_is_declared_not_persistent_and_cleared_on_manager_start():
@@ -311,3 +310,19 @@ def test_a_port_that_is_taken_is_retried_quietly_until_it_frees_up():
     stop.set()
     assert await asyncio.wait_for(task, 5) == "stopped"
   asyncio.run(scenario())
+
+
+def test_settings_pairing_expires_without_enabling_streaming_after_ui_restart(monkeypatch):
+  params = Params()
+  clock = Clock()
+  monkeypatch.setattr(setupd.time, "monotonic", clock)
+  params.put_int(setupd.PAIRING_WINDOW, int(clock.now) + setupd.PAIRING_WINDOW_S)
+  restarted = Params()
+  assert setupd.may_run(restarted, running=False)
+  assert setupd.active_window(restarted) == setupd.PAIRING_WINDOW
+  assert not restarted.get_bool("HioniqSetupOpen")
+  assert not restarted.get_bool("HioniqBridgeEnabled")
+
+  clock.now += setupd.PAIRING_WINDOW_S
+  assert not setupd.may_run(restarted, running=True)
+  assert not restarted.get_bool("HioniqBridgeEnabled")

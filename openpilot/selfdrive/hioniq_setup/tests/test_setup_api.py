@@ -594,3 +594,34 @@ def test_ioniq9_phone_selection_rolls_back_if_car_write_fails():
   assert rig.apply(with_(car=car))[0] == 500
   assert rig.snapshot() == before
   assert not rig.record.done()
+
+
+def test_pairing_window_only_allows_handshake_and_uses_current_token():
+  from openpilot.selfdrive.hioniq_setup.app import make_app
+
+  rig = Rig()
+  rig.params.put("HioniqBridgeToken", TOKEN)
+  rig.app = make_app(rig.params, dict, rig.clock, rig.closed.append, lambda: rig.params.get("HioniqBridgeToken"),
+                     rig.record, pairing_only=True)
+  before = rig.snapshot()
+
+  async def scenario(client):
+    async with client.get("/setup/state", headers=AUTH) as response:
+      assert (response.status, await response.json()) == (410, {"error": "done"})
+    async with client.get("/setup/cars", headers=AUTH) as response:
+      assert response.status == 403
+    async with client.post("/setup/apply", headers=AUTH, json=GOOD) as response:
+      assert (response.status, await response.json()) == (403, {"error": "pairing_only"})
+    assert rig.snapshot() == before
+    assert not rig.record.done()
+
+    rig.params.put("HioniqBridgeToken", "rotated-token")
+    async with client.get("/setup/state", headers=AUTH) as response:
+      assert (response.status, await response.json()) == (401, {"error": "token"})
+    rotated = {"Authorization": "Bearer rotated-token"}
+    async with client.get("/setup/state", headers=rotated) as response:
+      assert (response.status, await response.json()) == (410, {"error": "done"})
+    async with client.post("/setup/apply", headers=rotated, json=GOOD) as response:
+      assert response.status == 403
+
+  rig.run(scenario)

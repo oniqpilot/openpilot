@@ -30,12 +30,13 @@ def test_mici_pairing_is_first_in_toggles_and_restores_bridge_on_pop():
   r = drive("mici_panel")
   assert r["developer_has_pairing"] is False
   assert r["first"] == [True, True, True]
-  assert r["before"] == [False, False]
-  assert r["opened_False"] == r["opened_True"] == ["HioniqConnectLayout", True, True, True, ["직접 입력용 보기"]]
-  assert r["manual"] == "BigDialog"
-  assert r["after_dialog"] == [True, True]
-  assert r["closed_False"] == [False, False]
-  assert r["toggled_on"] == r["closed_True"] == [True, False]
+  assert r["before"] == [False, False, False]
+  assert r["opened_False"] == ["HioniqConnectLayout", False, False, True, True, ["직접 입력용 보기"]]
+  assert r["opened_True"] == ["HioniqConnectLayout", True, False, True, True, ["직접 입력용 보기"]]
+  assert r["manual"] == ["BigDialog", f"ws://192.0.2.17:8765\n{TOKEN}"]
+  assert r["after_dialog"] == [True, False, True]
+  assert r["closed_False"] == r["closed_True"] == [False, False, False, False]
+  assert r["toggled_on"] == [True, False, False]
 
 
 def test_mici_driving_hud_owns_its_view_and_keeps_alerts_and_clock_settings():
@@ -185,11 +186,11 @@ def test_the_qr_card_shows_the_payload_and_follows_address_and_token():
   assert r["no_wifi_draws"] == 0
 
 
-def test_a_bridge_turned_off_on_the_web_takes_the_qr_away():
+def test_a_bridge_turned_off_on_the_web_keeps_the_settings_pairing_qr():
   r = drive("bridge_off")
   assert r["qr"][1] is True
-  assert r["off"] == ["", False, "하이오닉 브리지가 꺼져 있어요"]
-  assert r["off_draws"] == 0
+  assert r["off"][:2] == r["qr"]
+  assert r["off_draws"] >= 3
   assert r["qr_draws"] >= 3
 
 

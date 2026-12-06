@@ -107,11 +107,12 @@ class PairingState:
   """The screen's data, read from Params and wlan0 at most once a second."""
 
   def __init__(self, params: Any, started: Callable[[], bool], lookup: Callable[[str], str | None] = iface_ipv4,
-               refresh_s: float = REFRESH_S) -> None:
+               refresh_s: float = REFRESH_S, *, pairing_open: Callable[[], bool] = lambda: False) -> None:
     self._params = params
     self._started = started
     self._lookup = lookup
     self._refresh_s = refresh_s
+    self._pairing_open = pairing_open
     self._next: float | None = None
     self.view = PairingView()
 
@@ -120,7 +121,7 @@ class PairingState:
     if not force and self._next is not None and now < self._next:
       return False
     self._next = now + self._refresh_s
-    if not self._params.get_bool("HioniqBridgeEnabled"):
+    if not (self._params.get_bool("HioniqBridgeEnabled") or self._pairing_open()):
       # Turned off while the screen is open (carrot web): no QR to a bridge the manager will not start.
       view = PairingView(enabled=False, token=self._params.get("HioniqBridgeToken") or "",
                          status=status_text(None, False, enabled=False))
