@@ -138,6 +138,10 @@ class TextAlignmentVertical(IntEnum):
 _KOREAN_TEXT_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 
 
+def is_mici_korean(text: str) -> bool:
+  return not gui_app.big_ui() and _KOREAN_TEXT_RE.search(text) is not None
+
+
 def font_fallback(font: rl.Font, text: str | bytes | None = None) -> rl.Font:
   """Use the requested font for ASCII and preserve fallback for other scripts."""
   if not gui_app.has_font(FontWeight.DISPLAY):
@@ -900,7 +904,7 @@ class GuiApplication:
   def _font_codepoints(self, font_weight: FontWeight) -> list[int]:
     codepoints = set(range(32, 127))
     # Match the common symbols in the generated atlases (fonts/process.py).
-    codepoints.update(map(ord, "—–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ–‑✓×°§•€£¥"))
+    codepoints.update(map(ord, "—–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ–‑✓×°§•€£¥·…"))
     if font_weight in (FontWeight.DISPLAY, FontWeight.UNIFONT):
       codepoints.update(range(0xAC00, 0xD7A4))
       codepoints.update(range(0x1100, 0x1200))

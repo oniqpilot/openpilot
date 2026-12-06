@@ -10,7 +10,7 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.emoji import find_emoji, emoji_tex
 from openpilot.system.ui.lib.wrap_text import wrap_text
-from openpilot.system.ui.lib.application import font_fallback
+from openpilot.system.ui.lib.application import font_fallback, is_mici_korean
 
 ICON_PADDING = 15
 
@@ -25,6 +25,71 @@ def _resolve_value(value, default=""):
 class ScrollState(IntEnum):
   STARTING = 0
   SCROLLING = 1
+
+
+# The full-em Korean fallback looks larger than Inter at the same nominal size.
+MICI_KOREAN_SCALE = 0.80
+MICI_KOREAN_MIN_SIZE = 22
+
+
+def _fit_korean_lines(font: rl.Font, text: str, size: int, width: int, height: float,
+                      line_height: float, letter_spacing: float = 0.0,
+                      wrap: bool = True) -> tuple[int, list[str]]:
+  if size >= MICI_KOREAN_MIN_SIZE:
+    size = max(MICI_KOREAN_MIN_SIZE, round(size * MICI_KOREAN_SCALE))
+  else:
+    size = max(1, round(size * MICI_KOREAN_SCALE))
+  minimum = min(size, MICI_KOREAN_MIN_SIZE)
+  paragraphs = text.split("\n")
+  line_limit = len(text) + 1 if wrap else len(paragraphs)
+
+  def fits_width(line: str) -> bool:
+    return measure_text_cached(font, line, size, size * letter_spacing).x <= width
+
+  def lines_that_fit() -> int:
+    line_box = size * FONT_SCALE
+    if height < line_box:
+      return 0
+    if height == math.inf:
+      return line_limit
+    return min(line_limit, 1 + int((height - line_box) / (line_box * line_height)))
+
+  if width <= 0 or height <= 0:
+    return size, []
+
+  while True:
+    capacity = lines_that_fit()
+    if len(paragraphs) <= capacity and all(map(fits_width, paragraphs)):
+      return size, paragraphs
+    if wrap:
+      lines = wrap_text(font, text, size, width, size * letter_spacing)
+      if len(lines) <= capacity and all(map(fits_width, lines)):
+        return size, lines
+    if size == minimum:
+      break
+    size -= 1
+
+  capacity = lines_that_fit()
+  if capacity <= 0:
+    return size, []
+  lines = wrap_text(font, text, size, width, size * letter_spacing) if wrap else paragraphs
+  visible = lines[:capacity]
+  truncated = len(lines) > capacity
+  for i, line in enumerate(visible):
+    if fits_width(line) and not (truncated and i == len(visible) - 1):
+      continue
+    ellipsis = "…"
+    if not fits_width(ellipsis):
+      return size, visible[:i]
+    left, right = 0, len(line)
+    while left < right:
+      mid = (left + right + 1) // 2
+      if fits_width(line[:mid] + ellipsis):
+        left = mid
+      else:
+        right = mid - 1
+    visible[i] = line[:left].rstrip() + ellipsis
+  return size, visible
 
 
 # TODO: This should be a Widget class
@@ -42,8 +107,12 @@ def gui_label(
   text_size = measure_text_cached(font, text, font_size)
   display_text = text
 
+  if is_mici_korean(text):
+    font_size, lines = _fit_korean_lines(font, text.replace("\n", " "), font_size, int(rect.width), rect.height, 1.0, wrap=False)
+    display_text = lines[0] if lines else ""
+    text_size = measure_text_cached(font, display_text, font_size)
   # Elide text to fit within the rectangle
-  if elide_right and text_size.x > rect.width:
+  elif elide_right and text_size.x > rect.width:
     _ellipsis = "..."
     left, right = 0, len(text)
     while left < right:
@@ -256,10 +325,13 @@ class UnifiedLabel(Widget):
                scroll: bool = False,
                line_height: float = 1.0,
                letter_spacing: float = 0.0,
-               shimmer: bool = False):
+               shimmer: bool = False,
+               korean_single_line: bool = False):
     super().__init__()
     self._text = text
     self._font_size = font_size
+    self._draw_size = font_size
+    self._korean_single_line = korean_single_line
     self._font_weight = font_weight
     self._font = gui_app.font(self._font_weight)
     self._text_color = text_color
@@ -299,6 +371,7 @@ class UnifiedLabel(Widget):
     self._cached_line_emojis: list[list[tuple[int, int, str]]] = []
     self._cached_total_height: float | None = None
     self._cached_width: int = -1
+    self._cached_height = math.inf
 
     # If max_width is set, initialize rect size for Scroller support
     if max_width is not None:
@@ -392,38 +465,47 @@ class UnifiedLabel(Widget):
         self._rect.width = max_width
         self._rect.height = self.get_content_height(max_width)
 
-  def _update_text_cache(self, available_width: int):
+  def _update_text_cache(self, available_width: int, available_height: float = math.inf):
     """Update cached text processing data."""
     text = self.text
     font = font_fallback(gui_app.font(self._font_weight), text)
+    korean = is_mici_korean(text)
+    height = available_height if korean else math.inf
 
     # Check if cache is still valid
     if (self._font == font and self._cached_text == text and
         self._cached_width == available_width and
-        self._cached_wrapped_lines):
+        self._cached_height == height):
       return
 
     self._font = font
     self._cached_text = text
     self._cached_width = available_width
+    self._cached_height = height
 
     # Determine wrapping width
     content_width = available_width - (self._text_padding * 2)
     if content_width <= 0:
       content_width = 1
 
-    # Wrap text if enabled
-    if self._wrap_text:
-      self._cached_wrapped_lines = wrap_text(self._font, text, self._font_size, content_width, self._spacing_pixels)
+    self._draw_size = self._font_size
+    self._draw_line_height = max(1.0, self._line_height) if korean else self._line_height
+    self._needs_scroll = False
+
+    if korean:
+      self._draw_size, self._cached_wrapped_lines = _fit_korean_lines(
+        self._font, text, self._font_size, content_width, height, self._draw_line_height, self._letter_spacing,
+        wrap=self._wrap_text and not self._korean_single_line)
+      self._spacing_pixels = self._draw_size * self._letter_spacing
     else:
-      # Split by newlines but don't wrap
-      self._cached_wrapped_lines = text.split('\n') if text else [""]
-
-    # Elide lines if needed (for width constraint)
-    self._cached_wrapped_lines = [self._elide_line(line, content_width) for line in self._cached_wrapped_lines]
-
-    if self._scroll:
-      self._cached_wrapped_lines = self._cached_wrapped_lines[:1]  # Only first line for scrolling
+      self._spacing_pixels = self._font_size * self._letter_spacing
+      if self._wrap_text:
+        lines = wrap_text(self._font, text, self._font_size, content_width, self._spacing_pixels)
+      else:
+        lines = text.split('\n') if text else [""]
+      self._cached_wrapped_lines = [self._elide_line(line, content_width) for line in lines]
+      if self._scroll:
+        self._cached_wrapped_lines = self._cached_wrapped_lines[:1]
 
     # Process each line: measure and find emojis
     self._cached_line_sizes = []
@@ -434,12 +516,12 @@ class UnifiedLabel(Widget):
       self._cached_line_emojis.append(emojis)
       # Empty lines should still have height (use font size as line height)
       if not line:
-        size = rl.Vector2(0, self._font_size * FONT_SCALE)
+        size = rl.Vector2(0, self._draw_size * FONT_SCALE)
       else:
-        size = measure_text_cached(self._font, line, self._font_size, self._spacing_pixels)
+        size = measure_text_cached(self._font, line, self._draw_size, self._spacing_pixels)
 
       # This is the only line
-      if self._scroll:
+      if self._scroll and not korean:
         self._needs_scroll = size.x > content_width
 
       self._cached_line_sizes.append(size)
@@ -454,7 +536,7 @@ class UnifiedLabel(Widget):
         if idx == 0:
           total_height += size.y
         else:
-          total_height += size.y * self._line_height
+          total_height += size.y * self._draw_line_height
       self._cached_total_height = total_height
     else:
       self._cached_total_height = 0.0
@@ -464,14 +546,14 @@ class UnifiedLabel(Widget):
     if not self._elide and not force:
       return line
 
-    text_size = measure_text_cached(self._font, line, self._font_size, self._spacing_pixels)
+    text_size = measure_text_cached(self._font, line, self._draw_size, self._spacing_pixels)
     if text_size.x <= max_width and not force:
       return line
 
     ellipsis = "..."
     # If force=True and line fits, just append ellipsis without truncating
     if force and text_size.x <= max_width:
-      ellipsis_size = measure_text_cached(self._font, ellipsis, self._font_size, self._spacing_pixels)
+      ellipsis_size = measure_text_cached(self._font, ellipsis, self._draw_size, self._spacing_pixels)
       if text_size.x + ellipsis_size.x <= max_width:
         return line + ellipsis
       # If line + ellipsis doesn't fit, need to truncate
@@ -481,21 +563,21 @@ class UnifiedLabel(Widget):
     while left < right:
       mid = (left + right) // 2
       candidate = line[:mid] + ellipsis
-      candidate_size = measure_text_cached(self._font, candidate, self._font_size, self._spacing_pixels)
+      candidate_size = measure_text_cached(self._font, candidate, self._draw_size, self._spacing_pixels)
       if candidate_size.x <= max_width:
         left = mid + 1
       else:
         right = mid
     return line[:left - 1] + ellipsis if left > 0 else ellipsis
 
-  def get_content_height(self, max_width: int) -> float:
+  def get_content_height(self, max_width: int, max_height: float = math.inf) -> float:
     """
     Returns the height needed for text at given max_width.
     Similar to HtmlRenderer.get_total_height().
     """
     # Use max_width if provided, otherwise use self._max_width or a default
     width = max_width if max_width > 0 else (self._max_width if self._max_width else 1000)
-    self._update_text_cache(width)
+    self._update_text_cache(width, max_height)
 
     if self._cached_total_height is not None:
       return self._cached_total_height
@@ -513,7 +595,7 @@ class UnifiedLabel(Widget):
       available_width = min(available_width, self._max_width)
 
     # Update text cache
-    self._update_text_cache(int(available_width))
+    self._update_text_cache(int(available_width), self._rect.height)
 
     if not self._cached_wrapped_lines:
       return
@@ -525,6 +607,7 @@ class UnifiedLabel(Widget):
 
     current_height = 0.0
     broke_early = False
+    korean = is_mici_korean(self._cached_text or "")
     for line, size, emojis in zip(
       self._cached_wrapped_lines,
       self._cached_line_sizes,
@@ -533,10 +616,10 @@ class UnifiedLabel(Widget):
 
       # Calculate height needed for this line
       # Each line contributes its height * line_height (matching Label's behavior)
-      line_height_needed = size.y * self._line_height
+      line_height_needed = size.y * self._draw_line_height
 
       # Check if this line fits
-      if current_height + line_height_needed > self._rect.height:
+      if not korean and current_height + line_height_needed > self._rect.height:
         # This line doesn't fit
         if len(visible_lines) == 0:
           # First line doesn't fit by height - still show it (will be clipped by scissor if needed)
@@ -564,7 +647,7 @@ class UnifiedLabel(Widget):
       # Force elide the last line to show "..." even if it fits in width (to indicate more content)
       elided = self._elide_line(last_line, content_width, force=True)
       visible_lines[last_line_idx] = elided
-      visible_sizes[last_line_idx] = measure_text_cached(self._font, elided, self._font_size, self._spacing_pixels)
+      visible_sizes[last_line_idx] = measure_text_cached(self._font, elided, self._draw_size, self._spacing_pixels)
 
     if not visible_lines:
       return
@@ -576,7 +659,7 @@ class UnifiedLabel(Widget):
       if idx == 0:
         total_visible_height += size.y
       else:
-        total_visible_height += size.y * self._line_height
+        total_visible_height += size.y * self._draw_line_height
 
     # Calculate vertical alignment offset
     if self._alignment_vertical == TextAlignmentVertical.TOP:
@@ -589,7 +672,7 @@ class UnifiedLabel(Widget):
     # Only scissor when we know there is a single scrolling line
     # Pad a little since descenders like g or j may overflow below rect from font_scale
     if self._needs_scroll:
-      rl.begin_scissor_mode(int(self._rect.x), int(self._rect.y - self._font_size / 2), int(self._rect.width), int(self._rect.height + self._font_size))
+      rl.begin_scissor_mode(int(self._rect.x), int(self._rect.y - self._draw_size / 2), int(self._rect.width), int(self._rect.height + self._draw_size))
 
     # Render each line
     current_y = start_y
@@ -622,7 +705,7 @@ class UnifiedLabel(Widget):
       # Move to next line (if not last line)
       if idx < len(visible_lines) - 1:
         # Use current line's height * line_height for spacing to next line
-        current_y += size.y * self._line_height
+        current_y += size.y * self._draw_line_height
 
     self.rendered_lines = tuple(visible_lines)
 
@@ -684,22 +767,22 @@ class UnifiedLabel(Widget):
       # Draw text before emoji
       text_before = line[prev_index:start]
       if text_before:
-        rl.draw_text_ex(self._font, text_before, line_pos, self._font_size, self._spacing_pixels, self._text_color)
-        width_before = measure_text_cached(self._font, text_before, self._font_size, self._spacing_pixels)
+        rl.draw_text_ex(self._font, text_before, line_pos, self._draw_size, self._spacing_pixels, self._text_color)
+        width_before = measure_text_cached(self._font, text_before, self._draw_size, self._spacing_pixels)
         line_pos.x += width_before.x
 
       # Draw emoji
       tex = emoji_tex(emoji)
-      emoji_scale = self._font_size / tex.height * FONT_SCALE
+      emoji_scale = self._draw_size / tex.height * FONT_SCALE
       rl.draw_texture_ex(tex, line_pos, 0.0, emoji_scale, self._text_color)
       # Emoji width is font_size * FONT_SCALE (as per measure_text_cached)
-      line_pos.x += self._font_size * FONT_SCALE
+      line_pos.x += self._draw_size * FONT_SCALE
       prev_index = end
 
     # Draw remaining text after last emoji
     text_after = line[prev_index:]
     if text_after:
-      rl.draw_text_ex(self._font, text_after, line_pos, self._font_size, self._spacing_pixels, self._text_color)
+      rl.draw_text_ex(self._font, text_after, line_pos, self._draw_size, self._spacing_pixels, self._text_color)
 
   def _render_line_shimmer(self, line, line_x, current_y):
     # Shimmer range based on widest line so sweep is even across all lines
@@ -714,9 +797,9 @@ class UnifiedLabel(Widget):
     base_a = self._text_color.a / 255.0
     cursor_x = line_x
     for ch in line:
-      char_width = measure_text_cached(self._font, ch, self._font_size, self._spacing_pixels).x
+      char_width = measure_text_cached(self._font, ch, self._draw_size, self._spacing_pixels).x
       char_center_x = cursor_x + char_width / 2.0
       alpha = int(255 * self._shimmer_alpha(char_center_x, shimmer_left, max_width) * base_a)
       color = rl.Color(self._text_color.r, self._text_color.g, self._text_color.b, alpha)
-      rl.draw_text_ex(self._font, ch, rl.Vector2(cursor_x, current_y), self._font_size, 0, color)
+      rl.draw_text_ex(self._font, ch, rl.Vector2(cursor_x, current_y), self._draw_size, 0, color)
       cursor_x += char_width + self._spacing_pixels

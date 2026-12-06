@@ -12,7 +12,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamContro
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
-from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app, is_mici_korean
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -62,7 +62,11 @@ class _PairingCard(Widget):
 
     x = qr_rect.x + qr_rect.width + self.GAP
     width = rect.x + rect.width - x
-    self._status.render(rl.Rectangle(x, rect.y + 8, width, 112))  # up to 3 lines
+    status_top = 8
+    if is_mici_korean(self._status.text):
+      # The tall QR card can extend above the viewport when centered by the scroller.
+      status_top = max(status_top, NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1 - rect.y)
+    self._status.render(rl.Rectangle(x, rect.y + status_top, width, 120 - status_top))
     self._field(x, rect.y + 124, width, tr("address"), ws_address(view.addr) if view.addr else "-")
     self._field(x, rect.y + 180, width, tr("token"), view.token or "-")
 

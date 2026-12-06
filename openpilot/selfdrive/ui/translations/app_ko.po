@@ -1640,7 +1640,7 @@ msgstr "토큰 새로 만들기"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Phones connected now will have to connect again with the new token."
-msgstr "새 토큰을 만들면 지금 연결된 폰은 다시 연결해야 해요"
+msgstr "새 토큰을 만들면 휴대폰을 다시 연결해야 해요"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "slide to make"
@@ -1901,7 +1901,7 @@ msgstr "광각 영상이 없습니다"
 
 #: openpilot/selfdrive/ui/mici/onroad/road_camera_dialog.py openpilot/selfdrive/ui/mici/layouts/settings/ionpilot_update.py
 msgid "No vehicle selected. Select your vehicle in the Hioniq app."
-msgstr "차량 미선택 — 하이오닉 앱에서 차량을 선택하세요"
+msgstr "하이오닉 앱에서 차량을 선택하세요"
 
 #: openpilot/selfdrive/ui/mici/onroad/road_camera_dialog.py
 msgid "Wide"
@@ -2077,7 +2077,7 @@ msgid "alpha longitudinal"
 msgstr "실험적 가감속 제어"
 
 msgid "always-on driver monitor"
-msgstr "운전자 상시 모니터링"
+msgstr "운전자 상시 감시"
 
 msgid "apn settings"
 msgstr "APN 설정"

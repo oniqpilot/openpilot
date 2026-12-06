@@ -6,7 +6,7 @@ from collections.abc import Callable
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets.scroller import DO_ZOOM
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignmentVertical
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignmentVertical, is_mici_korean
 from openpilot.common.filter_simple import BounceFilter
 
 try:
@@ -102,6 +102,7 @@ class BigCircleToggle(BigCircleButton):
 
 
 class BigButton(Widget):
+  KOREAN_VALUE_SINGLE_LINE = True
   LABEL_HORIZONTAL_PADDING = 40
   LABEL_VERTICAL_PADDING = 23  # visually matches 30 in figma
 
@@ -124,9 +125,10 @@ class BigButton(Widget):
 
     self._label = UnifiedLabel(text, font_size=self._get_label_font_size(), font_weight=FontWeight.BOLD,
                                text_color=LABEL_COLOR, alignment_vertical=TextAlignmentVertical.BOTTOM, scroll=scroll,
-                               line_height=0.9)
+                               line_height=0.9, korean_single_line=True)
     self._sub_label = UnifiedLabel(value, font_size=COMPLICATION_SIZE, font_weight=FontWeight.ROMAN,
-                                   text_color=COMPLICATION_GREY, alignment_vertical=TextAlignmentVertical.BOTTOM)
+                                   text_color=COMPLICATION_GREY, alignment_vertical=TextAlignmentVertical.BOTTOM,
+                                   korean_single_line=self.KOREAN_VALUE_SINGLE_LINE)
     self._update_label_layout()
 
     self._load_images()
@@ -228,10 +230,14 @@ class BigButton(Widget):
     self._label.set_color(label_color)
     label_rect = rl.Rectangle(label_x, btn_y + self.LABEL_VERTICAL_PADDING, self._width_hint(),
                               self._rect.height - self.LABEL_VERTICAL_PADDING * 2)
+    if self.value and is_mici_korean(self.text):
+      value_height = self._sub_label.get_content_height(self._width_hint())
+      label_rect.height -= min(value_height, label_rect.height / 2)
+
     self._label.render(label_rect)
 
     if self.value:
-      label_y = btn_y + self.LABEL_VERTICAL_PADDING + self._label.get_content_height(self._width_hint())
+      label_y = label_rect.y + self._label.get_content_height(self._width_hint(), label_rect.height)
       sub_label_height = btn_y + self._rect.height - self.LABEL_VERTICAL_PADDING - label_y
       sub_label_rect = rl.Rectangle(label_x, label_y, self._width_hint(), sub_label_height)
       self._sub_label.render(sub_label_rect)
@@ -337,6 +343,8 @@ class BigMultiToggle(BigToggle):
 
 class GreyBigButton(BigButton):
   """Users should manage newlines with this class themselves"""
+
+  KOREAN_VALUE_SINGLE_LINE = False
 
   LABEL_HORIZONTAL_PADDING = 30
 
