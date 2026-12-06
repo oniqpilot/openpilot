@@ -59,7 +59,7 @@ export function createServer(onTool = () => {}, bridge = createBridge(), session
       _meta: { securitySchemes: [{ type: 'oauth2', scopes: [ACCOUNT_SCOPE, TOOLS_SCOPE] }] },
     }, async args => {
       onTool(name);
-      if (!scopes.includes(TOOLS_SCOPE)) return { isError: true, content: [{ type: 'text', text: '도구 작업 권한이 없습니다. 오닉파일럿 웹에서 도구 실행을 허용하고, ChatGPT > 플러그인 > 설치됨 > ONIQPILOT 도우미 > 다시 연결에서 도구 권한을 선택하세요. 기존 설정·운전 권한은 자동 확장되지 않습니다.' }] };
+      if (!scopes.includes(TOOLS_SCOPE)) return { isError: true, content: [{ type: 'text', text: '도구 작업 권한이 없습니다. 오닉파일럿 웹에서 도구 실행을 허용하고, ChatGPT > 플러그인 > 설치됨에서 연결된 플러그인(신규 등록 이름: ONIQPILOT, 기존 등록 이름: CarrotAssist)을 찾아 다시 연결한 뒤 도구 권한을 선택하세요. 기존 설정·운전 권한은 자동 확장되지 않습니다.' }] };
       try { return output(await fn(args)); }
       catch (e) { return { isError: true, content: [{ type: 'text', text: e.message }] }; }
     });

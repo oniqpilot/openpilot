@@ -157,6 +157,10 @@ test('Tools OAuth requires its own checkbox, preserves old grants and delivers b
       const chat = await env.mcp(token.access_token); clients.push(chat);
       const listed = await chat.callTool({ name: 'list_carrot_tool_actions', arguments: {} });
       assert.equal(Boolean(listed.isError), !consent);
+      if (!consent) {
+        assert.match(listed.content[0].text, /신규 등록 이름: ONIQPILOT, 기존 등록 이름: CarrotAssist/);
+        assert.match(listed.content[0].text, /다시 연결한 뒤 도구 권한을 선택하세요/);
+      }
       if (consent) {
         await env.browser('poll', device.browser_token);
         const pending = chat.callTool({ name: 'prepare_carrot_tool_action', arguments: { action: 'reboot' } });

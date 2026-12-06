@@ -304,3 +304,8 @@ openpilot/system/webrtc/carrot_webrtcd.py	cloudlog.exception("[webrtcd] failed s
 openpilot/system/webrtc/webrtcd.py	# Carrot Vision is a background web feature. Keep its Python RTP work on
 openpilot/system/webrtc/webrtcd.py	cloudlog.exception("[webrtcd] failed setting Carrot Vision core affinity")
 tools/carrot_assistant/server.mjs	const http = app.listen(port, host, () => console.log(`Carrot MCP ready on ${host}:${port}/mcp`));
+# Compatibility: searchable previous titles and the actual installed plugin name.
+tools/carrot_assistant/catalog.mjs	['CarrotCruiseDecel', '당근크루즈감속도x0.01(-1) CarrotCruiseDecel(-1)'],
+tools/carrot_assistant/catalog.mjs	['CarrotCruiseAtcDecel', '당근크루즈감속도ATCx0.01(-1) CarrotCruiseDecelATCx0.01(-1)'],
+tools/carrot_assistant/catalog.mjs	['CarrotVisionEnabled', 'Carrot Vision 사용 Enable Carrot Vision'],
+tools/carrot_assistant/server.mjs	if (!scopes.includes(TOOLS_SCOPE)) return { isError: true, content: [{ type: 'text', text: '도구 작업 권한이 없습니다. 오닉파일럿 웹에서 도구 실행을 허용하고, ChatGPT > 플러그인 > 설치됨에서 연결된 플러그인(신규 등록 이름: ONIQPILOT, 기존 등록 이름: CarrotAssist)을 찾아 다시 연결한 뒤 도구 권한을 선택하세요. 기존 설정·운전 권한은 자동 확장되지 않습니다.' }] };

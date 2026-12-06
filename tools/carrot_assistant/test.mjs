@@ -71,6 +71,12 @@ test('real MCP handshake, bounded tools, concurrent clients, invalid and write c
       assert.equal(context.structuredContent.vehicle_connected, false);
       const found = await client.callTool({ name: 'search_carrot_settings', arguments: { query: '깜박이', limit: 3 } });
       assert.equal(found.structuredContent.matches.length, 3);
+      const legacyCruise = await client.callTool({
+        name: 'search_carrot_settings', arguments: { query: '당근크루즈감속도' },
+      });
+      const cruiseMatches = legacyCruise.structuredContent.matches;
+      assert.deepEqual(cruiseMatches.map(item => item.name), ['CarrotCruiseAtcDecel', 'CarrotCruiseDecel']);
+      for (const item of cruiseMatches) assert.match(item.title, /^오닉파일럿크루즈감속도/);
       const exact = await client.callTool({ name: 'get_carrot_setting', arguments: { name: found.structuredContent.matches[0].name } });
       assert.equal(exact.structuredContent.setting.current_value, null);
       const invalid = await client.callTool({ name: 'search_carrot_settings', arguments: { query: 'x', limit: 999 } });

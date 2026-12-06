@@ -17,6 +17,12 @@ const aliases = [
   ['정지선', '정지거리', '정지 거리', 'stopdistance', 'stopping', 'stop distance'],
   ['가속', 'accel', 'acceleration'],
 ];
+// Previous titles are indexed for existing queries and never returned as display text.
+const previousTitles = new Map([
+  ['CarrotCruiseDecel', '당근크루즈감속도x0.01(-1) CarrotCruiseDecel(-1)'],
+  ['CarrotCruiseAtcDecel', '당근크루즈감속도ATCx0.01(-1) CarrotCruiseDecelATCx0.01(-1)'],
+  ['CarrotVisionEnabled', 'Carrot Vision 사용 Enable Carrot Vision'],
+]);
 const normalize = value => String(value || '').normalize('NFKC').toLowerCase();
 export function describeSetting(item) {
   const fields = ['name', 'title', 'descr', 'group', 'etitle', 'edescr', 'min', 'max', 'default', 'unit', 'display_unit', 'control', 'risk', 'detail_parent', 'brands'];
@@ -37,7 +43,7 @@ export function searchSettings(query, limit = 5) {
   const terms = new Set(q.split(/\s+/).filter(word => word.length >= 2 && !/^(설정|설정을|관련|관련된|찾아줘|보여줘|대한|설명해줘|좀|주세요)$/.test(word)));
   for (const group of aliases) if (group.some(word => q.includes(word))) group.forEach(word => terms.add(word));
   const ranked = catalog.params.map(item => {
-    const title = normalize([item.name, item.title, item.etitle].join(' '));
+    const title = normalize([item.name, item.title, item.etitle, previousTitles.get(item.name)].join(' '));
     const detail = normalize([item.group, item.descr, item.edescr].join(' '));
     let score = normalize(item.name) === q ? 1000 : 0;
     for (const term of terms) score += title.includes(term) ? 10 : detail.includes(term) ? 1 : 0;

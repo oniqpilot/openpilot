@@ -183,11 +183,15 @@ plugin metadata for updated tool descriptions; no phone APK update is required.
 
 ## ChatGPT metadata and action approvals
 
-After deploying changed tool descriptions/instructions, refresh the registered
-CarrotAssist plugin's tools and test in a NEW ChatGPT conversation. Deployment
-alone does not invalidate cached plugin metadata. ChatGPT action approval policy
-is separate from OAuth scopes and local device grants. Users may explicitly
-choose CarrotAssist > Permissions > Allow all actions in their own account; the
+For a new custom MCP registration, use the name ONIQPILOT. Existing connections
+may be listed as CarrotAssist. For either name, use the connected plugin's
+Reconnect action to grant additional tool permissions.
+
+After deploying changed tool descriptions/instructions, refresh the connected
+plugin's tools and test in a new ChatGPT conversation. Deployment alone does not
+invalidate cached plugin metadata. ChatGPT action approval policy is separate
+from OAuth scopes and local device grants. Users may explicitly choose
+Permissions > Allow all actions for the connected plugin in their own account. The
 relay/app cannot make or verify that choice. Never mark writes as read-only to
 avoid platform approval. In the 2026-11-07 live test, metadata refresh plus the
 owner-selected plugin override allowed240->250 without another prompt, verified

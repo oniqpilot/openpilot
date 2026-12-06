@@ -14,6 +14,25 @@ from openpilot.selfdrive.carrot.server.services import dashcam_upload_report
 from openpilot.selfdrive.carrot.server.services import web_settings
 
 
+def test_configured_discord_upload_uses_oniqpilot_branding(mocker):
+  url = "https://discord.example/api/webhooks/test"
+  response = mocker.MagicMock(status=204)
+  response.text = mocker.AsyncMock(return_value="")
+  session = mocker.MagicMock()
+  session.post.return_value.__aenter__.return_value = response
+  client = mocker.patch.object(upload, "ClientSession")
+  client.return_value.__aenter__.return_value = session
+
+  result = asyncio.run(upload.send_discord_webhook(url, {}))
+
+  assert result == {"configured": True, "ok": True, "status": 204}
+  session.post.assert_called_once()
+  args, kwargs = session.post.call_args
+  assert args == (url,)
+  assert kwargs["json"]["username"] == "오닉파일럿 주행 영상"
+  assert kwargs["json"]["content"].splitlines()[0] == "# 오닉파일럿 주행 영상 업로드"
+
+
 def clear_upload_env(monkeypatch):
   for key in ("ONIQPILOT_COLLECTOR_URL", "ONIQPILOT_COLLECTOR_TOKEN", "ONIQPILOT_WEBHOOK_URL", "ONIQPILOT_KMAP_URL"):
     monkeypatch.delenv(key, raising=False)

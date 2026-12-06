@@ -76,6 +76,7 @@ def authored_sources():
           or EXCLUDED_DIRS.intersection(relative.parts)
           or relative.as_posix() in CATALOGS
           or path.name in DEPENDENCY_METADATA
+          or path.name == "test.mjs"
           or path.name.endswith(".test.mjs")
           or (path.suffix == ".md" and path.name not in RUNTIME_MARKDOWN)):
         continue
