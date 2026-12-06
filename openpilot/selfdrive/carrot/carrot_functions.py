@@ -61,6 +61,9 @@ class CarrotPlanner:
   # A driver gas press during a signal stop keeps the stop target latched and restores it on release. Only driving
   # past the latched stop point retires it; above this speed that also counts as a deliberate drive-through.
   GAS_STOP_DRIVE_THROUGH_SPEED = 3.0  # m/s
+  # 「정지합니다」 waits until the model stop has held this long. Route 9: nine stop entries collapsed after 0.2-0.7 s
+  # (one on a side-lane red at a tunnel, one at 02:23 announced 84 m out and then dropped); real stops held > 4 s.
+  STOP_ANNOUNCE_DELAY = 0.8  # s
 
   def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None):
     # SignalAssistMode defaults OFF; injected helpers support offline comparison.
@@ -118,6 +121,7 @@ class CarrotPlanner:
     self.user_stop_distance = -1
     self._gas_stop_remaining = None
     self._gas_restore_await_red = False
+    self._stop_announce_frames = -1
 
     self.t_follow_last = 1.5
     self._tf_base_last = 1.5
@@ -393,7 +397,7 @@ class CarrotPlanner:
     self._gas_stop_remaining = None
     self._gas_restore_await_red = True
     if v_ego >= self.GAS_STOP_DRIVE_THROUGH_SPEED:
-      self.add_signal_event(EventName.trafficStopping)
+      self._stop_announce_frames = 0
     return True
 
   def update_stop_dist(self, stop_x):
@@ -803,11 +807,20 @@ class CarrotPlanner:
         self.xState = XState.lead
       elif (self.trafficState == TrafficState.red and not carstate.gasPressed
             and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0):
-        self.add_signal_event(EventName.trafficStopping)
+        self._stop_announce_frames = 0
         self.xState = XState.e2eStop
         self.actual_stop_distance = stop_model_x_rl
       else:
         self.xState = XState.e2eCruise
+
+    if self._stop_announce_frames >= 0:
+      if self.xState in (XState.e2eStop, XState.e2eStopped):
+        self._stop_announce_frames += 1
+        if self._stop_announce_frames * DT_MDL >= self.STOP_ANNOUNCE_DELAY:
+          self.add_signal_event(EventName.trafficStopping)
+          self._stop_announce_frames = -1
+      else:
+        self._stop_announce_frames = -1
 
     if self._gas_restore_await_red and (self.trafficState == TrafficState.red or self.signal_green_active
                                         or self.xState not in (XState.e2eStop, XState.e2eStopped)):
