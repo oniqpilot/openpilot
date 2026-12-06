@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from functools import partial
 
 import pytest
@@ -41,6 +42,10 @@ def test_read_network_address(network_address, expected):
   (MousePos(101, 239), ["web"]),      # its edge
   (MousePos(300, 120), ["settings"]),  # the title, version and IP: tap-for-settings as before
   (MousePos(120, 260), ["settings"]),  # below the symbol
+  (MousePos(239, 120), ["web"]),       # just inside the right edge
+  (MousePos(120, 238), ["web"]),       # just inside the bottom edge
+  (MousePos(241, 120), ["settings"]),  # just outside the right edge
+  (MousePos(120, 241), ["settings"]),  # just outside the bottom edge
 ])
 def test_the_symbol_opens_the_web_dialog_and_the_rest_settings(pos, expected):
   calls = []
@@ -95,7 +100,7 @@ def home_render(monkeypatch, mocker):
   layout._ip_address = "192.168.43.10"
   layout._experimental_mode = True
   layout._symbol = object()
-  layout._symbol_source = rl.Rectangle(25, 44, 120, 82)
+  layout._symbol_source = rl.Rectangle(*home.SYMBOL_SOURCE)
   labels = {}
   for name, size in (("_openpilot_label", 55), ("_version_label", 30), ("_ip_label", 26)):
     label = mocker.Mock(font_size=size)
@@ -132,3 +137,17 @@ def test_title_starts_at_the_left_padding_and_text_stays_clear_of_the_mark(home_
       assert label["x"] + label["width"] <= mark.x - home.SYMBOL_TEXT_GAP + 1e-6
   footer = layout._status_bar_layout.render.call_args.args[0]
   assert footer.x + footer.width <= mark.x
+
+
+def test_symbol_crop_samples_the_whole_mark():
+  from PIL import Image
+
+  asset = Path(home.__file__).parents[3] / "assets" / "ionpilot" / "symbol.png"
+  image = Image.open(asset).convert("RGBA")
+  left, top, right, bottom = image.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+  scale = home.SYMBOL_CANVAS / image.width  # the texture is loaded onto a square canvas
+  src = rl.Rectangle(*home.SYMBOL_SOURCE)
+  assert (src.width, src.height) == (home.SYMBOL_WIDTH, home.SYMBOL_HEIGHT), "1:1 with the drawn size, no resample blur"
+  assert src.x <= left * scale + 1 and src.y <= top * scale + 1
+  assert src.x + src.width >= right * scale - 1 and src.y + src.height >= bottom * scale - 1
+  assert src.x + src.width <= home.SYMBOL_CANVAS and src.y + src.height <= home.SYMBOL_CANVAS

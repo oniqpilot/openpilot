@@ -21,6 +21,7 @@ TITLE_FONT_SIZE = 55
 SYMBOL_CANVAS = 170  # 1.25x the old 136 canvas so the larger mark stays sharp
 SYMBOL_WIDTH = 120
 SYMBOL_HEIGHT = 82
+SYMBOL_SOURCE = (25, 44, SYMBOL_WIDTH, SYMBOL_HEIGHT)  # cropped rect of the SYMBOL_CANVAS texture, 1:1 with the drawn size
 SYMBOL_OPACITY = 0.35
 SYMBOL_MARGIN_RIGHT = 10
 SYMBOL_MARGIN_BOTTOM = 8
@@ -111,7 +112,7 @@ class MiciHomeLayout(Widget):
 
     # Crop the transparent canvas padding so the mark fits in the title row.
     self._symbol = gui_app.texture("ionpilot/symbol.png", SYMBOL_CANVAS, SYMBOL_CANVAS)
-    self._symbol_source = rl.Rectangle(25, 44, 120, 82)
+    self._symbol_source = rl.Rectangle(*SYMBOL_SOURCE)
     self._web_entry_rect = rl.Rectangle(0, 0, 0, 0)
     self._experimental_icon = IconWidget("icons_mici/experimental_mode.png", (48, 48))
     self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
