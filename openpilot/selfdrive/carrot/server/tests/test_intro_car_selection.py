@@ -107,6 +107,8 @@ ENGAGED = '주행 보조가 활성화되어 있습니다. 주행 보조를 끈 �
   pytest.param('hyundai', 'off', None, id='recognized-parked'),
   pytest.param('hyundai', 'ignition_line', IGNITION_ON, id='ignition-line'),
   pytest.param('hyundai', 'ignition_can', IGNITION_ON, id='ignition-can'),
+  pytest.param('hyundai', 'mixed_panda_ignition', IGNITION_ON, id='mixed-panda-ignition'),
+  pytest.param('hyundai', 'cloudlog_failure', IGNITION_ON, id='cloudlog-fallback'),
   pytest.param('hyundai', 'unknown', WAITING, id='unknown-panda'),
   pytest.param('hyundai', 'empty', WAITING, id='empty-panda'),
   pytest.param('hyundai', 'invalid', WAITING, id='invalid-panda'),
@@ -114,6 +116,7 @@ ENGAGED = '주행 보조가 활성화되어 있습니다. 주행 보조를 끈 �
   pytest.param('hyundai', 'missing', WAITING, id='missing-panda'),
   pytest.param('hyundai', 'moving', MOVING, id='recognized-moving'),
   pytest.param('hyundai', 'nonpark', NOT_PARKED, id='recognized-drive'),
+  pytest.param('hyundai', 'nonpark_nan', WAITING, id='recognized-drive-nan'),
   pytest.param('hyundai', 'invalid_car', WAITING, id='recognized-invalid-car'),
   pytest.param('hyundai', 'engaged', ENGAGED, id='selfdrive-enabled'),
   pytest.param('hyundai', 'onroad', ONROAD, id='onroad'),
@@ -132,15 +135,17 @@ ENGAGED = '주행 보조가 활성화되어 있습니다. 주행 보조를 끈 �
   pytest.param('mock', 'controls_enabled', ENGAGED, id='mock-controls-enabled'),
   pytest.param('mock', 'not_offroad', ONROAD, id='mock-not-offroad'),
 ])
-async def test_car_write_checks_vehicle_state(monkeypatch, vehicle, brand, condition, error):
+async def test_car_write_checks_vehicle_state(monkeypatch, caplog, vehicle, brand, condition, error):
   sm = vehicle
   sm.params['CarParams'] = car.CarParams.new_message(brand=brand).to_bytes() if brand else None
   if brand == 'mock':
     sm['carState'].gearShifter = 'unknown'
 
   panda = sm['pandaStates'][0]
-  if condition == 'ignition_line':
+  if condition in ('ignition_line', 'cloudlog_failure'):
     panda.ignitionLine = True
+  elif condition == 'mixed_panda_ignition':
+    sm.pending_pandas = [panda, SimpleNamespace(pandaType='tres', ignitionLine=False, ignitionCan=True)]
   elif condition == 'ignition_can':
     panda.ignitionCan = True
   elif condition == 'unknown':
@@ -155,8 +160,10 @@ async def test_car_write_checks_vehicle_state(monkeypatch, vehicle, brand, condi
     sm.logMonoTime['pandaStates'] = 0
   elif condition == 'moving':
     sm['carState'].vEgo = 3
-  elif condition == 'nonpark':
+  elif condition in ('nonpark', 'nonpark_nan'):
     sm['carState'].gearShifter = 'drive'
+    if condition == 'nonpark_nan':
+      sm['carState'].vEgo = float('nan')
   elif condition == 'speed_limit':
     sm['carState'].vEgo = 0.5
   elif condition == 'above_speed_limit':
@@ -187,7 +194,13 @@ async def test_car_write_checks_vehicle_state(monkeypatch, vehicle, brand, condi
   writes = []
   warnings = []
   monkeypatch.setattr(params, 'set_param_value', lambda *args: writes.append(args))
-  monkeypatch.setattr(sys.modules['openpilot.common.swaglog'].cloudlog, 'warning', lambda fmt, *args: warnings.append(fmt % args))
+
+  def cloudlog_warning(fmt, *args):
+    if condition == 'cloudlog_failure':
+      raise RuntimeError('cloudlog unavailable')
+    warnings.append(fmt % args)
+
+  monkeypatch.setattr(sys.modules['openpilot.common.swaglog'].cloudlog, 'warning', cloudlog_warning)
 
   app = web.Application()
   params.init_car_selection_vehicle_state(app)
@@ -202,7 +215,11 @@ async def test_car_write_checks_vehicle_state(monkeypatch, vehicle, brand, condi
       assert response.status == 409
       assert await response.json() == {'ok': False, 'error': error}
   assert writes == ([('CarSelected3', 'Hyundai Ioniq 9', None)] if error is None else [])
-  assert warnings == ([f'CarSelected3 write refused: {error}'] if error else [])
+  expected_warnings = [f'CarSelected3 write refused: {error}'] if error else []
+  if condition == 'cloudlog_failure':
+    assert [record.getMessage() for record in caplog.records if record.name == params.__name__] == expected_warnings
+  else:
+    assert warnings == expected_warnings
 
 
 def test_car_write_polls_ignition_after_catalog_read(monkeypatch, vehicle):
