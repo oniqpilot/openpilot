@@ -284,6 +284,7 @@ class AugmentedRoadView(CameraView):
     # TODO: have alert renderer draw offroad mici label below
     _t = time.monotonic()
     self._hud_renderer.render(self._content_rect)
+    self._vision_renderer.device_badge_bottom = self._hud_renderer.device_badge_bottom()
     self._vision_renderer.render(self._content_rect)
     self._traffic_light.render(self.rect)
     hud_ms = (time.monotonic() - _t) * 1000.0

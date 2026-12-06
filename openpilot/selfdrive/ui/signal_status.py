@@ -18,6 +18,8 @@ def traffic_light_status(sm, detect_mode, longitudinal_capable, started_frame):
     if plan.trafficState == 1:  # TrafficState.red: the planner's stop signal.
       controlling = longitudinal_capable and current('carControl') and sm['carControl'].longActive
       return "stop" if controlling else "stop_uncontrolled"
+    if getattr(plan, 'signalAssistAction', 0) == 1:  # Departure veto can outlive the observation.
+      return "departure_veto"
     if plan.signalObservationColor in (1, 2, 3):
       return {1: "red", 2: "green", 3: "mixed"}[plan.signalObservationColor]
     if plan.trafficState == 2:

@@ -89,6 +89,14 @@ def test_c4_recognition_status(display, mode, traffic, color, paused, capable, a
   assert module.traffic_light_status(ui.sm, mode, capable, 10) == expected
 
 
+def test_c4_recognition_keeps_live_departure_veto_after_color_expires(display):
+  module, _, ui = display
+  ui.sm['longitudinalPlan'] = NS(trafficState=0, signalObservationColor=0, signalAssistAction=1, signalDetectionSuspended=False)
+  ui.sm.recv_frame = {"longitudinalPlan": 10}
+  assert module.traffic_light_status(ui.sm, 2, False, 10) == 'departure_veto'
+  assert module.traffic_light_status(ui.sm, 2, False, 11) == 'idle'
+
+
 def test_c4_recognition_ignores_stale_plan_control_and_held_color(display):
   module, _, ui = display
   ui.sm['longitudinalPlan'].signalDetectionSuspended = False

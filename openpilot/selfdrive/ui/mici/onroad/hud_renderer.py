@@ -22,7 +22,6 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.lib.overlay_cache import OverlayLayer
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.cereal import log
@@ -305,13 +304,14 @@ class HudRenderer(Widget):
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
     state = self._overlay_state
-    key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical)
+    device_badge = self._device_badge()
+    key = (state.key if state else None, self._traffic_light_info, device_badge, self._can_draw_top_icons, self._show_wheel_critical)
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
                        urgent=state is not None and state.urgent)
     self._draw_cruise_speed_animation(rect)
     from openpilot.common.indicator_display import draw as draw_indicator
     badge_width = min(500, rect.width * .62)
-    draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
+    draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y + max(rect.height * .16, self.device_badge_bottom()),
                    badge_width, self._font_display, 26 if rect.width > 1200 else 19)
 
   def _paint(self, rect: rl.Rectangle) -> None:
@@ -326,35 +326,56 @@ class HudRenderer(Widget):
     self._draw_egpu_badge(rect)
 
 
-  def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+  def _device_badge(self) -> tuple[str, str] | None:
     # Keep runtime state visible while the shared USB hub re-enumerates; a
     # transient missing sysfs sample must not hide loading or failure details.
     if not (getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
             ui_state.usbgpu_present or ui_state.usbgpu_active or
             ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed):
-      return
+      return None
 
     state = usbgpu_badge_state(ui_state.usbgpu_compiled, ui_state.usbgpu_loading,
                                ui_state.usbgpu_active, ui_state.usbgpu_startup_failed,
                                ui_state.usbgpu_compile_pending)
     text = tr("eGPU REBOOT") if state == "compile_pending" else tr("eGPU ERROR") if state == "error" else "eGPU"
-    if (getattr(ui_state, "usbgpu_delivery_badge", None) and
-        not (ui_state.usbgpu_active or ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed)):
-      text, state = ui_state.usbgpu_delivery_badge
-    if getattr(ui_state, 'jetlink_badge', None) and not ui_state.usbgpu_active:
-      text, state = ui_state.jetlink_badge
-    if getattr(ui_state, 'usbgpu_recovery_badge', None) and not ui_state.usbgpu_active:
-      text, state = ui_state.usbgpu_recovery_badge
-    font = gui_app.font(FontWeight.DISPLAY) if not text.isascii() else self._font_semi_bold
+    delivery = ui_state.usbgpu_delivery_badge
+    jetlink = ui_state.jetlink_badge
+    recovery = ui_state.usbgpu_recovery_badge
+    if delivery and not (ui_state.usbgpu_active or ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed):
+      text, state = delivery
+    if jetlink and not ui_state.usbgpu_active:
+      text, state = jetlink
+    if recovery and not ui_state.usbgpu_active:
+      text, state = recovery
+    return text, state
+
+  def device_badge_bottom(self) -> float:
+    """Bottom of the extra row, or zero when the badge fits in the first row."""
+    badge = self._device_badge()
+    if badge is None:
+      return 0
+    text, _ = badge
+    font = self._font_semi_bold if text.isascii() else self._font_display
+    size = measure_text_cached(font, text, 22)
+    return STATUS_BOTTOM + size.y + 4 if size.x + 20 > RIGHT_BADGE_WIDTH else 0
+
+  def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+    value = self._device_badge()
+    if value is None:
+      return
+    text, state = value
+    font = self._font_semi_bold if text.isascii() else self._font_display
     font_size = 22
     text_size = measure_text_cached(font, text, font_size)
-    pad_x, pad_y = 10, 5
-    badge_w = min(RIGHT_BADGE_WIDTH, text_size.x + pad_x * 2)
+    pad_x = 10
+    badge_w = text_size.x + 2 * pad_x
+    wide = badge_w > RIGHT_BADGE_WIDTH
+    pad_y = 2 if wide else 5
     badge = rl.Rectangle(
-      rect.x + rect.width - badge_w - 24,
-      rect.y + 12,
+      max(rect.x + 2, rect.x + rect.width - badge_w - 24),
+      rect.y + (STATUS_BOTTOM if wide else 12),
       badge_w,
-      text_size.y + pad_y * 2,
+      text_size.y + 2 * pad_y,
     )
     color = {
       "active": rl.Color(0, 255, 0, 230),
@@ -366,11 +387,7 @@ class HudRenderer(Widget):
     }[state]
     rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, 150))
     rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, color)
-    if text_size.x + 2 * pad_x <= badge_w:
-      rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, color)
-    else:
-      text_rect = rl.Rectangle(badge.x + pad_x, badge.y + pad_y, badge.width - 2 * pad_x, text_size.y)
-      gui_label(text_rect, text, font_size, color, FontWeight.SEMI_BOLD if text.isascii() else FontWeight.DISPLAY)
+    rl.draw_text_ex(font, text, rl.Vector2(badge.x + pad_x, badge.y + pad_y), font_size, 0, color)
 
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
@@ -445,23 +462,33 @@ class HudRenderer(Widget):
 
     # pos (TOP-left)
     margin_x = 18
-    margin_y = 18
+    badge_bottom = self.device_badge_bottom()
+    compact_wheel = badge_bottom > 0
     pos_x = int(rect.x + margin_x + wheel_txt.width / 2)
-    pos_y = int(rect.y + margin_y + wheel_txt.height / 2 + self._wheel_y_filter.x)
+    center_y = 18 if compact_wheel else 18 + wheel_txt.height / 2
+    pos_y = int(rect.y + center_y + self._wheel_y_filter.x)
 
-    self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y)
+    self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y, compact=compact_wheel)
     if self._can_draw_top_icons:
-      # Reserve the right status column and the recognition badge row.
-      self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_top=rect.y + STATUS_BOTTOM + 2,
-                                 info_right=rect.x + rect.width - 24 - RIGHT_BADGE_WIDTH - 8)
+      if self._compact_cruise_animation:
+        # Keep the lamp above the pairing instructions. A full-width device
+        # message uses this row, so put the lamp below the wheel instead.
+        lamp_x = rect.x + (12 if badge_bottom else 95)
+        lamp_y = rect.y + (88 if badge_bottom else 50)
+        if self._draw_traffic_light_info(int(lamp_x), int(lamp_y), lamp_size=12):
+          return
+      self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_top=rect.y + max(STATUS_BOTTOM + 2, badge_bottom + 2),
+                                 info_right=rect.x + rect.width - 24 - RIGHT_BADGE_WIDTH - 8, compact=compact_wheel)
 
 
-  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int) -> None:
+  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int, *, compact: bool = False) -> None:
     rotation = -ui_state.sm['carState'].steeringAngleDeg
 
     torque_val = abs(self._torque_filter.x)
     # 토크가 0.5 넘어가면 휠 아이콘을 서서히 1.5배까지 키우기
     scale = float(np.interp(torque_val, [0.5, 1.0], [1.0, 1.5]))
+    if compact:
+      scale = min(scale, 0.64)
     scaled_width = wheel_txt.width * scale
     scaled_height = wheel_txt.height * scale
 
@@ -484,14 +511,16 @@ class HudRenderer(Widget):
     if self._show_wheel_critical:
       EXCLAMATION_POINT_SPACING = 10
       exclamation_pos_x = pos_x - self._txt_exclamation_point.width / 2 + wheel_txt.width / 2 + EXCLAMATION_POINT_SPACING
-      exclamation_pos_y = pos_y - self._txt_exclamation_point.height / 2
-      rl.draw_texture_ex(self._txt_exclamation_point, rl.Vector2(exclamation_pos_x, exclamation_pos_y), 0.0, 1.0, rl.WHITE)
+      icon_scale = 0.72 if compact else 1.0
+      exclamation_pos_y = pos_y - self._txt_exclamation_point.height * icon_scale / 2
+      rl.draw_texture_ex(self._txt_exclamation_point, rl.Vector2(exclamation_pos_x, exclamation_pos_y), 0.0, icon_scale, rl.WHITE)
     # 속도패널 디버깅 모드거나 레인모드일 때 차선 이미지 추가
     elif self._debug_speed_panel or bool(ui_state.sm['controlsState'].activeLaneLine):
       LANE_TOP_OFFSET = 3
-      lane_pos_x = pos_x - self._txt_wheel_lane.width / 2
-      lane_pos_y = pos_y - self._txt_wheel_lane.height / 2 - LANE_TOP_OFFSET
-      rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, 1.0, wheel_color)
+      lane_scale = 0.64 if compact else 1.0
+      lane_pos_x = pos_x - self._txt_wheel_lane.width * lane_scale / 2
+      lane_pos_y = pos_y - self._txt_wheel_lane.height * lane_scale / 2 - LANE_TOP_OFFSET
+      rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, lane_scale, wheel_color)
 
 
   def _get_cpu_temp_text(self) -> str:
@@ -510,7 +539,7 @@ class HudRenderer(Widget):
     return "CPU: --"
 
 
-  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_top=0, info_right=None) -> None:
+  def _draw_wheel_side_info(self, wheel_txt, pos_x: int, pos_y: int, info_top=0, info_right=None, *, compact=False) -> None:
     now = datetime.now()
 
     try:
@@ -545,7 +574,7 @@ class HudRenderer(Widget):
 
       if show_date_time == 1:
         # 시간 + 날짜: 시간은 조금 크게, 날짜는 조금 작게
-        time_font = min(36, int(wheel_txt.height * 1.05))
+        time_font = min(30 if compact else 36, int(wheel_txt.height * 1.05))
         date_font = max(18, int(time_font * 0.58))
 
         time_size = measure_text_cached(self._font_display, time_text, time_font)
@@ -587,7 +616,7 @@ class HudRenderer(Widget):
 
       elif show_date_time == 2:
         # 시간만: 크게
-        text_font = int(wheel_txt.height * 1.1)
+        text_font = 30 if compact else int(wheel_txt.height * 1.1)
         time_size = measure_text_cached(self._font_display, time_text, text_font)
         time_y = max(info_top, pos_y - time_size.y / 2)
 
@@ -605,7 +634,7 @@ class HudRenderer(Widget):
 
       elif show_date_time == 3:
         # 날짜만: 년도 없이 요일 포함
-        text_font = int(wheel_txt.height * 0.72)
+        text_font = 22 if compact else int(wheel_txt.height * 0.72)
         date_size = measure_text_cached(self._font_display, date_text, text_font)
         date_y = max(info_top, pos_y - date_size.y / 2)
 
@@ -626,9 +655,10 @@ class HudRenderer(Widget):
     # Traffic Light (always higher priority than debug UI)
     # --------------------------------------------------------------------------
     traffic_x = int(time_block_right + 12)
-    traffic_y = max(pos_y, int(info_top) + 24)
+    lamp_size = 12 if compact else 24
+    traffic_y = max(pos_y, int(info_top) + lamp_size)
 
-    if self._draw_traffic_light_info(traffic_x, traffic_y):
+    if self._draw_traffic_light_info(traffic_x, traffic_y, lamp_size):
       return
 
     # --------------------------------------------------------------------------
@@ -1091,7 +1121,7 @@ class HudRenderer(Widget):
     text_size = measure_text_cached(self._font_display, txt, font_size)
     draw_text_ui_style(txt, cx, cy, font_size, color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="center", y_offset=0.0)
 
-  def _draw_traffic_light_info(self, pos_x: int, pos_y: int) -> bool:
+  def _draw_traffic_light_info(self, pos_x: int, pos_y: int, lamp_size: int = 24) -> bool:
     info = self._traffic_light_info
     if not info:
       return False
@@ -1099,8 +1129,7 @@ class HudRenderer(Widget):
     lamp = info["lamp"]
     remain = str(info["remain"])
 
-    lamp_size = 24
-    remain_font = 28
+    remain_font = max(16, lamp_size + 4)
     gap = 5
 
     remain_size = measure_text_cached(self._font_semi_bold, remain, remain_font)
@@ -1113,6 +1142,7 @@ class HudRenderer(Widget):
     text_x = lamp_cx + lamp_size + gap
     text_y = int(pos_y - remain_size.y / 2)
 
-    draw_text_ui_style(remain, text_x, text_y, remain_font, rl.Color(255, 255, 255, 235), font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
+    draw_text_ui_style(remain, text_x, text_y, remain_font, rl.Color(255, 255, 255, 235), font=self._font_display,
+                       border_width=1.0, shadow_offset=3.0 if lamp_size < 24 else 8.0, align="left_top", y_offset=0.0)
 
     return True

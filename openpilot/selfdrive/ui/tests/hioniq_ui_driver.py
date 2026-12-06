@@ -215,14 +215,17 @@ def drive_mici_traffic_light(params):
   from pytest import MonkeyPatch
 
   from openpilot.cereal import messaging
+  from openpilot.selfdrive.ui.mici.layouts import hioniq_connect
   from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
-  from openpilot.selfdrive.ui.mici.onroad import traffic_light
+  from openpilot.selfdrive.ui.mici.onroad import confidence_ball, traffic_light
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
-  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
   from openpilot.system.ui.lib.application import gui_app
 
   params.put("CarSelected3", "test vehicle")
   params.put_int("TrafficLightDetectMode", 0)
+  params.put_bool("HioniqBridgeEnabled", True)
+  params.put("HioniqBridgeToken", TOKEN)
   ui_state.started = True
   ui_state.started_frame = ui_state.sm.frame
   ui_state.is_metric = True
@@ -245,7 +248,9 @@ def drive_mici_traffic_light(params):
   cases = [
     ("off", 0, 0, False, False, False),
     ("idle", 0, 0, False, False, False),
-    ("red", 0, 1, False, False, False),
+    ("red", 0, 1, False, False, True),
+    ("retained-veto", 0, 0, False, False, False),
+    ("pairing-countdown", 0, 0, False, False, False),
     ("green", 2, 0, False, True, True),
     ("mixed", 0, 3, False, False, False),
     ("paused", 0, 0, True, False, False),
@@ -258,6 +263,12 @@ def drive_mici_traffic_light(params):
   folder = os.environ.get("MICI_TRAFFIC_LIGHT_SHOTS")
   gui_label = traffic_light.gui_label
   draw_rounded = rl.draw_rectangle_rounded
+  draw_text = rl.draw_text_ex
+  draw_circle = rl.draw_circle
+  draw_confidence = confidence_ball.draw_circle_gradient
+  draw_pairing_label = hioniq_connect.gui_label
+  jetson_text = "Jetson 업데이트 필요 · 인터넷 연결 대기"
+  panel = screen._onroad_layout
 
   def record_label(rect, *args):
     text = gui_label(rect, *args)
@@ -265,14 +276,42 @@ def drive_mici_traffic_light(params):
     return text
 
   def record_rect(rect, roundness, segments, color):
-    if color.a == 150 and rect.y == 12:  # right-side GPU/Jetson badge background
+    if color.a == 150 and rect.y in (12, 36):  # right-side GPU/Jetson badge background
       badges.append((rect.x, rect.y, rect.width, rect.height))
     return draw_rounded(rect, roundness, segments, color)
+
+  def record_text(font, text, pos, size, spacing, color):
+    if text.startswith("Jetso"):
+      jetson.append((text, size))
+    return draw_text(font, text, pos, size, spacing, color)
+
+  def record_circle(x, y, radius, color):
+    if (color.r, color.g, color.b, color.a) == (255, 70, 70, 245):
+      countdowns.append((x - radius, y - radius, 2 * radius, 2 * radius))
+    return draw_circle(x, y, radius, color)
+
+  def record_pairing(rect, text, *args, **kwargs):
+    pairing.append((rect.x, rect.y, rect.width, rect.height))
+    return draw_pairing_label(rect, text, *args, **kwargs)
+
+  def record_confidence(x, y, radius, *colors):
+    balls.append((x, y, radius))
+    return draw_confidence(x, y, radius, *colors)
 
   with MonkeyPatch.context() as patch:
     patch.setattr(traffic_light, "gui_label", record_label)
     patch.setattr(rl, "draw_rectangle_rounded", record_rect)
-    overlay = screen._onroad_layout._driving_overlay
+    patch.setattr(rl, "draw_text_ex", record_text)
+    patch.setattr(rl, "draw_circle", record_circle)
+    patch.setattr(confidence_ball, "draw_circle_gradient", record_confidence)
+    patch.setattr(hioniq_connect, "gui_label", record_pairing)
+    patch.setattr(panel, "_setup_done", lambda: name not in ("mixed", "pairing-countdown"))
+    patch.setattr(panel._state, "_lookup", lambda _: "192.0.2.10")
+    memory = ui_state.params_memory
+    patch.setattr(ui_state, "params_memory", SimpleNamespace(
+      get=lambda key, *args, **kwargs: json.dumps({"lamp": "red", "remain": 8, "ts": time.monotonic()})
+      if key == "TrafficLight" and name in ("mixed", "pairing-countdown") else memory.get(key, *args, **kwargs)))
+    overlay = panel._driving_overlay
     alert_renderers = {"carrot": overlay._alerts, "mici": normal._alert_renderer}
     if folder:
       # Capture steady HUD states. The set-speed animation has its own flow test.
@@ -283,7 +322,11 @@ def drive_mici_traffic_light(params):
         params.put_int("TrafficLightDetectMode", 2)
         time.sleep(0.55)  # exercise the live setting refresh in both widgets
       ui_state.usbgpu_active = name != "mixed"
-      ui_state.jetlink_badge = ("Jetson 업데이트 필요 · 인터넷 연결 대기", "loading") if name == "mixed" else None
+      ui_state.jetlink_badge = (jetson_text, "loading") if name == "mixed" else None
+      ui_state.status = UIStatus.ENGAGED if active else UIStatus.DISENGAGED
+      panel._next_setup_check = 0
+      if name == "red":
+        normal._confidence_ball._confidence_filter.x = 0.6
       ui_state.CP = SimpleNamespace(openpilotLongitudinalControl=capable)
       state.selfdriveState.enabled = state.selfdriveState.active = active
       state.selfdriveState.alertSize = "full" if name == "alert" else "none"
@@ -295,6 +338,7 @@ def drive_mici_traffic_light(params):
       plan.longitudinalPlan.trafficState = traffic
       plan.longitudinalPlan.signalObservationColor = color
       plan.longitudinalPlan.signalDetectionSuspended = paused
+      plan.longitudinalPlan.signalAssistAction = int(name == "retained-veto")
       out[name] = {}
       for view, target in (("carrot", screen), ("mici", normal)):
         now = time.monotonic()
@@ -302,7 +346,7 @@ def drive_mici_traffic_light(params):
         for msg in messages:
           msg.logMonoTime = int(now * 1e9)
         ui_state.sm.update_msgs(now, [msg.as_reader() for msg in messages])
-        labels, badges = [], []
+        labels, badges, jetson, countdowns, pairing, balls = [], [], [], [], [], []
         rl.begin_drawing()
         try:
           rl.clear_background(rl.BLACK)
@@ -324,7 +368,8 @@ def drive_mici_traffic_light(params):
           for label in (alerts._alert_text1_label, alerts._alert_text2_label):
             alert_labels.append(("".join(label.rendered_lines), label.rect.y,
                                  label.get_content_height(int(label.rect.width))))
-        out[name][view] = (labels, badges, alert_labels)
+        out[name][view] = {"labels": labels, "badges": badges, "alerts": alert_labels,
+                           "jetson": jetson, "countdowns": countdowns, "pairing": pairing, "confidence": balls}
   normal.close()
   return out
 

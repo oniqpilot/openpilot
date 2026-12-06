@@ -76,6 +76,8 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
     "off": "감지 꺼짐",
     "idle": "신호 없음",
     "red": "빨강",
+    "retained-veto": "출발 보류",
+    "pairing-countdown": "신호 없음",
     "green": "초록",
     "mixed": "신호 혼재",
     "paused": "감지 일시 정지",
@@ -88,19 +90,37 @@ def test_mici_traffic_light_status_fits_and_stays_above_the_driving_overlays():
   positions = set()
   for state, text in expected.items():
     assert result[state].keys() == {"carrot", "mici"}
-    for (label,), (gpu_badge,), alert_labels in result[state].values():
+    for frame in result[state].values():
+      label, = frame["labels"]
+      gpu_badge, = frame["badges"]
+      alert_labels = frame["alerts"]
       rendered, x, y, width, height = label
       assert rendered == text  # no elision, including the stock-cruise qualifier
-      assert 92 <= x < x + width + 8 <= gpu_badge[0]
+      assert 92 <= x < x + width
+      assert x + width + 8 <= gpu_badge[0] or y + height <= gpu_badge[1]
       assert 0 <= y < y + height < 36  # protected speed and pairing overlay starts at y=36
       positions.add((x, y, width, height))
       if state == "mixed":
-        assert gpu_badge[2] == 128  # a wide Jetson message exercises the neighboring badge limit
+        assert 0 <= gpu_badge[0] < gpu_badge[0] + gpu_badge[2] <= 476
+        assert gpu_badge[2] > 128
+        assert frame["jetson"] == [["Jetson 업데이트 필요 · 인터넷 연결 대기", 22]]
       if state in ("alert", "alert-fade"):
         assert len(alert_labels) == 2
         assert [text.replace(" ", "") for text, _, _ in alert_labels] == ["즉시운전대를잡으세요", "시스템이응답하지않습니다"]
         assert all(y + height <= top < top + text_height <= 240 for _, top, text_height in alert_labels)
   assert len(positions) == 1
+  pairing_frame = result["pairing-countdown"]["carrot"]
+  _, lamp_top, _, lamp_height = pairing_frame["countdowns"][0]
+  hint = pairing_frame["pairing"][0]
+  assert lamp_top + lamp_height < hint[1]
+  wide_frame = result["mixed"]["carrot"]
+  badge = wide_frame["badges"][0]
+  lamp, = wide_frame["countdowns"]
+  assert badge[1] + badge[3] < lamp[1]
+  assert lamp[0] + lamp[2] < wide_frame["pairing"][0][0]
+  confidence_x, confidence_y, radius = result["red"]["mici"]["confidence"][0]
+  assert 476 <= confidence_x - radius < confidence_x + radius <= 536
+  assert 0 <= confidence_y - radius < confidence_y + radius <= 240
 
 
 def test_mici_parked_clock_hides_date_when_disabled():

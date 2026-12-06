@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import pyray as rl
 
@@ -11,9 +12,13 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
 
+if TYPE_CHECKING:
+  from openpilot.selfdrive.ui.mici.onroad.driving_overlay import DrivingOverlay
+
+
 class HioniqConnectPanel(Widget):
   def __init__(self, state: PairingState, setup_done: Callable[[], bool], show_seconds: Callable[[], bool],
-               driving_overlay: Widget | None = None, *, show_date: Callable[[], bool]):
+               driving_overlay: "DrivingOverlay | None" = None, *, show_date: Callable[[], bool]):
     super().__init__()
     self._state = state
     self._setup_done = setup_done
@@ -28,6 +33,9 @@ class HioniqConnectPanel(Widget):
     self._unavailable = UnifiedLabel("", font_size=24, font_weight=FontWeight.SEMI_BOLD, text_color=rl.LIGHTGRAY,
                                      alignment=TextAlignment.CENTER, alignment_vertical=TextAlignmentVertical.MIDDLE,
                                      line_height=1.15)
+
+  def device_badge_bottom(self) -> float:
+    return self._driving_overlay.device_badge_bottom() if self._driving_overlay is not None else 0
 
   def _render(self, rect: rl.Rectangle):
     # The scroller calls this only while the panel intersects the viewport.
@@ -53,8 +61,9 @@ class HioniqConnectPanel(Widget):
 
     if self._driving_overlay is not None:
       # The badge column starts at x=396, and driver monitoring starts at y=144.
-      qr_size = 94
-      qr_rect = rl.Rectangle(rect.x + rect.width - 253, rect.y + 48, qr_size, qr_size)
+      qr_top = max(48, self.device_badge_bottom() + 2)
+      qr_size = 142 - qr_top
+      qr_rect = rl.Rectangle(rect.x + rect.width - 253, rect.y + qr_top, qr_size, qr_size)
       x, width = rect.x + 109, qr_rect.x - rect.x - 119
       hint_y, brand_y, brand_size = 66, 88, 36
     else:

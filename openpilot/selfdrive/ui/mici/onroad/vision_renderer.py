@@ -24,6 +24,7 @@ class VisionRenderer(Widget):
     super().__init__()
     self._font = gui_app.font(FontWeight.DISPLAY)
     self._packet = None
+    self.device_badge_bottom = 0.0
 
   def _update_state(self):
     sm = ui_state.sm
@@ -73,7 +74,7 @@ class VisionRenderer(Widget):
       return
     state = vision_display_state(self._packet, time.monotonic_ns())
     # Above the DM inset, below eGPU, beside the relocated right BSD label/bar.
-    card = rl.Rectangle(rect.x + rect.width - 94, rect.y + rect.height - 184, 84, 78)
+    card = rl.Rectangle(rect.x + rect.width - 94, rect.y + max(rect.height - 184, self.device_badge_bottom + 2), 84, 78)
     rl.draw_rectangle_rounded(card, 0.14, 6, rl.Color(0, 0, 0, 190))
     color = CYAN if state.state == "running" else AMBER if state.state == "stale" else GRAY
     self._text(tr("VISION"), card.x + 6, card.y + 5, color, 10, 40)

@@ -19,6 +19,9 @@ class DrivingOverlay(Widget):
     self._traffic_light = TrafficLight()
     self._driver_preview = DriverPreview(compact=True)
 
+  def device_badge_bottom(self) -> float:
+    return self._hud.device_badge_bottom()
+
   def _render(self, rect: rl.Rectangle):
     alert, fading_out = self._alerts.will_render()
     steer_required = alert is not None and alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired

@@ -120,7 +120,8 @@ class MiciMainLayout(Scroller):
     if ui_state.started and rl.check_collision_recs(panel.rect, self._rect):
       # A moving QR can cross the fixed badge position before the panel settles.
       if abs(panel.rect.x - self._rect.x) < 0.5:
-        draw_b1_badge(self._rect, top=54, right_margin=12)
+        badge_bottom = panel.device_badge_bottom()
+        draw_b1_badge(self._rect, top=max(54, int(badge_bottom + 2)), right_margin=12)
     else:
       draw_b1_badge(self._rect, top=201 if panel_centered else 52, right_margin=SIDE_PANEL_WIDTH + 24)
 

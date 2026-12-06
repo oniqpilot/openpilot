@@ -18,6 +18,7 @@ STATUS_LABELS = {
   "red": ("빨강", (255, 112, 112)),
   "green": ("초록", (96, 230, 144)),
   "mixed": ("신호 혼재", (255, 200, 80)),
+  "departure_veto": ("출발 보류", (255, 112, 112)),
   "stop": ("정지 요청", (255, 112, 112)),
   "stop_uncontrolled": ("정지 요청·미제어", (255, 190, 112)),
 }
@@ -51,7 +52,7 @@ class TrafficLight(Widget):
     elif status == "paused":
       for offset in (-3, 2):
         rl.draw_rectangle(x + offset, y - 5, 2, 10, color)
-    elif status in ("stop", "stop_uncontrolled"):
+    elif status in ("departure_veto", "stop", "stop_uncontrolled"):
       rl.draw_rectangle(x - 4, y - 4, 8, 8, color)
     else:
       inactive = rl.Color(106, 112, 120, 255)

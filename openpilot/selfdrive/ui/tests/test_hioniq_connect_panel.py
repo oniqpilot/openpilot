@@ -80,6 +80,7 @@ def test_qr_refreshes_after_token_rotation(panel):
 def test_unconfigured_driving_panel_draws_qr_or_unavailable_guidance(panel, mocker, has_network):
   widget, _, lookup, qr, labels, unavailable, _ = panel
   overlay = mocker.Mock()
+  overlay.device_badge_bottom.return_value = 0
   widget._driving_overlay = overlay
   if not has_network:
     lookup.return_value = None
