@@ -92,10 +92,10 @@ class Installer:
     finally:
       os.close(fd)
 
-  def _read(self, name: str) -> dict | None:
+  def _read(self, name: str, *, legacy: bool = False) -> dict | None:
     try:
       selection = self.root / 'selection.json'
-      combined = selection.exists() or selection.is_symlink()
+      combined = not legacy and (selection.exists() or selection.is_symlink())
       path = selection if combined else self.root / name
       if path.is_symlink() or path.stat().st_size > 4096:
         return None
@@ -196,7 +196,7 @@ class Installer:
         record = {'directory': 'release-' + staging.name.removeprefix('.staging-'),
                   'version': self.manifest.version,
                   'hashes': {name: digest(binaries / name) for name in ('tailscale', 'tailscaled')}}
-        previous = self._read('active.json')
+        previous = self._read('active.json') or self._read('rollback.json')
         destination = self.root / record['directory']
         os.rename(binaries, destination)
         try:
@@ -250,7 +250,9 @@ class Installer:
       raise InstallError('unsafe_archive') from None
 
   def _prune(self):
-    retained = {r['directory'] for n in ('active.json', 'rollback.json') if (r := self._read(n))}
+    # Keep verified legacy targets available if the application itself is rolled back.
+    retained = {record['directory'] for name in ('active.json', 'rollback.json') for legacy in (False, True)
+                if (record := self._read(name, legacy=legacy))}
     for p in self.root.glob('release-*'):
       if p.name not in retained and p.is_dir() and not p.is_symlink():
         shutil.rmtree(p)

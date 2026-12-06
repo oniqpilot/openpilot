@@ -32,3 +32,46 @@ def test_service_admission_requires_mici(tici, device, big, config, expected):
   for name in ("oniq_remote_debug", "oniq_remote_debug_setup"):
     assert f'PythonProcess("{name}", ' in path.read_text()
     assert "remote_debug_provisioned" in next(line for line in path.read_text().splitlines() if f'PythonProcess("{name}"' in line)
+
+
+@pytest.mark.parametrize("ignition_on", [False, True])
+def test_manager_pairing_uses_live_vehicle_gate(tmp_path, monkeypatch, ignition_on):
+  import os
+  import tempfile
+  from concurrent.futures import ThreadPoolExecutor
+  from threading import Event
+
+  from openpilot.selfdrive.remote_debug import manager
+  from openpilot.selfdrive.remote_debug.protocol import request
+  from openpilot.selfdrive.remote_debug.vehicle_gate import Signal, VehicleEvidence, VehicleGate, boot_time_ns
+
+  stop = Event()
+  ready = Event()
+  stamp = boot_time_ns()
+  offroad = Signal(False, stamp, 5_000_000_000)
+  ignition = Signal(ignition_on, stamp, 5_000_000_000)
+  gate = VehicleGate(lambda: (VehicleEvidence(onroad=offroad, ignition=ignition),))
+  params = SimpleNamespace(put=lambda *_: ready.set(), remove=lambda *_: None)
+  parent = os.getpid()
+  os_stub = SimpleNamespace(getppid=lambda: 1 if stop.is_set() else parent, fspath=os.fspath, getuid=os.getuid)
+  monkeypatch.setattr(manager, "os", os_stub)
+  monkeypatch.setattr(manager, "ROOT", tmp_path)
+
+  # Darwin's sockaddr_un may be shorter than pytest's temporary directory path.
+  with tempfile.TemporaryDirectory(dir="/tmp", prefix="rd-wire-") as sockets, gate, ThreadPoolExecutor(1) as pool:
+    web_socket = Path(sockets) / "web.sock"
+    monkeypatch.setattr(manager, "SOCKET_PATH", web_socket)
+    monkeypatch.setattr(manager, "OWNER_SOCKET", Path(sockets) / "owner.sock")
+    assert gate.wait_for_change(0, timeout=1).ignition is ignition_on
+    serving = pool.submit(manager._serve, parent, params, gate)
+    try:
+      assert ready.wait(2)
+      response = request("challenge", path=web_socket)
+      assert response["ok"] is not ignition_on
+      if ignition_on:
+        assert response["reason"] == "park_required"
+      else:
+        assert response["code"].isdigit()
+    finally:
+      stop.set()
+      serving.result(timeout=2)

@@ -286,3 +286,56 @@ def test_remove_prevents_legacy_revival_after_interruption(tmp_path, monkeypatch
   with pytest.raises(OSError):
     instance.remove()
   assert installer(tmp_path).installed() is None
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_corrupt_active_retains_verified_rollback_during_upgrade(tmp_path, legacy):
+  import json
+
+  first = installer(tmp_path)
+  first.install(threading.Event(), lambda *_: None)
+  release_a = first.installed()
+  second = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'B'), ('tailscaled', tarfile.REGTYPE, b'B-daemon')]))
+  second.install(threading.Event(), lambda *_: None)
+  release_b = second.installed()
+  if legacy:
+    selection = second.root / 'selection.json'
+    for name, record in json.loads(selection.read_text()).items():
+      (second.root / (name + '.json')).write_text(json.dumps(record))
+    selection.unlink()
+  (release_b / 'tailscale').write_bytes(b'corrupt')
+  assert second.installed() is None
+  third = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, b'C'), ('tailscaled', tarfile.REGTYPE, b'C-daemon')]))
+  third.install(threading.Event(), lambda *_: None)
+  assert third.installed() not in (release_a, release_b)
+  restarted = installer(tmp_path)
+  restarted.rollback()
+  assert restarted.installed() == release_a
+  assert (release_a / 'tailscale').read_bytes() == b'cli'
+
+
+def test_upgrade_preserves_legacy_targets_for_application_rollback_and_remove(tmp_path):
+  import json
+
+  first = installer(tmp_path)
+  first.install(threading.Event(), lambda *_: None)
+  release_a = first.installed()
+  record_a = json.loads((first.root / 'selection.json').read_text())['active']
+  (first.root / 'active.json').write_text(json.dumps(record_a))
+  (first.root / 'rollback.json').write_text(json.dumps(record_a))
+  (first.root / 'selection.json').unlink()
+  for content in (b'B', b'C', b'D'):
+    newer = installer(tmp_path, archive([('tailscale', tarfile.REGTYPE, content), ('tailscaled', tarfile.REGTYPE, content)]))
+    newer.install(threading.Event(), lambda *_: None)
+    assert newer.installed() != release_a
+    assert newer._read('active.json', legacy=True) == record_a
+    assert newer._read('rollback.json', legacy=True) == record_a
+  # A previous app ignores selection.json and still finds its verified legacy install.
+  old_pointer = json.loads((first.root / 'active.json').read_text())
+  assert first.root / old_pointer['directory'] == release_a
+  assert (release_a / 'tailscale').read_bytes() == b'cli'
+  newer.remove()
+  assert not (first.root / 'active.json').exists()
+  assert not (first.root / 'rollback.json').exists()
+  assert not list(first.root.glob('release-*'))
+  assert newer.installed() is None
