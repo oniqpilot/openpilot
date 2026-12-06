@@ -34,6 +34,7 @@ from openpilot.selfdrive.carrot.curve_speed import curve_speed
 from openpilot.selfdrive.carrot.radar_motion.controller import DPathRadarController
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit, get_cutin_predecel_accel_limit
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.low_speed_limits import limit_accel_downhill, limit_cruise_to_model_speed
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
@@ -71,6 +72,7 @@ def functions():
                'get_future_curvature': get_future_curvature, 'limit_accel_in_turns': limit_accel_in_turns,
                'get_cutin_predecel_accel_limit': get_cutin_predecel_accel_limit,
                'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
+               'limit_accel_downhill': limit_accel_downhill, 'limit_cruise_to_model_speed': limit_cruise_to_model_speed,
                'RESET_DECEL_RAMP_TIME': source_literal(planner_path, 'RESET_DECEL_RAMP_TIME'),
                'N': source_literal('openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py', 'N')}
   update = source_function(planner_path, 'update', namespace, 'LongitudinalPlanner')
@@ -80,7 +82,7 @@ def functions():
 def model(curvature=0., speed=15.):
   return NS(position=NS(x=TIMES*speed, y=np.zeros_like(TIMES), z=np.zeros_like(TIMES)),
             velocity=NS(x=np.full_like(TIMES, speed)), orientationRate=NS(z=np.full_like(TIMES, curvature*speed)),
-            leadsV3=(), laneLineProbs=(1., 1., 1., 1.))
+            leadsV3=(), laneLineProbs=(1., 1., 1., 1.), action=NS(desiredVelocity=speed))
 
 
 class NavInput(dict):

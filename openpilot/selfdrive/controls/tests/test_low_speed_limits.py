@@ -8,7 +8,7 @@ import pytest
 
 from openpilot.selfdrive.controls.lib import low_speed_limits
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
-from openpilot.selfdrive.controls.lib.low_speed_limits import DOWNHILL_MIN_ACCEL, limit_accel_downhill
+from openpilot.selfdrive.controls.lib.low_speed_limits import DOWNHILL_MIN_ACCEL, limit_accel_downhill, limit_cruise_to_model_speed
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
@@ -45,14 +45,16 @@ def test_invalid_pitch_keeps_the_ceiling(pitch):
   assert limit_accel_downhill(1.9, pitch) == 1.9
 
 
-def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None):
+def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None,
+                          mode='acc', carrot_v_cruise=None):
   # Execute the production update() up to the MPC limits, as test_turn_accel does.
   path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
   cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'LongitudinalPlanner')
   update = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == 'update')
   namespace = {'np': np, 'CV': SimpleNamespace(KPH_TO_MS=1/3.6, MS_TO_KPH=3.6), 'V_CRUISE_MAX': 145.,
-               'V_CRUISE_UNSET': 255., 'LongCtrlState': SimpleNamespace(off='off'), 'ACCEL_MAX': 2., 'A_CRUISE_MIN': -2.,
+               'V_CRUISE_UNSET': 255., 'LongCtrlState': SimpleNamespace(off='off'), 'ACCEL_MAX': 2., 'ACCEL_MIN': -3.5,
+               'A_CRUISE_MIN': -2.,
                'get_coast_accel': lambda pitch: 0., 'get_future_curvature': get_future_curvature,
                'limit_accel_in_turns': limit_accel_in_turns, 'get_cutin_predecel_accel_limit': lambda _: None,
                'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
@@ -67,8 +69,9 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
         'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
         'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)}
-  carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode='acc', soft_hold_active=False,
-                           v_cruise=v_cruise_kph / 3.6, get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
+  carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
+                           v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
+                           get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
                            lane_change_active=False)
   captured = []
 
@@ -86,7 +89,7 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
                             parse_model=lambda _: (0., 0., 0., 0., 1.), update_lead_tracks=lambda _: (0, 0))
   with pytest.raises(StopBeforeSolver):
     namespace['update'](planner, sm, carrot)
-  return SimpleNamespace(accel_max=captured[1], planner=planner, carrot=carrot)
+  return SimpleNamespace(accel_max=captured[1], v_cruise_kph=planner.v_cruise_kph, carrot_v_cruise=carrot.v_cruise)
 
 
 def test_planner_ramp_ceiling_follows_the_existing_slew_limit():
@@ -107,3 +110,42 @@ def test_planner_keeps_flat_uphill_and_missing_pose_ceiling(orientation):
 
 def test_planner_launch_on_ramp_uses_the_downhill_ceiling():
   assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0.).accel_max == pytest.approx(0.62, abs=0.01)
+
+
+KPH = 1 / 3.6
+
+
+@pytest.mark.parametrize("v_ego_kph, model_kph, set_kph, expected_kph", [
+  (15, 28.4, 62, 34.08),  # Route 9 ramp, 02:50:46.9: the model planned 28 km/h, set 60.
+  (9, 22.6, 62, 30.),  # Route 9 02:51:13: model 23 km/h, 30 km/h floor.
+  (5, 3., 62, 30.),  # Standstill or stop ahead: the floor, never the model's stop speed.
+  (15, 28.4, 25, 25.),  # Never above the set speed.
+  (39.9, 20., 62, 30.),
+])
+def test_low_speed_cruise_capped_at_model_speed(v_ego_kph, model_kph, set_kph, expected_kph):
+  capped = limit_cruise_to_model_speed(set_kph * KPH, v_ego_kph * KPH, model_kph * KPH)
+  assert capped == pytest.approx(expected_kph * KPH)
+
+
+@pytest.mark.parametrize("v_ego_kph, model_v", [(40., 20 * KPH), (60., 20 * KPH), (15., math.nan)])
+def test_model_speed_cap_off_at_40_kph_or_without_model(v_ego_kph, model_v):
+  assert limit_cruise_to_model_speed(62 * KPH, v_ego_kph * KPH, model_v) == 62 * KPH
+
+
+def test_planner_caps_acc_cruise_target_at_model_speed():
+  result = run_planner_until_mpc([], 0., v_ego=15 * KPH, model_v=28.4 * KPH)
+  assert result.carrot_v_cruise == pytest.approx(28.4 * 1.2 * KPH)  # What the acc MPC reads.
+  assert result.v_cruise_kph == pytest.approx(28.4 * 1.2)  # Published cruiseTarget.
+
+
+def test_planner_keeps_carrot_stop_speed_below_the_cap():
+  # Carrot's own lower target (e.g. the soft stop speed) is never raised.
+  result = run_planner_until_mpc([], 0., v_ego=15 * KPH, model_v=28.4 * KPH, carrot_v_cruise=2.0)
+  assert result.carrot_v_cruise == 2.0
+
+
+@pytest.mark.parametrize("v_ego_kph, mode", [(45., 'acc'), (15., 'blended')])
+def test_planner_model_cap_only_below_40_in_acc(v_ego_kph, mode):
+  result = run_planner_until_mpc([], 0., v_ego=v_ego_kph * KPH, model_v=28.4 * KPH, mode=mode)
+  assert result.carrot_v_cruise == pytest.approx(62 * KPH)
+  assert result.v_cruise_kph == 62.
