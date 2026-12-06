@@ -21,6 +21,7 @@ def panel(monkeypatch, mocker):
   state = PairingState(params, started=lambda: False, lookup=lookup)
   texture = mocker.patch.object(hioniq_connect, "QRCodeTexture")
   qr = texture.return_value
+  qr.quiet_zone_fraction = 4 / 49
   qr.render.side_effect = lambda _: bool(qr.set_data.call_args.args[0])
   labels = mocker.patch.object(hioniq_connect, "gui_label")
   unavailable = mocker.patch.object(hioniq_connect, "UnifiedLabel").return_value
@@ -40,7 +41,8 @@ def test_pairing_qr_and_app_only_copy(panel):
   assert (link.scheme, link.netloc) == ("hioniq", "connect")
   assert parse_qs(link.query) == {"u": ["ws://192.0.2.10:8765/"], "t": ["first-token"]}
   rect = qr.render.call_args.args[0]
-  assert (rect.width, rect.height) == (224, 224)
+  assert (rect.y, rect.width, rect.height) == (0, 240, 240)
+  assert labels.call_args_list[0].args[0].y == pytest.approx(rect.height * qr.quiet_zone_fraction)
   assert [call.args[1] for call in labels.call_args_list] == ["하이오닉 앱에서 스캔", "하이오닉"]
   assert all(call.args[0].x >= rect.x + rect.width for call in labels.call_args_list)
   unavailable.render.assert_not_called()

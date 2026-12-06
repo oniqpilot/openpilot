@@ -112,14 +112,43 @@ def test_korean_catalog_renders_inside_mici_widgets(monkeypatch):
           else:
             raise AssertionError(f"Marquee never showed the end of {ssid}")
 
-      view = SimpleNamespace(url=None, status="차를 켜면 시작돼요", qr_unavailable_text="", addr=None, token=None)
+      from openpilot.selfdrive.ui.hioniq_pairing import connect_url
+      from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
+
+      addr, token = "192.0.2.17", "Qm3x-T9pL_aZ2kVw"
+      view = SimpleNamespace(url=connect_url(addr, token), status="차를 켜면 시작돼요",
+                             qr_unavailable_text="", addr=addr, token=token)
       card = _PairingCard(SimpleNamespace(view=view, refresh=lambda _: None))
-      card.render(rl.Rectangle(20, -25, 496, 240))
-      status = card._status
-      assert status.rendered_lines == (view.status,)
-      assert_fit(status, 3)
-      assert status.rect.y >= NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1
-      assert status.rect.y + status.rect.height <= card.rect.y + 124
+      qr_rects, fields = [], []
+      draw_qr = card._qr.render
+
+      def record_label(rect, text, *args, **kwargs):
+        fields.append((rect, gui_label(rect, text, *args, **kwargs)))
+        return fields[-1][1]
+
+      with monkeypatch.context() as draws:
+        draws.setattr(card._qr, "render", lambda rect: qr_rects.append(rect) or draw_qr(rect))
+        draws.setattr(hioniq, "gui_label", record_label)
+        for y in (0, -25):
+          fields.clear()
+          card.render(rl.Rectangle(20, y, 496, 240))
+          status = card._status
+          qr = qr_rects.pop()
+          assert qr.y == NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 1
+          assert qr.width == qr.height == y + 240 - qr.y
+          quiet_zone = qr.height * card._qr.quiet_zone_fraction
+          assert abs(status.rect.y - (qr.y + quiet_zone)) < 0.01
+          assert status.rendered_lines == (view.status,)
+          assert_fit(status, 3)
+          assert [text for _, text in fields] == ["주소", "ws://192.0.2.17:8765"]
+          assert_fit(card._manual, 1)
+          assert card._manual.rendered_lines == ("직접 입력용 보기",)
+          previous_rect = status.rect
+          for field in [*(rect for rect, _ in fields), card._manual.rect]:
+            assert field.x > qr.x + qr.width
+            assert field.y >= previous_rect.y + previous_rect.height
+            previous_rect = field
+          assert abs(previous_rect.y + previous_rect.height - (qr.y + qr.height - quiet_zone)) < 0.01
 
       heading = "연결 상태\n네트워크 확인\n기기 설정"
       button = BigButton(heading, "연결됨")

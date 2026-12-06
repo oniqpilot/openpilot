@@ -472,6 +472,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IonpilotWebTerminalAllowed", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // device screen only; off after every boot
     // ionpilot: phone setup window (selfdrive/hioniq_setup/setupd.py), opened by the device guide, closed by setupd
     {"HioniqSetupOpen", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"HioniqPairingUntil", {CLEAR_ON_MANAGER_START, INT, "0"}},
 
     // ionpilot: update settings (selfdrive/hioniq/update_policy.py, release_info.py)
     {"IonpilotUpdateMode", {PERSISTENT, INT, "0"}},  // 0 auto: fetch in the background, 1 manual: check and notify, fetch on tap

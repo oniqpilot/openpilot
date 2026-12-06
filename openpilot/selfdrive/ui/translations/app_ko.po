@@ -1577,11 +1577,15 @@ msgstr "전방 안전 시스템 오류: 차량을 점검하세요"
 msgid "comma Connect is disabled"
 msgstr "comma Connect가 꺼져 있습니다"
 
-#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Hioniq bridge"
 msgstr "하이오닉 브리지"
 
-#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Streams your drive to the Hioniq app"
+msgstr "주행 화면을 앱에 전송"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/toggles.py
 msgid "connect Hioniq"
 msgstr "하이오닉 연결"
 
@@ -2591,3 +2595,7 @@ msgstr "정지 요청"
 #: openpilot/selfdrive/ui/mici/onroad/traffic_light.py
 msgid "Stop, no assist"
 msgstr "정지 요청·미제어"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Show for manual entry"
+msgstr "직접 입력용 보기"

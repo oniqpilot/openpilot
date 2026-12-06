@@ -1,8 +1,12 @@
 import asyncio
 import itertools
 import multiprocessing
+import os
 import re
 import socket
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import aiohttp
@@ -13,7 +17,7 @@ from openpilot.common.params import ParamKeyFlag, Params
 from openpilot.selfdrive.hioniq_setup import setupd
 from openpilot.selfdrive.hioniq_setup.cars import cached
 from openpilot.selfdrive.hioniq_setup.intro import IntroRecord
-from openpilot.selfdrive.hioniq_setup.stub import MemoryParams, MemoryRecord, seeded_params
+from openpilot.selfdrive.hioniq_setup.stub import MemoryRecord, seeded_params
 from openpilot.selfdrive.hioniq_setup.tests.rig import AUTH, GOOD, HKG, SMALL_LIST, TOKEN, WRITTEN, Clock
 from openpilot.system.manager.process import PythonProcess, ensure_running
 from openpilot.system.manager.process_config import managed_processes
@@ -152,8 +156,7 @@ def test_a_daemon_that_keeps_crashing_is_launched_three_times_then_the_window_cl
 
 
 def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
-  params = MemoryParams({"HioniqBridgeEnabled": True, "HioniqSetupOpen": True})
-  monkeypatch.setattr("openpilot.common.params.Params", lambda: params)
+  params = device()
 
   async def boom(*args, **kwargs):
     raise RuntimeError("serve died")
@@ -162,7 +165,7 @@ def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
   monkeypatch.setattr("openpilot.selfdrive.hioniq_setup.cars.cached", lambda p: dict)
   with pytest.raises(RuntimeError, match="serve died"):
     setupd.main()
-  assert params.values["HioniqSetupOpen"] is False
+  assert params.get_bool("HioniqSetupOpen") is False
 
 
 def test_the_window_key_is_declared_not_persistent_and_cleared_on_manager_start():
@@ -311,3 +314,123 @@ def test_a_port_that_is_taken_is_retried_quietly_until_it_frees_up():
     stop.set()
     assert await asyncio.wait_for(task, 5) == "stopped"
   asyncio.run(scenario())
+
+
+def test_daemon_apply_holds_the_bridge_state_lock_during_settings_writes():
+  fcntl = pytest.importorskip("fcntl")
+  params = device()
+  port = free_port()
+  lock_path = Path(params.get_param_path("HioniqBridgeEnabled")).parent.resolve().parent / ".hioniq_bridge.lock"
+  lock_available_during_write = []
+
+  def bridge_lock_available():
+    # A separate descriptor contends on the same file as a bridge state update in another process.
+    with lock_path.open("ab") as contender:
+      try:
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        return False
+      return True
+
+  class ProbeParams(Params):
+    def put(self, key, value):
+      if key == "LanguageSetting":
+        lock_available_during_write.append(bridge_lock_available())
+      super().put(key, value)
+
+  async def scenario():
+    assert bridge_lock_available()
+    task = asyncio.create_task(setupd.serve(
+      ProbeParams(), TOKEN, lambda: {"Hyundai": [HKG]}, MemoryRecord(), lookup=lambda _: "127.0.0.1", port=port,
+      window_open=lambda: params.get_bool("HioniqSetupOpen"),
+    ))
+    try:
+      await until(lambda: _listening(port))
+      assert await asyncio.wait_for(post(port), 5) == (200, {"ok": True, "written": WRITTEN})
+      assert await asyncio.wait_for(task, 5) == "applied"
+      assert lock_available_during_write == [False]
+      assert bridge_lock_available()
+    finally:
+      if not task.done():
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+          await task
+
+  asyncio.run(scenario())
+
+
+def test_settings_pairing_expires_without_enabling_streaming_after_ui_restart(monkeypatch):
+  params = Params()
+  clock = Clock()
+  monkeypatch.setattr(setupd.time, "monotonic", clock)
+  params.put_int(setupd.PAIRING_WINDOW, int(clock.now) + setupd.PAIRING_WINDOW_S)
+  restarted = Params()
+  assert setupd.may_run(restarted, running=False)
+  assert setupd.active_window(restarted) == setupd.PAIRING_WINDOW
+  assert not restarted.get_bool("HioniqSetupOpen")
+  assert not restarted.get_bool("HioniqBridgeEnabled")
+
+  clock.now += setupd.PAIRING_WINDOW_S
+  assert not setupd.may_run(restarted, running=True)
+  assert not restarted.get_bool("HioniqBridgeEnabled")
+
+
+@pytest.mark.parametrize("pairing_only", [False, True], ids=["first-run", "settings-pairing"])
+def test_standalone_daemon_authorizes_the_current_window_and_token(tmp_path, pairing_only):
+  params = device(enabled=not pairing_only, open_=not pairing_only)
+  if pairing_only:
+    params.put_int(setupd.PAIRING_WINDOW, int(time.monotonic()) + setupd.PAIRING_WINDOW_S)
+  params.put("HioniqBridgeToken", TOKEN)
+  port = free_port()
+
+  # Select loopback and a free port, then run the same __main__ entry point as python -m.
+  bootstrap = """
+import runpy
+import sys
+from aiohttp import web
+from openpilot.selfdrive.hioniq import bridged
+from openpilot.selfdrive.hioniq_setup import cars
+from openpilot.selfdrive.hioniq_setup.tests.rig import HKG
+
+bridged.iface_ipv4 = lambda iface: "127.0.0.1"
+cars.cached = lambda params: lambda: {"Hyundai": [HKG]}
+tcp_site = web.TCPSite
+web.TCPSite = lambda runner, host, port: tcp_site(runner, host, int(sys.argv[1]))
+runpy.run_module("openpilot.selfdrive.hioniq_setup.setupd", run_name="__main__", alter_sys=True)
+"""
+  with subprocess.Popen([sys.executable, "-c", bootstrap, str(port)],
+                        env={**os.environ, "CARROT_DATA_DIR": str(tmp_path)}) as daemon:
+    async def scenario():
+      await until(lambda: daemon.poll() is not None or _listening(port))
+      assert daemon.poll() is None
+      base = f"http://127.0.0.1:{port}/setup"
+      async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as client:
+        async with client.get(f"{base}/state", headers=AUTH) as response:
+          assert response.status == (410 if pairing_only else 200)
+
+        params.put("HioniqBridgeToken", "new-live-token")
+        async with client.get(f"{base}/state", headers=AUTH) as response:
+          assert response.status == 401
+        current_auth = {"Authorization": "Bearer new-live-token"}
+        async with client.get(f"{base}/state", headers=current_auth) as response:
+          assert response.status == (410 if pairing_only else 200)
+        async with client.post(f"{base}/apply", headers=current_auth, json=GOOD) as response:
+          if pairing_only:
+            assert (response.status, await response.json()) == (403, {"error": "pairing_only"})
+          else:
+            assert (response.status, await response.json()) == (200, {"ok": True, "written": WRITTEN})
+
+    try:
+      asyncio.run(scenario())
+      if pairing_only:
+        assert params.get("CarSelected3") != HKG
+        assert not params.get_bool("HioniqBridgeEnabled")
+        params.remove(setupd.PAIRING_WINDOW)
+      assert daemon.wait(timeout=5) == 0
+      assert not params.get_bool(setupd.SETUP_WINDOW)
+      if not pairing_only:
+        assert params.get("CarSelected3") == HKG
+        assert IntroRecord(str(tmp_path / "state" / "intro.json")).done()
+    finally:
+      if daemon.poll() is None:
+        daemon.kill()

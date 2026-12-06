@@ -166,16 +166,17 @@ def test_a_normal_setting_still_records_its_change(client, recorded):
   assert len(recorded) == 1 and recorded[0][0][0] == "HioniqBridgeEnabled"
 
 
-def test_web_param_set_rejects_the_setup_window(client):
+@pytest.mark.parametrize(("key", "value"), [("HioniqSetupOpen", True), ("HioniqPairingUntil", 123456)])
+def test_web_param_set_rejects_the_setup_window(client, key, value):
   loop, c = client
 
   async def go():
-    response = await c.post("/api/param_set", json={"name": "HioniqSetupOpen", "value": True})
+    response = await c.post("/api/param_set", json={"name": key, "value": value})
     return response.status, await response.json()
 
   status, body = loop.run_until_complete(go())
   assert status == 403 and body["ok"] is False
-  assert not Params().get_bool("HioniqSetupOpen")
+  assert not Params().get(key)
 
 
 def _multipart_restore(client, values):

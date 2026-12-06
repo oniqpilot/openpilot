@@ -1592,3 +1592,11 @@ msgstr ""
 
 msgid "{weekday}, {month} {day}"
 msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Streams your drive to the Hioniq app"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Show for manual entry"
+msgstr ""

@@ -238,6 +238,17 @@ def test_a_bridge_turned_off_elsewhere_shows_no_qr_and_says_it_is_off():
   assert state.view.enabled and state.view.url == pairing.connect_url("10.0.0.5", "tok")
 
 
+def test_onroad_pairing_with_bridge_off_uses_wifi_instead_of_the_retained_serving_address():
+  params = FakeStateParams(HioniqBridgeEnabled=False, HioniqBridgeToken="tok",
+                           HioniqBridgeStatus={"state": "serving", "addr": "192.0.2.10", "clients": 1})
+  wifi_addr = "192.0.2.20"
+  state = pairing.PairingState(params, started=lambda: True, lookup=lambda _: wifi_addr, pairing_open=lambda: True)
+
+  assert state.refresh(10.0)
+  assert state.view.addr == wifi_addr
+  assert state.view.url == pairing.connect_url(wifi_addr, "tok")
+
+
 def test_a_disabled_bridge_gets_no_token_made_by_the_screen():
   params = FakeStateParams(HioniqBridgeEnabled=False)
   state = pairing.PairingState(params, started=lambda: False, lookup=lambda iface: "10.0.0.5")
@@ -303,7 +314,7 @@ def _translated_literals(path: Path) -> set[str]:
 @pytest.mark.parametrize("path,only_hioniq", [
   ("hioniq_pairing.py", False),
   ("mici/layouts/settings/hioniq.py", False),
-  ("mici/layouts/settings/developer.py", True),
+  ("mici/layouts/settings/toggles.py", True),
   ("layouts/settings/developer.py", True),
 ])
 def test_every_hioniq_string_on_screen_has_a_korean_entry(path, only_hioniq):
