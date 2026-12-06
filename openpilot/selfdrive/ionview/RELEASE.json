@@ -1,17 +1,17 @@
 {
-  "version": "2026.12.2",
+  "version": "2026.12.3",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "주행 화면이 설정 전에는 QR, 설정 후에는 플립 시계로 바뀌었어요. 설정에서 초 표시를 켤 수 있어요.",
-    "앱 이름이 하이오닉으로 바뀌었어요. 새 하이오닉 앱을 설치한 뒤 QR로 다시 연결해 주세요.",
-    "차량이 인식되지 않은 상태에서도 웹 콘솔에서 차량을 고를 수 있어요.",
-    "화면 글씨가 한국어로 더 많이 바뀌었고, 홈 화면에 오닉파일럿 버전이 표시돼요."
+    "차량 선택이 아이오닉 9 하나로 단순해졌고, 연결 방법(ADAS 연결)을 고르면 아이오닉 9에 맞는 기본값이 한 번에 설정돼요.",
+    "주행 중에도 설정을 바꿀 수 있어요. 막아 두었던 잠금을 모두 풀었어요.",
+    "도구에 「연결 점검」이 생겼어요. 차에서 오가는 신호를 보고 설정이 맞는지 알려 줘요.",
+    "업데이트 버튼이 하나로 합쳐졌어요. 확인, 받기, 설치, 재부팅까지 같은 버튼에서 진행되고 누르면 바로 반응해요."
   ],
   "notes_en": [
-    "The driving screen now shows a QR before setup and a flip clock after it. You can turn on seconds in settings.",
-    "The app is now named Hioniq. Install the new Hioniq app and reconnect with the QR.",
-    "You can now choose the vehicle in the web console even when the car is not recognized.",
-    "More of the screen text is in Korean, and the home screen shows the Oniqpilot version."
+    "Vehicle selection is now Ioniq 9 only. Pick the connection method (ADAS) and the Ioniq 9 defaults are applied at once.",
+    "Settings can be changed while driving. All the locks are removed.",
+    "A new Connection Check tool reads the signals on the car and tells you whether your settings match.",
+    "The update button is now a single button that goes from check to download, install and reboot, and reacts right away."
   ]
 }
