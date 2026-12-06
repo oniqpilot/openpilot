@@ -30,6 +30,9 @@ CRUISE_LONG_PRESS = 50
 # Keep automatic re-engagement out of parking/full-lock turns. Hyundai EPS
 # fault avoidance begins at 85 degrees, so leave margin below that boundary.
 AUTO_CRUISE_MAX_STEERING_ANGLE = 70.0
+# Below this speed a short RES/+ while disengaged resumes at the current speed, like SET. Restoring the
+# set speed saved at the brake (60 at 5-17 km/h inside an apartment complex, route 9) needs a long press.
+LOW_SPEED_RESUME_MAX_KPH = 30
 CRUISE_NEAREST_FUNC = {
   ButtonType.accelCruise: math.ceil,
   ButtonType.decelCruise: math.floor,
@@ -274,6 +277,19 @@ class VCruiseCarrot:
   def _current_speed_for_initial_resume(self):
     return max(self.v_ego_kph_set, self._cruise_speed_min)
 
+  def _low_speed_resume(self):
+    return self.v_ego_kph_set < LOW_SPEED_RESUME_MAX_KPH
+
+  def _disengaged_resume_kph(self, v_cruise_kph):
+    # Set speed a short RES/+ gives while disengaged. The cluster shows the same value.
+    if self._low_speed_resume():
+      return self._current_speed_for_initial_resume()
+    if self._v_cruise_kph_at_brake > 0:
+      return max(v_cruise_kph, self._v_cruise_kph_at_brake)
+    if not self._cruise_speed_initialized:
+      return self._current_speed_for_initial_resume()
+    return v_cruise_kph
+
   def update_params(self, is_metric):
     unit_factor = 1.0 if is_metric else CV.MPH_TO_KPH
     if self.frame % 10 == 0:
@@ -411,7 +427,8 @@ class VCruiseCarrot:
       if not self.CP.pcmCruise:
         # if stock cruise is completely disabled, then we can use our own set speed logic
         self.v_cruise_kph = np.clip(v_cruise_kph, self._cruise_speed_min, self._cruise_speed_max)
-        self.v_cruise_cluster_kph = self.v_cruise_kph
+        self.v_cruise_cluster_kph = self.v_cruise_kph if CC.enabled else \
+          np.clip(self._disengaged_resume_kph(self.v_cruise_kph), self._cruise_speed_min, self._cruise_speed_max)
       else:
         if self.speed_from_pcm == 1 or (self.speed_from_pcm == 3 and self.CP.brand == "toyota"):
           # Toyota reports RES/SET through the PCM set speed, not buttonEvents.
@@ -670,6 +687,8 @@ class VCruiseCarrot:
         self._pause_auto_speed_up = button_type == ButtonType.setCruise
         if button_type == ButtonType.setCruise:
           v_cruise_kph = self._current_speed_for_initial_resume()
+        elif not CC.enabled and self._low_speed_resume():
+          v_cruise_kph = self._current_speed_for_initial_resume()
         elif self._v_cruise_kph_at_brake > 0:
           v_cruise_kph = self._v_cruise_kph_at_brake
         elif not self._cruise_speed_initialized:
@@ -684,7 +703,12 @@ class VCruiseCarrot:
           self._soft_hold_active = 0
         elif self.carrot_cruise_active:
           self._v_cruise_kph_at_brake = 0
-        elif self._cruise_ready or not CC.enabled or CS.cruiseState.standstill:
+        elif not CC.enabled:
+          v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph)
+          self._v_cruise_kph_at_brake = 0
+          self._cruise_speed_initialized = True
+          self._add_log(f"{v_cruise_kph} Cruise resume")
+        elif self._cruise_ready or CS.cruiseState.standstill:
           if self._v_cruise_kph_at_brake > 0:
             v_cruise_kph = max(v_cruise_kph, self._v_cruise_kph_at_brake)
             self._v_cruise_kph_at_brake = 0
@@ -767,8 +791,13 @@ class VCruiseCarrot:
         #self._v_cruise_kph_at_brake = 0
     else:
       if button_type == ButtonType.accelCruise:
-        v_cruise_kph = button_kph
-        self._v_cruise_kph_at_brake = 0
+        if not CC.enabled and self._v_cruise_kph_at_brake > 0 and self._low_speed_resume():
+          # Holding RES/+ is the low-speed way to restore the set speed saved at the brake. The snapshot stays
+          # until the next button or brake, so later fires of the same hold stay there instead of adding +10.
+          v_cruise_kph = max(v_cruise_kph, self._v_cruise_kph_at_brake)
+        else:
+          v_cruise_kph = button_kph
+          self._v_cruise_kph_at_brake = 0
       elif button_type == ButtonType.decelCruise:
         self._pause_auto_speed_up = True
         v_cruise_kph = button_kph
