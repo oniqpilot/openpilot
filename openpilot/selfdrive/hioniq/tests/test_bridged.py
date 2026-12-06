@@ -205,7 +205,7 @@ def test_a_session_that_fails_is_torn_down_and_rebuilt():
 
 
 def test_the_guard_judges_only_a_full_window():
-  guard = CpuGuard(limit=0.15, window_s=30.0)
+  guard = CpuGuard(limit=0.15, window_s=30.0, grace_s=0.0)
   assert guard.usage(0.0, 0.0) is None
   for t in range(5, 30, 5):
     assert guard.usage(float(t), t * 0.9) is None, "under 30 s of samples: no verdict even at 90 %"
@@ -213,7 +213,7 @@ def test_the_guard_judges_only_a_full_window():
 
 
 def test_the_window_slides():
-  guard = CpuGuard(limit=0.15, window_s=30.0)
+  guard = CpuGuard(limit=0.15, window_s=30.0, grace_s=0.0)
   for t in range(0, 35, 5):
     guard.usage(float(t), 0.1 * t)
   # 10 % for 30 s, then 20 % for 30 s: at 60 s the window holds only the last 30 s.
@@ -223,17 +223,38 @@ def test_the_window_slides():
   assert guard.over(65.0, 3.0 + 0.2 * 35) is True
 
 
-@pytest.mark.parametrize("percent,trips", [(14.9, False), (15.1, True)])
-def test_the_limit_is_15_percent_of_one_core(percent, trips):
+@pytest.mark.parametrize("percent,trips", [(29.9, False), (30.1, True)])
+def test_the_limit_is_30_percent_of_one_core(percent, trips):
   rig = Rig(cpu_per_s=percent / 100)
-  for _ in range(35):
+  for _ in range(100):
     rig.step()
   assert (rig.status()["state"] == "cpu") is trips
   assert rig.bridge.stopped is trips
 
 
+def test_a_startup_spike_inside_the_grace_is_not_judged():
+  rig = Rig(cpu_per_s=0.01)
+  for _ in range(55):  # 100 % of a core for the first 55 s, then idle
+    rig.cpu += 0.99
+    rig.step()
+  for _ in range(100):
+    rig.step()
+  assert rig.status()["state"] != "cpu" and rig.bridge.stopped is False
+
+
+def test_sustained_load_after_the_grace_still_trips():
+  rig = Rig(cpu_per_s=0.5)
+  for _ in range(60 + 29):
+    rig.step()
+  assert rig.bridge.stopped is False, "the window starts after the grace and needs 30 s"
+  for _ in range(10):
+    rig.step()
+  assert rig.status()["state"] == "cpu"
+
+
 def test_the_constants():
-  assert bridged.CPU_LIMIT == 0.15
+  assert bridged.CPU_LIMIT == 0.30
+  assert bridged.CPU_STARTUP_GRACE_S == 60.0
   assert bridged.CPU_WINDOW_S == 30.0
   assert bridged.CHECK_S == 5.0
   assert bridged.PORT == 8765
@@ -243,7 +264,7 @@ def test_the_constants():
 def test_a_trip_stops_serving_sets_the_latch_and_logs_one_line(capsys, mocker):
   warn = mocker.patch.object(bridged.cloudlog, "warning")
   rig = Rig(cpu_per_s=0.5)
-  for _ in range(31):
+  for _ in range(100):
     rig.step()
   assert rig.status()["state"] == "cpu"
   assert rig.status()["clients"] == 0
@@ -257,7 +278,7 @@ def test_a_trip_stops_serving_sets_the_latch_and_logs_one_line(capsys, mocker):
 
 def test_the_trip_writes_cpu_before_the_latch():
   rig = Rig(cpu_per_s=0.5)
-  for _ in range(31):
+  for _ in range(100):
     rig.step()
   keys = [k for k, _ in rig.params.puts]
   assert keys.index("HioniqBridgeTripped") > max(i for i, (k, v) in enumerate(rig.params.puts) if k == "HioniqBridgeStatus" and v["state"] == "cpu")

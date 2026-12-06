@@ -63,7 +63,7 @@ def _stop(proc: subprocess.Popen) -> float:
 
 
 def test_a_cpu_trip_latches_stays_alive_and_exits_0_on_sigint(tmp_path):
-  proc, out = _daemon(tmp_path, _free_port(), cpu_limit=0.0, cpu_window_s=0.3, check_s=0.1)
+  proc, out = _daemon(tmp_path, _free_port(), cpu_limit=0.0, cpu_window_s=0.3, check_s=0.1, cpu_grace_s=0.0)
   try:
     status = _status(20, lambda s: s["state"] == "cpu")
     assert status["clients"] == 0
