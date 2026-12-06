@@ -4,30 +4,16 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_park_status, unrecognized_speed_allows_access
+from openpilot.selfdrive.hioniq.ignition import ignition_status
 from openpilot.selfdrive.hioniq.staged_record import MARKER, approve, consume_approval, read_record
 
 SCREEN_KEY = "IonpilotParkedUpdate"
 APPLY_KEY = "IonpilotUpdateApplyRequest"
 LEASE_MS = 2000
 RENEW_MS = 500
-
-
-def ignition_status(sm) -> bool | None:
-  """Return Panda ignition state, or None if there is no reliable current report."""
-  stamp = sm.logMonoTime["pandaStates"]
-  max_age_ns = int(10e9 / SERVICE_LIST["pandaStates"].frequency)
-  # Pandad stamps cereal events in the boot clock, which includes suspended time on Linux.
-  now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
-  if not stamp or not 0 <= now - stamp < max_age_ns or not sm.valid["pandaStates"]:
-    return None
-  states = sm["pandaStates"]
-  if not len(states) or any(ps.pandaType == "unknown" for ps in states):
-    return None
-  return any(ps.ignitionLine or ps.ignitionCan for ps in states)
 
 
 def ignition_is_off(sm) -> bool:
