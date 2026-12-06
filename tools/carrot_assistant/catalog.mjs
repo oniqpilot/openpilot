@@ -40,15 +40,19 @@ export function getSetting(name) {
 export function searchSettings(query, limit = 5) {
   const q = normalize(query).trim();
   if (!q) return { matches: [], total: 0, source };
-  const terms = new Set(q.split(/\s+/).filter(word => word.length >= 2 && !/^(설정|설정을|관련|관련된|찾아줘|보여줘|대한|설명해줘|좀|주세요)$/.test(word)));
+  const queryWords = q.split(/\s+/);
+  const terms = new Set(queryWords.filter(word => word.length >= 2 && !/^(설정|설정을|관련|관련된|찾아줘|보여줘|대한|설명해줘|좀|주세요)$/.test(word)));
   for (const group of aliases) if (group.some(word => q.includes(word))) group.forEach(word => terms.add(word));
   const ranked = catalog.params.map(item => {
-    const title = normalize([item.name, item.title, item.etitle, previousTitles.get(item.name)].join(' '));
-    const detail = normalize([item.group, item.descr, item.edescr].join(' '));
-    let score = normalize(item.name) === q ? 1000 : 0;
+    const key = normalize(item.name);
+    const keyRank = key === q ? 2 : Number(queryWords.includes(key));
+    const title = normalize([item.name, item.title, item.etitle].join(' '));
+    const detail = normalize([item.group, item.descr, item.edescr, previousTitles.get(item.name)].join(' '));
+    let score = 0;
     for (const term of terms) score += title.includes(term) ? 10 : detail.includes(term) ? 1 : 0;
-    return { item, score };
-  }).filter(row => row.score > 0).sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
+    return { item, keyRank, score };
+  }).filter(row => row.keyRank > 0 || row.score > 0)
+    .sort((a, b) => b.keyRank - a.keyRank || b.score - a.score || a.item.name.localeCompare(b.item.name));
   return {
     matches: ranked.slice(0, limit).map(({ item }) => describeSetting(item)),
     total: ranked.length, source,
