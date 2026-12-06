@@ -1,0 +1,131 @@
+"""Driver gas during a red signal stop overrides the stop, not the red.
+
+Route 9 (2026-12-07): a gas tap at a red bounced e2eStopped -> e2eStop -> e2eCruise, set the 10 s signal-stop lock,
+and on release the car accelerated toward set speed through the red. The stop target now stays latched under the
+pedal and is restored on release; only driving past the stop point retires it.
+"""
+from types import SimpleNamespace as NS
+
+from tools.signal_analysis.replay_signal_assist import REPO, planner_class
+from tools.signal_analysis.test_signal_assist_planner import inputs
+
+
+def planner():
+  cls, _ = planner_class((REPO/'openpilot/selfdrive/carrot/carrot_functions.py').read_text(encoding='utf-8'))
+  return cls()
+
+
+def red_scene(speed=10., distance=40.):
+  sm = inputs(speed=speed, distance=distance)
+  sm['radarState'].leadOne = NS(status=False, dRel=0., vLead=0.)
+  set_model(sm, speed, 'red')
+  return sm
+
+
+def set_model(sm, speed, plan):
+  sm['modelV2'].velocity.x = [speed] + ([0.] * 32 if plan == 'red' else [15.] * 32)
+
+
+def set_speed(sm, speed):
+  sm['carState'].vEgo = sm['carState'].vEgoCluster = speed
+
+
+def run(p, sm, n=20, gas=None):
+  if gas is not None:
+    sm['carState'].gasPressed = gas
+  states = []
+  for _ in range(n):
+    p.update(sm, 80., 'acc')
+    states.append(p.xState.name)
+  return states
+
+
+def stopped_at_red():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  set_speed(sm, 0.)
+  sm['modelV2'].position.x = [3.*i/32 for i in range(33)]
+  run(p, sm)
+  assert p.xState.name == 'e2eStopped'
+  return p, sm
+
+
+def test_gas_tap_while_rolling_restores_the_stop_on_release_without_a_lockout():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  target = p.stop_dist
+  states = run(p, sm, n=5, gas=True)
+  assert set(states) == {'e2eCruise'}  # no e2eStop/e2eCruise bounce under the pedal
+  assert p.traffic_starting_count == 0
+  run(p, sm, n=1, gas=False)
+  assert p.xState.name == 'e2eStop'
+  assert 0. < p.stop_dist < target  # same stop point, now closer: not re-planned
+  assert p.v_cruise < 80/3.6
+
+
+def test_model_go_plan_under_the_pedal_does_not_release_the_red():
+  # route 9 02:21:17: gas while braking for a red at 36 km/h, the model flipped to go, the car sped up to 44 km/h
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  set_model(sm, 10., 'green')
+  run(p, sm, n=5, gas=True)
+  run(p, sm, n=10, gas=False)
+  assert p.xState.name == 'e2eStop' and p.stop_dist < 300.
+  set_model(sm, 10., 'red')
+  run(p, sm, n=5)
+  assert p.xState.name == 'e2eStop'
+
+
+def test_creep_from_standstill_holds_again_where_the_driver_releases():
+  # route 9 02:14:32: after a creep at a red the model planned go and the car commanded +1.7 m/s^2
+  p, sm = stopped_at_red()
+  remaining = p.actual_stop_distance
+  set_speed(sm, 1.)
+  set_model(sm, 1., 'green')
+  run(p, sm, n=10, gas=True)
+  assert p.xState.name == 'e2eCruise'
+  set_speed(sm, .5)
+  run(p, sm, n=1, gas=False)
+  # the original stop point, less the 0.5 m crept: not re-planned from the model and not dropped
+  assert p.xState.name == 'e2eStop' and 0. < p.stop_dist < remaining
+  set_speed(sm, 0.)
+  states = run(p, sm, n=60)  # 3 s of go plans: a green that may be the creep itself cannot start the car
+  assert states[-1] == 'e2eStopped' and 'e2eCruise' not in states
+  assert p.v_cruise == 0
+
+
+def test_after_a_creep_a_fresh_red_to_green_departs_as_before():
+  p, sm = stopped_at_red()
+  set_speed(sm, 1.)
+  run(p, sm, n=5, gas=True)
+  set_speed(sm, 0.)
+  run(p, sm, n=20, gas=False)
+  assert p.xState.name == 'e2eStopped'
+  run(p, sm, n=5)  # model red at the line
+  set_model(sm, 0., 'green')
+  run(p, sm, n=20)
+  assert p.xState.name == 'e2eCruise'
+
+
+def test_driving_through_past_the_stop_point_retires_the_latch():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  run(p, sm, n=100, gas=True)  # 50 m at 10 m/s, past the ~40 m stop point
+  run(p, sm, n=5, gas=False)
+  assert p.xState.name == 'e2eCruise' and p.stop_dist >= 300.
+  assert p.traffic_starting_count > 0  # deliberate drive-through keeps the old re-entry lock
+
+
+def test_lead_during_the_override_hands_over_to_lead_following():
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  run(p, sm, n=3, gas=True)
+  sm['radarState'].leadOne = NS(status=True, dRel=20., vLead=0.)
+  run(p, sm, n=3)
+  run(p, sm, n=3, gas=False)
+  assert p.xState.name == 'lead'
+  sm['radarState'].leadOne = NS(status=False, dRel=0., vLead=0.)
+  run(p, sm, n=3)
+  assert p.xState.name == 'e2eStop'  # a red without the lead enters normally again
