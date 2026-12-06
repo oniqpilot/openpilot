@@ -138,11 +138,11 @@ class Broker:
       _bounded(self.progress)
       if self.state == "waiting" and progress.get("state") == "capturing":
         current = self.context()
-        keys = ("selectedConnection", "settings")
         before = {key: value for key, value in self.snapshot.items() if key != "session"}
         after = {key: value for key, value in current.items() if key != "session"}
-        same_setup = all(self.snapshot.get(key) == current.get(key) for key in keys)
-        if same_setup and (before == after or self.snapshot.get("recognition") != "recognized"):
+        # The child uses its launch context for the full window. Adopt the ignition
+        # epoch only for unchanged raw observations without recognized CarParams.
+        if before == after and current.get("recognition") != "recognized":
           self.snapshot = copy.deepcopy(current)
       if progress.get("state") in ("waiting", "capturing"):
         self.state = progress["state"]

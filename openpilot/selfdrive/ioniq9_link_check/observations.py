@@ -97,17 +97,18 @@ class ObservationAccumulator:
     self.transition |= self.panda_count is not None and self.panda_count != count
     self.panda_count = count
     p = pandas[0]
-    self.fault |= any(any(unit.get("busOff", [])) or unit.get("heartbeatLost", False)
-                      or unit.get("safetyMismatch", False) or unit.get("relayFault", False) for unit in pandas)
+    self.heartbeat_lost |= any(unit.get("heartbeatLost", False) for unit in pandas)
+    self.fault |= self.heartbeat_lost or any(
+      any(unit.get("busOff", [])) or unit.get("safetyMismatch", False) or unit.get("relayFault", False) for unit in pandas
+    )
     for name, flags in self.channel_flags.items():
       for i, value in enumerate(p.get(name, [])[:3]):
         flags[i] |= bool(value)
         if value:
           self.health_codes.add(name)
     for name in ("heartbeatLost", "relayFault", "safetyRxChecksInvalid", "safetyMismatch"):
-      if p.get(name):
+      if any(unit.get(name) for unit in pandas):
         self.health_codes.add(name)
-    self.fault |= bool(p.get("relayFault", False))
     for name, deltas in self.health_deltas.items():
       values = p.get(name)
       previous = self.previous_health_counters.get(name)
@@ -141,8 +142,6 @@ class ObservationAccumulator:
         elif new < old:
           self.degraded = True
     self.previous_counters = counters
-    self.heartbeat_lost |= bool(p.get("heartbeatLost", False))
-    self.fault |= self.heartbeat_lost or any(p.get("busOff", [])) or bool(p.get("safetyMismatch", False))
     if self.fault and self.first_fault_at is None:
       self.first_fault_at = round(t * 1000)
     self.transport_fault |= bool(p.get("transportFault", False))

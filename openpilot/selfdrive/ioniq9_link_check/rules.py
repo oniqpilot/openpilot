@@ -104,8 +104,9 @@ def evaluate(observations, context, captured_at_ms, result_id):
     finding("vehicle_unrecognized")
   if observations.get("motion") != "parked":
     finding("preview_only")
-  acan = 1 if context.get("activeCameraScc") else 0
-  if settings.get("EnableCornerRadar", 0) and evidence["corner235ByBus"][str(acan)] != 20:
+  acan = str(topology.get("acan")) if topology else None
+  corner_by_bus = evidence["corner235ByBus"]
+  if settings.get("EnableCornerRadar", 0) and acan in corner_by_bus and corner_by_bus[acan] != 20:
     finding("corner235_missing_on_acan", "warning", "EnableCornerRadar", "preserve")
   # Healthy ADAS fixtures and integrity validation are prerequisites for value proposals.
   # This release records reception and preserves user preferences for optional features.

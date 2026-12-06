@@ -94,6 +94,44 @@ class TestBroker(unittest.TestCase):
     self.assertEqual(broker.status()["state"], "stale")
     self.assertEqual(p.writes, 0)
 
+  def test_ignition_wait_discards_capture_when_recognized_cp_appears(self):
+    context = {"session": "offroad", "recognition": "unrecognized", "selectedConnection": "adas",
+               "settings": {"HyundaiCameraSCC": 1}, "safety": []}
+    p = Params()
+
+    def capture(snapshot, progress):
+      context.update(session="onroad", recognition="recognized", safety=[["hyundaiCanfd", 0, 0]])
+      progress({"state": "capturing", "elapsedMs": 0})
+      captured = result()
+      captured["context"]["recognition"] = snapshot["recognition"]
+      return captured
+
+    broker = Broker(p, capture, lambda: copy.deepcopy(context))
+    broker.start()
+    for _ in range(100):
+      if broker.status()["state"] in ("stale", "complete", "error"):
+        break
+      time.sleep(.005)
+    self.assertEqual(broker.status()["state"], "stale")
+    self.assertIsNone(broker.status()["result"])
+    self.assertNotIn(RESULT_KEY, p.values)
+
+  def test_clear_after_completed_capture_removes_cached_result(self):
+    p = Params()
+    broker = Broker(p, lambda ctx, progress: result(), dict)
+    broker.start()
+    for _ in range(100):
+      if broker.status()["state"] == "complete":
+        break
+      time.sleep(.005)
+    self.assertEqual(broker.status()["state"], "complete")
+    self.assertIn(RESULT_KEY, p.values)
+    cleared = broker.clear()
+    self.assertEqual(cleared["state"], "idle")
+    self.assertIsNone(cleared["result"])
+    self.assertNotIn(RESULT_KEY, p.values)
+    self.assertIsNone(broker.status()["result"])
+
   def test_ignition_wait_rebases_session(self):
     context = {"session": "offroad", "settings": {"HyundaiCameraSCC": 1}}
     p = Params()

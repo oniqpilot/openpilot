@@ -131,3 +131,25 @@ class TestRules:
                            'cpTopology': {'ecan': 0, 'acan': 1, 'cam': 2}}, 1, 'test')
     assert len(json.dumps(result).encode()) < 8192
     assert all(finding['recommended'] is None for finding in result['findings'])
+
+
+  def test_secondary_panda_heartbeat_loss_has_fault_details(self):
+    obs = self.healthy()
+    obs.add_panda(9.99, [{"ignition": True, "heartbeatLost": False}, {"heartbeatLost": True}])
+    result = self.result(obs)
+    assert result["status"] == "health_fault"
+    assert result["health"]["heartbeatLost"] is True
+    assert "health_heartbeatLost" in {finding["code"] for finding in result["findings"]}
+
+  def test_corner235_uses_recognized_non_hda2_acan(self):
+    obs = self.healthy()
+    for i in range(100):
+      obs.add_can(i / 10, [(1, address, 32) for address in range(0x235, 0x249)])
+    context = {"recognition": "recognized", "cpFresh": True, "activeCameraScc": False,
+               "cpTopology": {"ecan": 0, "acan": 1, "cam": 2}, "settings": {"EnableCornerRadar": 1, "CanfdHDA2": 0}}
+    result = evaluate(obs.finish(), context, 1, "test")
+    assert result["evidence"]["corner235ByBus"]["1"] == 20
+    assert "corner235_missing_on_acan" not in {finding["code"] for finding in result["findings"]}
+    context["cpTopology"] = {"ecan": 1, "acan": 0, "cam": 2}
+    result = evaluate(obs.finish(), context, 1, "test")
+    assert "corner235_missing_on_acan" in {finding["code"] for finding in result["findings"]}
