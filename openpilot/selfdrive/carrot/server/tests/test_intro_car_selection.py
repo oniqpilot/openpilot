@@ -61,6 +61,7 @@ async def test_car_write_validates_model_at_any_vehicle_state(monkeypatch, servi
   stored = {"CarSelected3": "Hyundai Ioniq 9", "CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3}
   monkeypatch.setattr(routes, 'get_settings_cached', lambda: ({}, {}, settings, []))
   monkeypatch.setattr(params, 'Params', lambda: SimpleNamespace(get=stored.get))
+  monkeypatch.setattr(state, '_read_raw', lambda: {'completed': True})
   monkeypatch.setattr(params, 'resolves', lambda name: name == 'Hyundai Ioniq 9')
   writes = []
   changes = []
@@ -169,3 +170,51 @@ def test_allowed_car_with_unresolved_platform_is_hidden(monkeypatch, tmp_path):
   monkeypatch.setattr(cars, "SUPPORTED_CAR_BRANDS", ())
   monkeypatch.setattr(cars, "resolves", lambda name: False)
   assert cars.load_supported_cars()[1] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["web_ui", "intro"])
+async def test_reload_after_saving_car_keeps_fresh_setup_open(monkeypatch, tmp_path, source):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.features.intro import routes
+
+  store = Params(str(tmp_path / "params"))
+  store.put("CarSelected3", "MOCK")
+  store.put_int("CanfdHDA2", 0)
+  store.put_int("SpeedFromPCM", 2)
+  store.put_int("HyundaiCameraSCC", 0)
+  store.put_int("EnableRadarTracks", 1)
+  monkeypatch.setattr(params, "Params", lambda: store)
+  monkeypatch.setattr(state, "Params", lambda: store)
+  monkeypatch.setattr(state, "HAS_PARAMS", True)
+  monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path))
+  monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(tmp_path / "intro.json"))
+  monkeypatch.setattr(state, "_settings_touched", lambda _: "CanfdHDA2" if store.get("CanfdHDA2") else "")
+  monkeypatch.setattr(state, "_web_state_files", lambda: "")
+  monkeypatch.setattr(routes, "append_param_change", lambda *args, **kwargs: None)
+  monkeypatch.setattr(routes, "Params", lambda: store)
+
+  assert state.intro_bootstrap() == {"shouldShow": True, "shouldSelectCar": True, "reason": "fresh_install"}
+  if source == "intro":
+    monkeypatch.setattr(state, "_web_state_files", lambda: "web_settings_exists")
+
+  app = web.Application()
+  params.register(app)
+  routes.register(app)
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post("/api/param_set", json={"name": "CarSelected3", "value": "Hyundai Ioniq 9", "source": source})
+    assert response.status == 200, await response.text()
+    # A fresh HTTP state request reads the persisted marker after the CarSelected3 write.
+    response = await client.get("/api/intro/state")
+    bootstrap = await response.json()
+    assert bootstrap["shouldShow"] and not bootstrap["shouldSelectCar"]
+    assert bootstrap["reason"] == "setup_in_progress" and not bootstrap["state"]["completed"]
+    assert (store.get("HyundaiCameraSCC"), store.get("EnableRadarTracks")) == (0, 1)
+
+    response = await client.post("/api/intro/apply_preset", json={"car": "Hyundai Ioniq 9", "preset": "radar_long"})
+    assert response.status == 200, await response.text()
+    if source == "intro":
+      assert not state.read_intro_state()["completed"]
+      response = await client.post("/api/intro/complete", json={})
+      assert response.status == 200
+    assert state.intro_bootstrap() == {"shouldShow": False, "shouldSelectCar": False, "reason": "user_finished"}

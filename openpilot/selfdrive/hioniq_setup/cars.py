@@ -21,6 +21,23 @@ VEHICLE_DEFAULTS = {IONIQ9_PLATFORM: {"CanfdHDA2": 1, "SpeedFromPCM": 0}}
 
 # Add "camera_long" here when camera-harness setup is ready.
 CONNECTION_PRESETS = frozenset({"radar_long"})
+CONNECTION_METHOD_PARAM = "Ioniq9ConnectionMethod"
+
+
+def connection_method_for_preset(preset: str) -> str | None:
+  return {"ioniq9_adas": "adas", "radar_long": "adas", "stock": "stock"}.get(preset)
+
+
+def connection_method(params: Any) -> str | None:
+  if params.get("CarSelected3") != IONIQ9:
+    return None
+  saved = params.get(CONNECTION_METHOD_PARAM)
+  # Older installations have no method record. Keep their ADAS guidance until
+  # the owner explicitly applies a connection preset.
+  if saved in (None, ""):
+    return "adas"
+  return saved if saved in ("adas", "stock") else None
+
 
 SUPPORTED_CARS_KEYS = (
   "SupportedCars", "SupportedCars_gm", "SupportedCars_toyota", "SupportedCars_mazda",

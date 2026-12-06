@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from openpilot.selfdrive.carrot.server.features import link_check as feature, params
 from openpilot.selfdrive.carrot.server.services import link_check, param_changes
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
 
 PARAM = "HyundaiCameraSCC"
 
@@ -242,3 +243,13 @@ async def test_manual_write_cannot_claim_normalized_link_check_source(app, fake,
     assert response.status == 400
   assert not writes
   assert not param_changes.read_param_changes()
+
+
+@pytest.mark.asyncio
+async def test_saved_stock_connection_blocks_cached_adas_recommendation(app, fake):
+  _, saved, _, writes = fake
+  saved[CONNECTION_METHOD_PARAM] = "stock"
+  async with TestClient(TestServer(app)) as client:
+    status, _ = await prepare(client)
+  assert status == 409
+  assert not writes

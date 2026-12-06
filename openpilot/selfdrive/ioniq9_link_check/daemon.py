@@ -11,7 +11,7 @@ import time
 
 import capnp
 
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, IONIQ9_PLATFORM
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, IONIQ9_PLATFORM, connection_method
 from openpilot.selfdrive.ioniq9_link_check.broker import Broker, serve
 from openpilot.selfdrive.ioniq9_link_check.ring_paths import publisher_epoch
 
@@ -64,7 +64,7 @@ class RuntimeContext:
       stock_hda2 = self.vehicle["hda2"] and not self.vehicle["activeCameraScc"]
       topology = {"ecan": 1 if stock_hda2 else 0, "acan": 0 if stock_hda2 else 1, "cam": 2}
     return {**self.vehicle, "platform": PLATFORM if selected else self.vehicle["platform"],
-            "selectedConnection": "adas" if selected else None, "pandaOffset": 0,
+            "selectedConnection": connection_method(self.params), "pandaOffset": 0,
             "session": (generation, publisher_epoch("pandaStates"), publisher_epoch("can")),
             "settings": settings, "cpTopology": topology}
 

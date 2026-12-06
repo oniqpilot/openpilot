@@ -12,7 +12,7 @@ from ..services import link_check
 from ..services.param_changes import append_param_change
 from ..services.params import HAS_PARAMS, Params, set_param_value
 from ..services.settings import get_settings_cached
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, connection_method
 
 COOKIE = "ioniq_link_check_session"
 CONFIRM_SECONDS = 60
@@ -87,7 +87,7 @@ def _verified_setting(result_id: str, name: str, old: int) -> tuple | None:
     if result is None or result.get("resultId") != result_id:
       return None
     value = _recommendation(result, name, old)
-    if value is None or params.get("CarSelected3") != IONIQ9:
+    if value is None or params.get("CarSelected3") != IONIQ9 or connection_method(params) != "adas":
       return None
     definition = get_settings_cached()[2].get(name)
     if definition is None or not definition["min"] <= value <= definition["max"]:
@@ -143,7 +143,7 @@ async def api_prepare(request: web.Request) -> web.Response:
   except (ValueError, KeyError, TypeError):
     return _fail("권장값을 확인할 수 없습니다.", 400)
 
-  with link_check.settings_lock:
+  with link_check.connection_settings_lock():
     verified = _verified_setting(result_id, name, old)
   if verified is None:
     return _fail()
@@ -178,7 +178,7 @@ def apply(request: web.Request, body: dict) -> web.Response:
     return _response(payload, status)
 
   result_id, name, old = confirmation.result_id, confirmation.name, confirmation.expected_old
-  with link_check.settings_lock:
+  with link_check.connection_settings_lock():
     verified = _verified_setting(result_id, name, old)
     if verified is None:
       outcome = {"ok": False, "error": STALE}, 409

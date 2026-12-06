@@ -3,7 +3,8 @@
 Choosing the Ioniq 9 saves the car together with `CanfdHDA2=1` (HDA II)
 and `SpeedFromPCM=0` (openpilot longitudinal control with curve and camera
 deceleration). In the web picker and intro this happens as soon as the car
-is selected. Hioniq phone setup saves the car and connection in one request.
+is selected. A reload during first setup reopens the wizard until setup is
+completed. Hioniq phone setup saves the car and connection in one request.
 
 The connection step sets `HyundaiCameraSCC` and `EnableRadarTracks`. The
 current ADAS preset reasserts the two vehicle defaults. If a camera harness
@@ -14,4 +15,6 @@ Existing settings are retained on boot and update. Connection check reports
 stored values that differ from the vehicle defaults as read-only guidance.
 With the vehicle parked, reselect the Ioniq 9 from Tools → Vehicle Selection
 to reapply them. Select ADAS in the connection step to restore its SCC and
-radar track values as well.
+radar track values as well. Connection check uses the saved connection method
+to decide whether to show ADAS-specific warnings. Older devices with no
+method recorded retain the legacy ADAS guidance.

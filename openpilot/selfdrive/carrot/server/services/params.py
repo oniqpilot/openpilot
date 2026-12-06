@@ -414,7 +414,10 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 
 # Keep these session permissions outside generic web parameter writes.
 DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAILURES_PARAM})
-INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen", "Ioniq9LinkCheckResult"}) | DEVICE_ONLY_PARAMS
+INTERNAL_SESSION_PARAMS = frozenset({
+  "DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen",
+  "Ioniq9LinkCheckResult", "Ioniq9ConnectionMethod",
+}) | DEVICE_ONLY_PARAMS
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
 
 

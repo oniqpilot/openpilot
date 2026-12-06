@@ -1,11 +1,15 @@
 """Read-only adapter for the local Ioniq 9 link-check broker."""
 from __future__ import annotations
 
+import fcntl
 import json
 from contextlib import contextmanager
+from pathlib import Path
 from threading import RLock
 
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9_PLATFORM, VEHICLE_DEFAULTS
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9_PLATFORM, VEHICLE_DEFAULTS
+
+from ..config import CARROT_STATE_DIR
 
 RESULT_KEY = "Ioniq9LinkCheckResult"
 MAX_MESSAGE = 8192
@@ -18,9 +22,10 @@ ADAS_SETTINGS = {
 CAPTURE_SETTINGS = frozenset(ADAS_SETTINGS) | {
   "EnableCornerRadar", "CcncClusterDisplay", "CcncTrafficBackground", "HDPuse",
 }
-CONNECTION_KEYS = CAPTURE_SETTINGS | {"CarSelected3"}
+CONNECTION_KEYS = CAPTURE_SETTINGS | {"CarSelected3", CONNECTION_METHOD_PARAM}
 settings_lock = RLock()
 _superseded_result = None
+_settings_file_locked = False
 
 
 def read_result(params=None) -> dict | None:
@@ -90,14 +95,36 @@ def superseded(result: dict) -> bool:
 
 
 @contextmanager
+def connection_settings_lock():
+  """Serialize settings transactions and history across the web and phone servers."""
+  global _settings_file_locked
+  with settings_lock:
+    if _settings_file_locked:
+      yield
+      return
+    path = Path(CARROT_STATE_DIR) / ".connection_settings.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as lock_file:
+      fcntl.flock(lock_file, fcntl.LOCK_EX)
+      _settings_file_locked = True
+      try:
+        yield
+      finally:
+        _settings_file_locked = False
+
+
+@contextmanager
 def connection_settings_write(names):
-  """Keep web writes to the connection settings from interleaving with apply."""
+  """Serialize connection writes and invalidate any displayed web check."""
   global _superseded_result
-  if CONNECTION_KEYS.isdisjoint(names):
+  names = set(names)
+  affects_link_check = not CONNECTION_KEYS.isdisjoint(names)
+  if not affects_link_check and "LanguageSetting" not in names:
     yield
     return
-  with settings_lock:
-    result = read_result()
-    if result is not None:
-      _superseded_result = result.get("resultId")
+  with connection_settings_lock():
+    if affects_link_check:
+      result = read_result()
+      if result is not None:
+        _superseded_result = result.get("resultId")
     yield

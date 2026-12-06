@@ -28,6 +28,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from ..config import CARROT_FINGERPRINT_BASELINE_PATH, CARROT_PARAM_CHANGES_PATH
+from .link_check import connection_settings_lock
 
 # Enough to cover a long session of tinkering without letting the file grow
 # without bound on a device that is never garbage collected.
@@ -53,9 +54,6 @@ PARAM_CHANGE_SOURCES = frozenset({
 })
 
 GENESIS_HASH = "0" * 64
-
-_write_lock = threading.Lock()
-
 
 def _canonical(payload: Dict[str, Any]) -> str:
   """Stable serialization so the same record always hashes the same way."""
@@ -134,7 +132,8 @@ def append_param_change(
   note_known_value(key, next_value)
 
   try:
-    with _write_lock:
+    with connection_settings_lock():
+      os.makedirs(os.path.dirname(CARROT_PARAM_CHANGES_PATH), exist_ok=True)
       previous = last_record()
       record = {
         "ts": int(ts if ts is not None else time.time()),
@@ -147,7 +146,6 @@ def append_param_change(
       }
       record["hash"] = record_hash(record)
 
-      os.makedirs(os.path.dirname(CARROT_PARAM_CHANGES_PATH), exist_ok=True)
       with open(CARROT_PARAM_CHANGES_PATH, "a", encoding="utf-8") as f:
         f.write(_canonical(record) + "\n")
       _trim_locked()

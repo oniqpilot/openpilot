@@ -72,6 +72,7 @@ def store(monkeypatch, definitions, tmp_path):
 
   fake = Store()
   monkeypatch.setattr(state, "CARROT_STATE_DIR", str(tmp_path / "intro-state"))
+  monkeypatch.setattr(state, "CARROT_INTRO_STATE_PATH", str(tmp_path / "intro-state" / "intro.json"))
   monkeypatch.setattr(routes, "HAS_PARAMS", True)
   monkeypatch.setattr(routes, "Params", lambda: fake)
   monkeypatch.setattr(selected_car, "get_selected_car_platform", lambda car: cars.IONIQ9_PLATFORM if car == cars.IONIQ9 else None)
@@ -108,7 +109,8 @@ async def test_apply_preset_uses_stored_car_and_validates_catalog(store, car, na
     assert result == {"ok": True, "preset": resolved, "applied": expected, "failed": {}, **offer}
   else:
     assert result["ok"] is False
-  assert store.values == {"CarSelected3": car, **expected}
+  method = {cars.CONNECTION_METHOD_PARAM: cars.connection_method_for_preset(resolved)} if resolved and car == cars.IONIQ9 else {}
+  assert store.values == {"CarSelected3": car, **expected, **method}
 
 
 @pytest.mark.asyncio
@@ -117,8 +119,8 @@ async def test_selection_writes_requested_car_after_preset(store):
   status, result = await apply(car="Hyundai Ioniq 9", preset="radar_long", hda=0)
   assert status == 200
   assert result["applied"] == IONIQ9_ADAS
-  assert store.values == {"CarSelected3": "Hyundai Ioniq 9", **IONIQ9_ADAS}
-  assert store.writes == [*IONIQ9_ADAS, "CarSelected3"]
+  assert store.values == {"CarSelected3": "Hyundai Ioniq 9", **IONIQ9_ADAS, cars.CONNECTION_METHOD_PARAM: "adas"}
+  assert store.writes == [*IONIQ9_ADAS, cars.CONNECTION_METHOD_PARAM, "CarSelected3"]
 
 
 @pytest.fixture
@@ -135,7 +137,7 @@ async def test_selection_replaces_empty_native_car_value_when_parked(store, empt
   status, result = await apply(car=cars.IONIQ9, preset="radar_long")
   assert status == 200
   assert result["applied"] == IONIQ9_ADAS
-  assert store.values == {"CarSelected3": cars.IONIQ9, **IONIQ9_ADAS}
+  assert store.values == {"CarSelected3": cars.IONIQ9, **IONIQ9_ADAS, cars.CONNECTION_METHOD_PARAM: "adas"}
 
 
 @pytest.mark.asyncio
@@ -171,7 +173,7 @@ async def test_ioniq9_selection_requires_resolvable_platform(monkeypatch, store)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fail_key", ["SpeedFromPCM", "CarSelected3"])
+@pytest.mark.parametrize("fail_key", ["SpeedFromPCM", cars.CONNECTION_METHOD_PARAM, "CarSelected3"])
 @pytest.mark.parametrize("silent", [False, True])
 async def test_selection_rolls_back_existing_and_missing_values_on_write_failure(store, fail_key, silent):
   before = {"CarSelected3": "MOCK", "HyundaiCameraSCC": 0}
@@ -283,3 +285,39 @@ async def test_vehicle_only_selection_rolls_back_and_can_retry(store, monkeypatc
       assert response.status == 200
     assert store.values == {**before, "CarSelected3": cars.IONIQ9}
     assert [kwargs["source"] for _, kwargs in history[-2:]] == ["undo", "undo"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_stock_preset_changes_runtime_connection_and_keeps_guidance_read_only(store, monkeypatch):
+  from openpilot.selfdrive.ioniq9_link_check.daemon import RuntimeContext
+  from openpilot.selfdrive.ioniq9_link_check.rules import evaluate
+  from openpilot.selfdrive.ioniq9_link_check import daemon
+
+  store.values = {"CarSelected3": cars.IONIQ9, "CanfdHDA2": 1}
+  monkeypatch.setattr(store, "get_bool", lambda key: bool(store.values.get(key)), raising=False)
+  monkeypatch.setattr(store, "get_int", lambda key: store.values.get(key, 0), raising=False)
+  monkeypatch.setattr(daemon, "publisher_epoch", lambda service: 0)
+  runtime = RuntimeContext(store)
+  assert runtime()["selectedConnection"] == "adas"
+  status, _ = await apply(preset="stock")
+  assert status == 200
+  context = runtime()
+  assert context["selectedConnection"] == "stock"
+  assert context["settings"]["HyundaiCameraSCC"] == 0
+  result = evaluate({}, context, 1, "stock")
+  assert not any(row["code"] == "adas_setting_mismatch" for row in result["findings"])
+  assert [(row["param"], row["current"]) for row in result["findings"]
+          if row["code"] == "vehicle_default_mismatch"] == [("SpeedFromPCM", 2)]
+  status, _ = await apply(preset="radar_long")
+  assert status == 200
+  assert runtime()["selectedConnection"] == "adas"
+
+
+@pytest.mark.asyncio
+async def test_failed_preset_restores_saved_connection_method(store):
+  store.values = {"CarSelected3": cars.IONIQ9, cars.CONNECTION_METHOD_PARAM: "stock"}
+  before = store.values.copy()
+  store.failure = lambda key, value: key == cars.CONNECTION_METHOD_PARAM and value == "adas"
+  status, _ = await apply(preset="radar_long")
+  assert status == 500
+  assert store.values == before

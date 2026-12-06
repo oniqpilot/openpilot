@@ -187,3 +187,20 @@ def test_saved_ioniq9_values_get_read_only_vehicle_and_adas_guidance():
     ("HyundaiCameraSCC", 3, "use_preset", None),
   ]
   assert settings == {"CanfdHDA2": 0, "SpeedFromPCM": 2, "HyundaiCameraSCC": 3, "EnableRadarTracks": 0}
+
+
+def test_healthy_camera_bus_with_vehicle_default_difference_changes_observed_to_mismatch():
+  observations = TestRules().healthy().finish()
+  observations["streams"] = {(2 if bus == 1 else bus, address, size): stream
+                             for (bus, address, size), stream in observations["streams"].items()}
+  settings = {"CanfdHDA2": 1, "SpeedFromPCM": 0, "HyundaiCameraSCC": 1, "EnableRadarTracks": 0}
+  context = {"platform": "HYUNDAI_IONIQ_9", "selectedConnection": "adas",
+             "recognition": "recognized", "settings": settings}
+  assert evaluate(observations, context, 1, "matching")["status"] == "observed"
+  settings["SpeedFromPCM"] = 2
+  result = evaluate(observations, context, 1, "mismatch")
+  assert result["health"]["status"] == "healthy"
+  assert result["evidence"]["sccControlBuses"] == [2]
+  assert result["status"] == "mismatch"
+  assert any(row["code"] == "vehicle_default_mismatch" and row["param"] == "SpeedFromPCM"
+             for row in result["findings"])

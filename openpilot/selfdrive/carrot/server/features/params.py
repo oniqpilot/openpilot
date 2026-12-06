@@ -41,6 +41,7 @@ from ..services.params import (
 from ..services.settings import get_settings_cached
 from . import link_check
 from .intro.routes import _apply_selection
+from .intro.state import begin_car_setup
 from .system import is_drive_engaged
 
 
@@ -108,6 +109,7 @@ async def api_param_set(request: web.Request) -> web.Response:
     try:
       values = vehicle_defaults(value)
       with connection_settings_write({name, *values}):
+        begin_car_setup(source)
         _apply_selection(Params(), values, value, source=source, engaged=is_drive_engaged(request))
     except Exception as exc:
       return web.json_response({"ok": False, "error": str(exc)}, status=500)
@@ -119,6 +121,14 @@ async def api_param_set(request: web.Request) -> web.Response:
              if name == "DriverMonitoringSessionDisabled" else f"{name} is controlled internally")
     return web.json_response({"ok": False, "error": error}, status=403)
 
+  try:
+    with connection_settings_write((name,)):
+      return _set_parameter(request, name, value, source)
+  except OSError as exc:
+    return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+
+def _set_parameter(request: web.Request, name: str, value, source) -> web.Response:
   # clamp using settings if numeric
   p = None
   try:

@@ -65,6 +65,7 @@ from ...config import (
   CARROT_STATE_DIR,
   CARROT_WEB_SETTINGS_PATH,
 )
+from ...services.param_changes import normalize_source
 from ...services.params import HAS_PARAMS, Params
 from ...services.settings import get_settings_cached
 
@@ -211,11 +212,32 @@ def _looks_already_onboarded() -> str:
   return ""
 
 
+def begin_car_setup(source: Any) -> None:
+  """Record the unfinished flow before CarSelected3 can look like an upgrade."""
+  raw = _read_raw()
+  if normalize_source(source) == "intro":
+    flow = "wizard"
+  elif raw.get("inProgress"):
+    return
+  elif raw.get("completed") or _looks_already_onboarded():
+    return
+  else:
+    flow = "standalone"
+  if raw.get("inProgress") != flow or raw.get("completed"):
+    _write_raw({"version": STATE_VERSION, "inProgress": flow})
+
+
+def finish_standalone_intro() -> None:
+  if _read_raw().get("inProgress") == "standalone":
+    mark_completed()
+
+
 def read_intro_state() -> Dict[str, Any]:
   raw = _read_raw()
   return {
     "version": int(raw.get("version") or STATE_VERSION),
     "completed": bool(raw.get("completed")),
+    "inProgress": raw.get("inProgress") in ("wizard", "standalone"),
     "completedAt": raw.get("completedAt") or 0,
     "reason": str(raw.get("reason") or ""),
   }
@@ -255,6 +277,9 @@ def intro_bootstrap() -> Dict[str, Any]:
   state = read_intro_state()
   if state["completed"]:
     return {"shouldShow": False, "shouldSelectCar": should_select_car, "reason": state["reason"] or "already_completed"}
+
+  if state["inProgress"]:
+    return {"shouldShow": True, "shouldSelectCar": should_select_car, "reason": "setup_in_progress"}
 
   existing = _looks_already_onboarded()
   if existing:

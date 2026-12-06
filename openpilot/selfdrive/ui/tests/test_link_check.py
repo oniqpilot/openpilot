@@ -4,6 +4,7 @@ import time
 import pytest
 
 from openpilot.selfdrive.carrot.server.services.link_check import ADAS_SETTINGS, RESULT_KEY
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM
 from openpilot.selfdrive.ui.link_check import cached_result, result_status, can_start_check
 from openpilot.system.ui.lib.multilang import multilang, load_translations, TRANSLATIONS_DIR
 
@@ -41,7 +42,7 @@ def test_age_and_corrupt_cache(mocker):
   params.get.return_value = b"bad json"
   assert cached_result(params) is None
   snapshot = result(context={"recognition": "recognized", "selectedConnection": "adas", "settings": ADAS_SETTINGS})
-  params.get.side_effect = {RESULT_KEY: json.dumps(snapshot).encode(), "CarSelected3": "Hyundai Ioniq 9"}.__getitem__
+  params.get.side_effect = {RESULT_KEY: json.dumps(snapshot).encode(), "CarSelected3": "Hyundai Ioniq 9", CONNECTION_METHOD_PARAM: None}.__getitem__
   params.get_int.side_effect = ADAS_SETTINGS.__getitem__
   assert cached_result(params) == snapshot
   params.put.assert_not_called()
@@ -87,3 +88,16 @@ def test_cached_status_becomes_stale_after_connection_setting_changes(mocker, ch
   store[changed] = "MOCK" if changed == "CarSelected3" else store[changed] + 1
   assert result_status(cached_result(params), 2000) == "다시 점검 필요 / 방금"
   assert "stale" not in snapshot
+
+
+def test_cached_adas_result_is_stale_after_stock_method_selected(mocker):
+  snapshot = result(context={"recognition": "recognized", "selectedConnection": "adas", "settings": ADAS_SETTINGS})
+  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", **ADAS_SETTINGS}
+  params = mocker.Mock()
+  params.get.side_effect = store.get
+  params.get_int.side_effect = store.get
+  assert cached_result(params) == snapshot
+  store[CONNECTION_METHOD_PARAM] = "stock"
+  assert cached_result(params)["stale"] is True
+  snapshot["context"]["selectedConnection"] = "stock"
+  assert cached_result(params) == snapshot

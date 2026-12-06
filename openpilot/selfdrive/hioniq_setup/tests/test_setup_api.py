@@ -567,6 +567,7 @@ def test_phone_ioniq9_adas_uses_vehicle_defaults_once(preset, hda):
   status, body = rig.apply(with_(car=car, hda=hda, preset=preset))
   assert status == 200
   assert body["written"].count("CanfdHDA2") == 1
+  assert rig.params.get("Ioniq9ConnectionMethod") == "adas"
   assert set(body["written"]) == {"LanguageSetting", "CarSelected3", "CanfdHDA2", "HyundaiCameraSCC", "SpeedFromPCM", "EnableRadarTracks"}
   assert {key: rig.params.values[key] for key in ("CanfdHDA2", "HyundaiCameraSCC", "SpeedFromPCM", "EnableRadarTracks")} == {
     "CanfdHDA2": 1, "HyundaiCameraSCC": 1, "SpeedFromPCM": 0, "EnableRadarTracks": 0,
@@ -578,7 +579,7 @@ def test_phone_ioniq9_adas_uses_vehicle_defaults_once(preset, hda):
 def test_ioniq9_phone_selection_rolls_back_if_car_write_fails():
   car = "Hyundai Ioniq 9"
   rig = Rig(names=[car])
-  rig.params.values.update(CanfdHDA2=0, SpeedFromPCM=2, HyundaiCameraSCC=3)
+  rig.params.values.update(CanfdHDA2=0, SpeedFromPCM=2, HyundaiCameraSCC=3, Ioniq9ConnectionMethod="stock")
   before = rig.snapshot()
   assert rig.request("GET", "/setup/state")[0] == 200
   assert rig.snapshot() == before

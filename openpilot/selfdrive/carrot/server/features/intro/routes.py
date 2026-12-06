@@ -18,10 +18,12 @@ from typing import Any
 
 from aiohttp import web
 
-from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_PRESETS, selectable, vehicle_defaults
+from openpilot.selfdrive.hioniq_setup.cars import (
+  CONNECTION_METHOD_PARAM, CONNECTION_PRESETS, IONIQ9, connection_method_for_preset, selectable, vehicle_defaults,
+)
 from openpilot.selfdrive.hioniq_setup.selection import write_selection
 
-from ...services.link_check import connection_settings_write
+from ...services.link_check import connection_settings_lock, connection_settings_write
 from ...services.param_changes import append_param_change
 from ...services.params import HAS_PARAMS, Params, put_typed
 from ...services.settings import get_settings_cached
@@ -29,13 +31,15 @@ from .presets import HDA_PARAM, IONIQ9_ADAS_PRESET, resolve_connection_preset
 from .state import (
   REASON_FINISHED,
   claim_link_check_offer,
+  finish_standalone_intro,
   intro_bootstrap,
   mark_completed,
   read_intro_state,
 )
 
 
-def _apply_selection(params: Any, values: dict[str, int], car: str | None, *, source: str | None = "intro", engaged: bool = False) -> None:
+def _apply_selection(params: Any, values: dict[str, int], car: str | None, *, source: str | None = "intro", engaged: bool = False,
+                     method: str | None = None) -> None:
   _, _, settings, _ = get_settings_cached()
   for key, value in values.items():
     setting = settings.get(key)
@@ -45,6 +49,8 @@ def _apply_selection(params: Any, values: dict[str, int], car: str | None, *, so
   # Write the car last. It is the marker the next page load uses to decide
   # whether to prompt for setup. Verify each native write, including rollback.
   changes: dict[str, int | str] = dict(values)
+  if method is not None:
+    changes[CONNECTION_METHOD_PARAM] = method
   if car is not None:
     changes["CarSelected3"] = car
   writes = [(key, value, partial(put_typed, p=settings.get(key))) for key, value in changes.items()]
@@ -102,24 +108,28 @@ async def api_apply_preset(request: web.Request) -> web.Response:
     if has_car and (not isinstance(car, str) or not selectable(car)):
       return web.json_response({"ok": False, "error": "지원하는 차량 목록에서 차량을 선택하세요."}, status=400)
     params = Params()
-    selection = resolve_connection_preset(car if has_car else params.get("CarSelected3"), requested, allow_stock=not has_car)
-    if selection is None:
-      message = "카메라 연결은 준비 중입니다." if requested == "camera_long" else "지원하는 연결 방식을 선택하세요."
-      return web.json_response({"ok": False, "error": message, "known": sorted(CONNECTION_PRESETS)}, status=400)
+    with connection_settings_lock():
+      selected_car = car if has_car else params.get("CarSelected3")
+      selection = resolve_connection_preset(selected_car, requested, allow_stock=not has_car)
+      if selection is None:
+        message = "카메라 연결은 준비 중입니다." if requested == "camera_long" else "지원하는 연결 방식을 선택하세요."
+        return web.json_response({"ok": False, "error": message, "known": sorted(CONNECTION_PRESETS)}, status=400)
 
-    preset, values = selection
-    if has_car:
-      values |= {key: value for key, value in vehicle_defaults(car).items() if key not in values}
-    hda = body.get("hda")
-    if hda is not None and HDA_PARAM not in values:
-      if not has_car or car.split(" ", 1)[0] not in ("Hyundai", "Kia", "Genesis") or type(hda) is not int or hda not in (0, 1):
-        return web.json_response({"ok": False, "error": "지원하는 주행 보조 세대를 선택하세요."}, status=400)
-      values[HDA_PARAM] = hda
+      preset, values = selection
+      if has_car:
+        values |= {key: value for key, value in vehicle_defaults(car).items() if key not in values}
+      hda = body.get("hda")
+      if hda is not None and HDA_PARAM not in values:
+        if not has_car or car.split(" ", 1)[0] not in ("Hyundai", "Kia", "Genesis") or type(hda) is not int or hda not in (0, 1):
+          return web.json_response({"ok": False, "error": "지원하는 주행 보조 세대를 선택하세요."}, status=400)
+        values[HDA_PARAM] = hda
 
-    # Keep the transaction on the event loop alongside the other web Param
-    # writers so another request cannot interleave with this snapshot/rollback.
-    with connection_settings_write(values):
-      _apply_selection(params, values, car if has_car else None)
+      method = connection_method_for_preset(preset) if selected_car == IONIQ9 else None
+      with connection_settings_write({*values, "CarSelected3", CONNECTION_METHOD_PARAM}):
+        _apply_selection(params, values, car if has_car else None, method=method)
+      if has_car:
+        finish_standalone_intro()
+
   except Exception as exc:
     return web.json_response({"ok": False, "error": str(exc)}, status=500)
   response = {"ok": True, "preset": preset, "applied": values, "failed": {}}

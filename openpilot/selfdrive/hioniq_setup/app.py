@@ -20,9 +20,10 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
+from openpilot.selfdrive.carrot.server.services.link_check import connection_settings_lock
 from openpilot.selfdrive.carrot.server.services.param_changes import append_param_change
 from openpilot.selfdrive.carrot.server.services.settings import get_settings_cached
-from openpilot.selfdrive.hioniq_setup.cars import vehicle_defaults
+from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9, connection_method_for_preset, vehicle_defaults
 from openpilot.selfdrive.hioniq_setup.intro import legal_notice, preset_writes, resolve_connection_preset
 from openpilot.selfdrive.hioniq_setup.selection import Write, write_selection
 
@@ -199,16 +200,28 @@ def make_app(params: Any, cars_provider: CarsProvider, clock: Callable[[], float
       checked = validate(body, cars_provider())
     except Invalid as e:
       return _json(400, error="invalid", field=e.field, message=e.message)
+    with connection_settings_lock():
+      return apply_checked(body["car"], body["preset"], checked)
+
+  def apply_checked(car: str, requested_preset: str, checked: list[Write]) -> web.StreamResponse:
     if window.closed:  # another apply finished while this body was read: its settings stand
       return _json(410, error="closed")
-    defaults = vehicle_defaults(body["car"])
+    if record.done():
+      return _json(410, error="done")
+    defaults = vehicle_defaults(car)
     written: list[str] = []
     if defaults:
       # Connection writes can override defaults. Publish the selected car last.
       writes = {key: (key, value, write) for key, value, write in checked}
       car_write = writes.pop("CarSelected3")
+      transaction = list(writes.values())
+      if car == IONIQ9:
+        resolved = resolve_connection_preset(car, requested_preset)
+        if resolved is not None:
+          transaction.append((CONNECTION_METHOD_PARAM, connection_method_for_preset(resolved[0]), _put))
+      transaction.append(car_write)
       try:
-        previous = write_selection(params, [*writes.values(), car_write])
+        previous = write_selection(params, transaction)
       except Exception as exc:
         return _json(500, error="write", written=[], bad=list(writes) + ["CarSelected3"], message=str(exc))
       written = [*writes, "CarSelected3"]

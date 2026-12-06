@@ -2,7 +2,7 @@
 import math
 import time
 
-from openpilot.selfdrive.hioniq_setup.cars import IONIQ9
+from openpilot.selfdrive.hioniq_setup.cars import IONIQ9, connection_method
 from openpilot.system.ui.lib.multilang import tr
 
 
@@ -46,7 +46,7 @@ def cached_result(params):
   snapshot = context.get("settings") if isinstance(context, dict) else None
   try:
     stale = (not isinstance(snapshot, dict) or not ADAS_SETTINGS.keys() <= snapshot.keys()
-             or context.get("selectedConnection") != ("adas" if params.get("CarSelected3") == IONIQ9 else None)
+             or context.get("selectedConnection") != connection_method(params)
              or any(params.get_int(key) != value for key, value in snapshot.items() if key in CAPTURE_SETTINGS))
   except Exception:
     stale = True

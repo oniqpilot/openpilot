@@ -158,5 +158,12 @@ test("vehicle default mismatches guide reselection without an apply control", as
   const page = pageFixture({ ...display, result: { ...result, findings: [mismatch], evidence } });
   await page.settle();
   assert.match(page.at("status-detail").textContent, /차량 선택에서 아이오닉 9을 다시 선택/);
+  const finding = page.find("ul").children[0];
+  const comparison = finding.children.find(child => child.tag === "dl");
+  assert.ok(comparison, "the finding shows the saved and default settings");
+  assert.deepEqual(comparison.children.map(row => row.children.map(child => [child.tag, child.textContent])), [
+    [["dt", "PCM차량속도제어 저장값"], ["dd", "2"]],
+    [["dt", "기본값"], ["dd", "0"]],
+  ]);
   assert.equal(page.find("button"), undefined);
 });
