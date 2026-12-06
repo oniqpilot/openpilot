@@ -438,29 +438,38 @@ def test_connection_method_round_trips_in_qr_backup(monkeypatch, tmp_path):
   assert restored["HyundaiCameraSCC"] == "0"
 
 
-@pytest.mark.parametrize("radar", [0, 1])
-def test_selective_stock_restore_couples_scc_and_method(monkeypatch, tmp_path, radar):
+@pytest.mark.parametrize("different_key, current_value", [
+  (None, None),
+  ("EnableRadarTracks", 1),
+  ("SpeedFromPCM", 0),
+  ("CanfdHDA2", 0),
+])
+def test_selective_stock_restore_requires_all_differing_connection_settings(monkeypatch, tmp_path, different_key, current_value):
   from openpilot.common.params import Params
   from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9, connection_method
 
   store = Params(str(tmp_path / "params"))
-  store.put("CarSelected3", IONIQ9)
-  store.put(CONNECTION_METHOD_PARAM, "adas")
-  store.put_int("HyundaiCameraSCC", 1)
-  store.put_int("EnableRadarTracks", radar)
+  backup = {"CarSelected3": IONIQ9, CONNECTION_METHOD_PARAM: "stock", "HyundaiCameraSCC": 0,
+            "EnableRadarTracks": 0, "SpeedFromPCM": 2, "CanfdHDA2": 1}
+  before = {**backup, CONNECTION_METHOD_PARAM: "adas", "HyundaiCameraSCC": 1}
+  if different_key is not None:
+    before[different_key] = current_value
+  for key, value in before.items():
+    store.put(key, value)
   monkeypatch.setattr(params_service, "Params", lambda: store)
 
-  backup = {"CarSelected3": IONIQ9, CONNECTION_METHOD_PARAM: "stock", "HyundaiCameraSCC": 0, "EnableRadarTracks": 0}
   result = params_service.restore_param_values_validated(backup, selected_keys=["HyundaiCameraSCC"])
-  if radar == 0:
+  if different_key is None:
     assert result["result"] == {"ok_cnt": 2, "fail_cnt": 0, "fails": []}
-    assert (store.get("HyundaiCameraSCC"), connection_method(store)) == (0, "stock")
   else:
     assert result["result"]["fail_cnt"] == 1
     assert "함께 선택하세요" in result["result"]["fails"][0]["err"]
     assert not any(entry["apply"] for entry in result["preview"]["entries"])
-    assert (store.get("HyundaiCameraSCC"), connection_method(store)) == (1, "adas")
-  assert store.get("EnableRadarTracks") == radar
+    assert {key: store.get(key) for key in before} == before
+    result = params_service.restore_param_values_validated(backup, selected_keys=["HyundaiCameraSCC", different_key])
+    assert result["result"] == {"ok_cnt": 3, "fail_cnt": 0, "fails": []}
+  assert {key: store.get(key) for key in backup} == backup
+  assert connection_method(store) == "stock"
 
 
 @pytest.mark.parametrize("validated", [True, False])
@@ -499,3 +508,34 @@ def test_connection_restore_rolls_back_on_method_write_failure(monkeypatch, tmp_
   assert result["fail_cnt"] and not result["ok_cnt"]
   assert {key: store.get(key) for key in before} == before
   assert not log
+
+
+
+def test_validated_restore_rolls_back_when_only_hda_and_speed_differ(monkeypatch, tmp_path):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.server.services import param_changes
+  from openpilot.selfdrive.hioniq_setup.cars import CONNECTION_METHOD_PARAM, IONIQ9
+
+  store = Params(str(tmp_path / "params"))
+  before = {"CarSelected3": IONIQ9, CONNECTION_METHOD_PARAM: "adas", "HyundaiCameraSCC": 1,
+            "EnableRadarTracks": 0, "SpeedFromPCM": 2, "CanfdHDA2": 0}
+  for key, value in before.items():
+    store.put(key, value)
+  monkeypatch.setattr(params_service, "Params", lambda: store)
+  history = []
+  monkeypatch.setattr(param_changes, "append_param_change", lambda *args, **kwargs: history.append(args))
+  real_put = params_service.put_typed
+
+  def fail_speed(params, key, value, p):
+    if key == "SpeedFromPCM" and value == 0:
+      assert store.get("CanfdHDA2") == 1
+      raise OSError("injected speed write failure")
+    real_put(params, key, value, p)
+
+  monkeypatch.setattr(params_service, "put_typed", fail_speed)
+  result = params_service.restore_param_values_validated({**before, "CanfdHDA2": 1, "SpeedFromPCM": 0})
+  assert {entry["key"] for entry in result["preview"]["entries"] if entry["apply"]} == {"CanfdHDA2", "SpeedFromPCM"}
+  assert result["result"]["ok_cnt"] == 0
+  assert {failure["key"] for failure in result["result"]["fails"]} == {"CanfdHDA2", "SpeedFromPCM"}
+  assert {key: store.get(key) for key in before} == before
+  assert not history

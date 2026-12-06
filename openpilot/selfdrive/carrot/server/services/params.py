@@ -633,9 +633,7 @@ def _restore_param_values_from_backup(values: dict[str, Any], source: str) -> di
   fail_cnt = 0
   fails = []
 
-  related = CONNECTION_BACKUP_KEYS | {CONNECTION_METHOD_PARAM}
-  connection = ({key: value for key, value in values.items() if key in CONNECTION_RESTORE_GROUP}
-                if related & values.keys() else {})
+  connection = {key: value for key, value in values.items() if key in CONNECTION_RESTORE_GROUP}
   if connection:
     try:
       saved = _restore_connection_group(params, connection, definitions)
@@ -1471,14 +1469,16 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
     })
 
   method = next((entry for entry in entries if entry["key"] == CONNECTION_METHOD_PARAM), None)
-  connection = [entry for entry in entries if entry["key"] in CONNECTION_BACKUP_KEYS]
+  # A method-less backup can still restore vehicle defaults independently.
+  dependent_keys = CONNECTION_BACKUP_KEYS if legacy_connection else CONNECTION_RESTORE_GROUP - {CONNECTION_METHOD_PARAM}
+  connection = [entry for entry in entries if entry["key"] in dependent_keys]
   connection_error = None
   if method is not None and (method["apply"] or any(entry["apply"] for entry in connection)):
     if method["status"] == "invalid":
       connection_error = "저장된 연결 방식을 확인할 수 없습니다."
     elif method["status"] == "changed":
       if not legacy_connection and any(entry["status"] != "same" and not entry["apply"] for entry in connection):
-        connection_error = "연결 방식을 바꾸려면 백업에서 값이 다른 차량 및 연결 설정도 함께 선택하세요."
+        connection_error = "연결 방식을 바꾸려면 백업에서 값이 다른 차량·연결 설정(HDA, PCM 속도 제어 포함)도 함께 선택하세요."
       elif not method["apply"]:
         method["apply"] = True
         summary["selected"] += 1

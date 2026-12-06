@@ -2,7 +2,8 @@
 
   python -m openpilot.selfdrive.hioniq_setup.stub --host 0.0.0.0 --port 8766 --token <t> [--onroad]
 
-The car list is the committed fixture of this fork's opendbc names. Nothing leaves the process; stop it with ^C.
+The car list is the committed fixture of this fork's opendbc names. Lock and history files use a temporary directory
+that is removed when the server exits. Stop it with ^C.
 """
 from __future__ import annotations
 
@@ -10,7 +11,9 @@ import argparse
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from aiohttp import web
@@ -80,6 +83,23 @@ def seeded_params(names: list[str], onroad: bool = False) -> MemoryParams:
   return MemoryParams(values)
 
 
+@contextmanager
+def temporary_state():
+  """Keep the standalone stub's lock and history files local to this run."""
+  from openpilot.selfdrive.carrot.server.services import link_check, param_changes
+
+  previous_state = link_check.CARROT_STATE_DIR
+  previous_history = param_changes.CARROT_PARAM_CHANGES_PATH
+  with TemporaryDirectory(prefix="hioniq-setup-stub-") as directory:
+    link_check.CARROT_STATE_DIR = directory
+    param_changes.CARROT_PARAM_CHANGES_PATH = str(Path(directory) / "param_changes.jsonl")
+    try:
+      yield
+    finally:
+      link_check.CARROT_STATE_DIR = previous_state
+      param_changes.CARROT_PARAM_CHANGES_PATH = previous_history
+
+
 def main() -> None:
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   parser.add_argument("--host", default="127.0.0.1")
@@ -92,7 +112,8 @@ def main() -> None:
   app = make_app(params, cached(params), time.monotonic,
                  lambda reason: print(f"stub: window closed ({reason}); state {params.values}"), args.token,
                  MemoryRecord(args.done))
-  web.run_app(app, host=args.host, port=args.port, access_log=None)
+  with temporary_state():
+    web.run_app(app, host=args.host, port=args.port, access_log=None)
 
 
 if __name__ == "__main__":
