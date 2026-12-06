@@ -153,3 +153,24 @@ class TestRules:
     context["cpTopology"] = {"ecan": 1, "acan": 0, "cam": 2}
     result = evaluate(obs.finish(), context, 1, "test")
     assert "corner235_missing_on_acan" in {finding["code"] for finding in result["findings"]}
+
+
+  def test_secondary_panda_relay_fault_has_finding(self):
+    obs = self.healthy()
+    obs.add_panda(9.99, [{"ignition": True}, {"relayFault": True}])
+    result = self.result(obs)
+    assert result["status"] == "health_fault"
+    assert "health_relayFault" in {finding["code"] for finding in result["findings"]}
+
+  def test_secondary_panda_invalid_safety_rx_has_finding(self):
+    obs = self.healthy()
+    obs.add_panda(9.99, [{"ignition": True}, {"safetyRxChecksInvalid": True}])
+    result = self.result(obs)
+    assert "health_safetyRxChecksInvalid" in {finding["code"] for finding in result["findings"]}
+
+  def test_corner235_missing_warning_requires_fresh_acan(self):
+    context = {"recognition": "recognized", "cpFresh": False, "activeCameraScc": False,
+               "cpTopology": {"ecan": 1, "acan": 0, "cam": 2}, "settings": {"EnableCornerRadar": 1}}
+    result = evaluate(self.healthy().finish(), context, 1, "test")
+    assert result["evidence"]["corner235ByBus"] == {"0": 0, "1": 0, "2": 0}
+    assert "corner235_missing_on_acan" not in {finding["code"] for finding in result["findings"]}

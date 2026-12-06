@@ -94,13 +94,12 @@ class TestBroker(unittest.TestCase):
     self.assertEqual(broker.status()["state"], "stale")
     self.assertEqual(p.writes, 0)
 
-  def test_ignition_wait_discards_capture_when_recognized_cp_appears(self):
-    context = {"session": "offroad", "recognition": "unrecognized", "selectedConnection": "adas",
-               "settings": {"HyundaiCameraSCC": 1}, "safety": []}
+  def assert_capture_start_context_change_is_stale(self, before, after):
+    context = {"selectedConnection": "adas", "settings": {"HyundaiCameraSCC": 1}, **before}
     p = Params()
 
     def capture(snapshot, progress):
-      context.update(session="onroad", recognition="recognized", safety=[["hyundaiCanfd", 0, 0]])
+      context.update(after)
       progress({"state": "capturing", "elapsedMs": 0})
       captured = result()
       captured["context"]["recognition"] = snapshot["recognition"]
@@ -115,6 +114,25 @@ class TestBroker(unittest.TestCase):
     self.assertEqual(broker.status()["state"], "stale")
     self.assertIsNone(broker.status()["result"])
     self.assertNotIn(RESULT_KEY, p.values)
+    self.assertEqual(p.writes, 0)
+
+  def test_ignition_wait_discards_capture_when_recognized_cp_appears(self):
+    self.assert_capture_start_context_change_is_stale(
+      {"session": "offroad", "recognition": "unrecognized", "safety": []},
+      {"session": "onroad", "recognition": "recognized", "safety": [["hyundaiCanfd", 0, 0]]},
+    )
+
+  def test_first_capturing_progress_keeps_recognized_capture_in_launch_session(self):
+    self.assert_capture_start_context_change_is_stale(
+      {"session": "original", "recognition": "recognized", "safety": [["hyundaiCanfd", 0, 0]]},
+      {"session": "replacement"},
+    )
+
+  def test_first_capturing_progress_marks_raw_capture_stale_when_mock_appears(self):
+    self.assert_capture_start_context_change_is_stale(
+      {"session": "original", "recognition": "unrecognized", "safety": []},
+      {"recognition": "mock"},
+    )
 
   def test_clear_after_completed_capture_removes_cached_result(self):
     p = Params()
