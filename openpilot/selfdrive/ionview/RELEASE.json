@@ -1,17 +1,11 @@
 {
-  "version": "2026.12.3",
+  "version": "2026.12.4",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "차량 선택이 아이오닉 9 하나로 단순해졌고, 연결 방법(ADAS 연결)을 고르면 아이오닉 9에 맞는 기본값이 한 번에 설정돼요.",
-    "주행 중에도 설정을 바꿀 수 있어요. 막아 두었던 잠금을 모두 풀었어요.",
-    "도구에 「연결 점검」이 생겼어요. 차에서 오가는 신호를 보고 설정이 맞는지 알려 줘요.",
-    "업데이트 버튼이 하나로 합쳐졌어요. 확인, 받기, 설치, 재부팅까지 같은 버튼에서 진행되고 누르면 바로 반응해요."
+    "부팅 안정성과 접속 점검 준비 작업이 들어갔어요. 화면에서 달라지는 점은 없어요."
   ],
   "notes_en": [
-    "Vehicle selection is now Ioniq 9 only. Pick the connection method (ADAS) and the Ioniq 9 defaults are applied at once.",
-    "Settings can be changed while driving. All the locks are removed.",
-    "A new Connection Check tool reads the signals on the car and tells you whether your settings match.",
-    "The update button is now a single button that goes from check to download, install and reboot, and reacts right away."
+    "Boot stability and diagnostics groundwork. Nothing changes on screen."
   ]
 }
