@@ -1,3 +1,5 @@
+import os
+import sys
 from types import SimpleNamespace
 
 import pyray as rl
@@ -32,6 +34,37 @@ def test_remote_check_overlay_renders_the_selected_language(monkeypatch, mocker,
     overlay._executor.shutdown(wait=True)
 
 
+@pytest.mark.parametrize(("language", "address_label", "approval_label"), [
+  ("en", "Remote check address", "Park and approve"),
+  ("ko", "원격 점검 주소", "주차 확인 · 연결 승인"),
+])
+def test_remote_check_approval_card_renders_the_selected_language(monkeypatch, mocker, language, address_label, approval_label):
+  from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
+
+  translations = Multilang()
+  translations.change_language(language, persist=False)
+  monkeypatch.setattr(hioniq, "tr", translations.tr)
+  monkeypatch.setattr(hioniq, "ui_state", SimpleNamespace(started=False))
+  mocker.patch.object(hioniq.gui_app, "font")
+  mocker.patch.object(hioniq.BigButton, "_load_images")
+  mocker.patch.object(hioniq, "boot_time", side_effect=[100, 101])
+  address = "192.0.2.10:8443"
+  mocker.patch.object(hioniq, "setup_authority", return_value=address)
+  mocker.patch.object(hioniq, "_remote_debug_status", side_effect=[
+    {"can_approve": False},
+    {"can_approve": True, "pairing_code": "123456"},
+  ])
+
+  card = hioniq._RemoteDebugApproval()
+  try:
+    card._update_state()
+    assert (card.get_text(), card.get_value()) == (address_label, address)
+    card._update_state()
+    assert (card.get_text(), card.get_value()) == (approval_label, "123456")
+  finally:
+    card._executor.shutdown(wait=True)
+
+
 @pytest.mark.parametrize(("language", "expected"), [
   ("en", ("Detection off", "No signal", "Paused", "Red", "Green", "Mixed signals",
           "Departure held", "Stop request", "Stop, no assist")),
@@ -59,6 +92,8 @@ def test_signal_status_renders_the_selected_language(monkeypatch, mocker, langua
     assert label.call_args.args[1] == translated
 
 
+@pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("DISPLAY"),
+                    reason="needs a display for a hidden raylib window")
 def test_english_status_labels_fit_the_compact_hud(monkeypatch):
   from openpilot.selfdrive.ui.mici.onroad.traffic_light import STATUS_LABELS
   from openpilot.system.ui.lib.application import FontWeight, gui_app
