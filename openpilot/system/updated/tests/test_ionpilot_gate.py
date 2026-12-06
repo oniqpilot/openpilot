@@ -485,7 +485,6 @@ def test_a_git_failure_reading_the_pick_is_a_failed_pass_not_a_crash(monkeypatch
 def test_os_flash_requires_fresh_park_admission(monkeypatch, allowed, published):
   from types import SimpleNamespace
   from openpilot.cereal import messaging
-  from openpilot.selfdrive.hioniq import parked_update
   from openpilot.system.hardware.tici import agnos
 
   calls = []
@@ -498,8 +497,9 @@ def test_os_flash_requires_fresh_park_admission(monkeypatch, allowed, published)
   monkeypatch.setattr(messaging, "SubMaster", lambda services: sm)
   def admission(sample, _params):
     assert sample is sm and params.get("Offroad_NeosUpdate") is not None
+    calls.append(("sample", 1000))
     return allowed
-  monkeypatch.setattr(parked_update, "update_allowed", admission)
+  monkeypatch.setattr(updated, "agnos_installation_allowed", admission)
   monkeypatch.setattr(agnos, "get_target_slot_number", lambda: 1)
   monkeypatch.setattr(agnos, "flash_agnos_update", lambda *_: calls.append("flash"))
   if allowed and published:

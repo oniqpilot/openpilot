@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import math
 import re
 import datetime
 import subprocess
@@ -220,6 +221,41 @@ def finalize_update() -> None:
   cloudlog.info("done finalizing overlay")
 
 
+AGNOS_EVIDENCE_TIMEOUT = 1.0
+
+
+def agnos_installation_allowed(sm, params: Params) -> bool:
+  """Wait for current vehicle evidence, including publishers delayed behind deviceState."""
+  from openpilot.cereal.services import SERVICE_LIST
+  from openpilot.common.vehicle_parked import car_is_unrecognized, car_state_fresh
+  from openpilot.selfdrive.hioniq.parked_update import ignition_status, offroad_source_ready, update_allowed
+
+  deadline = time.monotonic() + AGNOS_EVIDENCE_TIMEOUT
+  while True:
+    remaining = deadline - time.monotonic()
+    sm.update(max(0, min(50, int(remaining * 1000))))
+    expired = time.monotonic() >= deadline
+    now = time.monotonic_ns()
+    device_stamp = sm.logMonoTime["deviceState"]
+    device_fresh = (sm.valid["deviceState"] and device_stamp
+                    and 0 <= now - device_stamp < int(10e9 / SERVICE_LIST["deviceState"].frequency))
+    if device_fresh:
+      started = sm["deviceState"].started
+      ignition = ignition_status(sm)
+      if car_state_fresh(sm, time.monotonic_ns()) and sm.valid["carState"] and ignition is not None:
+        speed = sm["carState"].vEgo
+        if car_is_unrecognized(params) and (not math.isfinite(speed) or speed != 0):
+          return False
+        return update_allowed(sm, params)
+      # card runs only onroad. Absence is admissible only after the bounded wait,
+      # with explicit offroad ignition evidence (or the existing NOBOARD exception).
+      if (expired and not started and not car_is_unrecognized(params)
+          and not sm.seen["carState"] and offroad_source_ready(sm)):
+        return update_allowed(sm, params)
+    if expired:
+      return False
+
+
 def handle_agnos_update() -> None:
   from openpilot.system.hardware.tici.agnos import flash_agnos_update, get_target_slot_number
 
@@ -260,10 +296,8 @@ source launch_env.sh && printf '%s\n%s' "$AGNOS_VERSION" "$AGNOS_MANIFEST_PATH"
     # Manager revokes the update-screen permission while this alert marks an OS flash.
     # Publish the marker before sampling so motion cannot gain admission through the screen lease.
     from openpilot.cereal import messaging
-    from openpilot.selfdrive.hioniq.parked_update import update_allowed
     sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
-    sm.update(1000)
-    if not update_allowed(sm, params):
+    if not agnos_installation_allowed(sm, params):
       raise RuntimeError("AGNOS를 설치하려면 주차해야 합니다.")
     flash_agnos_update(manifest_path, target_slot_number, cloudlog)
   finally:
