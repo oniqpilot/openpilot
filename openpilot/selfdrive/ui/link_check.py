@@ -17,7 +17,7 @@ def result_status(result, now_ms):
     return tr("Run the connection check again")
   minutes = max(0, int((now_ms - stamp) / 60000))
   age = tr("Just now") if minutes == 0 else tr("{minutes} min ago").format(minutes=minutes)
-  if not isinstance(expiry, (int, float)) or not math.isfinite(expiry) or expiry <= now_ms:
+  if result.get("stale") is True or not isinstance(expiry, (int, float)) or not math.isfinite(expiry) or expiry <= now_ms:
     status = tr("Repeat check needed")
   elif result.get("context", {}).get("recognition") != "recognized":
     status = tr("Vehicle recognition in progress")
@@ -37,8 +37,20 @@ def result_status(result, now_ms):
 
 
 def cached_result(params):
-  from openpilot.selfdrive.carrot.server.services.link_check import read_result
-  return read_result(params)
+  from openpilot.selfdrive.carrot.server.services.link_check import ADAS_SETTINGS, CAPTURE_SETTINGS, read_result
+
+  result = read_result(params)
+  if result is None:
+    return None
+  context = result.get("context")
+  snapshot = context.get("settings") if isinstance(context, dict) else None
+  try:
+    stale = (not isinstance(snapshot, dict) or not ADAS_SETTINGS.keys() <= snapshot.keys()
+             or context.get("selectedConnection") != ("adas" if params.get("CarSelected3") == IONIQ9 else None)
+             or any(params.get_int(key) != value for key, value in snapshot.items() if key in CAPTURE_SETTINGS))
+  except Exception:
+    stale = True
+  return {**result, "stale": True} if stale else result
 
 
 def can_start_check(sm, params):

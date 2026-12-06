@@ -200,3 +200,39 @@ def test_local_adapter_maps_core_progress_and_defaults_to_guidance(monkeypatch):
   monkeypatch.setitem(sys.modules, broker.__name__, None)
   assert link_check.check_state()["state"] == "unavailable"
   assert not link_check.verify_apply("fake", PARAM, 0)
+
+
+@pytest.mark.asyncio
+async def test_start_rejects_cross_origin_and_non_json_without_cooldown(app, monkeypatch):
+  starts = []
+
+  def start():
+    starts.append(30_000)
+    return {"ok": True, "state": "waiting", "retryAfterMs": starts[-1]}
+
+  monkeypatch.setattr(link_check, "request_check", start)
+  async with TestClient(TestServer(app)) as client:
+    origin = str(client.make_url("/").origin())
+    response = await client.post("/api/link_check/request", data={"start": "1"}, headers={"Origin": "http://second.example"})
+    assert response.status == 403
+    response = await client.post("/api/link_check/request", json={}, headers={"Origin": "http://second.example"})
+    assert response.status == 403
+    response = await client.post("/api/link_check/request", data={"start": "1"}, headers={"Origin": origin})
+    assert response.status == 415
+    response = await client.post("/api/link_check/request", json=[], headers={"Origin": origin})
+    assert response.status == 400
+    assert not starts
+    response = await client.post("/api/link_check/request", json={}, headers={"Origin": origin})
+    assert (await response.json())["retryAfterMs"] == 30_000
+    assert starts == [30_000]
+
+
+@pytest.mark.asyncio
+async def test_manual_write_cannot_claim_normalized_link_check_source(app, fake, monkeypatch):
+  _, _, _, writes = fake
+  monkeypatch.setattr(params, "set_param_value", lambda *args: writes.append(args))
+  async with TestClient(TestServer(app)) as client:
+    response = await client.post("/api/param_set", json={"name": PARAM, "value": 1, "source": " link_check "})
+    assert response.status == 400
+  assert not writes
+  assert not param_changes.read_param_changes()

@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from openpilot.selfdrive.carrot.server.services.link_check import ADAS_SETTINGS, RESULT_KEY
 from openpilot.selfdrive.ui.link_check import cached_result, result_status, can_start_check
 from openpilot.system.ui.lib.multilang import multilang, load_translations, TRANSLATIONS_DIR
 
@@ -39,8 +40,10 @@ def test_age_and_corrupt_cache(mocker):
   params = mocker.Mock()
   params.get.return_value = b"bad json"
   assert cached_result(params) is None
-  params.get.return_value = json.dumps(result()).encode()
-  assert cached_result(params) == result()
+  snapshot = result(context={"recognition": "recognized", "selectedConnection": "adas", "settings": ADAS_SETTINGS})
+  params.get.side_effect = {RESULT_KEY: json.dumps(snapshot).encode(), "CarSelected3": "Hyundai Ioniq 9"}.__getitem__
+  params.get_int.side_effect = ADAS_SETTINGS.__getitem__
+  assert cached_result(params) == snapshot
   params.put.assert_not_called()
 
 
@@ -66,3 +69,17 @@ def test_start_requires_live_recognized_park_and_disengagement(monkeypatch, mock
     "carState": mocker.Mock(canValid=can_valid, vEgo=0),
   }.__getitem__
   assert can_start_check(sm, params) is allowed
+
+
+@pytest.mark.parametrize("changed", [*ADAS_SETTINGS, "EnableCornerRadar", "CarSelected3"])
+def test_cached_status_becomes_stale_after_connection_setting_changes(mocker, changed):
+  settings = {**ADAS_SETTINGS, "EnableCornerRadar": 0}
+  snapshot = result(status="match", context={"recognition": "recognized", "selectedConnection": "adas", "settings": settings})
+  store = {RESULT_KEY: snapshot, "CarSelected3": "Hyundai Ioniq 9", **settings}
+  params = mocker.Mock()
+  params.get.side_effect = store.get
+  params.get_int.side_effect = store.get
+  assert result_status(cached_result(params), 2000) == "설정 일치 / 방금"
+  store[changed] = "MOCK" if changed == "CarSelected3" else store[changed] + 1
+  assert result_status(cached_result(params), 2000) == "다시 점검 필요 / 방금"
+  assert "stale" not in snapshot

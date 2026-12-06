@@ -14,7 +14,10 @@ ADAS_SETTINGS = {
   "SpeedFromPCM": 0,
   "EnableRadarTracks": 0,
 }
-CONNECTION_KEYS = frozenset(ADAS_SETTINGS) | {"CarSelected3"}
+CAPTURE_SETTINGS = frozenset(ADAS_SETTINGS) | {
+  "EnableCornerRadar", "CcncClusterDisplay", "CcncTrafficBackground", "HDPuse",
+}
+CONNECTION_KEYS = CAPTURE_SETTINGS | {"CarSelected3"}
 settings_lock = RLock()
 _superseded_result = None
 

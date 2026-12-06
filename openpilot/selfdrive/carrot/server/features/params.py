@@ -11,6 +11,7 @@ from ..services.link_check import RESULT_KEY
 from ..services.param_changes import (
   append_param_change,
   count_changes_since,
+  normalize_source,
   observe_param_values,
   param_fingerprint,
   read_fingerprint_baseline,
@@ -90,7 +91,7 @@ async def api_param_set(request: web.Request) -> web.Response:
   name = body.get("name")
   value = body.get("value")
   source = body.get("source")
-  if source == "link_check":
+  if normalize_source(source) == "link_check":
     return web.json_response({"ok": False, "error": "권장값 적용에는 확인이 필요합니다."}, status=400)
 
   if not isinstance(name, str) or not name:

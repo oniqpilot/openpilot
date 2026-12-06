@@ -55,6 +55,13 @@ function findingCopy(finding, result) {
   return findings[code] || (labels[finding.param] ? [labels[finding.param]] : ["차량 신호 확인 필요"]);
 }
 
+function resultFindings(result) {
+  return Array.isArray(result.findings)
+    ? result.findings.filter(finding => finding && typeof finding.code === "string"
+      && typeof finding.severity === "string" && (finding.param == null || typeof finding.param === "string"))
+    : [];
+}
+
 export function resultSummary({ state, result, stale, reason }) {
   if (state === "running") return ["차량 신호 확인 중", "약 10초 걸립니다."];
   if (state === "waiting" && reason === "panda_unavailable") {
@@ -71,7 +78,7 @@ export function resultSummary({ state, result, stale, reason }) {
   }
   if (state === "stale" || stale) return ["이전 점검 결과", recheck];
   if (result) {
-    const rows = result.findings || [];
+    const rows = resultFindings(result);
     const fault = rows.find((row) => row.severity === "critical" && row.code !== "link_health_fault")
       || rows.find((row) => row.severity === "critical");
     if (fault) return findingCopy(fault, result);
@@ -165,11 +172,13 @@ function init() {
     const { result } = status;
     const key = JSON.stringify([result?.resultId, status.stale, status.state, status.eligible]);
     if (key === renderKey) return;
-    renderKey = key;
     const expanded = new Set(Array.from(results.querySelectorAll("details[open]"), detail => detail.id));
     results.replaceChildren();
     results.hidden = !result;
-    if (!result) return;
+    if (!result) {
+      renderKey = key;
+      return;
+    }
 
     const health = result.health || {};
     const healthText = values[health.status] || "확인 필요";
@@ -181,7 +190,7 @@ function init() {
 
     const list = node("ul", null, "findings");
     const [summaryTitle, summaryDescription] = resultSummary(status);
-    for (const finding of result.findings || []) {
+    for (const finding of resultFindings(result)) {
       const [title, description] = findingCopy(finding, result);
       const row = node("li"), heading = node("h3");
       const badge = node("span", severity[finding.severity] ?? severity.info, "severity");
@@ -190,7 +199,7 @@ function init() {
       heading.append(badge, document.createTextNode(shortTitle));
       row.append(heading);
       if (description && description !== summaryDescription) row.append(node("p", description));
-      if (labels[finding.param] && Number.isInteger(finding.recommended)) {
+      if (labels[finding.param] && Number.isInteger(finding.current) && Number.isInteger(finding.recommended)) {
         const comparison = node("dl");
         entry(comparison, "저장값", valueLabel(finding.param, finding.current));
         entry(comparison, "권장값", valueLabel(finding.param, finding.recommended));
@@ -252,6 +261,7 @@ function init() {
     }
     evidence.append(evidenceRows);
     results.append(evidence);
+    renderKey = key;
   }
 
   function render() {
@@ -352,6 +362,7 @@ function init() {
     notice.textContent = "";
     try {
       const response = await request("/api/link_check/request", {});
+      if (response.ok !== true) throw new Error();
       status = { ...status, ...response, eligible: [] };
     } catch {
       notice.textContent = "점검을 요청할 수 없습니다. 기기 연결을 확인해 주세요.";

@@ -41,7 +41,7 @@ test("the Tools shortcut opens the standalone car step for a selected car", () =
   assert.deepEqual(opened, [{ carOnly: true }]);
 });
 
-function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
+function pickerFixture({ blocked = false, offerLinkCheck = false, makers = { Hyundai: ["Hyundai Ioniq 9"] } } = {}) {
   const calls = [];
   const events = [];
   const animations = [];
@@ -128,13 +128,13 @@ function pickerFixture({ blocked = false, makers = { Hyundai: ["Hyundai Ioniq 9"
     fetch: async (url, options) => {
       calls.push([url, JSON.parse(options.body)]);
       return { ok: !blocked, status: blocked ? 400 : 200,
-        json: async () => blocked ? { error: "지원하는 연결 방식을 선택하세요." } : { ok: true } };
+        json: async () => blocked ? { error: "지원하는 연결 방식을 선택하세요." } : { ok: true, offerLinkCheck } };
     },
     applyCurrentCarLabel: label => calls.push(["label", label]),
     setTimeout: callback => timers.push(callback),
   };
   context.window = context;
-  for (const file of ["i18n", "registry", "api", "steps/car", "steps/control", "steps/hda", "steps/legal", "steps/outro", "shell"]) {
+  for (const file of ["i18n", "registry", "api", "steps/car", "steps/control", "steps/hda", "steps/legal", "steps/outro", "steps/link_check", "shell"]) {
     runInNewContext(readSource(`src/features/intro/${file}.js`), context);
   }
   for (const id of ["welcome"]) {
@@ -217,49 +217,53 @@ test("closing before connection applies no vehicle or control writes", async () 
   assert.deepEqual(picker.calls, []);
 });
 
-test("standalone apply writes once then offers reboot from the saved screen", async () => {
-  const picker = pickerFixture();
-  const confirmations = [];
-  const rebootRequests = [];
-  const { applyCurrentCarLabel, fetch, stripMaker } = picker.context;
-  Object.assign(picker.context, {
-    LANG: "ko",
-    UI_STRINGS: { ko: { confirm_reboot: "기기를 재부팅할까요?" } },
-    addEventListener() {},
-    appCarPickerBackdrop: null,
-    appCarPickerClose: null,
-    appConfirm: async message => { confirmations.push(message); return true; },
-    appAlert: async message => assert.fail(message),
-    showAppToast() {},
-  });
-  runInNewContext(readSource("js/pages/car.js"), picker.context);
-  Object.assign(picker.context, {
-    applyCurrentCarLabel,
-    stripMaker,
-    fetch: async (url, options) => {
-      if (url === "/api/intro/apply_preset") return fetch(url, options);
-      rebootRequests.push([url, options.method]);
-      return { ok: true, json: async () => ({ ok: true }) };
-    },
-  });
-  picker.context.CarrotIntroShell.open({ carOnly: true });
-  await picker.settle();
-  await picker.click("[data-car]");
-  await picker.settle();
-  await picker.click("[data-preset]");
-  await picker.settle();
-  assert.equal(picker.screen(), "carSaved");
-  assert.deepEqual(picker.events, [{ name: "CarSelected3", value: "Hyundai Ioniq 9", source: "intro" }]);
-  assert.deepEqual(picker.calls, [
-    ["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }],
-    ["label", "Ioniq 9"],
-  ]);
-  await picker.click("[data-car-done]");
-  assert.deepEqual(confirmations, [], "wait for the curtain before displaying the reboot dialog");
-  await picker.settle();
-  assert.deepEqual(confirmations, ["기기를 재부팅할까요?"]);
-  assert.deepEqual(rebootRequests, [["/api/reboot", "POST"]]);
+for (const offerLinkCheck of [false, true]) {
+  test(`standalone apply preserves the reboot prompt with link check offer: ${offerLinkCheck}`, async () => {
+    const picker = pickerFixture({ offerLinkCheck });
+    const confirmations = [];
+    const rebootRequests = [];
+    const { applyCurrentCarLabel, fetch, stripMaker } = picker.context;
+    Object.assign(picker.context, {
+      LANG: "ko",
+      UI_STRINGS: { ko: { confirm_reboot: "기기를 재부팅할까요?" } },
+      addEventListener() {},
+      appCarPickerBackdrop: null,
+      appCarPickerClose: null,
+      appConfirm: async message => { confirmations.push(message); return true; },
+      appAlert: async message => assert.fail(message),
+      showAppToast() {},
+    });
+    runInNewContext(readSource("js/pages/car.js"), picker.context);
+    Object.assign(picker.context, {
+      applyCurrentCarLabel,
+      stripMaker,
+      fetch: async (url, options) => {
+        if (url === "/api/intro/apply_preset") return fetch(url, options);
+        rebootRequests.push([url, options.method]);
+        return { ok: true, json: async () => ({ ok: true }) };
+      },
+    });
+    picker.context.CarrotIntroShell.open({ carOnly: true });
+    await picker.settle();
+    await picker.click("[data-car]");
+    await picker.settle();
+    await picker.click("[data-preset]");
+    await picker.settle();
+    assert.equal(picker.screen(), "carSaved");
+    assert.deepEqual(picker.events, [{ name: "CarSelected3", value: "Hyundai Ioniq 9", source: "intro" }]);
+    assert.deepEqual(picker.calls, [
+      ["/api/intro/apply_preset", { preset: "radar_long", car: "Hyundai Ioniq 9" }],
+      ["label", "Ioniq 9"],
+    ]);
+    assert.equal(picker.deck.querySelector("[data-car-done]").tag, "button");
+    assert.equal(picker.deck.querySelector("a"), null, "the saved screen cannot navigate around the reboot prompt");
+    await picker.click("[data-car-done]");
+    assert.deepEqual(confirmations, [], "wait for the curtain before displaying the reboot dialog");
+    await picker.settle();
+    assert.deepEqual(confirmations, ["기기를 재부팅할까요?"]);
+    assert.deepEqual(rebootRequests, [["/api/reboot", "POST"]]);
 });
+}
 
 test("single-brand picker opens models directly without a brand back step", async () => {
   const picker = pickerFixture();

@@ -57,7 +57,7 @@
       <h2 class="intro-title">차량을 저장했어요</h2>
       <p class="intro-sub">${escapeHtml(CarrotIntro.ctx.car)}</p>
       <p class="intro-sub">기기를 재부팅하면 선택한 차량이 적용됩니다.</p>
-      ${CarrotIntro.ctx.offerLinkCheck?CarrotIntro.linkCheckOffer():'<button class="intro-cta" type="button" data-car-done>확인</button>'}`,t.querySelector("[data-car-done]").addEventListener("click",CarrotIntroShell.finish)}});CarrotIntro.register({id:"car",file:"step2_car.js",flow:!0,render(t){let{t:e,ctx:n,isHkg:o}=CarrotIntro;t.innerHTML=`
+      ${CarrotIntro.ctx.offerLinkCheck?CarrotIntro.linkCheckOffer({carOnly:!0}):'<button class="intro-cta" type="button" data-car-done>확인</button>'}`,t.querySelector("[data-car-done]").addEventListener("click",CarrotIntroShell.finish)}});CarrotIntro.register({id:"car",file:"step2_car.js",flow:!0,render(t){let{t:e,ctx:n,isHkg:o}=CarrotIntro;t.innerHTML=`
       ${CarrotIntroIcons.car}
       <h2 class="intro-title" data-title>${e("carTitle")}</h2>
       <p class="intro-sub" data-maker-hint>${e("carHint")}</p>
@@ -112,7 +112,9 @@
       ${CarrotIntroIcons.chill}
       <h2 class="intro-title">${e("outTitle")}</h2>
       <p class="intro-lead">${o.restored?e("rsDone")+"<br>":""}${n(e("outSub"))}</p>
-      <button class="intro-cta" type="button" data-done>${e(o.preview?"previewDone":"start")}</button>`;let l=t.querySelector("[data-done]");l.addEventListener("click",async()=>{l.disabled=!0;try{if(o.preset&&!o.restored){let f=await CarrotIntroApi.applyPreset(o.preset);o.offerLinkCheck||=f?.offerLinkCheck===!0}await CarrotIntroApi.complete(o.restored?"restored_file":"user_finished")}catch(f){l.disabled=!1,CarrotIntroShell.error(`설정 적용 실패: ${f.message}`);return}o.offerLinkCheck?CarrotIntroShell.goTo("linkCheckOffer"):CarrotIntroShell.finish()})}});CarrotIntro.linkCheckOffer=()=>`
+      <button class="intro-cta" type="button" data-done>${e(o.preview?"previewDone":"start")}</button>`;let l=t.querySelector("[data-done]");l.addEventListener("click",async()=>{l.disabled=!0;try{if(o.preset&&!o.restored){let f=await CarrotIntroApi.applyPreset(o.preset);o.offerLinkCheck||=f?.offerLinkCheck===!0}await CarrotIntroApi.complete(o.restored?"restored_file":"user_finished")}catch(f){l.disabled=!1,CarrotIntroShell.error(`설정 적용 실패: ${f.message}`);return}o.offerLinkCheck?CarrotIntroShell.goTo("linkCheckOffer"):CarrotIntroShell.finish()})}});CarrotIntro.linkCheckOffer=({carOnly:t=!1}={})=>t?`
+  <p class="intro-sub">재부팅 후 도구 메뉴에서 연결 점검을 시작할 수 있습니다.</p>
+  <button class="intro-cta" type="button" data-car-done>재부팅 확인</button>`:`
   <p class="intro-sub">ADAS 연결 설정을 저장했습니다. 시동을 켜고 기어를 P에 두면 연결 상태를 점검할 수 있습니다.</p>
   <a class="intro-cta" href="/link-check.html">연결 상태 확인</a>
   <button class="intro-ghost" type="button" data-car-done>나중에</button>`;CarrotIntro.register({id:"linkCheckOffer",render(t){return t.innerHTML=`

@@ -38,7 +38,7 @@ CarrotIntro.register({
       <h2 class="intro-title">차량을 저장했어요</h2>
       <p class="intro-sub">${escapeHtml(CarrotIntro.ctx.car)}</p>
       <p class="intro-sub">기기를 재부팅하면 선택한 차량이 적용됩니다.</p>
-      ${CarrotIntro.ctx.offerLinkCheck ? CarrotIntro.linkCheckOffer() :
+      ${CarrotIntro.ctx.offerLinkCheck ? CarrotIntro.linkCheckOffer({ carOnly: true }) :
         '<button class="intro-cta" type="button" data-car-done>확인</button>'}`;
     el.querySelector("[data-car-done]").addEventListener("click", CarrotIntroShell.finish);
   },

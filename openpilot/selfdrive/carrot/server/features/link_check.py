@@ -120,6 +120,16 @@ async def api_state(request: web.Request) -> web.Response:
 
 
 async def api_request(request: web.Request) -> web.Response:
+  origin = request.headers.get("Origin")
+  if (origin and origin != f"{request.scheme}://{request.host}") or request.headers.get("Sec-Fetch-Site") == "cross-site":
+    return _fail("같은 웹 콘솔에서 점검을 요청해 주세요.", 403)
+  if request.content_type != "application/json":
+    return _fail("JSON 요청이 필요합니다.", 415)
+  try:
+    if not isinstance(await request.json(), dict):
+      raise ValueError
+  except ValueError:
+    return _fail("점검 요청을 확인할 수 없습니다.", 400)
   state = await asyncio.to_thread(link_check.request_check)
   return _response({key: state[key] for key in ("ok", "state", "reason", "retryAfterMs") if key in state})
 
