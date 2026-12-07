@@ -153,27 +153,52 @@ def test_long_dedicated_res_below_30_restores_saved_speed(drive):
   assert helper.v_cruise_kph == 60
 
 
+@pytest.mark.parametrize("kph, expected", [(12, 12), (0, 5)])
 @pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
-def test_short_res_below_30_not_lifted_by_model_speed(drive, button):
-  # ApplyModelSpeed 100 %, model plans 30, road limit 50: the resume at 12 must not jump to 30.
+def test_short_res_below_30_not_lifted_by_model_speed(drive, button, kph, expected):
+  # ApplyModelSpeed 100 %, model plans 30, road limit 50: the resume at 12 (or 5 at a stop) must not jump to 30.
   drive.values["ApplyModelSpeed"] = 100
   drive.carrot_man.nRoadLimitSpeed = 50
   drive.helper.model_v_kph = 30
-  drive.brake_from_60_to(12)
-  helper = drive.press(12, button)
-  assert helper.v_cruise_kph == 12
-  for _ in range(20):  # Engaged on release.
-    drive.tick(12, enabled=True)
-  assert helper.v_cruise_kph == 12
+  drive.brake_from_60_to(kph)
+  shown = drive.helper.v_cruise_cluster_kph
+  helper = drive.press(kph, button)
+  assert helper.v_cruise_kph == shown == expected
+  for _ in range(20):  # Engaged on release, still at the same speed.
+    drive.tick(kph, enabled=True, standstill=kph == 0)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == expected
 
 
-@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
-def test_res_after_speed_command_matches_cluster(drive, button):
-  # Saved 60 at the brake, Carrot SPEED 80 while disengaged, release RES at 45: the cluster and RES agree on 80.
+def test_stop_after_moving_re_enables_model_speed(drive):
+  # Pulling away from a stop resume ends the pause; the next stop re-enables auto speed-up as before.
+  drive.values["ApplyModelSpeed"] = 100
+  drive.carrot_man.nRoadLimitSpeed = 50
+  drive.helper.model_v_kph = 30
+  drive.brake_from_60_to(0)
+  helper = drive.press(0)
+  assert helper.v_cruise_kph == 5
+  drive.tick(3, enabled=True)
+  drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == 30
+
+
+def speed_command_80_at_45(drive):
+  # Saved 60 at the brake, then Carrot SPEED 80 while disengaged at 45 km/h.
   drive.brake_from_60_to(45)
   drive.carrot_man.carrotCmd, drive.carrot_man.carrotArg = "SPEED", "80"
   drive.carrot_man.carrotCmdIndex += 1
   drive.tick(45, enabled=False)
-  shown = drive.helper.v_cruise_cluster_kph
+  return drive.helper.v_cruise_cluster_kph
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_short_res_after_speed_command_matches_cluster(drive, button):
+  shown = speed_command_80_at_45(drive)
   assert shown == 80
   assert drive.press(45, button).v_cruise_kph == shown
+
+
+def test_long_dedicated_res_after_speed_command_restores_saved_speed(drive):
+  # A long hold keeps its old meaning: the speed saved at the brake, not the higher SPEED 80.
+  assert speed_command_80_at_45(drive) == 80
+  assert drive.press(45, ButtonType.resumeCruise, hold_frames=LONG_DELAY + 2).v_cruise_kph == 60

@@ -11,7 +11,7 @@ from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
 def make_cruise_helper(button_kph, cruise_button_mode, carrot_cruise_active, cruise_enabled,
                        cruise_speed_initialized=True, cruise_speed_at_brake=0):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper.bluetooth_commands = SimpleNamespace(read=lambda **kwargs: None)
   helper._prepare_buttons = lambda CS, v_cruise_kph, remote=None: (button_kph, ButtonType.accelCruise, False)
   helper._carrot_command = lambda v_cruise_kph, button_type, long_pressed: (v_cruise_kph, button_type, long_pressed)
@@ -442,7 +442,7 @@ def test_remote_cancel_reaches_existing_disengagement_state_machine(pcm):
 
 def test_auto_hold_blocks_automatic_cruise_activation():
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper._cruise_available = True
   helper._hold_interlock_active = True
   helper._steering_interlock_active = False
@@ -456,7 +456,7 @@ def test_auto_hold_blocks_automatic_cruise_activation():
 
 def test_large_steering_angle_blocks_automatic_cruise_activation():
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper._cruise_available = True
   helper._hold_interlock_active = False
   helper._steering_interlock_active = True
@@ -471,7 +471,7 @@ def test_large_steering_angle_blocks_automatic_cruise_activation():
 @pytest.mark.parametrize(("cruise_available", "expected_activate"), [(False, 0), (True, 1)])
 def test_cruise_availability_gates_automatic_activation(cruise_available, expected_activate):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper._cruise_available = cruise_available
   helper._hold_interlock_active = False
   helper._steering_interlock_active = False
@@ -490,7 +490,7 @@ def test_cruise_availability_gates_automatic_activation(cruise_available, expect
 
 def test_soft_hold_does_not_arm_when_cruise_is_unavailable():
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper.CP = SimpleNamespace(pcmCruise=False)
   helper.autoCruiseControl = 1
   helper.enabled_last = False
@@ -527,7 +527,7 @@ def test_soft_hold_does_not_arm_when_cruise_is_unavailable():
 ])
 def test_post_shift_cancel_timer_gates_soft_hold(cancel_timer, expected_count, expected_active):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper.CP = SimpleNamespace(pcmCruise=False)
   helper.autoCruiseControl = 1
   helper.enabled_last = False
@@ -564,7 +564,7 @@ def test_post_shift_cancel_timer_gates_soft_hold(cancel_timer, expected_count, e
 ])
 def test_cancel_state_soft_hold_policy(soft_hold_on_cancel, expected_count, expected_active):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper.CP = SimpleNamespace(pcmCruise=False)
   helper.autoCruiseControl = 1
   helper.enabled_last = False
@@ -597,7 +597,7 @@ def test_cancel_state_soft_hold_policy(soft_hold_on_cancel, expected_count, expe
 
 def test_soft_hold_on_cancel_keeps_cancel_state_while_engaging():
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper._cruise_available = True
   helper._hold_interlock_active = False
   helper._steering_interlock_active = False
@@ -623,7 +623,7 @@ def test_soft_hold_on_cancel_keeps_cancel_state_while_engaging():
 ])
 def test_gas_releases_cancel_soft_hold_to_cruise_off(cancel_state, expected_activate):
   helper = VCruiseCarrot.__new__(VCruiseCarrot)
-  helper._resume_hold_cnt, helper.resume_long_hold = 0, False
+  helper._resume_hold_cnt, helper.resume_long_hold, helper._resume_paused_at_stop = 0, False, False
   helper._cruise_available = True
   helper._hold_interlock_active = False
   helper._steering_interlock_active = False

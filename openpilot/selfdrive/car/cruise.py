@@ -188,6 +188,7 @@ class VCruiseCarrot:
     self.button_big_step = False  # VW stage-2 (swipe) press -> immediate +10 (round) on release
     self._resume_hold_cnt = 0  # frames the dedicated RES button has been held
     self.resume_long_hold = False  # dedicated RES released this frame after a long hold
+    self._resume_paused_at_stop = False  # a low-speed resume at a stop keeps auto speed-up paused until the car moves
 
     self.is_metric = True
 
@@ -282,10 +283,9 @@ class VCruiseCarrot:
   def _low_speed_resume(self):
     return self.v_ego_kph_set < LOW_SPEED_RESUME_MAX_KPH
 
-  def _disengaged_resume_kph(self, v_cruise_kph, restore_saved=False):
-    # Set speed RES/+ and dedicated RES give while disengaged. The cluster shows the short-press value.
-    # A long hold (restore_saved) skips the low-speed rule and restores the speed saved at the brake.
-    if self._low_speed_resume() and not restore_saved:
+  def _disengaged_resume_kph(self, v_cruise_kph):
+    # Set speed a short RES/+ or dedicated RES gives while disengaged. The cluster shows the same value.
+    if self._low_speed_resume():
       return self._current_speed_for_initial_resume()
     if self._v_cruise_kph_at_brake > 0:
       return max(v_cruise_kph, self._v_cruise_kph_at_brake)
@@ -700,10 +700,11 @@ class VCruiseCarrot:
         self._pause_auto_speed_up = button_type == ButtonType.setCruise
         if button_type == ButtonType.setCruise:
           v_cruise_kph = self._current_speed_for_initial_resume()
-        elif not CC.enabled:
-          v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph, restore_saved=self.resume_long_hold)
-          self._pause_auto_speed_up = self._low_speed_resume() and not self.resume_long_hold
+        elif not CC.enabled and not self.resume_long_hold:
+          v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph)
+          self._pause_auto_speed_up = self._resume_paused_at_stop = self._low_speed_resume()
         elif self._v_cruise_kph_at_brake > 0:
+          # Engaged, or a long hold while disengaged: restore the speed saved at the brake.
           v_cruise_kph = self._v_cruise_kph_at_brake
         elif not self._cruise_speed_initialized:
           v_cruise_kph = self._current_speed_for_initial_resume()
@@ -720,7 +721,7 @@ class VCruiseCarrot:
         elif not CC.enabled:
           v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph)
           # Resumed at the current speed like SET: automatic speed-up must not lift it on the same frame.
-          self._pause_auto_speed_up = self._low_speed_resume()
+          self._pause_auto_speed_up = self._resume_paused_at_stop = self._low_speed_resume()
           self._v_cruise_kph_at_brake = 0
           self._cruise_speed_initialized = True
           self._add_log(f"{v_cruise_kph} Cruise resume")
@@ -1097,7 +1098,11 @@ class VCruiseCarrot:
       if self.v_ego_kph_set > v_cruise_kph and self.autoGasSyncSpeed:
         v_cruise_kph = self.v_ego_kph_set
 
-    if self._gas_pressed_count == 1 or CS.vEgo < 0.1:
+    if CS.vEgo >= 0.1 or self._gas_pressed_count == 1:
+      self._resume_paused_at_stop = False
+    # A stop normally re-enables auto speed-up, but not right after a low-speed resume at that stop: the set speed
+    # stays at the 5 km/h the cluster showed (ApplyModelSpeed would otherwise lift it to the model speed).
+    if self._gas_pressed_count == 1 or (CS.vEgo < 0.1 and not self._resume_paused_at_stop):
       self._pause_auto_speed_up = False
       if self._gas_pressed_count == 1 and CS.vEgo < 0.1:
         self._cruise_control(-1, -1, "Cruise off (gasPressed)")
