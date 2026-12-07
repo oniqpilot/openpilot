@@ -88,13 +88,14 @@ def test_a_child_that_ignores_sigint_is_killed_after_the_timeout_without_blockin
   child = p.proc
 
   passes = []
-  deadline = time.monotonic() + 5
+  asked = time.monotonic()
+  deadline = asked + 5
   while p.proc is not None:
     assert time.monotonic() < deadline, "the child that ignores SIGINT was never killed"
     passes.append(run_pass(p, False))
     time.sleep(0.05)
   assert max(passes) < LOOP_BUDGET_S, passes
-  assert len(passes) >= 0.3 / 0.05 - 1  # it was given the timeout before SIGKILL
+  assert time.monotonic() - asked >= p.stop_timeout_s  # it was given the timeout before SIGKILL
   assert child.exitcode == -signal.SIGKILL and not p.shutting_down
 
 
