@@ -129,6 +129,11 @@ def test_planner_launch_on_ramp_uses_the_downhill_ceiling():
   assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0.).accel_max == pytest.approx(0.62, abs=0.01)
 
 
+def test_planner_ramp_ceiling_with_valid_alive_low_frequency_car_control():
+  # carControl valid and recent but below SubMaster's frequency bound: the -7.5 deg pitch still limits 1.9 to ~0.62.
+  assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0., low_freq=True).accel_max == pytest.approx(0.62, abs=0.01)
+
+
 def test_planner_ignores_stale_car_control_pitch():
   # Leveled out, but carControl stopped updating with its last -7.5 deg pitch: the ceiling is not reduced.
   assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0., stale={'carControl'}).accel_max == pytest.approx(1.9)
