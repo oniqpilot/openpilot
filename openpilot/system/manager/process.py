@@ -212,7 +212,12 @@ class PythonProcess(ManagerProcess):
   def start(self) -> None:
     # In case we only tried a non blocking stop we need to stop it before restarting
     if self.shutting_down:
-      self.stop(block=not self.nonblocking_stop)
+      if self.nonblocking_stop:
+        # Reap (or escalate) only. The relaunch waits for a pass whose should_run saw no child, so a gate that
+        # counts launches (hioniq_setup_enabled) is asked again before the replacement starts.
+        self.stop(block=False)
+        return
+      self.stop()
 
     if self.proc is not None:
       return

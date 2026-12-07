@@ -99,6 +99,44 @@ def test_a_child_that_ignores_sigint_is_killed_after_the_timeout_without_blockin
   assert child.exitcode == -signal.SIGKILL and not p.shutting_down
 
 
+def test_reopening_while_the_old_child_ignores_sigint_kills_it_and_starts_a_replacement(tmp_path, cleanup):
+  p = make(tmp_path, ignores_sigint, nonblocking_stop=True)
+  p.stop_timeout_s = 0.3
+  cleanup(p)
+  run_pass(p, True)
+  first = wait_ready(tmp_path, p)
+  old = p.proc
+
+  asked = time.monotonic()
+  passes = [run_pass(p, False), run_pass(p, True)]  # closed, then reopened before the child reacts
+  deadline = asked + 5
+  while p.proc is None or p.proc.pid == first:
+    assert time.monotonic() < deadline, "the reopened window never got a replacement"
+    passes.append(run_pass(p, True))
+    time.sleep(0.05)
+  wait_ready(tmp_path, p)
+
+  assert max(passes) < LOOP_BUDGET_S, passes
+  assert old.exitcode == -signal.SIGKILL and time.monotonic() - asked >= p.stop_timeout_s
+  assert not p.shutting_down
+
+
+def test_a_child_that_exits_between_the_gate_and_start_is_reaped_not_replaced(tmp_path, cleanup):
+  # The gate ran while the child was alive (so it charged nothing); the replacement must wait for a gate that
+  # sees no child, or a window that counts launches would get an uncharged one.
+  p = make(tmp_path, slow_to_die, nonblocking_stop=True)
+  cleanup(p)
+  run_pass(p, True)
+  wait_ready(tmp_path, p)
+  run_pass(p, False)
+  os.kill(p.proc.pid, signal.SIGKILL)
+  p.proc.join(5)
+  launched = []
+  p.process_factory = lambda **kw: launched.append(kw)
+  p.start()
+  assert p.proc is None and not p.shutting_down and launched == []
+
+
 def test_the_default_keeps_the_blocking_restart(tmp_path, cleanup):
   # Upstream behaviour for every other process: a restart of a dying child joins it inside the pass.
   p = make(tmp_path, slow_to_die, nonblocking_stop=False)
