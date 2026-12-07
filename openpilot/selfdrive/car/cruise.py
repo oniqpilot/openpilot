@@ -1,5 +1,7 @@
 import math
 import time
+from typing import NamedTuple
+
 import numpy as np
 
 from openpilot.cereal import car
@@ -35,19 +37,26 @@ AUTO_CRUISE_MAX_STEERING_ANGLE = 70.0
 LOW_SPEED_RESUME_MAX_KPH = 30
 
 
-def resume_target_kph(saved_kph, set_kph, ego_kph, long_press, initialized=True, min_kph=5):
-  """Set speed a disengaged RES/+ or dedicated RES engages at, and whether to pause auto speed-up like SET.
+class ResumeTarget(NamedTuple):
+  kph: float
+  pause_auto_speed: bool = False  # like SET: auto speed-up must not lift the current-speed target
+  hold_while_stopped: bool = False  # resumed at a stop: keep that pause until the car moves or gas is pressed
 
-  The only rule for a disengaged resume: the button handlers and the cluster preview all use it.
+
+def resume_target(saved_kph, set_kph, ego_kph, long_press, initialized=True, min_kph=5):
+  """Set speed a disengaged RES/+ or dedicated RES engages at. The button handlers and the cluster preview use it.
+
+  A long press only restores the speed saved at the brake; with nothing saved it returns None and the
+  native +/- step applies.
   """
+  if long_press:
+    return ResumeTarget(saved_kph) if saved_kph > 0 else None
   current_kph = max(ego_kph, min_kph)
-  if long_press and saved_kph > 0:
-    return saved_kph, False
   if ego_kph < LOW_SPEED_RESUME_MAX_KPH:
-    return current_kph, True
+    return ResumeTarget(current_kph, True, ego_kph < 1)
   if saved_kph > 0:
-    return max(set_kph, saved_kph), False
-  return (set_kph if initialized else current_kph), False
+    return ResumeTarget(max(set_kph, saved_kph))
+  return ResumeTarget(set_kph if initialized else current_kph)
 
 CRUISE_NEAREST_FUNC = {
   ButtonType.accelCruise: math.ceil,
@@ -205,8 +214,9 @@ class VCruiseCarrot:
     self._resume_hold_cnt = 0  # frames the dedicated RES button has been held
     self.resume_long_hold = False  # dedicated RES released this frame after a long hold
     self._resume_press_started = False  # RES/+ or dedicated RES went down this frame
-    self._resume_latch = None  # (short, long) resume targets taken when a disengaged RES press went down
+    self._resume_latch = None  # long-press resume target taken when a disengaged RES press went down
     self._resume_applied = False  # a resume target was selected this frame
+    self._resume_paused_at_stop = False  # ResumeTarget.hold_while_stopped of the last resume
 
     self.is_metric = True
 
@@ -299,25 +309,22 @@ class VCruiseCarrot:
     return max(self.v_ego_kph_set, self._cruise_speed_min)
 
   def _resume_target(self, v_cruise_kph, long_press):
-    return resume_target_kph(self._v_cruise_kph_at_brake, v_cruise_kph, self.v_ego_kph_set, long_press,
-                             self._cruise_speed_initialized, self._cruise_speed_min)
-
-  def _resume_preview_kph(self, v_cruise_kph):
-    # What a short RES/+ or dedicated RES would select now: the latched target while a resume press is held.
-    return (self._resume_latch[False] if self._resume_latch else self._resume_target(v_cruise_kph, False))[0]
+    return resume_target(self._v_cruise_kph_at_brake, v_cruise_kph, self.v_ego_kph_set, long_press,
+                         self._cruise_speed_initialized, self._cruise_speed_min)
 
   def _resume_for(self, CC, button_type, v_cruise_kph, long_press):
-    # A RES press that went down disengaged keeps the targets taken at that moment for the whole press,
-    # so a hold or its repeats never re-evaluate with a newer ego speed. A release without a seen press uses now.
+    # A short release is decided at release, from the current speed (the same value the cluster showed).
+    # A long press keeps the target taken when it went down disengaged, so repeats of one hold never re-evaluate.
     if button_type not in (ButtonType.accelCruise, ButtonType.resumeCruise):
       return None
-    if self._resume_latch is not None:
-      return self._resume_latch[long_press]
+    if long_press and self._resume_latch is not None:
+      return self._resume_latch
     return None if CC.enabled else self._resume_target(v_cruise_kph, long_press)
 
   def _apply_resume(self, resume):
-    v_cruise_kph, hold_auto_speed = resume
-    self._pause_auto_speed_up = hold_auto_speed
+    v_cruise_kph = resume.kph
+    self._pause_auto_speed_up = resume.pause_auto_speed
+    self._resume_paused_at_stop = resume.hold_while_stopped
     self._soft_hold_active = 0
     self._v_cruise_kph_at_brake = 0
     self._cruise_speed_initialized = True
@@ -463,7 +470,7 @@ class VCruiseCarrot:
         # if stock cruise is completely disabled, then we can use our own set speed logic
         self.v_cruise_kph = np.clip(v_cruise_kph, self._cruise_speed_min, self._cruise_speed_max)
         self.v_cruise_cluster_kph = self.v_cruise_kph if CC.enabled or self._resume_applied else \
-          np.clip(self._resume_preview_kph(self.v_cruise_kph), self._cruise_speed_min, self._cruise_speed_max)
+          np.clip(self._resume_target(self.v_cruise_kph, False).kph, self._cruise_speed_min, self._cruise_speed_max)
       else:
         if self.speed_from_pcm == 1 or (self.speed_from_pcm == 3 and self.CP.brand == "toyota"):
           # Toyota reports RES/SET through the PCM set speed, not buttonEvents.
@@ -707,8 +714,7 @@ class VCruiseCarrot:
     button_kph, button_type, long_pressed = self._prepare_buttons(CS, v_cruise_kph, remote)
     self._resume_applied = False
     if self._resume_press_started:
-      self._resume_latch = None if CC.enabled else (self._resume_target(v_cruise_kph, False),
-                                                    self._resume_target(v_cruise_kph, True))
+      self._resume_latch = None if CC.enabled else self._resume_target(v_cruise_kph, True)
     remote_enable = remote in ('accelCruise', 'decelCruise', 'accelCruiseLong', 'decelCruiseLong') and not CC.enabled
     # SET during soft hold retains its existing cancel behavior.
     if remote == 'decelCruise' and self._soft_hold_active > 0:
@@ -722,6 +728,9 @@ class VCruiseCarrot:
     resume = self._resume_for(CC, button_type, v_cruise_kph,
                               self.resume_long_hold if button_type == ButtonType.resumeCruise else long_pressed)
 
+    if button_type in [ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise,
+                       ButtonType.cancel]:
+      self._resume_paused_at_stop = False  # a resume below sets it again
     if button_type in [ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise]:
       self._paddle_decel_active = False
       self._paddle_resume_kph = 0
@@ -1134,7 +1143,10 @@ class VCruiseCarrot:
       if self.v_ego_kph_set > v_cruise_kph and self.autoGasSyncSpeed:
         v_cruise_kph = self.v_ego_kph_set
 
-    if self._gas_pressed_count == 1 or CS.vEgo < 0.1:
+    if CS.vEgo >= 0.1 or self._gas_pressed_count == 1 or not (CC.enabled or self._resume_applied):
+      self._resume_paused_at_stop = False
+    # A stop re-enables auto speed-up, except right after a resume at that stop (ResumeTarget.hold_while_stopped).
+    if self._gas_pressed_count == 1 or (CS.vEgo < 0.1 and not self._resume_paused_at_stop):
       self._pause_auto_speed_up = False
       if self._gas_pressed_count == 1 and CS.vEgo < 0.1:
         self._cruise_control(-1, -1, "Cruise off (gasPressed)")
