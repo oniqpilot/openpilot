@@ -32,6 +32,9 @@ def drive(monkeypatch, request):
 
   monkeypatch.setattr(cruise, "Params", Settings)
   monkeypatch.setattr(cruise, "CommandReader", lambda *args: SimpleNamespace(read=lambda **kwargs: None))
+  # Navigation input: no road limit and no command unless a test sets one.
+  carrot_man = SimpleNamespace(nRoadLimitSpeed=0, desiredSpeed=250, carrotCmdIndex=0, carrotCmd="", carrotArg="")
+  monkeypatch.setattr(cruise, "get_carrot_man", lambda sm: carrot_man)
   cp = car.CarParams(brand="hyundai", flags=int(HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC),
                      openpilotLongitudinalControl=True, pcmCruise=False)
   helper = cruise.VCruiseCarrot(cp)
@@ -67,7 +70,8 @@ def drive(monkeypatch, request):
       tick(kph, enabled=False)
     return tick(kph, enabled=False, event=(button, False))
 
-  return SimpleNamespace(helper=helper, tick=tick, brake_from_60_to=brake_from_60_to, press=press)
+  return SimpleNamespace(helper=helper, tick=tick, brake_from_60_to=brake_from_60_to, press=press, values=values,
+                         carrot_man=carrot_man)
 
 
 @pytest.mark.parametrize("kph, expected", [(8, 8), (17, 17), (29, 29), (0, 5)])
@@ -137,3 +141,39 @@ def test_long_res_hold_stays_at_saved_speed(drive):
   drive.tick(9, enabled=True, event=(ButtonType.accelCruise, False))
   assert helper.v_cruise_kph > 60  # Engaged +, as before.
   assert helper._v_cruise_kph_at_brake == 0
+
+
+def test_long_dedicated_res_below_30_restores_saved_speed(drive):
+  # Cars with a dedicated RES button (resumeCruise, e.g. VW ID.4) keep the long-hold restore.
+  drive.brake_from_60_to(12)
+  helper = drive.press(12, ButtonType.resumeCruise, hold_frames=LONG_DELAY + 2)
+  assert helper.v_cruise_kph == 60
+  for _ in range(10):  # Engaged on release.
+    drive.tick(13, enabled=True)
+  assert helper.v_cruise_kph == 60
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_short_res_below_30_not_lifted_by_model_speed(drive, button):
+  # ApplyModelSpeed 100 %, model plans 30, road limit 50: the resume at 12 must not jump to 30.
+  drive.values["ApplyModelSpeed"] = 100
+  drive.carrot_man.nRoadLimitSpeed = 50
+  drive.helper.model_v_kph = 30
+  drive.brake_from_60_to(12)
+  helper = drive.press(12, button)
+  assert helper.v_cruise_kph == 12
+  for _ in range(20):  # Engaged on release.
+    drive.tick(12, enabled=True)
+  assert helper.v_cruise_kph == 12
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_res_after_speed_command_matches_cluster(drive, button):
+  # Saved 60 at the brake, Carrot SPEED 80 while disengaged, release RES at 45: the cluster and RES agree on 80.
+  drive.brake_from_60_to(45)
+  drive.carrot_man.carrotCmd, drive.carrot_man.carrotArg = "SPEED", "80"
+  drive.carrot_man.carrotCmdIndex += 1
+  drive.tick(45, enabled=False)
+  shown = drive.helper.v_cruise_cluster_kph
+  assert shown == 80
+  assert drive.press(45, button).v_cruise_kph == shown

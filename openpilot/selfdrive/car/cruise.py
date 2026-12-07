@@ -186,6 +186,8 @@ class VCruiseCarrot:
     self.button_prev = ButtonType.unknown
     self.button_long_time = 40
     self.button_big_step = False  # VW stage-2 (swipe) press -> immediate +10 (round) on release
+    self._resume_hold_cnt = 0  # frames the dedicated RES button has been held
+    self.resume_long_hold = False  # dedicated RES released this frame after a long hold
 
     self.is_metric = True
 
@@ -280,9 +282,10 @@ class VCruiseCarrot:
   def _low_speed_resume(self):
     return self.v_ego_kph_set < LOW_SPEED_RESUME_MAX_KPH
 
-  def _disengaged_resume_kph(self, v_cruise_kph):
-    # Set speed a short RES/+ gives while disengaged. The cluster shows the same value.
-    if self._low_speed_resume():
+  def _disengaged_resume_kph(self, v_cruise_kph, restore_saved=False):
+    # Set speed RES/+ and dedicated RES give while disengaged. The cluster shows the short-press value.
+    # A long hold (restore_saved) skips the low-speed rule and restores the speed saved at the brake.
+    if self._low_speed_resume() and not restore_saved:
       return self._current_speed_for_initial_resume()
     if self._v_cruise_kph_at_brake > 0:
       return max(v_cruise_kph, self._v_cruise_kph_at_brake)
@@ -493,6 +496,7 @@ class VCruiseCarrot:
   def _prepare_buttons(self, CS, v_cruise_kph, remote=None):
     button_kph = v_cruise_kph
     button_type = 0
+    self.resume_long_hold = False
     buttonEvents = CS.buttonEvents
     if remote and remote.endswith('Long') and remote[:-4] in REMOTE_BUTTONS:
       # A mapped long action represents one native long-press step, even when
@@ -575,7 +579,16 @@ class VCruiseCarrot:
         #self.button_cnt %= self.button_long_time
 
     # Dedicated SET/RES are one-shot actions on release, even after a long hold.
-    # They do not borrow +/- timers or their speed-step/swipe behavior.
+    # They do not borrow +/- timers or their speed-step/swipe behavior; RES only records whether it was held long.
+    if self._resume_hold_cnt > 0:
+      self._resume_hold_cnt += 1
+    for b in buttonEvents:
+      if b.type == ButtonType.resumeCruise:
+        if b.pressed:
+          self._resume_hold_cnt = max(self._resume_hold_cnt, 1)
+        else:
+          self.resume_long_hold = self._resume_hold_cnt > self._cruise_button_long_delay
+          self._resume_hold_cnt = 0
     if button_type != ButtonType.cancel:
       for b in buttonEvents:
         if not b.pressed and b.type in (ButtonType.setCruise, ButtonType.resumeCruise):
@@ -687,8 +700,9 @@ class VCruiseCarrot:
         self._pause_auto_speed_up = button_type == ButtonType.setCruise
         if button_type == ButtonType.setCruise:
           v_cruise_kph = self._current_speed_for_initial_resume()
-        elif not CC.enabled and self._low_speed_resume():
-          v_cruise_kph = self._current_speed_for_initial_resume()
+        elif not CC.enabled:
+          v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph, restore_saved=self.resume_long_hold)
+          self._pause_auto_speed_up = self._low_speed_resume() and not self.resume_long_hold
         elif self._v_cruise_kph_at_brake > 0:
           v_cruise_kph = self._v_cruise_kph_at_brake
         elif not self._cruise_speed_initialized:
@@ -705,6 +719,8 @@ class VCruiseCarrot:
           self._v_cruise_kph_at_brake = 0
         elif not CC.enabled:
           v_cruise_kph = self._disengaged_resume_kph(v_cruise_kph)
+          # Resumed at the current speed like SET: automatic speed-up must not lift it on the same frame.
+          self._pause_auto_speed_up = self._low_speed_resume()
           self._v_cruise_kph_at_brake = 0
           self._cruise_speed_initialized = True
           self._add_log(f"{v_cruise_kph} Cruise resume")
