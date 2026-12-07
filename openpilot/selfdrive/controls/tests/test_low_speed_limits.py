@@ -49,17 +49,20 @@ def test_invalid_pitch_keeps_the_ceiling(pitch):
 
 
 class Messages(dict):
-  # SubMaster stand-in: every service received, valid and recent unless listed in stale.
-  def __init__(self, data, stale=()):
+  # SubMaster stand-in: every service valid and alive unless listed in invalid or stale. Its frequency check fails
+  # (a 15 Hz model) when low_freq is set; the planner must not depend on it.
+  def __init__(self, data, invalid=(), stale=(), low_freq=False):
     super().__init__(data)
-    self.stale = set(stale)
+    self.valid = {service: service not in invalid for service in data}
+    self.alive = {service: service not in stale for service in data}
+    self.low_freq = low_freq
 
   def all_checks(self, service_list):
-    return not self.stale.intersection(service_list)
+    return not self.low_freq and all(self.valid[s] and self.alive[s] for s in service_list)
 
 
 def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None,
-                          mode='acc', carrot_v_cruise=None, stale=()):
+                          mode='acc', carrot_v_cruise=None, invalid=(), stale=(), low_freq=False):
   # Execute the production update() up to the MPC limits, as test_turn_accel does.
   path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -82,7 +85,7 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
         'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
         'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)},
-                stale)
+                invalid, stale, low_freq)
   carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
                            v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
                            get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
@@ -172,10 +175,18 @@ def test_planner_model_cap_only_below_40_in_acc(v_ego_kph, mode):
 
 def test_planner_ignores_invalid_model_speed():
   # An invalid or stale modelV2 frame with desiredVelocity 0 at 35 km/h and 60 set: no cap, the target stays 60.
-  result = run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=0., stale={'modelV2'})
-  assert result.v_cruise_kph == 60.
-  assert result.carrot_v_cruise == pytest.approx(60 * KPH)
+  for bad in ({'invalid': {'modelV2'}}, {'stale': {'modelV2'}}):
+    result = run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=0., **bad)
+    assert result.v_cruise_kph == 60.
+    assert result.carrot_v_cruise == pytest.approx(60 * KPH)
   assert run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=0.).v_cruise_kph == 30.  # valid
+
+
+def test_planner_caps_with_a_fresh_valid_15_hz_model():
+  # A valid, recent modelV2 arriving at 15 Hz fails SubMaster's frequency check; the cap still applies.
+  result = run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=24 * KPH, low_freq=True)
+  assert result.v_cruise_kph == pytest.approx(30.)
+  assert result.carrot_v_cruise == pytest.approx(30 * KPH)
 
 
 def test_unset_accel_set_1_defaults_to_160():

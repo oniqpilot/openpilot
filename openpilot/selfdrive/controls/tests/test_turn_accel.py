@@ -154,13 +154,10 @@ def test_recorded_launch_curve_reduces_acceleration_before_and_during_turn():
 
 
 class Messages(dict):
-  # SubMaster stand-in: every service received, valid and recent unless listed in stale.
-  def __init__(self, data, stale=()):
+  # SubMaster stand-in: every service valid and alive.
+  def __init__(self, data):
     super().__init__(data)
-    self.stale = set(stale)
-
-  def all_checks(self, service_list):
-    return not self.stale.intersection(service_list)
+    self.valid = self.alive = dict.fromkeys(data, True)
 
 
 @pytest.mark.parametrize('previous_accel', [0., 1.5])

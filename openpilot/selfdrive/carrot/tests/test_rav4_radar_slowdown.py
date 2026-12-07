@@ -101,9 +101,10 @@ def consume_cap(cap, stale=False):
 
 
 class Messages(dict):
-  # SubMaster stand-in: every service received, valid and recent.
-  def all_checks(self, service_list):
-    return True
+  # SubMaster stand-in: every service valid and alive.
+  def __init__(self, data):
+    super().__init__(data)
+    self.valid = self.alive = dict.fromkeys(data, True)
 
 
 def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=False):

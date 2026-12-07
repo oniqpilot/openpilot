@@ -189,9 +189,10 @@ class LongitudinalPlanner:
       self.vCluRatio = vCluRatio
       v_cruise *= vCluRatio
 
-    # The low-speed limits read modelV2 and carControl only while they are received, valid and recent.
-    model_ok = sm.all_checks(['modelV2'])
-    car_control_ok = sm.all_checks(['carControl'])
+    # The low-speed limits read modelV2 and carControl only while they are valid and recent (alive). Not
+    # all_checks: its frequency check rejects a fresh, valid model at 15 Hz.
+    model_ok = sm.valid['modelV2'] and sm.alive['modelV2']
+    car_control_ok = sm.valid['carControl'] and sm.alive['carControl']
     if self.mpc.mode == 'acc' and model_ok:
       v_cruise_model = limit_cruise_to_model_speed(v_cruise, v_ego, sm['modelV2'].action.desiredVelocity)
       if v_cruise_model < v_cruise:
