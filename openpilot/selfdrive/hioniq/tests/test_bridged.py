@@ -242,6 +242,35 @@ def test_a_startup_spike_inside_the_grace_is_not_judged():
   assert rig.status()["state"] != "cpu" and rig.bridge.stopped is False
 
 
+def test_the_daemon_entry_point_builds_its_guard_with_the_default_grace(mocker):
+  """main() is the only place the production guard is built: a CPU spike inside the default grace must not trip it."""
+  built: list[CpuGuard] = []
+
+  class StubBridge:
+    stopped = False
+
+    def __init__(self, params, token, **kw) -> None:
+      built.append(kw["guard"])
+
+    async def run(self, tick_s: float) -> None:
+      return None
+
+  mocker.patch.object(bridged, "Params", FakeParams)
+  mocker.patch.object(bridged, "count_launch")
+  mocker.patch.object(bridged, "Bridge", StubBridge)
+  mocker.patch.object(bridged, "_exit_on_signal")
+  mocker.patch.object(bridged.os, "nice")
+  bridged.main()  # default settings, as `python -m ...bridged` runs it
+
+  assert len(built) == 1
+  guard = built[0]
+  assert guard.grace_s == bridged.CPU_STARTUP_GRACE_S
+  tripped = False
+  for t in range(0, 55, 5):  # 100 % of a core inside the grace, sampled as the daemon does
+    tripped |= guard.over(float(t), float(t))
+  assert tripped is False
+
+
 def test_sustained_load_after_the_grace_still_trips():
   rig = Rig(cpu_per_s=0.5)
   for _ in range(60 + 29):
