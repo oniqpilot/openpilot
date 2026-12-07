@@ -169,6 +169,29 @@ def test_short_res_below_30_not_lifted_by_model_speed(drive, button, kph, expect
   assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == expected
 
 
+@pytest.mark.parametrize("cancel_button", [True, False])
+def test_stop_resume_pause_ends_with_the_engagement(drive, cancel_button):
+  # Resume at a stop, disengage (CANCEL or brake) before moving, re-engage with SET still stopped: auto speed-up is
+  # back, as before the stop-resume pause existed.
+  drive.values["ApplyModelSpeed"] = 100
+  drive.carrot_man.nRoadLimitSpeed = 50
+  drive.helper.model_v_kph = 30
+  drive.brake_from_60_to(0)
+  helper = drive.press(0)
+  for _ in range(5):
+    drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == 5
+  if cancel_button:
+    drive.tick(0, enabled=True, standstill=True, event=(ButtonType.cancel, True))
+    drive.tick(0, enabled=True, standstill=True, event=(ButtonType.cancel, False))
+  for _ in range(5):
+    drive.tick(0, enabled=False, standstill=True)
+  drive.press(0, ButtonType.setCruise)
+  for _ in range(5):
+    drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == 30
+
+
 def test_stop_after_moving_re_enables_model_speed(drive):
   # Pulling away from a stop resume ends the pause; the next stop re-enables auto speed-up as before.
   drive.values["ApplyModelSpeed"] = 100

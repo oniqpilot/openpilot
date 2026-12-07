@@ -691,6 +691,11 @@ class VCruiseCarrot:
         self._add_log(f"Cruise Cancel state RESET {button_type}")
         self._cruise_cancel_state = False
 
+    if button_type in (ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise,
+                       ButtonType.cancel) or (self.enabled_last and not CC.enabled):
+      # The stop-resume pause belongs to one engagement; a disengagement or another cruise button ends it.
+      self._resume_paused_at_stop = False
+
     if not long_pressed:
       if button_type in (ButtonType.setCruise, ButtonType.resumeCruise):
         self._lat_enabled = True
