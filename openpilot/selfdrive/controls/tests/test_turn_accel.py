@@ -9,6 +9,7 @@ import pytest
 
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
+from openpilot.selfdrive.controls.lib.low_speed_limits import limit_cruise_to_model_speed
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
@@ -152,6 +153,13 @@ def test_recorded_launch_curve_reduces_acceleration_before_and_during_turn():
     assert 0. <= new <= row['maximum_new']
 
 
+class Messages(dict):
+  # SubMaster stand-in: every service valid and alive.
+  def __init__(self, data):
+    super().__init__(data)
+    self.valid = self.alive = dict.fromkeys(data, True)
+
+
 @pytest.mark.parametrize('previous_accel', [0., 1.5])
 def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous_accel):
   # Run the actual planner update through set_accel_limits. The native solver
@@ -165,13 +173,15 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
                'LongCtrlState': SimpleNamespace(off='off'), 'ACCEL_MAX': 2., 'A_CRUISE_MIN': -2.,
                'get_future_curvature': get_future_curvature, 'limit_accel_in_turns': limit_accel_in_turns,
                'get_cutin_predecel_accel_limit': lambda _: None,
-               'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit}
+               'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
+               'limit_cruise_to_model_speed': limit_cruise_to_model_speed}
   exec(compile(ast.Module(body=[update], type_ignores=[]), str(path), 'exec'), namespace)
   m = model(np.where(TIMES >= 2., .015, 0.))
-  sm = {'modelV2': m, 'selfdriveState': SimpleNamespace(experimentalMode=False),
+  m.action = SimpleNamespace(desiredVelocity=20.)  # At the 72 km/h set speed, so the low-speed model cap stays out.
+  sm = Messages({'modelV2': m, 'selfdriveState': SimpleNamespace(experimentalMode=False),
         'carState': SimpleNamespace(vEgo=10., vCruise=72., vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=[]), 'radarState': None,
-        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)}
+        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = SimpleNamespace(update=lambda *args: 72., mode='acc', soft_hold_active=False,
                            get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
   captured = []
@@ -182,7 +192,7 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
   def stop(*args):
     raise StopBeforeSolver
 
-  planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True),
+  planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True), dt=.05, coasting_param_time=0.,
                             mpc=SimpleNamespace(set_accel_limits=lambda *args: captured.extend(args), set_cur_state=stop),
                             a_desired=previous_accel, reset_decel_timer=0, output_should_stop=False,
                             v_desired_filter=SimpleNamespace(update=lambda value: value),

@@ -34,6 +34,7 @@ from openpilot.selfdrive.carrot.curve_speed import curve_speed
 from openpilot.selfdrive.carrot.radar_motion.controller import DPathRadarController
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit, get_cutin_predecel_accel_limit
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.low_speed_limits import limit_accel_downhill, limit_cruise_to_model_speed
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
@@ -71,6 +72,7 @@ def functions():
                'get_future_curvature': get_future_curvature, 'limit_accel_in_turns': limit_accel_in_turns,
                'get_cutin_predecel_accel_limit': get_cutin_predecel_accel_limit,
                'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
+               'limit_accel_downhill': limit_accel_downhill, 'limit_cruise_to_model_speed': limit_cruise_to_model_speed,
                'RESET_DECEL_RAMP_TIME': source_literal(planner_path, 'RESET_DECEL_RAMP_TIME'),
                'N': source_literal('openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py', 'N')}
   update = source_function(planner_path, 'update', namespace, 'LongitudinalPlanner')
@@ -80,7 +82,7 @@ def functions():
 def model(curvature=0., speed=15.):
   return NS(position=NS(x=TIMES*speed, y=np.zeros_like(TIMES), z=np.zeros_like(TIMES)),
             velocity=NS(x=np.full_like(TIMES, speed)), orientationRate=NS(z=np.full_like(TIMES, curvature*speed)),
-            leadsV3=(), laneLineProbs=(1., 1., 1., 1.))
+            leadsV3=(), laneLineProbs=(1., 1., 1., 1.), action=NS(desiredVelocity=speed))
 
 
 class NavInput(dict):
@@ -98,6 +100,13 @@ def consume_cap(cap, stale=False):
   return functions()[1](carrot, NavInput(cap, stale), 80., 80.)[0]
 
 
+class Messages(dict):
+  # SubMaster stand-in: every service valid and alive.
+  def __init__(self, data):
+    super().__init__(data)
+    self.valid = self.alive = dict.fromkeys(data, True)
+
+
 def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=False):
   captured = {}
 
@@ -110,11 +119,11 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
   def stop(*unused):
     raise StopBeforeSolver
 
-  sm = {'modelV2': model(curvature), 'selfdriveState': NS(experimentalMode=False, enabled=not inactive),
+  sm = Messages({'modelV2': model(curvature), 'selfdriveState': NS(experimentalMode=False, enabled=not inactive),
         'carState': NS(vEgo=15., aEgo=0., vCruise=80., vCluRatio=1., standstill=False, gasPressed=gas),
         'carControl': NS(orientationNED=[]), 'radarState': NS(leadCutInRisk=NS(**risk) if risk else None),
         'controlsState': NS(longControlState=LongCtrlState.off if inactive else LongCtrlState.pid,
-                            forceDecel=False, desiredCurvature=0., curvature=0.)}
+                            forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = NS(update=lambda *args: consume_cap(cap), mode='acc', soft_hold_active=False,
               get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
   planner = NS(CP=NS(brand=brand, openpilotLongitudinalControl=True),

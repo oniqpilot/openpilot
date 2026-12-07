@@ -315,7 +315,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CruiseOnDist", {PERSISTENT, INT, "400"}},
 
     {"CruiseMaxVals0", {PERSISTENT, INT, "160"}},
-    {"CruiseMaxVals1", {PERSISTENT, INT, "200"}},
+    {"CruiseMaxVals1", {PERSISTENT, INT, "160"}},
     {"CruiseMaxVals2", {PERSISTENT, INT, "160"}},
     {"CruiseMaxVals3", {PERSISTENT, INT, "130"}},
     {"CruiseMaxVals4", {PERSISTENT, INT, "110"}},

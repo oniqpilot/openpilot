@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   rate_limit_preview,
 )
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
+from openpilot.selfdrive.controls.lib.low_speed_limits import limit_accel_downhill, limit_cruise_to_model_speed
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
@@ -188,6 +189,18 @@ class LongitudinalPlanner:
       self.vCluRatio = vCluRatio
       v_cruise *= vCluRatio
 
+    # The low-speed limits read modelV2 and carControl only while they are valid and recent (alive). Not
+    # all_checks: its frequency check rejects a fresh, valid model at 15 Hz.
+    model_ok = sm.valid['modelV2'] and sm.alive['modelV2']
+    car_control_ok = sm.valid['carControl'] and sm.alive['carControl']
+    if self.mpc.mode == 'acc' and model_ok:
+      v_cruise_model = limit_cruise_to_model_speed(v_cruise, v_ego, sm['modelV2'].action.desiredVelocity)
+      if v_cruise_model < v_cruise:
+        # The acc MPC reads carrot.v_cruise; cruiseTarget shows the capped target.
+        self.v_cruise_kph *= v_cruise_model / v_cruise
+        v_cruise = v_cruise_model
+        carrot.v_cruise = min(carrot.v_cruise, v_cruise)
+
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
 
     long_control_off = sm['controlsState'].longControlState == LongCtrlState.off
@@ -209,6 +222,8 @@ class LongitudinalPlanner:
     if self.mpc.mode == 'acc':
       #accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
       accel_limits = [A_CRUISE_MIN, carrot.get_carrot_accel(v_ego)]
+      if car_control_ok and len(sm['carControl'].orientationNED) == 3:
+        accel_limits[1] = limit_accel_downhill(accel_limits[1], sm['carControl'].orientationNED[1])
       curvature_future = get_future_curvature(sm['modelV2'], sm['controlsState'].desiredCurvature)
       a_lat_max = 3.0
       accel_limits_turns = limit_accel_in_turns(
