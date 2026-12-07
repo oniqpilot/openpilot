@@ -131,10 +131,12 @@ def remote_debug_provisioned(started, params, CP):
 
 
 def hioniq_setup_enabled(started, params, CP: car.CarParams) -> bool:
-  # The phone setup window: the bridge is enabled and the device guide opened the window. Offroad is and_'d in below.
+  # The phone setup window (first-run setup with the bridge enabled, or Settings pairing); runs onroad too.
+  # A child that is still dying counts as running: its restart waits for the reap (nonblocking_stop), and only the
+  # launch that follows spends the window's launch budget.
   from openpilot.selfdrive.hioniq_setup.setupd import may_run
   p = managed_processes["hioniq_setupd"]
-  return may_run(params, running=p.proc is not None and not p.shutting_down)
+  return may_run(params, running=p.proc is not None)
 
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", enabled=comma_connect_enabled()),
@@ -220,7 +222,10 @@ procs = [
   # ionpilot: hioniq bridge, display-only, off by default (selfdrive/hioniq/bridged.py).
   PythonProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", and_(only_onroad, hioniq_bridge_enabled)),
   # ionpilot: phone setup write path, token-gated and allow-listed (selfdrive/hioniq_setup/setupd.py).
-  PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", hioniq_setup_enabled),
+  # It opens while driving, so it must not stall the manager loop (managerState feeds commIssue): spawn is
+  # vfork+exec instead of copying the manager's address space, and restarts never wait for the old child.
+  PythonProcess("hioniq_setupd", "openpilot.selfdrive.hioniq_setup.setupd", hioniq_setup_enabled, spawn=True,
+                nonblocking_stop=True),
   PythonProcess("oniq_remote_debug", "openpilot.selfdrive.remote_debug.manager", remote_debug_provisioned, enabled=TICI, restart_if_crash=True),
   PythonProcess("oniq_remote_debug_setup", "openpilot.selfdrive.remote_debug.setup", remote_debug_provisioned, enabled=TICI),
   PythonProcess("ioniq9_link_check", "openpilot.selfdrive.ioniq9_link_check.daemon", always_run, enabled=TICI, restart_if_crash=True, spawn=True),

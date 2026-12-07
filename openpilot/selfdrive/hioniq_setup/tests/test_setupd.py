@@ -3,6 +3,7 @@ import itertools
 import multiprocessing
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -153,6 +154,60 @@ def test_a_daemon_that_keeps_crashing_is_launched_three_times_then_the_window_cl
     proc.stop()
   assert params.get_bool("HioniqSetupOpen") is False
   assert proc.proc is None
+
+
+SLOW_DEATH_S = 1.0
+
+
+def slow_to_die(module: str, name: str) -> None:
+  signal.signal(signal.SIGINT, lambda *_: (time.sleep(SLOW_DEATH_S), sys.exit(0)))
+  Path(module, str(os.getpid())).touch()
+  while True:
+    time.sleep(0.01)
+
+
+def test_closing_and_reopening_while_it_dies_never_stalls_the_manager_or_spends_the_budget(monkeypatch, tmp_path):
+  # Drive 02:49: the window closes and reopens while the old daemon is still shutting down. The manager pass
+  # publishes managerState, so it must not wait for that child; the reopened window keeps its full launch budget.
+  proc = managed_processes["hioniq_setupd"]
+  assert proc.nonblocking_stop
+  monkeypatch.setattr(proc, "launcher", slow_to_die)
+  monkeypatch.setattr(proc, "module", str(tmp_path))
+  monkeypatch.setattr(proc, "process_factory", multiprocessing.get_context("fork").Process)
+  params = device()
+  pids, passes = [], []
+
+  def run_pass() -> None:
+    t = time.monotonic()
+    ensure_running([proc], True, params=params, CP=CP)
+    passes.append(time.monotonic() - t)
+    if proc.proc is not None and proc.proc.pid not in pids:
+      pids.append(proc.proc.pid)
+      deadline = time.monotonic() + 5
+      while not (tmp_path / str(pids[-1])).exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+  try:
+    run_pass()
+    params.put_bool("HioniqSetupOpen", False)  # the screen is hidden: the daemon is asked to stop
+    run_pass()
+    params.put_bool("HioniqSetupOpen", True)  # and shown again before it has exited
+    deadline = time.monotonic() + SLOW_DEATH_S + 3
+    while len(pids) < 2:
+      assert time.monotonic() < deadline, "the reopened window never got its daemon"
+      run_pass()
+      assert params.get_bool("HioniqSetupOpen") is True  # waiting never closes the window
+      time.sleep(0.05)
+    for _ in range(5):
+      run_pass()
+  finally:
+    proc.stop()
+
+  assert max(passes) < 0.1, passes
+  assert len(pids) == 2 and len(passes) > 4
+  assert setupd._window is not None and setupd._window[1] == 1  # one launch spent in the reopened window
+  assert params.get_bool("HioniqSetupOpen") is True
 
 
 def test_a_crash_in_main_clears_the_window_and_still_raises(monkeypatch):
