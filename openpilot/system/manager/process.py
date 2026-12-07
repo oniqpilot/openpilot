@@ -73,6 +73,12 @@ class ManagerProcess(ABC):
   name = ""
   shutting_down = False
   restart_if_crash = False
+  # Opt-in: never wait for the child inside the manager loop. A non-blocking stop or a restart of a child that is
+  # still dying returns at once; the next loop reaps it, and it gets SIGKILL after stop_timeout_s instead of a join.
+  nonblocking_stop = False
+  stop_timeout_s = 5.0
+  stop_sent_at: float | None = None
+  killed = False
 
   @abstractmethod
   def prepare(self) -> None:
@@ -97,11 +103,19 @@ class ManagerProcess(ABC):
           sig = signal.SIGKILL if self.sigkill else signal.SIGINT
         self.signal(sig)
         self.shutting_down = True
+        self.stop_sent_at = time.monotonic()
+        self.killed = False
 
         if not block:
           return None
+      elif not block and self.nonblocking_stop:
+        if retry and not self.killed and time.monotonic() - (self.stop_sent_at or 0.0) >= self.stop_timeout_s:
+          cloudlog.info(f"killing {self.name} with SIGKILL")
+          self.signal(signal.SIGKILL)
+          self.killed = True
+        return None
 
-      join_process(self.proc, 5)
+      join_process(self.proc, self.stop_timeout_s)
 
       # If process failed to die send SIGKILL
       if self.proc.exitcode is None and retry:
@@ -175,7 +189,8 @@ class NativeProcess(ManagerProcess):
 
 
 class PythonProcess(ManagerProcess):
-  def __init__(self, name, module, should_run, enabled=True, sigkill=False, restart_if_crash=False, spawn=False):
+  def __init__(self, name, module, should_run, enabled=True, sigkill=False, restart_if_crash=False, spawn=False,
+               nonblocking_stop=False):
     self.name = name
     self.module = module
     self.should_run = should_run
@@ -184,6 +199,7 @@ class PythonProcess(ManagerProcess):
     self.launcher = launcher
     self.process_factory = get_context('spawn').Process if spawn else Process
     self.restart_if_crash = restart_if_crash
+    self.nonblocking_stop = nonblocking_stop
 
   def prepare(self) -> None:
     if self.enabled:
@@ -196,6 +212,11 @@ class PythonProcess(ManagerProcess):
   def start(self) -> None:
     # In case we only tried a non blocking stop we need to stop it before restarting
     if self.shutting_down:
+      if self.nonblocking_stop:
+        # Reap (or escalate) only. The relaunch waits for a pass whose should_run saw no child, so a gate that
+        # counts launches (hioniq_setup_enabled) is asked again before the replacement starts.
+        self.stop(block=False)
+        return
       self.stop()
 
     if self.proc is not None:
