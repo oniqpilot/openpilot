@@ -189,7 +189,10 @@ class LongitudinalPlanner:
       self.vCluRatio = vCluRatio
       v_cruise *= vCluRatio
 
-    if self.mpc.mode == 'acc':
+    # The low-speed limits read modelV2 and carControl only while they are received, valid and recent.
+    model_ok = sm.all_checks(['modelV2'])
+    car_control_ok = sm.all_checks(['carControl'])
+    if self.mpc.mode == 'acc' and model_ok:
       v_cruise_model = limit_cruise_to_model_speed(v_cruise, v_ego, sm['modelV2'].action.desiredVelocity)
       if v_cruise_model < v_cruise:
         # The acc MPC reads carrot.v_cruise; cruiseTarget shows the capped target.
@@ -218,7 +221,7 @@ class LongitudinalPlanner:
     if self.mpc.mode == 'acc':
       #accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
       accel_limits = [A_CRUISE_MIN, carrot.get_carrot_accel(v_ego)]
-      if len(sm['carControl'].orientationNED) == 3:
+      if car_control_ok and len(sm['carControl'].orientationNED) == 3:
         accel_limits[1] = limit_accel_downhill(accel_limits[1], sm['carControl'].orientationNED[1])
       curvature_future = get_future_curvature(sm['modelV2'], sm['controlsState'].desiredCurvature)
       a_lat_max = 3.0

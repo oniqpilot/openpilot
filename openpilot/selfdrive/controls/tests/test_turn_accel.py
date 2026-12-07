@@ -153,6 +153,16 @@ def test_recorded_launch_curve_reduces_acceleration_before_and_during_turn():
     assert 0. <= new <= row['maximum_new']
 
 
+class Messages(dict):
+  # SubMaster stand-in: every service received, valid and recent unless listed in stale.
+  def __init__(self, data, stale=()):
+    super().__init__(data)
+    self.stale = set(stale)
+
+  def all_checks(self, service_list):
+    return not self.stale.intersection(service_list)
+
+
 @pytest.mark.parametrize('previous_accel', [0., 1.5])
 def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous_accel):
   # Run the actual planner update through set_accel_limits. The native solver
@@ -171,10 +181,10 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
   exec(compile(ast.Module(body=[update], type_ignores=[]), str(path), 'exec'), namespace)
   m = model(np.where(TIMES >= 2., .015, 0.))
   m.action = SimpleNamespace(desiredVelocity=20.)  # At the 72 km/h set speed, so the low-speed model cap stays out.
-  sm = {'modelV2': m, 'selfdriveState': SimpleNamespace(experimentalMode=False),
+  sm = Messages({'modelV2': m, 'selfdriveState': SimpleNamespace(experimentalMode=False),
         'carState': SimpleNamespace(vEgo=10., vCruise=72., vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=[]), 'radarState': None,
-        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)}
+        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = SimpleNamespace(update=lambda *args: 72., mode='acc', soft_hold_active=False,
                            get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
   captured = []

@@ -100,6 +100,12 @@ def consume_cap(cap, stale=False):
   return functions()[1](carrot, NavInput(cap, stale), 80., 80.)[0]
 
 
+class Messages(dict):
+  # SubMaster stand-in: every service received, valid and recent.
+  def all_checks(self, service_list):
+    return True
+
+
 def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=False):
   captured = {}
 
@@ -112,11 +118,11 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
   def stop(*unused):
     raise StopBeforeSolver
 
-  sm = {'modelV2': model(curvature), 'selfdriveState': NS(experimentalMode=False, enabled=not inactive),
+  sm = Messages({'modelV2': model(curvature), 'selfdriveState': NS(experimentalMode=False, enabled=not inactive),
         'carState': NS(vEgo=15., aEgo=0., vCruise=80., vCluRatio=1., standstill=False, gasPressed=gas),
         'carControl': NS(orientationNED=[]), 'radarState': NS(leadCutInRisk=NS(**risk) if risk else None),
         'controlsState': NS(longControlState=LongCtrlState.off if inactive else LongCtrlState.pid,
-                            forceDecel=False, desiredCurvature=0., curvature=0.)}
+                            forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = NS(update=lambda *args: consume_cap(cap), mode='acc', soft_hold_active=False,
               get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
   planner = NS(CP=NS(brand=brand, openpilotLongitudinalControl=True),

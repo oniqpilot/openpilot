@@ -48,8 +48,18 @@ def test_invalid_pitch_keeps_the_ceiling(pitch):
   assert limit_accel_downhill(1.9, pitch) == 1.9
 
 
+class Messages(dict):
+  # SubMaster stand-in: every service received, valid and recent unless listed in stale.
+  def __init__(self, data, stale=()):
+    super().__init__(data)
+    self.stale = set(stale)
+
+  def all_checks(self, service_list):
+    return not self.stale.intersection(service_list)
+
+
 def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None,
-                          mode='acc', carrot_v_cruise=None):
+                          mode='acc', carrot_v_cruise=None, stale=()):
   # Execute the production update() up to the MPC limits, as test_turn_accel does.
   path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -68,10 +78,11 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
     position=SimpleNamespace(x=TIMES * speed, y=np.zeros_like(TIMES), z=np.zeros_like(TIMES)),
     velocity=SimpleNamespace(x=np.full_like(TIMES, speed)), orientationRate=SimpleNamespace(z=np.zeros_like(TIMES)),
     action=SimpleNamespace(desiredVelocity=speed))
-  sm = {'modelV2': model, 'selfdriveState': SimpleNamespace(experimentalMode=False),
+  sm = Messages({'modelV2': model, 'selfdriveState': SimpleNamespace(experimentalMode=False),
         'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
-        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)}
+        'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)},
+                stale)
   carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
                            v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
                            get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
@@ -115,6 +126,11 @@ def test_planner_launch_on_ramp_uses_the_downhill_ceiling():
   assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0.).accel_max == pytest.approx(0.62, abs=0.01)
 
 
+def test_planner_ignores_stale_car_control_pitch():
+  # Leveled out, but carControl stopped updating with its last -7.5 deg pitch: the ceiling is not reduced.
+  assert run_planner_until_mpc([0., RAMP_PITCH, 0.], 0., stale={'carControl'}).accel_max == pytest.approx(1.9)
+
+
 KPH = 1 / 3.6
 
 
@@ -152,6 +168,14 @@ def test_planner_model_cap_only_below_40_in_acc(v_ego_kph, mode):
   result = run_planner_until_mpc([], 0., v_ego=v_ego_kph * KPH, model_v=28.4 * KPH, mode=mode)
   assert result.carrot_v_cruise == pytest.approx(62 * KPH)
   assert result.v_cruise_kph == 62.
+
+
+def test_planner_ignores_invalid_model_speed():
+  # An invalid or stale modelV2 frame with desiredVelocity 0 at 35 km/h and 60 set: no cap, the target stays 60.
+  result = run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=0., stale={'modelV2'})
+  assert result.v_cruise_kph == 60.
+  assert result.carrot_v_cruise == pytest.approx(60 * KPH)
+  assert run_planner_until_mpc([], 0., v_ego=35 * KPH, v_cruise_kph=60., model_v=0.).v_cruise_kph == 30.  # valid
 
 
 def test_unset_accel_set_1_defaults_to_160():
