@@ -1,7 +1,7 @@
 import math
 from enum import StrEnum, auto
 
-from openpilot.cereal import car, messaging
+from openpilot.cereal import car, log, messaging
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.locationd.helpers import Pose
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
@@ -10,6 +10,32 @@ from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 
 MIN_EXCESSIVE_ACTUATION_COUNT = int(0.25 / DT_CTRL)
 MIN_LATERAL_ENGAGE_BUFFER = int(1 / DT_CTRL)
+
+EventName = log.OnroadEvent.EventName
+LaneChangeState = log.LaneChangeState
+LaneChangeDirection = log.LaneChangeDirection
+
+
+def lane_change_event(meta, CS: car.CarState):
+  """Lane-change alert for this frame, or None.
+
+  desire_helper enters preLaneChange one frame before it fills laneChangeDirection, and with
+  LaneChangeNeedTorque=0 that frame is often the only preLaneChange frame. The driver's lamp gives the side;
+  without exactly one lamp the side is unknown and no pre-alert (or blind-spot check) is made.
+  """
+  state = meta.laneChangeState
+  if state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+    return EventName.laneChange
+  if state != LaneChangeState.preLaneChange:
+    return None
+  direction = meta.laneChangeDirection
+  if direction == LaneChangeDirection.none and CS.leftBlinker != CS.rightBlinker:
+    direction = LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right
+  if direction == LaneChangeDirection.left:
+    return EventName.laneChangeBlocked if CS.leftBlindspot else EventName.preLaneChangeLeft
+  if direction == LaneChangeDirection.right:
+    return EventName.laneChangeBlocked if CS.rightBlindspot else EventName.preLaneChangeRight
+  return None
 
 
 class ExcessiveActuationType(StrEnum):
