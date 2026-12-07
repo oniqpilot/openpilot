@@ -438,6 +438,34 @@ enum LaneChangeDirection {
   right @2;
 }
 
+enum OvertakeState {
+  off @0;
+  watch @1;
+  armed @2;
+  signal @3;      # lamp on, gates re-checked each frame
+  changing @4;    # laneChangeStarting/Finishing of an overtake
+  passing @5;
+  cancelled @6;   # opposite steering torque; held for display ~2 s
+  aborted @7;     # see overtakeReason; held for display ~2 s
+}
+
+enum OvertakeReason {
+  none @0;
+  timeout @1;
+  rear @2;          # target-side BSD or rear-zone reading
+  front @3;         # front-left gap
+  roadClass @4;
+  junction @5;      # IC/JC, intersection, crosswalk
+  solidLine @6;
+  lateralLost @7;
+  driverMonitor @8;
+  leadGone @9;
+  system @10;       # gear, toggle off, CAN invalid
+  torqueSignal @11; # cancelled during SIGNAL
+  torqueMoving @12; # cancelled before crossing (returns to origin lane)
+  torqueLate @13;   # cancelled after crossing (stays)
+}
+
 struct CanData {
   address @0 :UInt32;
   dat     @2 :Data;
@@ -1124,6 +1152,8 @@ struct ModelDataV2 {
     assistantLaneSignalId @35 :Text; # Set only after ordinary lane-change admission; direction is laneChangeDirection.
     assistantLaneSignalRoute @36 :Text; # Empty outside voice maneuvers, otherwise ordinary, native or the selected adapter instance.
     laneChangeDouble @37 :Bool; # joongyu01: a double one-touch queued a second lane change (until it starts); cluster message
+    overtakeState @38 :OvertakeState;  # overtake assist (selfdrive/controls/lib/overtake.py); direction is laneChangeDirection
+    overtakeReason @39 :OvertakeReason; # why the last overtake ended; none while active
 
 
     deprecated :group {
