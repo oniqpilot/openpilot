@@ -30,6 +30,7 @@ from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroa
 from openpilot.selfdrive.controls.lib.cutin_alert import (
   CutinAlertCandidate,
   CutinAlertTracker,
+  is_closing_cutin,
   promoted_cutin_candidates,
 )
 
@@ -202,6 +203,29 @@ class SelfdriveD:
     self.big_model_active = active
     return loading or time.monotonic() < self.big_model_ready_t + 5.0
 
+  def update_cutin_alert(self):
+    cutin_enabled = self.enabled and self.sm.valid['radarState']
+    cutin_candidates = tuple(
+      CutinAlertCandidate(
+        int(lead.radarTrackId),
+        float(lead.dRel),
+        float(lead.yRel),
+        float(lead.vRel),
+      )
+      for lead in self.sm['radarState'].leadsCutIn
+    ) if cutin_enabled else ()
+    lead_two = self.sm['radarState'].leadTwo
+    promoted_lead = CutinAlertCandidate(
+      int(lead_two.radarTrackId),
+      float(lead_two.dRel),
+      float(lead_two.yRel),
+      float(lead_two.vRel),
+    ) if cutin_enabled and lead_two.status else None
+    promoted_cutins = promoted_cutin_candidates(cutin_candidates, promoted_lead)
+    cutin_alert = self.cutin_audio_tracker.update(promoted_cutins, cutin_enabled, is_closing_cutin)
+    if cutin_alert:
+      self.events.add(EventName.radarCutin)
+
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
 
@@ -241,27 +265,7 @@ class SelfdriveD:
     if self.CP.passive:
       return
 
-    cutin_enabled = self.enabled and self.sm.valid['radarState']
-    cutin_candidates = tuple(
-      CutinAlertCandidate(
-        int(lead.radarTrackId),
-        float(lead.dRel),
-        float(lead.yRel),
-        float(lead.vRel),
-      )
-      for lead in self.sm['radarState'].leadsCutIn
-    ) if cutin_enabled else ()
-    lead_two = self.sm['radarState'].leadTwo
-    promoted_lead = CutinAlertCandidate(
-      int(lead_two.radarTrackId),
-      float(lead_two.dRel),
-      float(lead_two.yRel),
-      float(lead_two.vRel),
-    ) if cutin_enabled and lead_two.status else None
-    promoted_cutins = promoted_cutin_candidates(cutin_candidates, promoted_lead)
-    cutin_alert = self.cutin_audio_tracker.update(promoted_cutins, cutin_enabled)
-    if cutin_alert:
-      self.events.add(EventName.radarCutin)
+    self.update_cutin_alert()
 
     if self.radar_only_warning.update_live(
       self.car_state_time_s if REPLAY else time.monotonic(), CS, self.sm,

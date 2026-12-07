@@ -125,6 +125,10 @@ msgid "Are you sure you want to uninstall?"
 msgstr "Are you sure you want to uninstall?"
 
 #: openpilot/selfdrive/selfdrived/events.py
+msgid "Auto Hold Active"
+msgstr "오토홀드 작동 중"
+
+#: openpilot/selfdrive/selfdrived/events.py
 msgid "BRAKE!"
 msgstr "브레이크!"
 
@@ -817,6 +821,10 @@ msgstr "정지 상태를 종료하려면 RES버튼을 누르세요"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Press Set to Engage"
 msgstr "SET 버튼으로 활성화됩니다"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Press the gas pedal lightly, then engage"
+msgstr "가속 페달을 살짝 밟은 뒤 켜세요"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Prevent large data uploads when on a metered Wi-Fi connection"

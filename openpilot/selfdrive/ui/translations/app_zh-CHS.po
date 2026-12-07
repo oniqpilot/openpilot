@@ -125,6 +125,10 @@ msgid "Are you sure you want to uninstall?"
 msgstr "确定要卸载吗？"
 
 #: openpilot/selfdrive/selfdrived/events.py
+msgid "Auto Hold Active"
+msgstr "自动驻车已启用"
+
+#: openpilot/selfdrive/selfdrived/events.py
 msgid "BRAKE!"
 msgstr "刹车！"
 
@@ -813,6 +817,10 @@ msgstr "按下恢复以结束静止"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Press Set to Engage"
 msgstr "按下设定以接入"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Press the gas pedal lightly, then engage"
+msgstr "轻踩油门后再启用"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Prevent large data uploads when on a metered Wi-Fi connection"

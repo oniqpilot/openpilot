@@ -636,6 +636,10 @@ msgstr ""
 msgid "Are you sure you want to uninstall?"
 msgstr ""
 
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Auto Hold Active"
+msgstr ""
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Uninstall"
 msgstr ""
@@ -1158,6 +1162,10 @@ msgstr ""
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Press Set to Engage"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Press the gas pedal lightly, then engage"
 msgstr ""
 
 #: openpilot/selfdrive/selfdrived/events.py

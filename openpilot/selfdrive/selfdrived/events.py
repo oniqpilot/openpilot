@@ -777,7 +777,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.brakeHold: {
-    ET.NO_ENTRY: NoEntryAlert("Auto Hold Active"),
+    ET.NO_ENTRY: NoEntryAlert("Auto Hold Active", alert_text_1="Press the gas pedal lightly, then engage"),
     ET.WARNING: Alert(
       "Press Resume to Exit Brake Hold",
       "",
