@@ -30,6 +30,7 @@ from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroa
 from openpilot.selfdrive.controls.lib.cutin_alert import (
   CutinAlertCandidate,
   CutinAlertTracker,
+  is_closing_cutin,
   promoted_cutin_candidates,
 )
 
@@ -259,7 +260,7 @@ class SelfdriveD:
       float(lead_two.vRel),
     ) if cutin_enabled and lead_two.status else None
     promoted_cutins = promoted_cutin_candidates(cutin_candidates, promoted_lead)
-    cutin_alert = self.cutin_audio_tracker.update(promoted_cutins, cutin_enabled)
+    cutin_alert = self.cutin_audio_tracker.update(promoted_cutins, cutin_enabled, is_closing_cutin)
     if cutin_alert:
       self.events.add(EventName.radarCutin)
 

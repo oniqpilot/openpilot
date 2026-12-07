@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -10,6 +11,10 @@ CUTIN_ALERT_SAME_ID_MAX_VREL_MPS = 5.0
 CUTIN_ALERT_PROMOTION_MAX_DREL_M = 0.1
 CUTIN_ALERT_PROMOTION_MAX_YREL_M = 0.1
 CUTIN_ALERT_PROMOTION_MAX_VREL_MPS = 0.1
+# Chime only for a cut-in we are closing on. A car merging in at our speed or
+# pulling away stays on the HUD but is not worth a sound.
+CUTIN_ALERT_CLOSING_VREL_MPS = -1.5
+CUTIN_ALERT_CLOSING_TTC_S = 4.0
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,12 @@ def promoted_cutin_candidates(
   )
 
 
+def is_closing_cutin(candidate: CutinAlertCandidate) -> bool:
+  if candidate.v_rel < CUTIN_ALERT_CLOSING_VREL_MPS:
+    return True
+  return candidate.v_rel < 0.0 and candidate.d_rel < -candidate.v_rel * CUTIN_ALERT_CLOSING_TTC_S
+
+
 class CutinAlertTracker:
   """Detect newly appearing physical cut-in candidates without repeating on re-ID."""
 
@@ -56,10 +67,17 @@ class CutinAlertTracker:
       abs(current.v_rel - previous.v_rel) <= v_limit
     )
 
-  def update(self, candidates: tuple[CutinAlertCandidate, ...], enabled: bool = True) -> bool:
+  def update(self, candidates: tuple[CutinAlertCandidate, ...], enabled: bool = True,
+             should_alert: Callable[[CutinAlertCandidate], bool] | None = None) -> bool:
+    """Alert when a candidate first appears and should_alert accepts it.
+
+    Every candidate is remembered, so one that appears without qualifying and
+    qualifies later does not alert.
+    """
     current = candidates if enabled else ()
-    alert = bool(current) and any(
+    alert = any(
       not any(self._same_object(candidate, previous) for previous in self.previous)
+      and (should_alert is None or should_alert(candidate))
       for candidate in current
     )
     self.previous = current
