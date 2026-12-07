@@ -1,11 +1,14 @@
 import ast
+import json
 import math
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from openpilot.selfdrive.carrot.carrot_functions import A_CRUISE_MAX_BP_CARROT
 from openpilot.selfdrive.controls.lib import low_speed_limits
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
 from openpilot.selfdrive.controls.lib.low_speed_limits import DOWNHILL_MIN_ACCEL, limit_accel_downhill, limit_cruise_to_model_speed
@@ -149,3 +152,17 @@ def test_planner_model_cap_only_below_40_in_acc(v_ego_kph, mode):
   result = run_planner_until_mpc([], 0., v_ego=v_ego_kph * KPH, model_v=28.4 * KPH, mode=mode)
   assert result.carrot_v_cruise == pytest.approx(62 * KPH)
   assert result.v_cruise_kph == 62.
+
+
+def test_unset_accel_set_1_defaults_to_160():
+  # An unset param takes its params_keys.h default (manager writes it at startup). CruiseMaxVals1 (10-40 km/h) is
+  # 160, so the low-speed ceiling is 1.6 m/s^2, not the old 2.0. The settings catalog shows the same default.
+  root = Path(__file__).resolve().parents[4]
+  keys = (root / 'openpilot/common/params_keys.h').read_text(encoding='utf-8')
+  defaults = [int(re.search(rf'\{{"CruiseMaxVals{i}", \{{PERSISTENT, INT, "(\d+)"\}}\}}', keys).group(1)) for i in range(7)]
+  assert defaults[1] == 160
+  for kph in (10, 25, 39):
+    assert np.interp(kph / 3.6, A_CRUISE_MAX_BP_CARROT, defaults) / 100. == pytest.approx(1.6)
+  catalog = json.loads((root / 'openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf-8'))
+  setting = next(x for x in catalog['params'] if x.get('name') == 'CruiseMaxVals1')
+  assert setting['default'] == defaults[1]

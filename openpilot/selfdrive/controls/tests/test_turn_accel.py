@@ -9,6 +9,7 @@ import pytest
 
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
+from openpilot.selfdrive.controls.lib.low_speed_limits import limit_cruise_to_model_speed
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
@@ -165,9 +166,11 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
                'LongCtrlState': SimpleNamespace(off='off'), 'ACCEL_MAX': 2., 'A_CRUISE_MIN': -2.,
                'get_future_curvature': get_future_curvature, 'limit_accel_in_turns': limit_accel_in_turns,
                'get_cutin_predecel_accel_limit': lambda _: None,
-               'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit}
+               'apply_cutin_predecel_accel_limit': apply_cutin_predecel_accel_limit,
+               'limit_cruise_to_model_speed': limit_cruise_to_model_speed}
   exec(compile(ast.Module(body=[update], type_ignores=[]), str(path), 'exec'), namespace)
   m = model(np.where(TIMES >= 2., .015, 0.))
+  m.action = SimpleNamespace(desiredVelocity=20.)  # At the 72 km/h set speed, so the low-speed model cap stays out.
   sm = {'modelV2': m, 'selfdriveState': SimpleNamespace(experimentalMode=False),
         'carState': SimpleNamespace(vEgo=10., vCruise=72., vCluRatio=1., standstill=False, gasPressed=False),
         'carControl': SimpleNamespace(orientationNED=[]), 'radarState': None,
@@ -182,7 +185,7 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
   def stop(*args):
     raise StopBeforeSolver
 
-  planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True),
+  planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True), dt=.05, coasting_param_time=0.,
                             mpc=SimpleNamespace(set_accel_limits=lambda *args: captured.extend(args), set_cur_state=stop),
                             a_desired=previous_accel, reset_decel_timer=0, output_should_stop=False,
                             v_desired_filter=SimpleNamespace(update=lambda value: value),
