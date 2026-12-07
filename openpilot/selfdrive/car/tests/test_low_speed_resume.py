@@ -126,7 +126,7 @@ def test_cluster_matches_resume_while_disengaged_across_speeds(drive):
   drive.brake_from_60_to(20)
   for kph in (20, 25, 29, 31, 40, 28, 5):
     drive.tick(kph, enabled=False)
-    assert helper.v_cruise_cluster_kph == helper._disengaged_resume_kph(helper.v_cruise_kph)
+    assert helper.v_cruise_cluster_kph == helper._resume_preview_kph(helper.v_cruise_kph)
     assert helper.v_cruise_cluster_kph == (max(kph, 5) if kph < cruise.LOW_SPEED_RESUME_MAX_KPH else 60)
 
 
@@ -153,55 +153,36 @@ def test_long_dedicated_res_below_30_restores_saved_speed(drive):
   assert helper.v_cruise_kph == 60
 
 
-@pytest.mark.parametrize("kph, expected", [(12, 12), (0, 5)])
+def model_speed_30_road_limit_50(drive):
+  drive.values["ApplyModelSpeed"] = 100
+  drive.carrot_man.nRoadLimitSpeed = 50
+  drive.helper.model_v_kph = 30
+
+
 @pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
-def test_short_res_below_30_not_lifted_by_model_speed(drive, button, kph, expected):
-  # ApplyModelSpeed 100 %, model plans 30, road limit 50: the resume at 12 (or 5 at a stop) must not jump to 30.
-  drive.values["ApplyModelSpeed"] = 100
-  drive.carrot_man.nRoadLimitSpeed = 50
-  drive.helper.model_v_kph = 30
-  drive.brake_from_60_to(kph)
+def test_short_res_below_30_not_lifted_by_model_speed(drive, button):
+  # ApplyModelSpeed 100 %, model plans 30, road limit 50: the resume at 12 pauses auto speed-up like SET.
+  model_speed_30_road_limit_50(drive)
+  drive.brake_from_60_to(12)
   shown = drive.helper.v_cruise_cluster_kph
-  helper = drive.press(kph, button)
-  assert helper.v_cruise_kph == shown == expected
-  for _ in range(20):  # Engaged on release, still at the same speed.
-    drive.tick(kph, enabled=True, standstill=kph == 0)
-  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == expected
+  helper = drive.press(12, button)
+  assert helper.v_cruise_kph == shown == 12
+  for _ in range(20):  # Engaged on release.
+    drive.tick(12, enabled=True)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 12
 
 
-@pytest.mark.parametrize("cancel_button", [True, False])
-def test_stop_resume_pause_ends_with_the_engagement(drive, cancel_button):
-  # Resume at a stop, disengage (CANCEL or brake) before moving, re-engage with SET still stopped: auto speed-up is
-  # back, as before the stop-resume pause existed.
-  drive.values["ApplyModelSpeed"] = 100
-  drive.carrot_man.nRoadLimitSpeed = 50
-  drive.helper.model_v_kph = 30
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise, ButtonType.setCruise])
+def test_resume_at_a_stop_owns_its_frame_then_behaves_like_set(drive, button):
+  # The release frame selects the 5 km/h the cluster showed. Still stopped afterwards, every button gets the
+  # existing stop behavior (the stop re-enables auto speed-up), the same as SET.
+  model_speed_30_road_limit_50(drive)
   drive.brake_from_60_to(0)
-  helper = drive.press(0)
+  shown = drive.helper.v_cruise_cluster_kph
+  helper = drive.press(0, button)
+  assert helper.v_cruise_kph == shown == 5
   for _ in range(5):
     drive.tick(0, enabled=True, standstill=True)
-  assert helper.v_cruise_kph == 5
-  if cancel_button:
-    drive.tick(0, enabled=True, standstill=True, event=(ButtonType.cancel, True))
-    drive.tick(0, enabled=True, standstill=True, event=(ButtonType.cancel, False))
-  for _ in range(5):
-    drive.tick(0, enabled=False, standstill=True)
-  drive.press(0, ButtonType.setCruise)
-  for _ in range(5):
-    drive.tick(0, enabled=True, standstill=True)
-  assert helper.v_cruise_kph == 30
-
-
-def test_stop_after_moving_re_enables_model_speed(drive):
-  # Pulling away from a stop resume ends the pause; the next stop re-enables auto speed-up as before.
-  drive.values["ApplyModelSpeed"] = 100
-  drive.carrot_man.nRoadLimitSpeed = 50
-  drive.helper.model_v_kph = 30
-  drive.brake_from_60_to(0)
-  helper = drive.press(0)
-  assert helper.v_cruise_kph == 5
-  drive.tick(3, enabled=True)
-  drive.tick(0, enabled=True, standstill=True)
   assert helper.v_cruise_kph == 30
 
 
@@ -221,7 +202,68 @@ def test_short_res_after_speed_command_matches_cluster(drive, button):
   assert drive.press(45, button).v_cruise_kph == shown
 
 
-def test_long_dedicated_res_after_speed_command_restores_saved_speed(drive):
-  # A long hold keeps its old meaning: the speed saved at the brake, not the higher SPEED 80.
-  assert speed_command_80_at_45(drive) == 80
-  assert drive.press(45, ButtonType.resumeCruise, hold_frames=LONG_DELAY + 2).v_cruise_kph == 60
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+@pytest.mark.parametrize("kph", [8, 45])
+def test_long_res_after_speed_command_restores_saved_speed(drive, button, kph):
+  # A long press restores the speed saved at the brake only, not the higher SPEED 80, below and above 30.
+  drive.brake_from_60_to(kph)
+  drive.carrot_man.carrotCmd, drive.carrot_man.carrotArg = "SPEED", "80"
+  drive.carrot_man.carrotCmdIndex += 1
+  drive.tick(kph, enabled=False)
+  assert drive.press(kph, button, hold_frames=LONG_DELAY + 2).v_cruise_kph == 60
+
+
+@pytest.mark.parametrize("long_press", [False, True])
+@pytest.mark.parametrize("saved, set_kph, ego, initialized, expected", [
+  (60, 60, 8, True, (8, True)),     # below 30: current speed, like SET
+  (60, 60, 0, True, (5, True)),     # at a stop: the minimum
+  (60, 80, 45, True, (80, False)),  # short above 30: the higher of set and saved
+  (0, 70, 45, True, (70, False)),
+  (0, 70, 45, False, (45, False)),
+])
+def test_resume_target_rule(saved, set_kph, ego, initialized, expected, long_press):
+  if long_press and saved > 0:
+    expected = (saved, False)  # long press: the saved brake speed only
+  assert cruise.resume_target_kph(saved, set_kph, ego, long_press, initialized) == expected
+
+
+def test_res_in_carrot_cruise_mode_matches_cluster(drive):
+  # Disengaged in Carrot Cruise mode at 8 km/h with 60 set: the cluster and RES/+ both give 8.
+  drive.brake_from_60_to(8)
+  drive.carrot_man.carrotCmd, drive.carrot_man.carrotArg = "SPEED", "60"
+  drive.carrot_man.carrotCmdIndex += 1
+  drive.helper.carrot_cruise_active = True
+  drive.tick(8, enabled=False)
+  assert drive.helper.v_cruise_kph == 60
+  shown = drive.helper.v_cruise_cluster_kph
+  helper = drive.press(8)
+  assert helper.v_cruise_kph == shown == 8
+  assert not helper.carrot_cruise_active
+
+
+def test_road_limit_change_on_release_frame_keeps_resume_target(drive):
+  # AutoRoadSpeedAdjust sets the new limit when it changes; a change on the release frame must not replace 12.
+  drive.values.update(AutoSpeedUptoRoadSpeedLimit=100, AutoRoadSpeedAdjust=-100, AutoRoadSpeedLimitOffset=0)
+  drive.carrot_man.nRoadLimitSpeed = 40
+  drive.brake_from_60_to(12)
+  drive.tick(12, enabled=False, event=(ButtonType.accelCruise, True))
+  for _ in range(3):
+    drive.tick(12, enabled=False)
+  drive.carrot_man.nRoadLimitSpeed = 50
+  helper = drive.tick(12, enabled=False, event=(ButtonType.accelCruise, False))
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 12
+  for _ in range(10):
+    drive.tick(12, enabled=True)
+  assert helper.v_cruise_kph == 12
+
+
+def test_res_hold_is_not_re_evaluated_as_ego_speed_rises(drive):
+  # One RES/+ hold from 8 km/h restores 60 and stays there while ego passes 30; no +10 from later repeats.
+  drive.brake_from_60_to(8)
+  helper = drive.tick(8, enabled=False, event=(ButtonType.accelCruise, True))
+  for _ in range(LONG_DELAY + 2):
+    drive.tick(8, enabled=False)
+  assert helper.v_cruise_kph == 60
+  for _ in range(3 * LONG_DELAY):
+    drive.tick(35, enabled=False)
+  assert drive.tick(35, enabled=False, event=(ButtonType.accelCruise, False)).v_cruise_kph == 60
