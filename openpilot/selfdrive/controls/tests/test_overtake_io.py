@@ -264,15 +264,15 @@ def lock_for(params, path, fingerprint='HYUNDAI_IONIQ_9'):
 
 
 def test_switching_off_takes_effect_on_the_next_frame(tmp_path):
-  """modeld calls frame_inputs every model frame; no cached lock survives a settings write."""
+  """modeld calls OvertakeFrames.inputs every model frame; no cached lock survives a settings write."""
   params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
   path = store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'})
-  lock = lock_for(params, path)
+  frames = io.OvertakeFrames(lock_for(params, path))
   helper = dh()
   sm = FakeSM(100., messages())
 
   def frame():
-    return io.frame_inputs(sm, 100., lock, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
+    return frames.inputs(sm, 100., dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
 
   assert frame().enabled and frame().kick_ready
   store(path, {'verified': 'KIA_EV9_LONGER'})  # granted for another car
@@ -287,11 +287,52 @@ def test_switching_off_takes_effect_on_the_next_frame(tmp_path):
   assert not frame().kick_ready
 
 
+
+def test_modeld_entry_carries_a_live_marking_and_stalk_steps_into_the_overtake(tmp_path):
+  """Successive frames through the entry point modeld uses: the same trackers see every frame, so a live dashed
+  marking reaches OvertakeAssist (2 s hold) and a stalk-counter step is driver input."""
+  params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
+  frames = io.OvertakeFrames(lock_for(params, store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'})))
+  a, helper, lines = ot.OvertakeAssist(), dh(), []
+  for k in range(int(3. / DT_MDL)):
+    now = 100. + k * DT_MDL
+    # the CAN boot clock runs 37 s ahead of modeld's clock; a new marking frame arrives every model frame
+    cs = messages(leftLaneLine=10, laneLineInfoMonoTime=int((now + 37. - .02) * 1e9), leftBlinkerStalkCount=4,
+                  rightBlinkerStalkCount=0)
+    i = frames.inputs(FakeSM(now, cs), now, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
+    a.pre(i)
+    lines.append(i.left_line)
+    assert i.enabled and not i.lever
+  assert lines[0] == -1 and all(x == 10 for x in lines[1:])
+  assert a.line_ok.since is not None and now - a.line_ok.since >= ot.LINE_STABLE_S
+  now += DT_MDL
+  cs = messages(leftLaneLine=10, laneLineInfoMonoTime=int((now + 37. - .02) * 1e9), leftBlinkerStalkCount=5,
+                rightBlinkerStalkCount=0)
+  assert frames.inputs(FakeSM(now, cs), now, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS).lever
+
+
+def test_modeld_feeds_the_overtake_only_through_the_entry_point():
+  """modeld builds one OvertakeFrames for the run and calls OT.pre(OT_FRAMES.inputs(...)) every frame; it never calls
+  build_inputs itself (where the trackers could be left out)."""
+  import ast
+  from pathlib import Path
+  tree = ast.parse((Path(io.__file__).parents[2] / 'modeld' / 'modeld.py').read_text())
+  calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+  pre = [c for c in calls if c.func.attr == 'pre' and isinstance(c.func.value, ast.Name) and c.func.value.id == 'OT']
+  assert len(pre) == 1 and len(pre[0].args) == 1
+  arg = pre[0].args[0]
+  assert isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) and arg.func.attr == 'inputs'
+  assert isinstance(arg.func.value, ast.Name) and arg.func.value.id == 'OT_FRAMES'
+  made = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == 'OT_FRAMES' for t in n.targets)]
+  assert len(made) == 1 and isinstance(made[0].value, ast.Call) and getattr(made[0].value.func, 'id', None) == 'OvertakeFrames'
+  names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+  assert 'build_inputs' not in names and 'frame_inputs' not in names
+
 def test_unreadable_frame_fails_closed(tmp_path):
   params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
   lock = lock_for(params, store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'}))
   helper = NS(kick_supported=True)  # no boundary_indicator/left: build_inputs raises
-  i = io.frame_inputs(FakeSM(100., messages()), 100., lock, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
+  i = io.OvertakeFrames(lock).inputs(FakeSM(100., messages()), 100., dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
   assert not i.enabled and i.now == 100.
 
 

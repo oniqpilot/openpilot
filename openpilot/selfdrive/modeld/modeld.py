@@ -24,7 +24,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_observer import BoundaryObserver
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
 from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist
-from openpilot.selfdrive.controls.lib.overtake_io import EventLog, LaneMarking, OvertakeLock, StalkPresses, frame_inputs as overtake_frame_inputs
+from openpilot.selfdrive.controls.lib.overtake_io import EventLog, OvertakeFrames, OvertakeLock
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
@@ -434,9 +434,7 @@ def main(demo=False):
     route = params.get("CurrentRoute")
     return route.decode() if isinstance(route, bytes) else route
   OT = OvertakeAssist(sink=EventLog(route=current_route, cloudlog_event=cloudlog.event)) if DH.kick_supported else None
-  OT_LOCK = OvertakeLock(params, DH.kick_supported, CP.carFingerprint)
-  OT_STALK = StalkPresses()
-  OT_MARKING = LaneMarking()
+  OT_FRAMES = OvertakeFrames(OvertakeLock(params, DH.kick_supported, CP.carFingerprint))
   nav_input = MapInput()
 
 
@@ -613,8 +611,7 @@ def main(demo=False):
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
       if OT is not None:
-        OT.pre(overtake_frame_inputs(sm, indicator_now, OT_LOCK, dh=DH, model=modelv2_send.modelV2,
-                                     t_idxs=ModelConstants.T_IDXS, stalk=OT_STALK, marking=OT_MARKING))
+        OT.pre(OT_FRAMES.inputs(sm, indicator_now, dh=DH, model=modelv2_send.modelV2, t_idxs=ModelConstants.T_IDXS))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,

@@ -236,16 +236,21 @@ class OvertakeLock:
     return read_lock(self.params, self.kick_supported, self.fingerprint, self.grant.fingerprint())
 
 
-def frame_inputs(sm, now, lock, *, dh, model, t_idxs, stalk=None, marking=None):
-  """The per-frame entry point for modeld. The lock is read every frame so that switching the setting off (or a
-  revoked OvertakeKickVerified) takes effect on the next model frame, never after a polling interval."""
-  enabled, kick_ready = lock.read()
-  try:
-    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs, stalk=stalk,
-                        marking=marking)
-  except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
-    cloudlog.exception("overtake inputs")
-    return OvertakeInputs(now=now)
+class OvertakeFrames:
+  """modeld's per-frame entry point. It owns the trackers that must see every successive frame (stalk counter, lane
+  marking), so modeld cannot forget to pass them. The lock is read every frame so that switching the setting off (or
+  a revoked OvertakeKickVerified) takes effect on the next model frame, never after a polling interval."""
+  def __init__(self, lock):
+    self.lock, self.stalk, self.marking = lock, StalkPresses(), LaneMarking()
+
+  def inputs(self, sm, now, *, dh, model, t_idxs):
+    enabled, kick_ready = self.lock.read()
+    try:
+      return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs,
+                          stalk=self.stalk, marking=self.marking)
+    except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
+      cloudlog.exception("overtake inputs")
+      return OvertakeInputs(now=now)
 
 
 LOCAL_ONLY_KEYS = frozenset({'route', 'wall_time', 'place', 'latitude', 'longitude'})
