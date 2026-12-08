@@ -434,3 +434,24 @@ def test_settings_text_says_overtake_needs_signal_only_lane_change():
   assert '「자동 차로 변경」이 「지시등만 켜면」일 때만' in item['descr']
   assert 'Automatic lane change is set to "Signal only"' in item['edescr']
   assert '变道使用转向力矩' in item['cdescr']
+
+
+def test_a_right_counter_edge_counts_even_when_the_direction_sample_is_invalid(tmp_path):
+  """A valid right press and then a bad lever frame in the same card batch: carState publishes the incremented right
+  counter with turnSignalDriverValid false. The edge alone asks for the other side and ends a changing overtake."""
+  from dataclasses import replace
+  from openpilot.selfdrive.controls.tests.test_overtake import FakeDH, good, run, until
+  params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
+  frames = io.OvertakeFrames(lock_for(params, store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'})))
+
+  def frame(**cs):
+    return frames.inputs(FakeSM(100., messages(**cs)), 100., dh=dh(), model=model(), t_idxs=ModelConstants.T_IDXS)
+  assert not frame(leftBlinkerStalkCount=4, rightBlinkerStalkCount=2).lever_right   # baseline
+  i = frame(leftBlinkerStalkCount=4, rightBlinkerStalkCount=3, turnSignalDriverValid=False, turnSignalDriverDirection=0)
+  assert i.can_valid and i.lever and i.lever_right
+  # The same lever reading ends an overtake that is changing lanes (before the crossing).
+  a, fake_dh = ot.OvertakeAssist(), FakeDH(cross_after=30.)
+  t, _ = run(a, fake_dh, 0., 61., lead=ot.Lead(False))
+  t = until(a, fake_dh, t, lambda: a.state == ot.OvertakeState.changing)
+  a.pre(replace(good(t), lever=i.lever, lever_right=i.lever_right))
+  assert a.state == ot.OvertakeState.aborted and a.drop_change

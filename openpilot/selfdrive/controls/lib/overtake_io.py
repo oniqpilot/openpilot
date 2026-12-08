@@ -137,7 +137,8 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None,
   pressed = stalk.update(cs) if stalk is not None else 0
   lever = (not driver_valid or bool(getattr(cs, 'blinkerLever', 0)) or getattr(cs, 'turnSignalDriverDirection', 0) != 0 or
            bool(pressed))
-  lever_right = driver_valid and (getattr(cs, 'turnSignalDriverDirection', 0) == 2 or bool(pressed & 2))
+  # A right counter edge is a recorded press on its own, even when this frame's direction sample is invalid.
+  lever_right = (driver_valid and getattr(cs, 'turnSignalDriverDirection', 0) == 2) or bool(pressed & 2)
   gps = getattr(cs, 'vehicleGps', None)
   place = None
   if gps is not None and getattr(gps, 'valid', False) and _finite(gps.latitude) and _finite(gps.longitude):
