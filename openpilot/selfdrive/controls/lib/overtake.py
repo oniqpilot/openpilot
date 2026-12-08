@@ -220,6 +220,7 @@ class OvertakeAssist:
     self.lead_y = []
     self.event = None
     self.inputs = None
+    self.lc_state = LaneChangeState.off
 
   # ── gates ──
   def road_class(self, i):
@@ -361,7 +362,7 @@ class OvertakeAssist:
         self._set(i, OvertakeState.watch)
     elif s == OvertakeState.watch:
       held = self.trigger.since is not None and i.now - self.trigger.since >= TRIGGER_HOLD_S
-      if held and ok and self.driver_quiet(i) and self.cooldown_ok(i) and i.lamps_dark:
+      if held and ok and self.driver_quiet(i) and self.cooldown_ok(i) and i.lamps_dark and self.lc_state == LaneChangeState.off:
         self._begin(i)
     elif s == OvertakeState.armed:
       if hard:
@@ -395,6 +396,7 @@ class OvertakeAssist:
     i = self.inputs
     if i is None:
       return
+    self.lc_state = lc_state
     if lc_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
       self.last_lane_change = i.now
     s = self.state

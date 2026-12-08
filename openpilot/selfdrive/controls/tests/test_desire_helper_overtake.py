@@ -1,0 +1,232 @@
+"""Overtake through the real DesireHelper.update: lamp admission, overtake-only start, strict cancel, abort/return.
+
+Each frame mirrors modeld: overtake.pre -> (Kick journal + lamp) -> DesireHelper.update -> overtake.post.
+The Kick process is simulated: after a request it lights the left lamp and writes a fresh journal id.
+"""
+from types import SimpleNamespace
+
+from openpilot.cereal import log
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist, OvertakeState as S, OvertakeReason as R, SIGNAL_MIN_S
+from openpilot.selfdrive.controls.tests.test_overtake import good, Lead, V
+
+LC = log.LaneChangeState
+LAMP_DELAY = 0.3
+
+
+class Rig:
+  def __init__(self, with_overtake=True):
+    self.events = []
+    h = self.h = DesireHelper()
+    h.kick_supported = True
+    h._update_params_periodic = lambda: None
+    h._process_sides = lambda car, model, radar: None
+    h._check_desire_state = lambda model, car, maneuver: None
+    h.boundary_indicator.update = lambda *a, **k: None
+    h.boundary_indicator.blocked = 1  # Kick owns the left lamp: a lit lamp alone is not driver input
+    h.laneChangeNeedTorque = h.laneChangeBsd = h.laneLineCheck = 0
+    side = h.left
+    side.lane_available, side.edge_available, side.dist_to_edge_far = True, False, 7.0
+    side.lane_change_available_geom = side.lane_change_available = True
+    side.side_object_detected, side.bsd_hold_counter, side.lane_line_info_mod = False, 0, 0
+    side.lane_line_info_edge_detect = side.lane_change_available_released = False
+    side.lane_available_trigger = side.lane_appeared = False
+    side.lane_exist_count.counter = 10
+    self.carrot = SimpleNamespace(atcType='', carrotCmdIndex=0, carrotCmd='', carrotArg='')
+    self.ot = OvertakeAssist(sink=self.events.append) if with_overtake else None
+    self.t = 0.
+    self.requested_at = None
+    self.journal_id = None
+    self.serial = 0
+    self.lamp = False
+    self.force_lamp = None
+    self.force_flag = None
+    self.started_at = None
+
+  def model(self):
+    # Left current lane line: approaches during the change, then the model relabels it (LaneCrossing).
+    y = 1.8
+    if self.started_at is not None:
+      dt = self.t - self.started_at
+      y = 3.0 if dt >= 1.6 else max(0.4, 1.8 - dt)
+    line = SimpleNamespace(y=[y])
+    return SimpleNamespace(laneLines=[line, line, SimpleNamespace(y=[-1.8]), line])
+
+  def kick(self):
+    """Request -> lamp after LAMP_DELAY with a new id; release -> journal flag gone (lamp tail may stay)."""
+    want = self.ot is not None and self.ot.lamp_admissible
+    if want and self.requested_at is None:
+      self.requested_at = self.t
+      self.serial += 1
+    if not want:
+      self.requested_at = None
+      self.journal_id = None
+    elif self.t - self.requested_at >= LAMP_DELAY:
+      self.lamp = True
+      self.journal_id = f'ot-{self.serial}'
+    self.h.overtake_lane_signal = self.journal_id if self.force_flag is None else self.force_flag
+    if self.force_lamp is not None:
+      self.lamp = self.force_lamp
+
+  def step(self, seconds=DT_MDL, torque=0., pressed=False, lever=0, prob=None, **inputs):
+    for _ in range(max(1, int(round(seconds / DT_MDL)))):
+      if self.ot is not None:
+        self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever),
+                         lamps_dark=not self.lamp, **inputs))
+      self.kick()
+      cs = SimpleNamespace(canValid=True, leftBlinker=self.lamp, rightBlinker=False, vEgo=V, aEgo=0., trailerConnected=False,
+                           steeringTorque=torque, steeringPressed=pressed, turnSignalDriverValid=True, turnSignalDriverDirection=0,
+                           blinkerLever=lever, blinkerLamp=1 if self.lamp else 0, leftBlinkerStalkCount=0, rightBlinkerStalkCount=0,
+                           gearShifter='drive', steeringAngleDeg=0.)
+      lc_prob = prob if prob is not None else (0.6 if self.h.lane_change_state == LC.laneChangeStarting and
+                                               self.started_at is not None and self.t - self.started_at < 2.5 else 0.)
+      prev = self.h.lane_change_state
+      self.h.update(cs, self.model(), True, lc_prob, self.carrot, SimpleNamespace(), indicator_valid=True, overtake=self.ot)
+      if prev != LC.laneChangeStarting and self.h.lane_change_state == LC.laneChangeStarting:
+        self.started_at = self.t
+      if self.h.lane_change_state == LC.off:
+        self.started_at = None
+      if self.ot is not None:
+        self.ot.post(self.h.overtake_origin_id is not None, self.h.lane_change_state, self.h.crossing.since)
+      self.t += DT_MDL
+    return self
+
+  def warm(self):
+    self.step(61., lead=Lead(False))
+    return self
+
+  def until(self, cond, limit=40., **kw):
+    for _ in range(int(limit / DT_MDL)):
+      if cond():
+        return self
+      self.step(**kw)
+    raise AssertionError('condition not reached')
+
+
+def test_full_overtake_through_desire_helper():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  assert r.h.lane_change_state == LC.preLaneChange and r.h.overtake_origin_id == 'ot-1'
+  t_signal = r.t
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  assert r.t - t_signal >= max(100. / V, SIGNAL_MIN_S) - 2 * DT_MDL
+  assert r.h.desire == log.Desire.laneChangeLeft
+  r.until(lambda: r.ot.state == S.passing)
+  assert r.h.lane_change_state == LC.off and r.events[-1]['outcome'] == 'completed'
+  # The lamp tail and a still-fresh journal id must not start a second left change.
+  r.force_lamp, r.force_flag = True, 'ot-1'
+  r.step(3.)
+  assert r.h.lane_change_state == LC.off
+
+
+def test_lit_left_lamp_without_flag_keeps_desire_helper_off():
+  r = Rig().warm()
+  r.force_flag = ''  # the lamp lights after the request, but Kick never confirms its own frames
+  r.until(lambda: r.ot.state == S.armed)
+  r.step(1.)
+  assert r.lamp and r.h.lane_change_state == LC.off and r.h.overtake_origin_id is None
+  r.step(3.)
+  assert r.ot.state == S.aborted and r.ot.reason == R.system  # never admitted -> lamp released
+
+
+def test_flag_without_overtake_request_is_ignored():
+  r = Rig(with_overtake=False)
+  r.force_lamp, r.force_flag = True, 'ot-9'
+  r.step(2.)
+  assert r.h.lane_change_state == LC.off
+
+
+def test_lead_never_bypassed_by_edge_detect_release_or_torque_toward_target():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  t_signal = r.t
+  side = r.h.left
+  side.lane_line_info_edge_detect = side.lane_change_available_released = True
+  side.lane_available_trigger = side.lane_appeared = True
+  r.h.next_lane_change = True
+  for _ in range(int((SIGNAL_MIN_S - 0.2) / DT_MDL)):
+    r.step(torque=600., pressed=True)  # driver steering into the change
+    assert r.h.lane_change_state == LC.preLaneChange, r.t - t_signal
+
+
+def test_bsd_in_signal_holds_then_starts_when_clear():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.h.left.bsd_hold_counter = 40
+  r.step(6., left_bsd=True)
+  assert r.h.lane_change_state == LC.preLaneChange and r.ot.state == S.signal
+  r.h.left.bsd_hold_counter = 0
+  r.step(5.5)  # T_rear: 5 quiet seconds
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting, limit=2.)
+
+
+def test_blip_does_not_cancel_but_held_press_does_and_tail_is_not_readmitted():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.step(torque=-300., pressed=True)
+  r.step()
+  assert r.h.lane_change_state == LC.preLaneChange and r.ot.state == S.signal
+  r.step(0.15, torque=-300., pressed=True)
+  assert r.h.lane_change_state == LC.off and r.ot.state == S.cancelled and r.ot.reason == R.torqueSignal
+  r.force_lamp, r.force_flag = True, 'ot-1'  # lamp tail with the old id still in the journal
+  r.step(1.)
+  assert r.h.lane_change_state == LC.off
+
+
+def test_bsd_before_crossing_returns_to_origin_lane():
+  r = Rig().warm()
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  r.step(0.3)
+  assert r.h.crossing.since < 0
+  r.step(left_bsd=True)
+  assert r.h.lane_change_state == LC.off and r.h.desire == log.Desire.none
+  assert r.ot.state == S.aborted and r.ot.reason == R.rear
+  assert r.events[-1]['returned'] and r.events[-1]['outcome'] == 'aborted'
+
+
+def test_bsd_after_crossing_completes_in_new_lane():
+  r = Rig().warm()
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  r.until(lambda: r.h.crossing.since >= 0)
+  r.step(0.2, left_bsd=True, left_rear_d=6.)
+  assert r.h.lane_change_state in (LC.laneChangeStarting, LC.laneChangeFinishing)
+  r.until(lambda: r.ot.state == S.passing, left_bsd=True, left_rear_d=6.)
+  assert r.events[-1]['outcome'] == 'completed' and r.events[-1]['near_miss']['bsd']
+
+
+def test_torque_cancel_before_crossing_returns_after_crossing_stays():
+  r = Rig().warm()
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  r.step(0.15, torque=-300., pressed=True)
+  assert r.h.lane_change_state == LC.off and r.ot.reason == R.torqueMoving
+
+  r2 = Rig().warm()
+  r2.until(lambda: r2.h.crossing.since >= 0)
+  r2.step(0.15, torque=-300., pressed=True)
+  assert r2.h.lane_change_state == LC.off and r2.ot.reason == R.torqueLate
+  r2.step(2.2)
+  assert r2.events[-1]['cancel']['phase'] == 'late' and not r2.events[-1]['returned']
+
+
+def test_lever_during_signal_hands_over_to_driver():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.step(lever=1)
+  assert r.ot.state == S.aborted and r.h.overtake_origin_id is None
+
+
+def test_disabled_toggle_never_admits():
+  r = Rig().warm()
+  r.step(30., enabled=False)
+  assert r.ot.state == S.off and r.h.lane_change_state == LC.off and r.serial == 0
+
+
+def test_ordinary_lane_change_keeps_its_cancel_rule():
+  r = Rig(with_overtake=False)
+  r.h.boundary_indicator.blocked = 0  # no Kick ownership: the lit lamp is the driver's
+  r.force_lamp = True
+  r.step(0.2)
+  assert r.h.lane_change_state in (LC.preLaneChange, LC.laneChangeStarting)
+  r.step(torque=-300., pressed=True)
+  assert r.h.lane_change_state == LC.off  # unchanged: one opposite frame cancels an ordinary change
