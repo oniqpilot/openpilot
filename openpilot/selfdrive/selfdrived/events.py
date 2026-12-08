@@ -457,6 +457,62 @@ def car_parser_result(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMast
     Priority.LOW, VisualAlert.none, AudibleAlert.none, 1., creation_delay=1.)
 
 
+# Overtake assist (modelV2.meta.overtakeState). Each line is a whole msgid: tr() translates the finished strings.
+OVERTAKE_WAITING_TEXT = {
+  "left": (tr_noop("Overtake: Checking Left Lane"), tr_noop("Steer Right to Cancel")),
+  "right": (tr_noop("Returning: Checking Right Lane"), tr_noop("Steer Left to Cancel")),
+}
+OVERTAKE_WAITING_UNKNOWN_SIDE = (tr_noop("Overtake: Checking Lane"), tr_noop("Steer the Other Way to Cancel"))
+OVERTAKE_CANCELLED_TEXT = tr_noop("Overtake Canceled")
+OVERTAKE_ABORTED_TEXT = tr_noop("Overtake Stopped")
+OVERTAKE_ABORT_REASON_TEXT = {
+  "timeout": tr_noop("Lane Did Not Clear in Time"),
+  "rear": tr_noop("Car Approaching from Behind"),
+  "front": tr_noop("Car Ahead in Target Lane"),
+  "roadClass": tr_noop("Road Not Eligible"),
+  "junction": tr_noop("Junction or Crosswalk Ahead"),
+  "solidLine": tr_noop("Solid Lane Line"),
+  "lateralLost": tr_noop("Steering Assist Off"),
+  "driverMonitor": tr_noop("Keep Your Eyes on the Road"),
+  "leadGone": tr_noop("Car Ahead Sped Up"),
+}
+OVERTAKE_TORQUE_REASONS = ("torqueSignal", "torqueMoving", "torqueLate")
+OVERTAKE_ALERT_TAIL_S = .2  # the overtake state machine holds cancelled/aborted ~2 s itself
+
+
+def _overtake_waiting(CS: car.CarState, sm: messaging.SubMaster, audible_alert) -> Alert:
+  # capnp enums are keyed by name: a reader's enum does not hash like the schema's integer.
+  direction = str(sm['modelV2'].meta.laneChangeDirection)
+  if direction == "none" and CS.leftBlinker != CS.rightBlinker:
+    direction = "left" if CS.leftBlinker else "right"
+  text1, text2 = OVERTAKE_WAITING_TEXT.get(direction, OVERTAKE_WAITING_UNKNOWN_SIDE)
+  # Priority LOW, as laneChangeBlocked: a blind-spot alert raised later starts later and replaces this one.
+  return Alert(text1, text2, AlertStatus.normal, AlertSize.mid, Priority.LOW, VisualAlert.none, audible_alert, .1)
+
+
+def overtake_waiting_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  return _overtake_waiting(CS, sm, AudibleAlert.none)
+
+
+def overtake_waiting_chime_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  # Held from lamp-on for OVERTAKE_CHIME_HOLD_FRAMES (OvertakeChime); soundd plays the one-shot prompt once, to the end.
+  return _overtake_waiting(CS, sm, AudibleAlert.prompt)
+
+
+def overtake_aborted_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  reason = str(sm['modelV2'].meta.overtakeReason)
+  if reason in OVERTAKE_TORQUE_REASONS:
+    return Alert(OVERTAKE_CANCELLED_TEXT, "", AlertStatus.normal, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlert.none,
+                 OVERTAKE_ALERT_TAIL_S)
+  text2 = OVERTAKE_ABORT_REASON_TEXT.get(reason, "")
+  if reason == "rear":
+    # The same warning the blind-spot lane-change block uses.
+    return Alert(OVERTAKE_ABORTED_TEXT, text2, AlertStatus.userPrompt, AlertSize.mid, Priority.LOW, VisualAlert.none,
+                 AudibleAlert.bsdWarning, OVERTAKE_ALERT_TAIL_S)
+  return Alert(OVERTAKE_ABORTED_TEXT, text2, AlertStatus.normal, AlertSize.mid if text2 else AlertSize.small, Priority.LOW,
+               VisualAlert.none, AudibleAlert.none, OVERTAKE_ALERT_TAIL_S)
+
+
 EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # ********** events with no alerts **********
 
@@ -697,6 +753,26 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "",
       AlertStatus.normal, AlertSize.none,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
+  },
+
+  EventName.overtakeWaiting: {
+    ET.WARNING: overtake_waiting_alert,
+  },
+
+  EventName.overtakeWaitingChime: {
+    ET.WARNING: overtake_waiting_chime_alert,
+  },
+
+  EventName.overtakeCancelled: {
+    ET.WARNING: Alert(
+      OVERTAKE_CANCELLED_TEXT,
+      "",
+      AlertStatus.normal, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, OVERTAKE_ALERT_TAIL_S),
+  },
+
+  EventName.overtakeAborted: {
+    ET.WARNING: overtake_aborted_alert,
   },
 
   EventName.steerSaturated: {

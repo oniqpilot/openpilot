@@ -136,6 +136,25 @@ class LaneChange:
 
 
 @dataclass(frozen=True)
+class Overtake:
+    """openpilot's overtake assist (modelV2.meta.overtakeState); absent from the frame unless it owns the lane change.
+
+    signal: its lamp is on and it is checking the target lane; changing / passing: it is moving or has moved over;
+    cancelled / aborted: it has just ended, [reason] says why (cancelled by steering the other way, or the gate that
+    stopped it). [direction] is the lane change's side once openpilot has set it.
+    """
+    state: str  # signal, changing, passing, cancelled, aborted
+    reason: str | None = None  # timeout, rear, front, roadClass, junction, solidLine, ..., torqueSignal, torqueMoving, torqueLate
+    direction: str | None = None  # left, right
+
+    def to_wire(self) -> dict[str, object]:
+        return {k: v for k, v in asdict(self).items() if v is not None}
+
+
+OVERTAKE_SHOWN_STATES = frozenset({"signal", "changing", "passing", "cancelled", "aborted"})
+
+
+@dataclass(frozen=True)
 class Openpilot:
     """selfdriveState: engagement state and the alert openpilot is showing, text in openpilot's language."""
     state: str  # disabled, preEnabled, enabled, softDisabling, overriding
@@ -162,6 +181,7 @@ class SceneFrame:
     car: CarStatus = CarStatus()
     nav: Nav | None = None
     laneChange: LaneChange | None = None
+    overtake: Overtake | None = None
     openpilot: Openpilot | None = None
     carStateAgeMs: int | None = None  # vehicle sample age at this frame; None means unknown or invalid
     # Which run of frames this one belongs to: the app starts afresh whenever it changes, whatever t does. Set by server.looped() and play_live().
@@ -192,6 +212,10 @@ class SceneFrame:
             del body["laneChange"]
         else:
             body["laneChange"] = asdict(self.laneChange)
+        if self.overtake is None:
+            del body["overtake"]
+        else:
+            body["overtake"] = self.overtake.to_wire()
         if self.openpilot is None:
             del body["openpilot"]
         else:
@@ -451,6 +475,21 @@ def _lane_change(model: Any) -> LaneChange | None:
     return LaneChange(state=state, direction=direction)
 
 
+def _overtake(model: Any) -> Overtake | None:
+    """The overtake fields read by name: a cereal without them (older openpilot) sends none."""
+    meta = getattr(model, "meta", None)
+    state = str(getattr(meta, "overtakeState", "off"))
+    if state not in OVERTAKE_SHOWN_STATES:
+        return None
+    reason = str(getattr(meta, "overtakeReason", "none"))
+    direction = str(getattr(meta, "laneChangeDirection", "none"))
+    return Overtake(
+        state=state,
+        reason=None if reason == "none" else reason,
+        direction=direction if direction in ("left", "right") else None,
+    )
+
+
 def _openpilot(selfdrive: Any) -> Openpilot | None:
     if selfdrive is None:
         return None
@@ -498,6 +537,7 @@ def build_frame(
         car=_car_status(latest.carState, latest.carParams, now_ns),
         nav=build_nav(latest.carrotNavi, latest.navInstruction, _finite(latest.carState.speedLimit)),
         laneChange=_lane_change(model),
+        overtake=_overtake(model),
         openpilot=_openpilot(latest.selfdriveState),
         carStateAgeMs=car_state_age_ms,
         rearZones=side_zones(latest.can, can_ns, "rear"),

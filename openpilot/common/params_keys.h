@@ -379,6 +379,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},
+    {"OvertakeChime", {PERSISTENT, BOOL, "1"}},  // overtake assist: one prompt when the overtake lamp comes on
     {"LaneChangeDelay", {PERSISTENT, INT, "0"}},
     {"LaneChangeBsd", {PERSISTENT, INT, "0"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},

@@ -20,7 +20,7 @@ from openpilot.selfdrive.car.car_specific import CarSpecificEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.camera_config import get_camera_packets
 from openpilot.selfdrive.selfdrived.events import Events, ET, EmptyAlert
-from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, lane_change_event
+from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck, OvertakeChime, lane_change_event
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.impact_detector import ImpactDetector
 from openpilot.selfdrive.selfdrived.vehicle_faults import VehicleFaultMonitor
@@ -146,6 +146,8 @@ class SelfdriveD:
     self.recalibrating_seen = False
     self.dm_lockout_set = self.params.get_bool("DriverTooDistracted")
     self.cutin_audio_tracker = CutinAlertTracker()
+    self.overtake_chime = OvertakeChime()
+    self.overtake_chime_enabled = self.params.get_bool("OvertakeChime")
     self.radar_only_warning = RadarOnlyWarning(front_radar_distance_delay_s(self.CP))
     self.car_state_time_s = 0.0
     self.dm_uncertain_alerted = False
@@ -379,10 +381,7 @@ class SelfdriveD:
 
     self.update_atc_events()
 
-    # Handle lane change
-    lane_change = lane_change_event(self.sm['modelV2'].meta, CS)
-    if lane_change is not None:
-      self.events.add(lane_change)
+    self.update_lane_change_events(CS)
 
     if self.vehicle_fault_monitor.update_pandas(
         self.sm['pandaStates'], self.sm.logMonoTime['pandaStates'] * 1e-9,
@@ -710,6 +709,12 @@ class SelfdriveD:
     if self.impact_dashcam.committed and not was_committed:
       cloudlog.warning("Impact dashcam countdown completed; openpilot disabled, reboot requested")
 
+  def update_lane_change_events(self, CS):
+    meta = self.sm['modelV2'].meta
+    lane_change = self.overtake_chime.update(meta.overtakeState, self.overtake_chime_enabled, lane_change_event(meta, CS))
+    if lane_change is not None:
+      self.events.add(lane_change)
+
   def update_alerts(self, CS):
     clear_event_types = set()
     if ET.WARNING not in self.state_machine.current_alert_types:
@@ -809,6 +814,7 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
       self.personality = self.read_personality_param()
+      self.overtake_chime_enabled = self.params.get_bool("OvertakeChime")
       time.sleep(0.1)
 
   def run(self):

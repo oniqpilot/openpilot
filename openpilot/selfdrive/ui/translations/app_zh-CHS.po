@@ -1535,3 +1535,71 @@ msgstr "请重启设备以应用更新"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Park safely before rebooting your device"
 msgstr "请安全停车后再重启设备"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Left Lane"
+msgstr "超车 · 正在确认左侧车道"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Right to Cancel"
+msgstr "向右转动方向盘可取消"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Returning: Checking Right Lane"
+msgstr "返回 · 正在确认右侧车道"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Left to Cancel"
+msgstr "向左转动方向盘可取消"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Lane"
+msgstr "超车 · 正在确认相邻车道"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer the Other Way to Cancel"
+msgstr "向反方向转动方向盘可取消"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Canceled"
+msgstr "超车已取消"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Stopped"
+msgstr "超车已中止"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Lane Did Not Clear in Time"
+msgstr "车道未能及时空出"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Approaching from Behind"
+msgstr "后方有车辆接近"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead in Target Lane"
+msgstr "目标车道前方有车辆"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Road Not Eligible"
+msgstr "该道路不可超车"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Junction or Crosswalk Ahead"
+msgstr "前方有路口或人行横道"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Solid Lane Line"
+msgstr "实线路段"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steering Assist Off"
+msgstr "转向辅助已关闭"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Keep Your Eyes on the Road"
+msgstr "请注视前方"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead Sped Up"
+msgstr "前车已加速"

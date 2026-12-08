@@ -1608,3 +1608,71 @@ msgstr ""
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Show for manual entry"
 msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Left Lane"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Right to Cancel"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Returning: Checking Right Lane"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Left to Cancel"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Lane"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer the Other Way to Cancel"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Canceled"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Stopped"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Lane Did Not Clear in Time"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Approaching from Behind"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead in Target Lane"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Road Not Eligible"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Junction or Crosswalk Ahead"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Solid Lane Line"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steering Assist Off"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Keep Your Eyes on the Road"
+msgstr ""
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead Sped Up"
+msgstr ""
