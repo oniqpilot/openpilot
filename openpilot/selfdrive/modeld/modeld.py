@@ -621,7 +621,7 @@ def main(demo=False):
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
                 turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose, overtake=OT)
       if OT is not None:
-        OT.post(DH.overtake_origin_id is not None, DH.lane_change_state, DH.crossing.since)
+        OT.post(DH.overtake_origin_id is not None, DH.lane_change_state, DH.crossing.since, DH.lane_change_end)
         modelv2_send.modelV2.meta.overtakeState = OT.state
         modelv2_send.modelV2.meta.overtakeReason = OT.reason
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state

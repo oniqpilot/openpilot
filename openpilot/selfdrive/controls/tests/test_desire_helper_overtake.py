@@ -96,7 +96,8 @@ class Rig:
       if self.h.lane_change_state == LC.off:
         self.started_at = None
       if self.ot is not None:
-        self.ot.post(self.h.overtake_origin_id is not None, self.h.lane_change_state, self.h.crossing.since)
+        self.ot.post(self.h.overtake_origin_id is not None, self.h.lane_change_state, self.h.crossing.since,
+                     self.h.lane_change_end)
       self.t += DT_MDL
     return self
 
@@ -287,3 +288,15 @@ def test_counter_only_stalk_press_during_signal_hands_over():
   assert r.h.overtake_origin_id is None and not r.h.blinker_ignore
   r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting, limit=5.)
   assert r.h.overtake_origin_id is None and r.h.desire == log.Desire.laneChangeLeft
+
+
+def test_timeout_after_the_crossing_is_logged_as_timeout_not_completed():
+  r = Rig().warm()
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  # The model keeps the lane-change probability above the finishing threshold, so DesireHelper never finishes and
+  # ends the change at LANE_CHANGE_TIME_MAX instead.
+  r.until(lambda: r.h.crossing.since >= 0, prob=0.6)
+  r.until(lambda: r.h.lane_change_state == LC.off, limit=15., prob=0.6)
+  assert r.ot.state == S.aborted and r.ot.reason == R.timeout
+  assert r.events[-1]['outcome'] == 'timeout' and r.events[-1]['t']['crossing'] is not None
+  assert all(e['outcome'] != 'completed' for e in r.events)

@@ -39,6 +39,7 @@ class FakeDH:
     self.armed_for = self.started_for = 0.
 
   def update(self, a: OvertakeAssist):
+    end = None
     if a.drop_change:
       self.state, self.origin = LC.off, False
     if self.state == LC.off and a.state == S.armed:
@@ -54,12 +55,12 @@ class FakeDH:
       elif self.crossing >= 0:
         self.crossing += DT_MDL
       if self.started_for >= self.finish_after:
-        self.state, self.origin = LC.off, False
+        self.state, self.origin, end = LC.off, False, 'finished'
     if self.state == LC.off:
       self.crossing = -1.
     if a.state != S.armed:
       self.armed_for = 0.
-    a.post(self.origin, self.state, self.crossing)
+    a.post(self.origin, self.state, self.crossing, end)
 
 
 def run(a, dh, t0, seconds, make=good, **kw):

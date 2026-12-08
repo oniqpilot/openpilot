@@ -106,6 +106,7 @@ class DesireHelper:
     self.lever_wait = LeverRequestWait()
     self.lever_forced_turn = LeverForcedTurn()
     self.crossing = LaneCrossing()
+    self.lane_change_end = None
     self.auto_turn_signal = LaneChangeDirection.none
     self.auto_turn_signal_lane_change = False
     self.blinker_hold_direction = LaneChangeDirection.none  # modelV2.meta.laneChangeBlinkerHold
@@ -613,6 +614,12 @@ class DesireHelper:
       self.next_lane_change = False
 
     # ───────────────────────── FSM ─────────────────────────
+    # How a lane change ended on this frame: 'finished' (laneChangeFinishing ran out), 'timeout' (LANE_CHANGE_TIME_MAX)
+    # or None. The overtake log must not call a timed-out change completed just because the crossing was seen.
+    self.lane_change_end = None
+    if (self.lane_change_timer > LANE_CHANGE_TIME_MAX and
+        self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)):
+      self.lane_change_end = 'timeout'
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
@@ -818,6 +825,7 @@ class DesireHelper:
             self.queued_lane_change = stalk_press
           self.lane_change_ll_prob = min(self.lane_change_ll_prob + DT_MDL, 1.0)
           if self.lane_change_ll_prob > 0.99:
+            self.lane_change_end = 'finished'
             self.lane_change_direction = LaneChangeDirection.none
             if desire_enabled and self.overtake_origin_id is None:
               self.lane_change_state = LaneChangeState.preLaneChange

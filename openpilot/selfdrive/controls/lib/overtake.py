@@ -410,8 +410,9 @@ class OvertakeAssist:
       elif not i.lat_active:
         self._end(i, OvertakeState.aborted, 'lateralLost')
 
-  def post(self, origin, lc_state, crossing_since):
-    """After DesireHelper.update: origin = DesireHelper latched this overtake's lamp."""
+  def post(self, origin, lc_state, crossing_since, lc_end=None):
+    """After DesireHelper.update: origin = DesireHelper latched this overtake's lamp; lc_end = how DesireHelper ended
+    the lane change on this frame ('finished', 'timeout' or None)."""
     i = self.inputs
     if i is None:
       return
@@ -436,9 +437,11 @@ class OvertakeAssist:
         self.crossed = True
         self._stamp('crossing', i)
       if not origin or lc_state == LaneChangeState.off:
-        if lc_state == LaneChangeState.off and self.crossed:
+        if lc_state == LaneChangeState.off and self.crossed and lc_end == 'finished':
           self._set(i, OvertakeState.passing)
           self._close(i, 'completed')
+        elif lc_end == 'timeout':
+          self._end(i, OvertakeState.aborted, 'timeout')  # crossed or not, the change never finished
         else:
           self._end(i, OvertakeState.aborted, 'system', outcome='interrupted')
 
