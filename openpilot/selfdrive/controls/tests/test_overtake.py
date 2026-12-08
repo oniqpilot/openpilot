@@ -16,15 +16,15 @@ V = 90 * CV.KPH_TO_MS
 
 def good(now, **kw):
   """Every gate passes: expressway, slow lead ahead, quiet left lane."""
-  base = dict(
-    now=now, mono_ns=int(now * 1e9), enabled=True, kick_ready=True, v_ego=V, v_cruise=110 * CV.KPH_TO_MS,
-    long_active=True, lat_active=True, drive=True, can_valid=True, sensors_valid=True, trailer=False, radar_valid=True,
-    dm_alert=False, lamps_dark=True,
-    lead=Lead(True, d_rel=45., y_rel=0., v_lead=V - 20 * CV.KPH_TO_MS, a_lead=0.),
-    left_targets=(), bsd_fresh=True, left_bsd=False, left_rear_d=0., left_line=10, left_geom=True, left_last_lane=False,
-    left_lane_width=3.5, left_edge_dist=7.0, curvature_max=1 / 5000., motorway=True, nav_road_category=None,
-    tunnel=False, school_zone=False, fork_info=0, junction_distance=None, route_turn_distance=None,
-  )
+  base = {
+    'now': now, 'mono_ns': int(now * 1e9), 'enabled': True, 'kick_ready': True, 'v_ego': V, 'v_cruise': 110 * CV.KPH_TO_MS,
+    'long_active': True, 'lat_active': True, 'drive': True, 'can_valid': True, 'sensors_valid': True, 'trailer': False, 'radar_valid': True,
+    'dm_alert': False, 'lamps_dark': True,
+    'lead': Lead(True, d_rel=45., y_rel=0., v_lead=V - 20 * CV.KPH_TO_MS, a_lead=0.),
+    'left_targets': (), 'bsd_fresh': True, 'left_bsd': False, 'left_rear_d': 0., 'left_line': 10, 'left_geom': True, 'left_last_lane': False,
+    'left_lane_width': 3.5, 'left_edge_dist': 7.0, 'curvature_max': 1 / 5000., 'motorway': True, 'nav_road_category': None,
+    'tunnel': False, 'school_zone': False, 'fork_info': 0, 'junction_distance': None, 'route_turn_distance': None,
+  }
   base.update(kw)
   return OvertakeInputs(**base)
 
@@ -139,26 +139,26 @@ class TestGates:
     assert a.gates_ok, a.blocked_by
 
   @pytest.mark.parametrize('change,reason', [
-    (dict(enabled=False), None),
-    (dict(kick_ready=False), 'system'),
-    (dict(can_valid=False), 'system'),
-    (dict(radar_valid=False), 'system'),
-    (dict(drive=False), 'system'),
-    (dict(trailer=True), 'system'),
-    (dict(lat_active=False), 'lateralLost'),
-    (dict(dm_alert=True), 'driverMonitor'),
-    (dict(motorway=False), 'roadClass'),
-    (dict(nav_road_category=3), 'roadClass'),
-    (dict(speed_limit=60 * CV.KPH_TO_MS), 'roadClass'),
-    (dict(speed_limit=math.nan), 'roadClass'),
-    (dict(tunnel=True), 'junction'),
-    (dict(school_zone=True), 'junction'),
-    (dict(fork_info=2), 'junction'),
-    (dict(junction_distance=900.), 'junction'),
-    (dict(junction_distance=math.nan), 'junction'),
-    (dict(route_turn_distance=1500.), 'junction'),
-    (dict(left_line=11), 'solidLine'),
-    (dict(left_line=21), 'solidLine'),
+    ({'enabled': False}, None),
+    ({'kick_ready': False}, 'system'),
+    ({'can_valid': False}, 'system'),
+    ({'radar_valid': False}, 'system'),
+    ({'drive': False}, 'system'),
+    ({'trailer': True}, 'system'),
+    ({'lat_active': False}, 'lateralLost'),
+    ({'dm_alert': True}, 'driverMonitor'),
+    ({'motorway': False}, 'roadClass'),
+    ({'nav_road_category': 3}, 'roadClass'),
+    ({'speed_limit': 60 * CV.KPH_TO_MS}, 'roadClass'),
+    ({'speed_limit': math.nan}, 'roadClass'),
+    ({'tunnel': True}, 'junction'),
+    ({'school_zone': True}, 'junction'),
+    ({'fork_info': 2}, 'junction'),
+    ({'junction_distance': 900.}, 'junction'),
+    ({'junction_distance': math.nan}, 'junction'),
+    ({'route_turn_distance': 1500.}, 'junction'),
+    ({'left_line': 11}, 'solidLine'),
+    ({'left_line': 21}, 'solidLine'),
   ])
   def test_failures_fail_closed(self, change, reason):
     a, _, t = ready()
@@ -172,14 +172,14 @@ class TestGates:
     assert a.gates(good(t, nav_road_category=1, speed_limit=100 * CV.KPH_TO_MS), 'active')[0]
 
   @pytest.mark.parametrize('change,blocked', [
-    (dict(v_ego=105 * CV.KPH_TO_MS), 'speed'),
-    (dict(v_ego=65 * CV.KPH_TO_MS), 'speed'),
-    (dict(left_targets=(Target(20., 0.),)), 'front'),
-    (dict(left_targets=(Target(60., -10.),)), 'front'),          # closes inside the gap within 3 s
-    (dict(left_targets=(Target(80., 0., V - 20 * CV.KPH_TO_MS),)), 'front'),  # left lane not faster than our lead + 10
-    (dict(left_targets=(Target(math.nan, 0.),)), 'front'),
-    (dict(curvature_max=1 / 1000.), 'curvature'),
-    (dict(curvature_max=math.nan), 'curvature'),
+    ({'v_ego': 105 * CV.KPH_TO_MS}, 'speed'),
+    ({'v_ego': 65 * CV.KPH_TO_MS}, 'speed'),
+    ({'left_targets': (Target(20., 0.),)}, 'front'),
+    ({'left_targets': (Target(60., -10.),)}, 'front'),          # closes inside the gap within 3 s
+    ({'left_targets': (Target(80., 0., V - 20 * CV.KPH_TO_MS),)}, 'front'),  # left lane not faster than our lead + 10
+    ({'left_targets': (Target(math.nan, 0.),)}, 'front'),
+    ({'curvature_max': 1 / 1000.}, 'curvature'),
+    ({'curvature_max': math.nan}, 'curvature'),
   ])
   def test_soft_blocks(self, change, blocked):
     a, _, t = ready()
@@ -188,7 +188,7 @@ class TestGates:
 
   def test_rear_reading_or_stale_bsd_blocks_until_five_quiet_seconds(self):
     a, dh, t = warmed()
-    for change in (dict(left_bsd=True), dict(left_rear_d=25.0), dict(left_rear_d=3.2), dict(bsd_fresh=False), dict(left_rear_d=math.nan)):
+    for change in ({'left_bsd': True}, {'left_rear_d': 25.0}, {'left_rear_d': 3.2}, {'bsd_fresh': False}, {'left_rear_d': math.nan}):
       t, _ = run(a, dh, t, 0.5, **change)
       t, hist = run(a, dh, t, 4.9)
       assert not a.gates(good(t), 'active')[0] and a.blocked_by == 'rear'
@@ -231,7 +231,7 @@ class TestTrace:
 
   def test_slow_speed_signal_waits_for_three_seconds(self):
     a, dh, t = warmed()
-    slow = dict(v_ego=72 * CV.KPH_TO_MS, lead=Lead(True, 45., 0., 52 * CV.KPH_TO_MS, 0.), v_cruise=95 * CV.KPH_TO_MS)
+    slow = {'v_ego': 72 * CV.KPH_TO_MS, 'lead': Lead(True, 45., 0., 52 * CV.KPH_TO_MS, 0.), 'v_cruise': 95 * CV.KPH_TO_MS}
     t, hist = run(a, dh, t, 25., **slow)
     t_signal, t_change = first(hist, S.signal), first(hist, S.changing)
     assert t_change - t_signal >= max(100. / slow['v_ego'], 3.0) - 2 * DT_MDL
@@ -403,7 +403,7 @@ class TestTrace:
     assert {s for _, s, *_ in hist} == {S.off} and not any(h[3] for h in hist)
 
   def test_recent_driver_input_and_lit_lamp_block_arming(self):
-    for change in (dict(lever=True), dict(steering_pressed=True, steering_torque=50.), dict(brake=True), dict(lamps_dark=False)):
+    for change in ({'lever': True}, {'steering_pressed': True, 'steering_torque': 50.}, {'brake': True}, {'lamps_dark': False}):
       a, dh, t = warmed()
       t, hist = run(a, dh, t, 12., **change)
       assert first(hist, S.armed) is None, change

@@ -540,7 +540,7 @@ class OvertakeAssist:
     if event is not None and self.sink is not None:
       try:
         self.sink(event)
-      except Exception:  # noqa: BLE001 -- the log must never stop the model loop
+      except Exception:
         pass
 
   @staticmethod

@@ -127,12 +127,12 @@ def read_lock(params, kick_supported):
   def get_bool(key):
     try:
       return params.get_bool(key)
-    except Exception:  # noqa: BLE001 -- an unknown key (older build) is the same as off
+    except Exception:
       return False
   def get_int(key):
     try:
       return params.get_int(key)
-    except Exception:  # noqa: BLE001
+    except Exception:
       return 0
   enabled = get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified')
   kick_ready = bool(kick_supported) and get_bool('CanfdBlinkerKick') and get_int('AutoBlinkerControl') == 2
@@ -157,13 +157,13 @@ class EventLog:
     event = dict(event)
     try:
       event['route'] = self.route()
-    except Exception:  # noqa: BLE001
+    except Exception:
       event['route'] = None
     event['wall_time'] = datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
     if self.cloudlog_event is not None:
       try:
         self.cloudlog_event('overtakeEvent', **event)
-      except Exception:  # noqa: BLE001
+      except Exception:
         pass
     if self.thread is None:
       self.write(event)

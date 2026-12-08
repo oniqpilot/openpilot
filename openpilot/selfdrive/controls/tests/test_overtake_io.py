@@ -25,13 +25,13 @@ def lead(status=True, d=45., v_lead=20., v_rel=-5.):
 
 
 def messages(**cs_kw):
-  cs = dict(vEgo=25., vCruise=110., canValid=True, gearShifter='drive', vehicleSensorsInvalid=False, trailerConnected=False,
-            steeringPressed=False, steeringTorque=0., steeringAngleDeg=0., brakePressed=False, gasPressed=False,
-            turnSignalDriverValid=True, turnSignalDriverDirection=0, blinkerLever=0, leftBlinker=False, rightBlinker=False,
-            tbtRearInputsAvailable=True, leftBlindspot=False, leftRearLongDist=0., leftLaneLine=10,
-            naviMotorway=True, naviTunnel=False, schoolZoneActive=False, vehicleNaviFrwInfo=0,
-            vehicleNaviJunctionType=0, vehicleNaviJunctionDistance=0.,
-            vehicleGps=NS(valid=True, latitude=37.5123, longitude=127.0456))
+  cs = {'vEgo': 25., 'vCruise': 110., 'canValid': True, 'gearShifter': 'drive', 'vehicleSensorsInvalid': False, 'trailerConnected': False,
+            'steeringPressed': False, 'steeringTorque': 0., 'steeringAngleDeg': 0., 'brakePressed': False, 'gasPressed': False,
+            'turnSignalDriverValid': True, 'turnSignalDriverDirection': 0, 'blinkerLever': 0, 'leftBlinker': False, 'rightBlinker': False,
+            'tbtRearInputsAvailable': True, 'leftBlindspot': False, 'leftRearLongDist': 0., 'leftLaneLine': 10,
+            'naviMotorway': True, 'naviTunnel': False, 'schoolZoneActive': False, 'vehicleNaviFrwInfo': 0,
+            'vehicleNaviJunctionType': 0, 'vehicleNaviJunctionDistance': 0.,
+            'vehicleGps': NS(valid=True, latitude=37.5123, longitude=127.0456)}
   cs.update(cs_kw)
   errors = NS(canError=False, radarFault=False, wrongConfig=False, radarUnavailableTemporary=False)
   return {
@@ -78,11 +78,11 @@ def test_stale_messages_fail_closed(stale, check):
 
 
 @pytest.mark.parametrize('cs_kw,check', [
-  (dict(turnSignalDriverValid=False), lambda i: i.lever),
-  (dict(turnSignalDriverDirection=1), lambda i: i.lever),
-  (dict(leftBlinker=True), lambda i: not i.lamps_dark),
-  (dict(vehicleNaviJunctionType=1, vehicleNaviJunctionDistance=800.), lambda i: i.junction_distance == 800.),
-  (dict(vehicleGps=NS(valid=False, latitude=0., longitude=0.)), lambda i: i.place is None),
+  ({'turnSignalDriverValid': False}, lambda i: i.lever),
+  ({'turnSignalDriverDirection': 1}, lambda i: i.lever),
+  ({'leftBlinker': True}, lambda i: not i.lamps_dark),
+  ({'vehicleNaviJunctionType': 1, 'vehicleNaviJunctionDistance': 800.}, lambda i: i.junction_distance == 800.),
+  ({'vehicleGps': NS(valid=False, latitude=0., longitude=0.)}, lambda i: i.place is None),
 ])
 def test_car_state_details(cs_kw, check):
   assert check(build(FakeSM(100., messages(**cs_kw))))
@@ -117,12 +117,12 @@ class FakeParams:
 
 
 @pytest.mark.parametrize('values,kick,expected', [
-  (dict(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2), True, (True, True)),
-  (dict(OvertakeAssistHighway=1, OvertakeKickVerified=0, CanfdBlinkerKick=1, AutoBlinkerControl=2), True, (False, True)),
-  (dict(OvertakeAssistHighway=1, CanfdBlinkerKick=1, AutoBlinkerControl=2), True, (False, True)),  # unknown key = off
-  (dict(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=0), True, (True, False)),
-  (dict(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=0, AutoBlinkerControl=2), True, (True, False)),
-  (dict(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2), False, (True, False)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, True, (True, True)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 0, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, True, (False, True)),
+  ({'OvertakeAssistHighway': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, True, (False, True)),  # unknown key = off
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 0}, True, (True, False)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 0, 'AutoBlinkerControl': 2}, True, (True, False)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, False, (True, False)),
 ])
 def test_lock(values, kick, expected):
   assert io.read_lock(FakeParams(**values), kick) == expected

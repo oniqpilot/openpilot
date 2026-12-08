@@ -616,7 +616,7 @@ def main(demo=False):
         try:
           overtake_inputs = build_inputs(sm, indicator_now, dh=DH, model=modelv2_send.modelV2, enabled=overtake_enabled,
                                          kick_ready=overtake_kick_ready, t_idxs=ModelConstants.T_IDXS)
-        except Exception:  # noqa: BLE001 -- unreadable inputs fail closed (disabled), never stop the model loop
+        except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
           cloudlog.exception("overtake inputs")
           overtake_inputs = OvertakeInputs(now=indicator_now)
         OT.pre(overtake_inputs)
