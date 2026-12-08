@@ -1,0 +1,198 @@
+"""modeld glue for overtake assist: message -> OvertakeInputs, the settings lock, and the per-event log (§7).
+
+overtake.py stays pure; everything that touches cereal messages, Params or the filesystem is here.
+"""
+import datetime
+import json
+import math
+import os
+import queue
+import threading
+import time
+
+from openpilot.common.constants import CV
+from openpilot.selfdrive.controls.lib.overtake import Lead, OvertakeInputs, Target
+
+EVENTS_DIR = '/data/media/0/overtake'
+EVENTS_FILE = 'events.jsonl'
+EVENTS_CAP_BYTES = 20 * 1024 * 1024
+FRESH_S = .35
+NAVI_TIMEOUT_S = 2.0
+NAVI_ROAD_TIMEOUT_S = 10.0
+PLAN_HORIZON_S = 4.0
+PLACE_DEG = 1e-3  # ~100 m cells for the per-drive cancel suppression
+
+
+def _fresh(sm, name, now, limit=FRESH_S):
+  try:
+    return bool(sm.valid[name] and sm.alive[name] and 0 <= now - sm.recv_time[name] < limit)
+  except (KeyError, AttributeError, TypeError):
+    return False
+
+
+def _finite(v):
+  return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def nav_road_category(sm, now):
+  """carrotNavi roadCategory when fresh and marked valid, else None (unknown, not 'not an expressway')."""
+  try:
+    if not (sm.seen['carrotNavi'] and sm.valid['carrotNavi'] and sm.alive['carrotNavi']):
+      return None
+    if not 0 <= now - sm.recv_time['carrotNavi'] <= NAVI_TIMEOUT_S:
+      return None
+    navi = sm['carrotNavi']
+    lane = navi.laneCurrent
+    if navi.schemaVersion != 1 or not navi.connected or not navi.sessionId:
+      return None
+    if not (lane.meta.present and lane.roadCategoryValid and lane.meta.receivedMonoTimeNanos > 0 and
+            0 <= now - lane.meta.receivedMonoTimeNanos / 1e9 <= NAVI_ROAD_TIMEOUT_S):
+      return None
+    return int(lane.roadCategory)
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return None
+
+
+def curvature_ahead(model, v_ego, t_idxs, horizon=PLAN_HORIZON_S):
+  """max |yaw rate| / v over the model plan up to `horizon` seconds; NaN when the plan is missing."""
+  try:
+    z = model.orientationRate.z
+    rates = [abs(float(z[i])) for i, t in enumerate(t_idxs) if t <= horizon and i < len(z)]
+  except (AttributeError, TypeError, ValueError):
+    return float('nan')
+  if not rates or not _finite(v_ego) or not all(_finite(r) for r in rates):
+    return float('nan')
+  return max(rates) / max(v_ego, 5.)
+
+
+def _target(lead):
+  return Target(float(lead.dRel), float(lead.vRel), float(lead.vLead))
+
+
+def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
+  """One frame of OvertakeInputs from modeld's SubMaster and the DesireHelper of the previous frame."""
+  cs, cc, ss = sm['carState'], sm['carControl'], sm['selfdriveState']
+  radar, dm, nav = sm['radarState'], sm['driverMonitoringState'], sm['carrotMan']
+  car_fresh = _fresh(sm, 'carState', now) and _fresh(sm, 'carControl', now)
+  radar_ok = _fresh(sm, 'radarState', now)
+  if radar_ok:
+    e = radar.radarErrors
+    radar_ok = not (e.canError or e.radarFault or e.wrongConfig or e.radarUnavailableTemporary)
+  lead_msg = radar.leadOne
+  lead = Lead(bool(lead_msg.status), float(lead_msg.dRel), float(lead_msg.yRel), float(lead_msg.vLead),
+              float(lead_msg.aLeadK)) if radar_ok and lead_msg.status else Lead(False)
+  targets = tuple(_target(t) for t in (*radar.leadsLeft, radar.leadLeft) if t.status) if radar_ok else ()
+  driver_valid = bool(getattr(cs, 'turnSignalDriverValid', False))
+  lever = (not driver_valid or bool(getattr(cs, 'blinkerLever', 0)) or getattr(cs, 'turnSignalDriverDirection', 0) != 0)
+  gps = getattr(cs, 'vehicleGps', None)
+  place = None
+  if gps is not None and getattr(gps, 'valid', False) and _finite(gps.latitude) and _finite(gps.longitude):
+    place = (round(gps.latitude / PLACE_DEG), round(gps.longitude / PLACE_DEG))
+  junction = None
+  if getattr(cs, 'vehicleNaviJunctionType', 0) != 0:
+    junction = float(cs.vehicleNaviJunctionDistance)
+  route_turn = None
+  if _fresh(sm, 'carrotMan', now, 1.0) and nav.xTurnInfo > 0 and nav.xDistToTurn > 0:
+    route_turn = float(nav.xDistToTurn)
+  mask = int(dh.boundary_indicator.blocked) if dh is not None else 1
+  left = dh.left if dh is not None else None
+  v_ego = float(cs.vEgo)
+  return OvertakeInputs(
+    now=now, mono_ns=int(sm.logMonoTime['carState']), enabled=enabled, kick_ready=kick_ready,
+    v_ego=v_ego, v_cruise=float(cs.vCruise) * CV.KPH_TO_MS, speed_limit=None,
+    long_active=bool(ss.active) and _fresh(sm, 'selfdriveState', now), lat_active=bool(cc.latActive),
+    drive=str(cs.gearShifter) == 'drive', can_valid=bool(cs.canValid) and car_fresh,
+    sensors_valid=not getattr(cs, 'vehicleSensorsInvalid', True), trailer=bool(cs.trailerConnected), radar_valid=radar_ok,
+    dm_alert=not _fresh(sm, 'driverMonitoringState', now, 1.0) or str(dm.alertLevel) != 'none',
+    steering_pressed=bool(cs.steeringPressed), steering_torque=float(cs.steeringTorque), steering_angle=float(cs.steeringAngleDeg),
+    brake=bool(cs.brakePressed), gas=bool(cs.gasPressed), lever=lever,
+    lamps_dark=not cs.leftBlinker and not cs.rightBlinker and mask == 0,
+    lead=lead, left_targets=targets,
+    bsd_fresh=bool(getattr(cs, 'tbtRearInputsAvailable', False)), left_bsd=bool(cs.leftBlindspot),
+    left_rear_d=float(cs.leftRearLongDist), left_line=int(cs.leftLaneLine),
+    left_geom=bool(left is not None and left.lane_change_available_geom),
+    left_last_lane=bool(left is None or dh._is_last_lane(left)),
+    left_lane_width=float(left.lane_width) if left is not None else float('nan'),
+    left_edge_dist=float(left.dist_to_edge) if left is not None else float('nan'),
+    curvature_max=curvature_ahead(model, v_ego, t_idxs),
+    motorway=bool(getattr(cs, 'naviMotorway', False)), nav_road_category=nav_road_category(sm, now),
+    tunnel=bool(getattr(cs, 'naviTunnel', True)), school_zone=bool(getattr(cs, 'schoolZoneActive', True)),
+    fork_info=int(getattr(cs, 'vehicleNaviFrwInfo', -1)), junction_distance=junction, route_turn_distance=route_turn,
+    place=place,
+  )
+
+
+def read_lock(params, kick_supported):
+  """(enabled, kick_ready). The toggle works only after the Kick test page set OvertakeKickVerified (§8)."""
+  def get_bool(key):
+    try:
+      return params.get_bool(key)
+    except Exception:  # noqa: BLE001 -- an unknown key (older build) is the same as off
+      return False
+  def get_int(key):
+    try:
+      return params.get_int(key)
+    except Exception:  # noqa: BLE001
+      return 0
+  enabled = get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified')
+  kick_ready = bool(kick_supported) and get_bool('CanfdBlinkerKick') and get_int('AutoBlinkerControl') == 2
+  return enabled, kick_ready
+
+
+class EventLog:
+  """Append one JSON line per finished event (ticket 6 schema), off the model loop.
+
+  At EVENTS_CAP_BYTES the file is renamed to events-YYYYmmdd-HHMMSS.jsonl and a new one starts; lines are never
+  rewritten. Also mirrored to cloudlog as overtakeEvent.
+  """
+  def __init__(self, directory=EVENTS_DIR, route=lambda: None, cloudlog_event=None, cap=EVENTS_CAP_BYTES, threaded=True):
+    self.directory, self.route, self.cloudlog_event, self.cap = directory, route, cloudlog_event, cap
+    self.queue = queue.Queue(maxsize=64)
+    self.thread = None
+    if threaded:
+      self.thread = threading.Thread(target=self._run, name='overtake-events', daemon=True)
+      self.thread.start()
+
+  def __call__(self, event):
+    event = dict(event)
+    try:
+      event['route'] = self.route()
+    except Exception:  # noqa: BLE001
+      event['route'] = None
+    event['wall_time'] = datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
+    if self.cloudlog_event is not None:
+      try:
+        self.cloudlog_event('overtakeEvent', **event)
+      except Exception:  # noqa: BLE001
+        pass
+    if self.thread is None:
+      self.write(event)
+    else:
+      try:
+        self.queue.put_nowait(event)
+      except queue.Full:
+        pass  # never block the model loop
+
+  def _run(self):
+    while True:
+      self.write(self.queue.get())
+
+  def write(self, event):
+    try:
+      os.makedirs(self.directory, exist_ok=True)
+      path = os.path.join(self.directory, EVENTS_FILE)
+      line = json.dumps(event, separators=(',', ':'), allow_nan=False, default=str) + '\n'
+      if os.path.exists(path) and os.path.getsize(path) + len(line) > self.cap:
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        target = os.path.join(self.directory, f'events-{stamp}.jsonl')
+        suffix = 1
+        while os.path.exists(target):
+          target = os.path.join(self.directory, f'events-{stamp}-{suffix}.jsonl')
+          suffix += 1
+        os.replace(path, target)
+      with open(path, 'a', encoding='utf-8') as f:
+        f.write(line)
+        f.flush()
+      return True
+    except (OSError, ValueError, TypeError):
+      return False
