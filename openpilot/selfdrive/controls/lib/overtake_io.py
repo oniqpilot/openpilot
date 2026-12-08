@@ -104,7 +104,8 @@ def _target(lead):
 
 class StalkPresses:
   """A press that reached carState only as a stalk-counter step (press and release between model frames, lever and
-  direction already neutral) is still driver input: it ends the overtake and hands the request over (§5)."""
+  direction already neutral) is still driver input: it ends the overtake and hands the request over (§5).
+  update() returns the sides that stepped since the last frame: 1 left, 2 right, 3 both, 0 none."""
   def __init__(self):
     self.last = None
 
@@ -112,9 +113,11 @@ class StalkPresses:
     try:
       counts = (int(cs.leftBlinkerStalkCount), int(cs.rightBlinkerStalkCount))
     except (AttributeError, TypeError, ValueError):
-      return False
+      return 0
     last, self.last = self.last, counts
-    return last is not None and counts != last
+    if last is None:
+      return 0
+    return (1 if counts[0] != last[0] else 0) | (2 if counts[1] != last[1] else 0)
 
 
 def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None, marking=None):
@@ -131,9 +134,10 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None,
               float(lead_msg.aLeadK)) if radar_ok and lead_msg.status else Lead(False)
   targets = tuple(_target(t) for t in (*radar.leadsLeft, radar.leadLeft) if t.status) if radar_ok else ()
   driver_valid = bool(getattr(cs, 'turnSignalDriverValid', False))
-  pressed = stalk.update(cs) if stalk is not None else False
+  pressed = stalk.update(cs) if stalk is not None else 0
   lever = (not driver_valid or bool(getattr(cs, 'blinkerLever', 0)) or getattr(cs, 'turnSignalDriverDirection', 0) != 0 or
-           pressed)
+           bool(pressed))
+  lever_right = driver_valid and (getattr(cs, 'turnSignalDriverDirection', 0) == 2 or bool(pressed & 2))
   gps = getattr(cs, 'vehicleGps', None)
   place = None
   if gps is not None and getattr(gps, 'valid', False) and _finite(gps.latitude) and _finite(gps.longitude):
@@ -156,7 +160,7 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None,
     sensors_valid=not getattr(cs, 'vehicleSensorsInvalid', True), trailer=bool(cs.trailerConnected), radar_valid=radar_ok,
     dm_alert=not _fresh(sm, 'driverMonitoringState', now, 1.0) or str(dm.alertLevel) != 'none',
     steering_pressed=bool(cs.steeringPressed), steering_torque=float(cs.steeringTorque), steering_angle=float(cs.steeringAngleDeg),
-    brake=bool(cs.brakePressed), gas=bool(cs.gasPressed), lever=lever,
+    brake=bool(cs.brakePressed), gas=bool(cs.gasPressed), lever=lever, lever_right=lever_right,
     lamps_dark=not cs.leftBlinker and not cs.rightBlinker and mask == 0,
     lead=lead, left_targets=targets,
     bsd_fresh=bool(getattr(cs, 'tbtRearInputsAvailable', False)), left_bsd=bool(cs.leftBlindspot),

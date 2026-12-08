@@ -5,6 +5,8 @@ The Kick process is simulated: after a request it lights the left lamp and write
 """
 from types import SimpleNamespace
 
+import pytest
+
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
@@ -80,7 +82,7 @@ class Rig:
                                                            rightBlinkerStalkCount=self.stalks[1]))
       if self.ot is not None:
         self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever or driver or counter_press),
-                         lamps_dark=not self.lamp, **inputs))
+                         lever_right=driver == 2 or bool(counter_press & 2), lamps_dark=not self.lamp, **inputs))
       self.kick()
       cs = SimpleNamespace(canValid=True, leftBlinker=self.lamp, rightBlinker=False, vEgo=V, aEgo=0., trailerConnected=False,
                            steeringTorque=torque, steeringPressed=pressed, turnSignalDriverValid=True, turnSignalDriverDirection=driver,
@@ -300,3 +302,20 @@ def test_timeout_after_the_crossing_is_logged_as_timeout_not_completed():
   assert r.ot.state == S.aborted and r.ot.reason == R.timeout
   assert r.events[-1]['outcome'] == 'timeout' and r.events[-1]['t']['crossing'] is not None
   assert all(e['outcome'] != 'completed' for e in r.events)
+
+
+@pytest.mark.parametrize('how', ['counter', 'direction'])
+def test_opposite_stalk_press_while_changing_aborts_the_whole_overtake(how):
+  """A right press before the crossing, no steering torque: the overtake ends and DesireHelper drops the automated
+  left change (back to the origin lane), not only the Kick lamp lease."""
+  r = Rig().warm()
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting)
+  assert r.h.crossing.since < 0 and r.h.desire == log.Desire.laneChangeLeft
+  if how == 'counter':
+    r.stalks[1] += 1
+    r.step(DT_MDL)
+  else:
+    r.step(3 * DT_MDL, driver=2)
+  assert r.ot.state == S.aborted
+  assert r.h.overtake_origin_id is None and r.h.desire != log.Desire.laneChangeLeft
+  assert r.events[-1]['outcome'] == 'aborted' and r.events[-1]['returned']

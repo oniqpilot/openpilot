@@ -126,6 +126,7 @@ class OvertakeInputs:
   brake: bool = False
   gas: bool = False
   lever: bool = False
+  lever_right: bool = False           # the driver asked for the other side: stalk right or a right counter step
   lamps_dark: bool = False            # neither lamp lit and no other indication owns the lamps
   lead: Lead = field(default_factory=lambda: Lead(False))
   left_targets: tuple = ()            # Target(dRel, vRel, vLead) of every left radar target
@@ -403,6 +404,8 @@ class OvertakeAssist:
     elif s == OvertakeState.changing:
       if self.cancel.update(i.steering_pressed, i.steering_torque, i.steering_angle):
         self._cancelled(i, 'torqueLate' if self.crossed else 'torqueMoving', 'late' if self.crossed else 'moving')
+      elif i.lever_right:
+        self._end(i, OvertakeState.aborted, 'system')  # the driver asked for the other side: drop the whole change
       elif not self.crossed and hard in CHANGING_HARD:
         self._end(i, OvertakeState.aborted, hard)  # system/driver-monitor failure before the crossing: go back
       elif not self.crossed and (self.rear_reading(i) or not self.front_left(i, FRONT_ABORT_S, 0., project=False)):

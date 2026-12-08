@@ -84,7 +84,9 @@ def test_stale_messages_fail_closed(stale, check):
 
 @pytest.mark.parametrize('cs_kw,check', [
   ({'turnSignalDriverValid': False}, lambda i: i.lever),
-  ({'turnSignalDriverDirection': 1}, lambda i: i.lever),
+  ({'turnSignalDriverDirection': 1}, lambda i: i.lever and not i.lever_right),
+  ({'turnSignalDriverDirection': 2}, lambda i: i.lever and i.lever_right),
+  ({'turnSignalDriverDirection': 2, 'turnSignalDriverValid': False}, lambda i: i.lever and not i.lever_right),
   ({'leftBlinker': True}, lambda i: not i.lamps_dark),
   ({'vehicleNaviJunctionType': 1, 'vehicleNaviJunctionDistance': 800.}, lambda i: i.junction_distance == 800.),
   ({'vehicleGps': NS(valid=False, latitude=0., longitude=0.)}, lambda i: i.place is None),
@@ -176,7 +178,10 @@ def test_stalk_counter_step_is_driver_input():
   assert frame().lever
   assert not frame().lever
   sm['carState'].rightBlinkerStalkCount = 3
-  assert frame().lever
+  assert frame().lever_right
+  sm['carState'].leftBlinkerStalkCount = 6
+  i = frame()
+  assert i.lever and not i.lever_right
 
 
 def build_with_stalk(sm, stalk):
