@@ -140,6 +140,24 @@ def test_a_frozen_marking_stamp_is_no_evidence():
   assert not ot.OvertakeAssist.line_dashed_white(-1) and not ot.OvertakeAssist.line_solid(-1)
 
 
+
+def test_a_marking_cached_across_a_model_stall_is_no_evidence():
+  """Model ticks at 100.00 and 100.05 s see frames received at 99.99 and 100.04 s. The model stalls while carState
+  caches one last frame (100.09 s); at 102.10 s the stamp has changed since the last tick, but the frame is 2 s old.
+  A tick after a gap longer than LANE_LINE_FRESH_S starts over: the stamp it sees has no known age."""
+  marking, a = io.LaneMarking(), ot.OvertakeAssist()
+
+  def tick(now, received):
+    i = build(FakeSM(now, messages(leftLaneLine=10, laneLineInfoMonoTime=int(received * 1e9))), now=now, marking=marking)
+    a.pre(i)
+    return i.left_line
+  assert tick(100.00, 99.99) == -1
+  assert tick(100.05, 100.04) == 10
+  assert tick(102.10, 100.09) == -1
+  assert a.line_ok.since is None
+  assert tick(102.15, 100.09) == -1   # still the cached frame
+  assert tick(102.20, 102.19) == 10   # a new frame after the resume counts again
+
 def test_unknown_marking_stamp_or_no_tracker_is_no_evidence():
   _, lines = drive_marking([0] * 20)
   assert all(x == -1 for x in lines)

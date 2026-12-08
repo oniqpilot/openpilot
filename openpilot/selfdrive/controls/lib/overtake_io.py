@@ -62,17 +62,21 @@ class LaneMarking:
   laneLineInfoMonoTime is a CAN receive stamp on the boot clock (pandad, CLOCK_BOOTTIME); modeld's `now` is
   time.monotonic(), and carState.logMonoTime is too (Python messaging). The clocks differ by a boot offset and by any
   suspend, so the stamp is never compared with `now`: the marking is current while the stamp last changed (a new
-  frame arrived) within LANE_LINE_FRESH_S of modeld's own clock. The first stamp seen tells nothing about its age."""
+  frame arrived) within LANE_LINE_FRESH_S of modeld's own clock. The first stamp seen tells nothing about its age, and
+  neither does a stamp seen after a gap in the ticks longer than LANE_LINE_FRESH_S (a model stall): carState may have
+  cached a frame that arrived during the gap and has expired since, so the tracker starts over."""
   def __init__(self):
-    self.stamp, self.changed_at = 0, None
+    self.stamp, self.changed_at, self.ticked_at = 0, None, None
 
   def left_line(self, cs, now):
+    gap = self.ticked_at is None or not 0 <= now - self.ticked_at <= LANE_LINE_FRESH_S
+    self.ticked_at = now
     try:
       stamp, line = int(cs.laneLineInfoMonoTime), int(cs.leftLaneLine)
     except (AttributeError, TypeError, ValueError):
       stamp, line = 0, -1
-    if stamp <= 0:
-      self.stamp, self.changed_at = 0, None
+    if stamp <= 0 or gap:
+      self.stamp, self.changed_at = max(stamp, 0), None
       return -1
     if stamp != self.stamp:
       self.changed_at = now if self.stamp else None
