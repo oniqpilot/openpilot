@@ -14,28 +14,85 @@ MIN_LATERAL_ENGAGE_BUFFER = int(1 / DT_CTRL)
 EventName = log.OnroadEvent.EventName
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
+OvertakeState = log.OvertakeState
+
+# Overtake states that do not own the driver display: an ordinary lane change alerts as before.
+_OVERTAKE_SILENT_STATES = (OvertakeState.off, OvertakeState.watch, OvertakeState.armed)
+_LANE_CHANGE_MOVING = (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+
+
+def _target_side(meta, CS: car.CarState):
+  direction = meta.laneChangeDirection
+  if direction == LaneChangeDirection.none and CS.leftBlinker != CS.rightBlinker:
+    direction = LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right
+  return direction
+
+
+def _target_blindspot(direction, CS: car.CarState) -> bool:
+  if direction == LaneChangeDirection.left:
+    return CS.leftBlindspot
+  if direction == LaneChangeDirection.right:
+    return CS.rightBlindspot
+  return False
+
+
+def overtake_event(meta, CS: car.CarState):
+  """Overtake alert for this frame, or None when the overtake does not own the display.
+
+  SIGNAL replaces preLaneChange (whose "Steer Left to Start" is wrong for a system-lit lamp) and keeps the existing blind-spot
+  alert on the target side; the move itself keeps the ordinary "Changing Lanes". Cancelled / aborted are held by the
+  overtake state machine, so these alerts carry only a short tail.
+  """
+  state = meta.overtakeState
+  if state in _OVERTAKE_SILENT_STATES:
+    return None
+  if state == OvertakeState.cancelled:
+    return EventName.overtakeCancelled
+  if state == OvertakeState.aborted:
+    return EventName.overtakeAborted
+  if meta.laneChangeState in _LANE_CHANGE_MOVING:
+    return EventName.laneChange
+  if state == OvertakeState.signal:
+    return EventName.laneChangeBlocked if _target_blindspot(_target_side(meta, CS), CS) else EventName.overtakeWaiting
+  return None
 
 
 def lane_change_event(meta, CS: car.CarState):
-  """Lane-change alert for this frame, or None.
+  """Lane-change alert for this frame, or None. An active overtake (overtake_event) takes the display first.
 
   desire_helper enters preLaneChange one frame before it fills laneChangeDirection, and with
   LaneChangeNeedTorque=0 that frame is often the only preLaneChange frame. The driver's lamp gives the side;
   without exactly one lamp the side is unknown and no pre-alert (or blind-spot check) is made.
   """
+  if meta.overtakeState not in _OVERTAKE_SILENT_STATES:
+    return overtake_event(meta, CS)
   state = meta.laneChangeState
-  if state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+  if state in _LANE_CHANGE_MOVING:
     return EventName.laneChange
   if state != LaneChangeState.preLaneChange:
     return None
-  direction = meta.laneChangeDirection
-  if direction == LaneChangeDirection.none and CS.leftBlinker != CS.rightBlinker:
-    direction = LaneChangeDirection.left if CS.leftBlinker else LaneChangeDirection.right
+  direction = _target_side(meta, CS)
   if direction == LaneChangeDirection.left:
     return EventName.laneChangeBlocked if CS.leftBlindspot else EventName.preLaneChangeLeft
   if direction == LaneChangeDirection.right:
     return EventName.laneChangeBlocked if CS.rightBlindspot else EventName.preLaneChangeRight
   return None
+
+
+class OvertakeChime:
+  """One prompt per overtake, on the frame its lamp comes on (overtakeState enters signal).
+
+  Keyed on the overtake state, not on the displayed alert, so a blind-spot interruption while signalling
+  (overtakeWaiting -> laneChangeBlocked -> overtakeWaiting) does not chime again.
+  """
+
+  def __init__(self) -> None:
+    self._prev = OvertakeState.off
+
+  def update(self, state, enabled: bool) -> bool:
+    entered = state == OvertakeState.signal and self._prev != OvertakeState.signal
+    self._prev = state
+    return enabled and entered
 
 
 class ExcessiveActuationType(StrEnum):

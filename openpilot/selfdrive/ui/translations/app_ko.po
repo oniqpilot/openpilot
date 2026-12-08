@@ -2607,3 +2607,71 @@ msgstr "정지 요청·미제어"
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Show for manual entry"
 msgstr "직접 입력용 보기"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Left Lane"
+msgstr "추월 · 왼쪽 차로 확인 중"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Right to Cancel"
+msgstr "오른쪽으로 돌리면 취소"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Returning: Checking Right Lane"
+msgstr "복귀 · 오른쪽 차로 확인 중"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer Left to Cancel"
+msgstr "왼쪽으로 돌리면 취소"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake: Checking Lane"
+msgstr "추월 · 옆 차로 확인 중"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steer the Other Way to Cancel"
+msgstr "반대로 돌리면 취소"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Canceled"
+msgstr "추월 취소"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Overtake Stopped"
+msgstr "추월 중단"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Lane Did Not Clear in Time"
+msgstr "시간 안에 차로가 비지 않음"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Approaching from Behind"
+msgstr "뒤에서 차가 다가옴"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead in Target Lane"
+msgstr "옆 차로 앞에 차가 있음"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Road Not Eligible"
+msgstr "추월할 수 없는 도로"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Junction or Crosswalk Ahead"
+msgstr "앞에 교차로 · 횡단보도"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Solid Lane Line"
+msgstr "실선 구간"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Steering Assist Off"
+msgstr "조향 보조 꺼짐"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Keep Your Eyes on the Road"
+msgstr "전방을 주시하세요"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Car Ahead Sped Up"
+msgstr "앞차가 빨라짐"
