@@ -419,6 +419,8 @@ DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAI
 INTERNAL_SESSION_PARAMS = frozenset({
   "DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen", "HioniqPairingUntil",
   "Ioniq9LinkCheckResult", CONNECTION_METHOD_PARAM,
+  # Written only by the Kick lamp test after T1 passes (features/kick_test.py).
+  "OvertakeKickVerified",
 }) | DEVICE_ONLY_PARAMS
 BACKUP_INTERNAL_PARAMS = INTERNAL_SESSION_PARAMS - {CONNECTION_METHOD_PARAM}
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})

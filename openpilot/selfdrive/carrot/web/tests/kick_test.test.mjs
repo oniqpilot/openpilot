@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { STAGES, canVerify, failedChecks, liveText, missingPreflight, resultText } from "../src/entries/kick_test.js";
+
+test("stage list matches the server stages in order", () => {
+  const server = readFileSync(new URL("../../server/services/kick_test.py", import.meta.url), "utf8");
+  const ids = [...server.matchAll(/^ {2}"(\w+)": \("(parked|moving)"/gm)].map((match) => match[1]);
+  assert.deepEqual(STAGES.map((stage) => stage.id), ids);
+});
+
+test("result text and failed checks name what failed with the measured value", () => {
+  assert.equal(resultText(undefined), "아직 안 함");
+  assert.equal(resultText({ passed: true }), "통과");
+  assert.equal(resultText({ passed: false, aborted: "page" }), "중단됨");
+  assert.equal(resultText({ passed: false, checks: [] }), "실패");
+  const result = { passed: false, checks: [
+    { ok: true, label: "켜짐", value: 0.3 },
+    { ok: false, label: "요청 후 0.5초 안에 깜빡이 켜짐", value: 0.62 },
+    { ok: false, label: "CAN 오류 카운터 변화 없음", value: [0, 3, 0] },
+    { ok: false, label: "운전자 레버 입력으로 읽히지 않음", value: null },
+  ] };
+  assert.deepEqual(failedChecks(result), [
+    "요청 후 0.5초 안에 깜빡이 켜짐 (0.62)", "CAN 오류 카운터 변화 없음 (0, 3, 0)", "운전자 레버 입력으로 읽히지 않음",
+  ]);
+  assert.deepEqual(failedChecks({ passed: true, checks: result.checks }), []);
+});
+
+test("a stage stays locked until the server reports every precondition", () => {
+  assert.deepEqual(missingPreflight(null, "parked_left"), ["상태를 불러오는 중"]);
+  const state = { preflight: { parked_left: [{ ok: true, label: "기어 D" }, { ok: false, label: "정차 · 브레이크 밟음" }] } };
+  assert.deepEqual(missingPreflight(state, "parked_left"), ["정차 · 브레이크 밟음"]);
+});
+
+test("live text follows the trial phase", () => {
+  assert.equal(liveText(null), "");
+  assert.match(liveText({ stage: "moving_left", state: "armed", inBand: false }), /시속 30–50km/);
+  assert.match(liveText({ stage: "parked_left", state: "running", elapsed: 3.7, seconds: 16 }), /3초 \/ 16초/);
+  assert.match(liveText({ stage: "parked_lever", state: "running", lever: false }), /레버를 움직이세요/);
+  assert.match(liveText({ stage: "parked_left", state: "settling" }), /꺼짐 확인/);
+});
+
+test("saving needs all stages, no running trial and all three confirmations", () => {
+  const all = { clusterLamp: true, noWarning: true, noDtc: true };
+  assert.equal(canVerify({ complete: true, trial: null }, all), true);
+  assert.equal(canVerify({ complete: false, trial: null }, all), false);
+  assert.equal(canVerify({ complete: true, trial: { stage: "parked_left" } }, all), false);
+  assert.equal(canVerify({ complete: true, trial: null }, { ...all, noDtc: false }), false);
+  assert.equal(canVerify({ complete: true, trial: null }, { clusterLamp: true }), false);
+});
+
+test("page has the stop control and no native dialogs", () => {
+  const html = readFileSync(new URL("../kick-test.html", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/entries/kick_test.js", import.meta.url), "utf8");
+  assert.match(html, /id="stop" type="button"/);
+  assert.doesNotMatch(source, /\b(alert|confirm|prompt)\(/);
+  const tools = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(tools, /href="\/kick-test.html">깜빡이 시험</);
+});

@@ -16,6 +16,20 @@
       "hash": "3ec74a3aeb0aa7d846efe7fb2f7d6935f803ac1be2edf06aa00f8c0b4bd10934"
     },
     {
+      "id": "kick-test.runtime",
+      "kind": "bundle",
+      "source": "src/entries/kick_test.js",
+      "path": "js/generated/kick-test.js",
+      "hash": "6e24d40ed51dc0a1208e200c6c69d10632f59e303007d8e91e3d6f7a0e558aca"
+    },
+    {
+      "id": "kick-test.styles",
+      "kind": "bundle",
+      "source": "src/entries/kick_test.css",
+      "path": "css/generated/kick-test.css",
+      "hash": "06fe9b0f4c623510e47e479f9cbf36ad0bc6989c4e94f5b4c00f161b0d14870d"
+    },
+    {
       "id": "road-camera.runtime",
       "kind": "bundle",
       "source": "src/entries/road_camera.js",
@@ -55,7 +69,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "3904f796bf06a60633027eca3e397804562e0bf0f14f80c920d19eeb1139527a"
+      "hash": "d719a5a9e139b8fdd49d1a849df509ea01f90751755a04f1ba947a2f75cce7d8"
     },
     {
       "id": "tools.runtime",

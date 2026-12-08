@@ -11,6 +11,7 @@ from . import (
   dashcam,
   egpu_model,
   intro,
+  kick_test,
   link_check,
   mapbox_tokens,
   navigation,
@@ -44,6 +45,7 @@ def register_all(app: web.Application) -> None:
   static.register(app)
   intro.register(app)
   link_check.register(app)
+  kick_test.register(app)
   carrot_navi.register(app)
   stream.register(app)
   support_terminal.register(app)

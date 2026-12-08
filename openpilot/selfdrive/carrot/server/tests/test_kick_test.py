@@ -1,0 +1,422 @@
+import asyncio
+from types import SimpleNamespace as NS
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from openpilot.selfdrive.car import kick_lamp_test
+from openpilot.selfdrive.carrot.server.features import kick_test as feature, params as params_feature
+from openpilot.selfdrive.carrot.server.services import kick_test, param_changes
+from openpilot.selfdrive.carrot.server.services import params as params_service
+
+DT = .05
+KPH = 1 / 3.6
+
+
+def snap(t, **changes):
+  base = {
+    "onroad": True, "kick_param": True, "kick_configured": True, "cs_fresh": True, "panda_fresh": True,
+    "can_valid": True, "v": 0., "gear": "drive", "standstill": True, "brake": True, "left": False, "right": False,
+    "drv_dir": 0, "drv_valid": True, "stalk": [0, 0], "lever": False, "lc_state": 0, "can_err": [0, 0, 0],
+    "bus_off": False,
+    "kick": {"time": t, "owner": True, "admitted": True, "ready": True, "driver_valid": True,
+             "request_id": None, "first_sent": None},
+  }
+  base.update(changes)
+  return base
+
+
+class Car:
+  """A synthetic car: the lamp follows the Kick request with a delay, like the cluster and the 0.5 s carState latch."""
+  def __init__(self, controller, *, on_delay=.3, off_delay=.7, place="parked"):
+    self.c = controller
+    self.on_delay, self.off_delay = on_delay, off_delay
+    self.place = place
+    self.lamp_since = self.dark_since = None
+    self.side = None
+    self.kick_id = None
+    self.first_sent = None
+    self.overrides = {}
+
+  def frame(self, t, lamp):
+    if lamp is not None:
+      self.dark_since = None
+      if self.lamp_since is None:
+        self.lamp_since, self.side, self.kick_id, self.first_sent = t, lamp["direction"], lamp["id"], t + .1
+    elif self.lamp_since is not None and self.dark_since is None:
+      self.dark_since, self.kick_id = t, None
+    lit = (self.lamp_since is not None and t - self.lamp_since >= self.on_delay and
+           (self.dark_since is None or t - self.dark_since < self.off_delay))
+    if self.dark_since is not None and not lit:
+      self.lamp_since = None
+    s = snap(t, left=lit and self.side == "left", right=lit and self.side == "right")
+    s["kick"] = {**s["kick"], "request_id": self.kick_id, "first_sent": self.first_sent if self.kick_id else None}
+    if self.place == "moving":
+      s.update(v=40 * KPH, standstill=False, brake=False)
+    for key, value in self.overrides.items():
+      s[key] = value(t) if callable(value) else value
+    return s
+
+  def run(self, start, seconds, token=None):
+    t, lamp = start, self.c.lamp()
+    end = start + seconds
+    while t < end and (self.c.trial is not None or t - start < .2):
+      t = round(t + DT, 3)
+      self.c.heartbeat(t, token)
+      lamp = self.c.step(t, self.frame(t, lamp))
+    return t
+
+
+def start_parked(stage="parked_left", t=100.):
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  ok, error, token = c.start(t, stage, snap(t))
+  assert ok, error
+  return c, token
+
+
+def test_parked_lamp_trial_passes_on_a_healthy_car():
+  c, token = start_parked()
+  assert c.lamp()["direction"] == "left" and c.lamp()["id"].startswith(kick_lamp_test.PREFIX)
+  Car(c).run(100., 25., token)
+  result = c.results["parked_left"]
+  assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
+  values = {ch["key"]: ch["value"] for ch in result["checks"]}
+  # The synthetic car sees the request one frame late, then lights 0.3 s later.
+  assert values["onset"] == pytest.approx(.4, abs=.06)
+  assert values["held"] >= 15.
+  assert values["off"] == pytest.approx(.8, abs=.06)
+  assert result["split"]["sent"] == pytest.approx(.15, abs=.06)
+  assert c.trial is None and c.lamp() is None
+
+
+@pytest.mark.parametrize("fault, failed", [
+  ({"on_delay": .8}, "onset"),                                       # cluster too slow
+  ({"off_delay": 1.4}, "off"),                                       # lamp lingers after release
+  ({"overrides": {"drv_dir": lambda t: 1 if 103 < t < 103.2 else 0}}, "driver"),  # read as a driver
+  ({"overrides": {"drv_valid": False}}, "driver"),                   # lever cannot be judged
+  ({"overrides": {"lc_state": lambda t: 1 if t > 104 else 0}}, "desire"),
+  ({"overrides": {"can_err": lambda t: [0, 3 if t > 105 else 0, 0]}}, "can"),
+  ({"overrides": {"right": lambda t: 106 < t < 106.1}}, "opposite"),
+])
+def test_parked_lamp_trial_fails_each_criterion(fault, failed):
+  c, token = start_parked()
+  car = Car(c, **{k: v for k, v in fault.items() if k != "overrides"})
+  car.overrides = fault.get("overrides", {})
+  car.run(100., 25., token)
+  result = c.results["parked_left"]
+  assert not result["passed"]
+  assert [ch["key"] for ch in result["checks"] if not ch["ok"]] == [failed]
+
+
+def test_dropped_lamp_fails_the_hold():
+  c, token = start_parked()
+  car = Car(c)
+  car.overrides = {"left": lambda t: car.lamp_since is not None and t - car.lamp_since >= .3 and not 107 < t < 108}
+  car.run(100., 25., token)
+  checks = {ch["key"]: ch for ch in c.results["parked_left"]["checks"]}
+  assert not checks["held"]["ok"] and checks["held"]["value"] < 15
+
+
+def test_lost_heartbeat_releases_the_lamp_and_records_an_abort():
+  c, token = start_parked()
+  car = Car(c)
+  lamp = c.lamp()
+  t = 100.
+  for _ in range(40):
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+  assert lamp is not None
+  # Another client beating without the token does not keep the lamp alive.
+  for _ in range(20):
+    t = round(t + DT, 3)
+    c.heartbeat(t, "someone-else")
+    lamp = c.step(t, car.frame(t, lamp))
+  assert lamp is None and c.trial is None
+  assert c.results["parked_left"] == {**c.results["parked_left"], "passed": False, "aborted": "page"}
+
+
+@pytest.mark.parametrize("change, reason", [
+  ({"brake": False}, "moved"),
+  ({"v": .5}, "moved"),
+  ({"gear": "park"}, "gear"),
+  ({"cs_fresh": False}, "signals"),
+])
+def test_parked_trial_aborts_when_the_car_is_not_held(change, reason):
+  c, token = start_parked()
+  car = Car(c)
+  [(key, value)] = change.items()
+  car.overrides = {key: lambda t: value if t > 102 else snap(t)[key]}
+  car.run(100., 25., token)
+  assert c.results["parked_left"]["aborted"] == reason
+  assert c.lamp() is None
+
+
+@pytest.mark.parametrize("change, missing", [
+  ({"kick_configured": False}, "kick_configured"),
+  ({"kick_param": False}, "kick_param"),
+  ({"brake": False}, "parked"),
+  ({"gear": "park"}, "gear"),
+  ({"left": True}, "lamps_off"),
+  ({"drv_dir": 2}, "lever_neutral"),
+  ({"kick": None}, "kick_ready"),
+  ({"lc_state": None}, "signals"),
+])
+def test_start_refuses_unless_every_precondition_holds(change, missing):
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  s = snap(100., **change)
+  assert [ch["key"] for ch in kick_test.preflight("parked_left", s) if not ch["ok"]][:1] == [missing]
+  ok, error, token = c.start(100., "parked_left", s)
+  assert not ok and token is None and c.trial is None and error.startswith("준비가 안 됐습니다")
+
+
+def test_unknown_stage_and_second_trial_are_refused():
+  c, _ = start_parked()
+  assert c.start(100.1, "parked_right", snap(100.1))[0] is False
+  assert kick_test.Controller().start(100., "overtake", snap(100.))[0] is False
+
+
+def test_moving_trial_waits_for_the_band_then_runs_untouched():
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  ok, _, token = c.start(100., "moving_right", snap(100., v=10 * KPH, standstill=False, brake=False))
+  assert ok and c.trial.state == "armed" and c.lamp() is None
+  car = Car(c, place="moving")
+  speed = {"v": lambda t: 20 * KPH if t < 110 else 40 * KPH}
+  car.overrides = speed
+  t, lamp = 100., None
+  while t < 111.9:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+  assert lamp is None and c.trial.state == "armed"   # in band for < 2 s
+  while c.trial is not None and t < 140:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+  result = c.results["moving_right"]
+  assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
+
+
+def test_moving_trial_aborts_outside_the_speed_window():
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  _, _, token = c.start(100., "moving_left", snap(100., v=40 * KPH))
+  car = Car(c, place="moving")
+  car.overrides = {"v": lambda t: 40 * KPH if t < 106 else 65 * KPH}
+  car.run(100., 30., token)
+  assert c.results["moving_left"]["aborted"] == "speed"
+
+
+def lever_run(c, token, *, lever_at=102., yield_delay=.1, resume=False):
+  car = Car(c)
+  t, lamp = 100., c.lamp()
+  pressed_until = None if lever_at is None else lever_at + .4
+  while c.trial is not None and t < 120:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    s = car.frame(t, lamp)
+    if lever_at is not None and lever_at <= t < pressed_until:
+      s["drv_dir"], s["lever"] = 2, True
+      s["right"] = True   # the stock lamp follows the driver
+    if lever_at is not None and t >= lever_at + yield_delay:
+      s["kick"] = {**s["kick"], "request_id": c.trial.lamp_id if resume and t > lever_at + 1 else None, "time": t}
+    lamp = c.step(t, s)
+  return c.results["parked_lever"]
+
+
+def test_lever_trial_passes_when_kick_yields_fast():
+  c, token = start_parked("parked_lever")
+  result = lever_run(c, token)
+  assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
+
+
+@pytest.mark.parametrize("kwargs, failed", [
+  ({"yield_delay": .5}, {"yield"}),
+  ({"lever_at": None}, {"lever", "yield", "no_resume"}),
+])
+def test_lever_trial_fails_slow_or_missing_yield(kwargs, failed):
+  c, token = start_parked("parked_lever")
+  result = lever_run(c, token, **kwargs)
+  assert not result["passed"]
+  assert {ch["key"] for ch in result["checks"] if not ch["ok"]} == failed
+
+
+def test_verification_needs_every_stage_on_this_car():
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  passed = {"passed": True, "checks": [], "fingerprint": "HYUNDAI_IONIQ_9"}
+  c.results = {stage: dict(passed) for stage in kick_test.STAGES if not stage.startswith("moving")}
+  assert c.verification() == {"complete": False, "missing": ["moving_left", "moving_right"]}
+  c.results.update({stage: dict(passed) for stage in kick_test.STAGES})
+  assert c.verification()["complete"]
+  c.results["moving_left"]["fingerprint"] = "KIA_EV9"
+  assert c.verification()["missing"] == ["moving_left"]
+  c.fingerprint = ""
+  assert not c.verification()["complete"]
+
+
+def test_store_round_trip_keeps_only_known_stages(tmp_path):
+  store = kick_test.Store(str(tmp_path / "state" / "kick.json"))
+  assert store.load() == {}
+  store.save({"parked_left": {"passed": True}, "bogus": {"passed": True}})
+  assert store.load() == {"parked_left": {"passed": True}}
+
+
+def test_snapshot_treats_stale_inputs_as_unknown():
+  cs = NS(canValid=True, vEgo=1., gearShifter="drive", standstill=False, brakePressed=True, leftBlinker=True,
+          rightBlinker=False, turnSignalDriverDirection=0, turnSignalDriverValid=True, leftBlinkerStalkCount=3,
+          rightBlinkerStalkCount=4, blinkerLever=False)
+  state = NS(totalErrorCnt=7, busOff=False)
+  panda = NS(canState0=state, canState1=state, canState2=state)
+  model = NS(meta=NS(laneChangeState=NS(raw=0)))
+  services = {"carState": cs, "modelV2": model, "pandaStates": [panda]}
+  class SM(NS):
+    def __getitem__(self, key):
+      return services[key]
+  sm = SM(valid=dict.fromkeys(services, True), alive=dict.fromkeys(services, True),
+          recv_time={"carState": 9.9, "modelV2": 9.0, "pandaStates": 9.9})
+  s = kick_test.snapshot(sm, 10., kick_status={"time": 9.0}, onroad=True, kick_param=True, configured=True)
+  assert s["left"] is True and s["stalk"] == [3, 4] and s["can_err"] == [7, 7, 7]
+  assert "lc_state" not in s and "kick" not in s     # model and card status are stale
+
+
+class FakeParams:
+  def __init__(self, **values):
+    self.values = {"OvertakeKickVerified": False, **values}
+
+  def get_bool(self, key):
+    return bool(self.values.get(key, False))
+
+  def put_bool(self, key, value):
+    self.values[key] = bool(value)
+
+  def get(self, key):
+    return self.values.get(key)
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+  monkeypatch.setattr(param_changes, "CARROT_PARAM_CHANGES_PATH", str(tmp_path / "param-changes.jsonl"))
+  writes = []
+  fake = FakeParams()
+  rt = feature.Runtime(clock=lambda: 100., store=kick_test.Store(str(tmp_path / "kick.json")),
+                       read=lambda path, default=None: default, write=lambda path, value: writes.append(value),
+                       remove=lambda path: writes.append(None), params=fake)
+  rt.ensure_running = lambda: None
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: {"onroad": True, "kick_param": True,
+                                                                     "configured": True, "fingerprint": "HYUNDAI_IONIQ_9"})
+  return rt, fake, writes
+
+
+def client_for(rt):
+  app = web.Application()
+  feature.register(app, rt)
+  params_feature.register(app)
+  return TestClient(TestServer(app))
+
+
+def run(coro):
+  return asyncio.run(coro)
+
+
+def test_http_refuses_cross_site_and_non_json(runtime):
+  rt, _, _ = runtime
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left"}, headers={"Origin": "http://evil.example"})
+      assert r.status == 403
+      r = await client.post("/api/kick_test/start", data="stage=parked_left",
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+      assert r.status == 415
+      r = await client.post("/api/kick_test/heartbeat", json=[1])
+      assert r.status == 400
+  run(go())
+
+
+def test_http_start_needs_preflight_and_verify_needs_all_stages(runtime):
+  rt, fake, _ = runtime
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left"})
+      assert r.status == 409          # no device snapshot yet: nothing is known, nothing starts
+      rt.snap = snap(100.)
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left"})
+      body = await r.json()
+      assert r.status == 200 and body["token"] and body["trial"]["stage"] == "parked_left"
+      r = await client.post("/api/kick_test/stop", json={})
+      assert (await r.json())["trial"] is None
+      confirm = {"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)}
+      r = await client.post("/api/kick_test/verify", json=confirm)
+      assert r.status == 409 and fake.values["OvertakeKickVerified"] is False
+      passed = {"passed": True, "checks": [], "fingerprint": "HYUNDAI_IONIQ_9"}
+      rt.controller.results = {stage: dict(passed) for stage in kick_test.STAGES}
+      r = await client.post("/api/kick_test/verify", json={"confirmations": {**confirm["confirmations"], "noDtc": False}})
+      assert r.status == 400 and fake.values["OvertakeKickVerified"] is False
+      r = await client.post("/api/kick_test/verify", json=confirm)
+      assert r.status == 200 and (await r.json())["verified"] is True
+      assert fake.values["OvertakeKickVerified"] is True
+      r = await client.post("/api/kick_test/reset", json={})
+      assert r.status == 200 and fake.values["OvertakeKickVerified"] is False
+      assert rt.controller.results == {} and rt.store.load() == {}
+  run(go())
+
+
+def test_verify_refuses_results_from_another_car(runtime, monkeypatch):
+  rt, fake, _ = runtime
+  passed = {"passed": True, "checks": [], "fingerprint": "HYUNDAI_IONIQ_9"}
+  rt.controller.results = {stage: dict(passed) for stage in kick_test.STAGES}
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: {"onroad": True, "kick_param": True,
+                                                                     "configured": True, "fingerprint": "KIA_EV9"})
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      assert r.status == 409
+  run(go())
+  assert fake.values["OvertakeKickVerified"] is False
+
+
+def test_tick_renews_the_request_file_and_removes_it_when_unwatched(runtime):
+  rt, _, writes = runtime
+  clock = [100.]
+  rt.clock = lambda: clock[0]
+  sm = NS(update=lambda timeout: None)
+  feature_snapshot = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    rt.controller.heartbeat(100.)
+    rt.tick(sm)
+    assert writes[-1] == {"renewed": 100., "lamp": None}
+    ok, _, token = rt.controller.start(100., "parked_left", snap(100.))
+    assert ok
+    clock[0] = 100.05
+    rt.controller.heartbeat(100.05, token)
+    rt.tick(sm)
+    assert writes[-1]["lamp"]["direction"] == "left" and writes[-1]["renewed"] == 100.05
+    rt.controller.stop(100.1)
+    clock[0] = 110.
+    rt.tick(sm)
+    assert writes[-1] is None
+  finally:
+    kick_test.snapshot = feature_snapshot
+
+
+@pytest.mark.parametrize("path", ["/api/param_set", "/api/params_set"])
+def test_generic_param_write_refuses_the_verification_flag(runtime, path):
+  rt, _, _ = runtime
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post(path, json={"name": "OvertakeKickVerified", "value": 1})
+      return r.status
+  status = run(go())
+  assert status in (403, 404, 405)
+  assert "OvertakeKickVerified" in params_service.INTERNAL_SESSION_PARAMS
+
+
+def test_service_write_restore_and_backup_paths_refuse_the_verification_flag():
+  with pytest.raises(ValueError):
+    params_service.set_param_value("OvertakeKickVerified", 1)
+  assert "OvertakeKickVerified" in params_service.BACKUP_INTERNAL_PARAMS
+  assert "OvertakeKickVerified" not in params_service.filter_param_backup_values({"OvertakeKickVerified": 1, "SteerRatio": 1})
