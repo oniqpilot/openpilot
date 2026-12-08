@@ -270,7 +270,7 @@ def test_event_log_appends_and_mirrors_cloudlog(tmp_path):
   assert [json.loads(x)['id'] for x in lines] == ['1-overtake', '2-overtake']
   first = json.loads(lines[0])
   assert first['route'] == '0000004c--a1b2c3d4e5' and first['wall_time'] and first['v'] == 1
-  assert logged[0][0] == 'overtakeEvent' and logged[0][1]['id'] == '1-overtake'
+  assert logged[0][0] == 'overtakeEvent' and logged[0][1]['id'] == '1-overtake' and logged[0][1]['t']['end'] == 0.0
 
 
 def test_cloudlog_copy_has_no_route_time_or_place(tmp_path):
@@ -288,6 +288,22 @@ def test_cloudlog_copy_has_no_route_time_or_place(tmp_path):
     assert key not in text
   assert logged[0]['ctx_armed'] == {'v_ego': 25.} and logged[0]['outcome'] == 'aborted'
 
+
+
+def test_cloudlog_copy_has_no_monotonic_timestamps(tmp_path):
+  """Exact logMonoTime values would match the recorded carState frames of the drive: the cloud copy keeps only the
+  phase times relative to arming (0.1 s), and the event id is random."""
+  logged = []
+  log = io.EventLog(directory=str(tmp_path), cloudlog_event=lambda name, **kw: logged.append(kw), threaded=False)
+  e = event(1)
+  e['id'] = 'a3f09c1e5b7d2468'
+  e['t'] = {'armed': 123_456_789_012, 'signal': 124_756_789_012, 'start': None, 'crossing': None, 'end': 129_356_789_012}
+  log(e)
+  local = json.loads((tmp_path / 'events.jsonl').read_text().splitlines()[0])
+  assert local['t']['armed'] == 123_456_789_012  # the device-local file keeps them for the drive review (ticket 6)
+  cloud = logged[0]
+  assert cloud['t'] == {'armed': 0.0, 'signal': 1.3, 'start': None, 'crossing': None, 'end': 5.9}
+  assert '123456' not in json.dumps(cloud) and cloud['id'] == 'a3f09c1e5b7d2468'
 
 def test_event_log_rotates_at_cap_without_rewriting(tmp_path):
   log = io.EventLog(directory=str(tmp_path), cap=600, threaded=False)

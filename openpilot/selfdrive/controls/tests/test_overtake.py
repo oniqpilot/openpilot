@@ -468,3 +468,15 @@ class TestTrace:
     a, dh = OvertakeAssist(), FakeDH()
     t, hist = run(a, dh, 0., 120., make=lambda now, **kw: replace(OvertakeInputs(now=now), enabled=True))
     assert first(hist, S.armed) is None
+
+
+def test_event_id_is_random_not_a_timestamp():
+  events = []
+  a, dh = OvertakeAssist(sink=events.append), FakeDH()
+  t, _ = run(a, dh, 0., 61., lead=Lead(False))
+  for _ in range(2):
+    t = until(a, dh, t, lambda: a.state == S.passing)
+    t, _ = run(a, dh, t, ot.COOLDOWN_OVERTAKE_S + 5., lead=Lead(False))
+  assert len(events) == 2 and events[0]['id'] != events[1]['id']
+  for e in events:
+    assert str(e['t']['armed'] // 1000) not in e['id'] and len(e['id']) == 16

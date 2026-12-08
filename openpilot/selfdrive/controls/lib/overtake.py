@@ -13,6 +13,7 @@ Ownership split:
 Everything unknown, stale or non-finite fails closed. Ticks at the modeld rate (DT_MDL, 20 Hz).
 """
 import math
+import secrets
 from dataclasses import dataclass, field
 
 from openpilot.cereal import log
@@ -506,7 +507,8 @@ class OvertakeAssist:
     self.cancel = TorqueCancel(left=True)
     self.crossed = False
     self.event = {
-      'v': 1, 'id': f'{i.mono_ns}-overtake', 'road_class': 'highway', 'route': None,
+      # A random id: one built from the timestamp would tie the cloud copy to the drive's recorded frames.
+      'v': 1, 'id': secrets.token_hex(8), 'road_class': 'highway', 'route': None,
       't': {'armed': i.mono_ns or None, 'signal': None, 'start': None, 'crossing': None, 'end': None},
       'ctx_armed': self.context(i), 'ctx_start': None, 'outcome': None, 'cancel': None, 'abort_reason': None,
       'brake_during': False, 'near_miss': {'bsd': False, 'zone': False, 'min_rear_d': None}, 'wall_time': None,

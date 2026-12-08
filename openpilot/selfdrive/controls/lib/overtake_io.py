@@ -240,6 +240,23 @@ def cloud_copy(value):
   return value
 
 
+def relative_phases(t):
+  """Phase times (logMonoTime ns) as seconds after arming, 0.1 s. The exact values would match the drive's recorded
+  carState frames, so they stay in the local file only."""
+  if not isinstance(t, dict):
+    return None
+  armed = t.get('armed')
+  def rel(v):
+    return round((v - armed) / 1e9, 1) if isinstance(v, int) and isinstance(armed, int) and armed > 0 else None
+  return {k: rel(v) for k, v in t.items()}
+
+
+def cloud_event(event):
+  copy = cloud_copy(event)
+  copy['t'] = relative_phases(event.get('t'))
+  return copy
+
+
 class EventLog:
   """Append one JSON line per finished event (ticket 6 schema), off the model loop.
 
@@ -248,8 +265,9 @@ class EventLog:
 
   Privacy, by design: the local file keeps the route ID, the wall-clock time and the coarse position cell
   (ctx_*.place, ~100 m). It is device-local and user-owned; the owner's own NAS feedback loop (ticket 6) needs them
-  to find the drive and the spot again. Nothing that identifies a drive, a time of day or a place leaves the device:
-  the cloudlog copy goes through cloud_copy(), which strips LOCAL_ONLY_KEYS at any depth.
+  to find the drive and the spot again, and so do the exact phase times (t.*, logMonoTime). Nothing that identifies a
+  drive, a time of day or a place leaves the device: the cloudlog copy goes through cloud_event(), which strips
+  LOCAL_ONLY_KEYS at any depth and keeps the phase times only relative to arming. The event id is random.
   """
   def __init__(self, directory=EVENTS_DIR, route=lambda: None, cloudlog_event=None, cap=EVENTS_CAP_BYTES, threaded=True):
     self.directory, self.route, self.cloudlog_event, self.cap = directory, route, cloudlog_event, cap
@@ -268,7 +286,7 @@ class EventLog:
     event['wall_time'] = datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
     if self.cloudlog_event is not None:
       try:
-        self.cloudlog_event('overtakeEvent', **cloud_copy(event))
+        self.cloudlog_event('overtakeEvent', **cloud_event(event))
       except Exception:
         pass
     if self.thread is None:
