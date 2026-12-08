@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { STAGES, canVerify, failedChecks, liveText, missingPreflight, resultText } from "../src/entries/kick_test.js";
+import { STAGES, canVerify, createHeartbeat, failedChecks, liveText, missingPreflight, resultText } from "../src/entries/kick_test.js";
 
 test("stage list matches the server stages in order", () => {
   const server = readFileSync(new URL("../../server/services/kick_test.py", import.meta.url), "utf8");
@@ -17,12 +17,12 @@ test("result text and failed checks name what failed with the measured value", (
   assert.equal(resultText({ passed: false, checks: [] }), "실패");
   const result = { passed: false, checks: [
     { ok: true, label: "켜짐", value: 0.3 },
-    { ok: false, label: "요청 후 0.5초 안에 깜빡이 켜짐", value: 0.62 },
+    { ok: false, label: "요청 후 1초 안에 깜빡이 켜짐", value: 0.62 },
     { ok: false, label: "CAN 오류 카운터 변화 없음", value: [0, 3, 0] },
     { ok: false, label: "운전자 레버 입력으로 읽히지 않음", value: null },
   ] };
   assert.deepEqual(failedChecks(result), [
-    "요청 후 0.5초 안에 깜빡이 켜짐 (0.62)", "CAN 오류 카운터 변화 없음 (0, 3, 0)", "운전자 레버 입력으로 읽히지 않음",
+    "요청 후 1초 안에 깜빡이 켜짐 (0.62)", "CAN 오류 카운터 변화 없음 (0, 3, 0)", "운전자 레버 입력으로 읽히지 않음",
   ]);
   assert.deepEqual(failedChecks({ passed: true, checks: result.checks }), []);
 });
@@ -39,6 +39,75 @@ test("live text follows the trial phase", () => {
   assert.match(liveText({ stage: "parked_left", state: "running", elapsed: 3.7, seconds: 16 }), /3초 \/ 16초/);
   assert.match(liveText({ stage: "parked_lever", state: "running", lever: false }), /레버를 움직이세요/);
   assert.match(liveText({ stage: "parked_left", state: "settling" }), /꺼짐 확인/);
+});
+
+function heartbeatRig({ hidden = false, token = null, reply = { trial: null } } = {}) {
+  const rig = { hidden, token, posts: [], states: [], errors: [], reply };
+  rig.tick = createHeartbeat({
+    post: async (url, body) => {
+      rig.posts.push({ url, body });
+      if (rig.beforeReply) rig.beforeReply();
+      if (rig.reply instanceof Error) throw rig.reply;
+      return rig.reply;
+    },
+    isHidden: () => rig.hidden,
+    getToken: () => rig.token,
+    setToken: (value) => { rig.token = value; },
+    onState: (state) => rig.states.push(state),
+    onError: (err) => rig.errors.push(err),
+  });
+  return rig;
+}
+
+test("heartbeat stops carrying the token while the page is hidden", async () => {
+  const rig = heartbeatRig({ hidden: true, token: "t1", reply: { trial: { stage: "parked_left" } } });
+  assert.equal(await rig.tick(), false);
+  assert.deepEqual(rig.posts, []);                    // hidden: nothing sent, the server lease runs out
+  rig.hidden = false;
+  assert.equal(await rig.tick(), true);
+  assert.deepEqual(rig.posts, [{ url: "/api/kick_test/heartbeat", body: { token: "t1" } }]);
+  assert.equal(rig.token, "t1");
+});
+
+test("heartbeat without a token only watches", async () => {
+  const rig = heartbeatRig();
+  assert.equal(await rig.tick(), true);
+  assert.deepEqual(rig.posts[0].body, {});
+  assert.equal(rig.states.length, 1);
+});
+
+test("heartbeat drops the token once the server reports no trial", async () => {
+  const rig = heartbeatRig({ token: "t1", reply: { trial: null } });
+  await rig.tick();
+  assert.equal(rig.token, null);
+  rig.reply = { trial: null };
+  await rig.tick();
+  assert.deepEqual(rig.posts[1].body, {});            // the ended trial's token is never resent
+});
+
+test("heartbeat ignores a reply that raced a new start", async () => {
+  const rig = heartbeatRig({ token: "old", reply: { trial: null } });
+  rig.beforeReply = () => { rig.token = "new"; };      // start answered while this beat was in flight
+  assert.equal(await rig.tick(), false);
+  assert.equal(rig.token, "new");
+  assert.deepEqual(rig.states, []);
+});
+
+test("heartbeat never overlaps itself and reports a lost connection", async () => {
+  const rig = heartbeatRig({ reply: new Error("offline") });
+  const [first, second] = await Promise.all([rig.tick(), rig.tick()]);
+  assert.deepEqual([first, second], [false, false]);
+  assert.equal(rig.posts.length, 1);
+  assert.equal(rig.errors.length, 1);
+});
+
+test("stage rows are built once and updated in place", () => {
+  const source = readFileSync(new URL("../src/entries/kick_test.js", import.meta.url), "utf8");
+  const start = source.indexOf("function renderStages(");
+  assert.ok(start > 0);
+  const body = source.slice(start, source.indexOf("\n  function ", start + 1));
+  assert.match(body, /views\.get\(/);                               // reuses the rows built once
+  assert.doesNotMatch(body, /createElement\("(h3|button)"\)/);      // rows and buttons are not rebuilt per render
 });
 
 test("saving needs all stages, no running trial and all three confirmations", () => {

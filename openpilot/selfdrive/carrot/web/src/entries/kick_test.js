@@ -3,11 +3,37 @@ export const STAGES = [
   { id: "parked_right", place: "parked", title: "오른쪽 깜빡이", action: "오른쪽 켜기" },
   { id: "parked_lever", place: "parked", title: "레버가 이기는지",
     action: "왼쪽 켜고 레버 시험", hint: "깜빡이가 켜지면 레버를 아무 쪽으로나 한 번 움직이세요." },
-  { id: "moving_left", place: "moving", title: "주행 중 왼쪽", action: "왼쪽 대기" },
-  { id: "moving_right", place: "moving", title: "주행 중 오른쪽", action: "오른쪽 대기" },
+  { id: "moving_left", place: "moving", title: "주행 중 왼쪽", action: "왼쪽 시작" },
+  { id: "moving_right", place: "moving", title: "주행 중 오른쪽", action: "오른쪽 시작" },
 ];
 
-const HEARTBEAT_MS = 250;
+export const HEARTBEAT_MS = 250;
+
+/**
+ * The page's dead-man signal. A hidden page sends nothing, so the server stops renewing the
+ * lamp and card drops it when the lease runs out. A reply from before a start or stop
+ * (token changed meanwhile) is stale and ignored.
+ */
+export function createHeartbeat({ post, isHidden, getToken, setToken, onState, onError }) {
+  let beating = false;
+  return async function tick() {
+    if (beating || isHidden()) return false;
+    beating = true;
+    const sent = getToken();
+    try {
+      const reply = await post("/api/kick_test/heartbeat", sent ? { token: sent } : {});
+      if (getToken() !== sent) return false;
+      if (!reply.trial && sent) setToken(null);
+      onState(reply);
+      return true;
+    } catch (err) {
+      onError(err);
+      return false;
+    } finally {
+      beating = false;
+    }
+  };
+}
 
 export function resultText(result) {
   if (!result) return "아직 안 함";
@@ -32,7 +58,7 @@ export function liveText(trial) {
   if (!trial) return "";
   const stage = STAGES.find((item) => item.id === trial.stage);
   const name = stage ? stage.title : trial.stage;
-  if (trial.state === "armed") return trial.inBand ? `${name}: 속도 확인됨, 곧 켭니다` : `${name}: 시속 30–50km로 달리면 켜집니다`;
+  if (trial.state === "armed") return trial.inBand ? `${name}: 속도 확인됨, 곧 켭니다` : `${name}: 시속 30–50km를 유지하세요`;
   if (trial.state === "settling") return `${name}: 꺼짐 확인 중`;
   if (trial.stage === "parked_lever") return trial.lever ? `${name}: 레버 감지, 확인 중` : `${name}: 깜빡이가 켜지면 레버를 움직이세요`;
   return `${name}: 켜는 중 ${Math.floor(trial.elapsed)}초 / ${trial.seconds}초`;
@@ -50,7 +76,6 @@ function init() {
   let state = null;
   let token = null;
   let busy = false;
-  let beating = false;
 
   async function post(path, body) {
     const response = await fetch(path, {
@@ -69,49 +94,46 @@ function init() {
     return Object.fromEntries(confirmBoxes.map((box) => [box.dataset.confirm, box.checked]));
   }
 
+  // Built once; later renders only change text and state, so focus and keyboard navigation survive.
+  const views = new Map();
+  for (const list of document.querySelectorAll(".stages")) {
+    for (const stage of STAGES.filter((item) => item.place === list.dataset.place)) {
+      const item = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "stage-head";
+      const title = Object.assign(document.createElement("h3"), { textContent: stage.title });
+      const badge = Object.assign(document.createElement("span"), { className: "badge" });
+      head.append(title, badge);
+      item.append(head);
+      if (stage.hint) item.append(Object.assign(document.createElement("p"), { className: "secondary", textContent: stage.hint }));
+      const failed = Object.assign(document.createElement("ul"), { className: "failed", hidden: true });
+      const button = Object.assign(document.createElement("button"), { type: "button", textContent: stage.action });
+      button.addEventListener("click", () => start(stage.id));
+      const why = Object.assign(document.createElement("p"), { className: "secondary small", hidden: true });
+      item.append(failed, button, why);
+      list.append(item);
+      views.set(stage.id, { badge, failed, button, why, failedText: "" });
+    }
+  }
+
   function renderStages() {
-    for (const list of document.querySelectorAll(".stages")) {
-      list.replaceChildren(...STAGES.filter((stage) => stage.place === list.dataset.place).map((stage) => {
-        const result = state?.results?.[stage.id];
-        const item = document.createElement("li");
-        const head = document.createElement("div");
-        head.className = "stage-head";
-        const title = document.createElement("h3");
-        title.textContent = stage.title;
-        const badge = document.createElement("span");
-        badge.className = "badge";
-        badge.dataset.state = result ? (result.passed ? "pass" : "fail") : "none";
-        badge.textContent = resultText(result);
-        head.append(title, badge);
-        item.append(head);
-        if (stage.hint) {
-          const hint = document.createElement("p");
-          hint.className = "secondary";
-          hint.textContent = stage.hint;
-          item.append(hint);
-        }
-        const failed = failedChecks(result);
-        if (failed.length) {
-          const list = document.createElement("ul");
-          list.className = "failed";
-          list.replaceChildren(...failed.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
-          item.append(list);
-        }
-        const missing = missingPreflight(state, stage.id);
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = stage.action;
-        button.disabled = busy || Boolean(state?.trial) || missing.length > 0;
-        button.addEventListener("click", () => start(stage.id));
-        item.append(button);
-        if (missing.length && !state?.trial) {
-          const why = document.createElement("p");
-          why.className = "secondary small";
-          why.textContent = `준비 필요: ${missing.join(", ")}`;
-          item.append(why);
-        }
-        return item;
-      }));
+    for (const stage of STAGES) {
+      const view = views.get(stage.id);
+      const result = state?.results?.[stage.id];
+      view.badge.dataset.state = result ? (result.passed ? "pass" : "fail") : "none";
+      view.badge.textContent = resultText(result);
+      const failed = failedChecks(result);
+      const failedText = failed.join("\n");
+      if (failedText !== view.failedText) {
+        view.failed.replaceChildren(...failed.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+        view.failedText = failedText;
+      }
+      view.failed.hidden = failed.length === 0;
+      const missing = missingPreflight(state, stage.id);
+      view.button.disabled = busy || Boolean(state?.trial) || missing.length > 0;
+      const why = missing.length && !state?.trial ? `준비 필요: ${missing.join(", ")}` : "";
+      if (view.why.textContent !== why) view.why.textContent = why;
+      view.why.hidden = !why;
     }
   }
 
@@ -136,23 +158,17 @@ function init() {
     renderStages();
   }
 
-  async function beat() {
-    if (beating) return;
-    beating = true;
-    try {
-      // Always carry the token: a reply sent before start may land after it and show no trial.
-      const sent = token;
-      const reply = await post("/api/kick_test/heartbeat", sent ? { token: sent } : {});
-      if (token !== sent) return;   // a start or stop replaced the token meanwhile; this reply is stale
-      state = reply;
-      if (!state.trial && sent) token = null;
-    } catch {
+  const beat = createHeartbeat({
+    post,
+    isHidden: () => document.hidden,
+    getToken: () => token,
+    setToken: (value) => { token = value; },
+    onState: (reply) => { state = reply; render(); },
+    onError: () => {
       notice.textContent = "기기와 연결이 끊겼습니다. 깜빡이는 2초 안에 저절로 꺼집니다.";
-    } finally {
-      beating = false;
       render();
-    }
-  }
+    },
+  });
 
   async function run(action) {
     if (busy) return;
@@ -171,7 +187,7 @@ function init() {
 
   function start(stage) {
     return run(async () => {
-      const reply = await post("/api/kick_test/start", { stage });
+      const reply = await post("/api/kick_test/start", { stage, nonce: state?.nonce });
       token = reply.token;
       state = reply;
     });
@@ -196,9 +212,9 @@ function init() {
     notice.textContent = "시험 기록을 지웠습니다. 추월 보조는 다시 잠깁니다.";
   }));
   confirmBoxes.forEach((box) => box.addEventListener("change", render));
-  // A hidden page stops beating, so the lamp releases by itself.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) void beat(); });
-  setInterval(() => { if (!document.hidden) void beat(); }, HEARTBEAT_MS);
+  document.addEventListener("visibilitychange", () => { void beat(); });
+  setInterval(() => { void beat(); }, HEARTBEAT_MS);
+  render();
   void beat();
 }
 

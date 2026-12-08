@@ -2,14 +2,21 @@
 
 The page beats every 250 ms. The sampler renews the short-lease request file
 card reads only while that beat is fresh, so a closed tab, a dead phone or a
-stopped server releases the lamp within about a second. Stopping is always
+stopped server releases the lamp within about two seconds. Stopping is always
 allowed from any same-origin client; keeping a lamp lit needs the token of the
 client that started it.
+
+The web console has no login by design (LAN/Tailscale). Starting a trial
+therefore rests on the physical state of the car: every start needs a fresh
+sample showing D + standstill + brake held (parked) or 30-50 km/h (moving),
+plus a single-use nonce from a recent heartbeat of a page that is open now.
+OvertakeKickVerified is bound to the car fingerprint it was granted for.
 """
 from __future__ import annotations
 
 import logging
 import os
+import secrets
 import threading
 import time
 
@@ -26,6 +33,9 @@ STORE_PATH = os.path.join(CARROT_STATE_DIR, "kick_lamp_test.json")
 RENEW = .2
 TICK = .05
 SNAP_MAX_AGE = .3
+NONCE_SECONDS = 10.
+NONCE_MAX = 8
+GUARD_PERIOD = 5.
 log = logging.getLogger(__name__)
 
 
@@ -49,6 +59,8 @@ class Runtime:
     self.written_lamp = None
     self.file_live = False
     self.thread: threading.Thread | None = None
+    self.nonces: dict[str, float] = {}
+    self.guarded_at = -1e9
 
   def ensure_running(self) -> None:
     with self.lock:
@@ -65,6 +77,9 @@ class Runtime:
           watched = self.controller.watched(now)
         if not watched:
           self._release_file()
+          if now - self.guarded_at >= GUARD_PERIOD:
+            self.guarded_at = now
+            self.guard(self._vehicle(now))
           time.sleep(.25)
           continue
         if sm is None:
@@ -96,22 +111,57 @@ class Runtime:
       self.snap, self.snap_at = snap, now
       lamp = self.controller.step(now, snap)
       watched = self.controller.watched(now)
-      changed, self.controller.changed = self.controller.changed, False
-      revoke, self.controller.revoke = self.controller.revoke, False
+      changed, revoke = self.controller.changed, self.controller.revoke
       results = dict(self.controller.results)
-    if revoke and read_verified(self.params):
+    if revoke:
       # A real failure after verification withdraws it; the page then shows the lock again.
-      _write_verified(self.params, False)
-    if changed:
-      try:
-        self.store.save(results)
-      except OSError:
-        log.exception("kick lamp test store")
+      if self._persist(results, verified="") and _write_verified(self.params, False):
+        with self.lock:
+          self.controller.revoke = self.controller.changed = False
+    elif changed and self._persist(results):
+      with self.lock:
+        self.controller.changed = False   # a failed save retries on the next tick
+    if now - self.guarded_at >= GUARD_PERIOD:
+      self.guarded_at = now
+      self.guard(vehicle)
     if watched and (lamp != self.written_lamp or now - self.written_at >= RENEW):
       self.write(kick_lamp_test.REQUEST_PATH, kick_lamp_test.request_payload(now, lamp))
       self.written_at, self.written_lamp, self.file_live = now, lamp, True
     elif not watched:
       self._release_file()
+
+  def _persist(self, results: dict, verified: str | None = None) -> bool:
+    try:
+      self.store.save(results, verified)
+      return True
+    except OSError:
+      log.exception("kick lamp test store")
+      return False
+
+  def guard(self, vehicle: dict) -> None:
+    """Withdraw OvertakeKickVerified when it was granted for another car (or for none)."""
+    fingerprint = vehicle.get("fingerprint") or ""
+    if not fingerprint or not read_verified(self.params):
+      return  # identity unknown yet: report unverified, but do not rewrite on a guess
+    if self.store.verified_fingerprint() != fingerprint:
+      log.warning("kick lamp test: verification belongs to another car; clearing")
+      _write_verified(self.params, False)
+
+  def verified(self, vehicle: dict) -> bool:
+    fingerprint = vehicle.get("fingerprint") or ""
+    return bool(fingerprint and read_verified(self.params) and self.store.verified_fingerprint() == fingerprint)
+
+  def issue_nonce(self, now: float) -> str:
+    self.nonces = {k: v for k, v in self.nonces.items() if 0 <= now - v < NONCE_SECONDS}
+    while len(self.nonces) >= NONCE_MAX:
+      self.nonces.pop(min(self.nonces, key=self.nonces.get))
+    nonce = secrets.token_urlsafe(18)
+    self.nonces[nonce] = now
+    return nonce
+
+  def take_nonce(self, nonce, now: float) -> bool:
+    issued = self.nonces.pop(nonce, None) if isinstance(nonce, str) else None
+    return issued is not None and 0 <= now - issued < NONCE_SECONDS
 
   def _release_file(self) -> None:
     if self.file_live:
@@ -121,15 +171,19 @@ class Runtime:
         pass
       self.file_live, self.written_lamp = False, None
 
-  def state(self, stage: str | None = None) -> dict:
+  def state(self, *, nonce: bool = False) -> dict:
     now = self.clock()
+    vehicle = self._vehicle(now)
     with self.lock:
+      self.controller.fingerprint = vehicle["fingerprint"]
       payload = self.controller.public(now)
       snap = dict(self.snap) if now - self.snap_at < SNAP_MAX_AGE else {}
       parked_ok = self.controller.parked_ok()
+      if nonce:
+        payload["nonce"] = self.issue_nonce(now)
     payload["preflight"] = {name: kick_test.preflight(name, snap, parked_ok) for name in kick_test.STAGES}
     payload["vehicle"] = {key: snap.get(key) for key in ("v", "gear", "left", "right", "drv_dir", "brake")}
-    payload["verified"] = read_verified(self.params)
+    payload["verified"] = self.verified(vehicle)
     return payload
 
 
@@ -208,7 +262,7 @@ async def api_heartbeat(request: web.Request) -> web.Response:
   with runtime.lock:
     runtime.controller.heartbeat(runtime.clock(), token if isinstance(token, str) else None)
   runtime.ensure_running()
-  return _response(runtime.state())
+  return _response(runtime.state(nonce=True))
 
 
 async def api_start(request: web.Request) -> web.Response:
@@ -220,6 +274,8 @@ async def api_start(request: web.Request) -> web.Response:
   runtime.ensure_running()
   with runtime.lock:
     now = runtime.clock()
+    if not runtime.take_nonce(body.get("nonce"), now):
+      return _response({"ok": False, "error": "페이지를 새로 고친 뒤 다시 눌러 주세요."}, 409)
     # Judge preconditions on a live sample only; an old one may predate a brake release.
     snap = dict(runtime.snap) if now - runtime.snap_at < SNAP_MAX_AGE else {}
     ok, error, token = runtime.controller.start(now, stage if isinstance(stage, str) else "", snap)
@@ -248,14 +304,18 @@ async def api_verify(request: web.Request) -> web.Response:
     return _response({"ok": False, "error": "계기판 확인 항목을 모두 체크해 주세요."}, 400)
   # Refresh the car identity now; a stale fingerprint must not certify another car.
   vehicle = read_vehicle(runtime.params)
+  runtime.vehicle, runtime.vehicle_at = vehicle, runtime.clock()
   with runtime.lock:
     runtime.controller.fingerprint = vehicle["fingerprint"]
     verification = runtime.controller.verification()
+    results = dict(runtime.controller.results)
     busy = runtime.controller.trial is not None
-  if busy or not verification["complete"] or not vehicle["configured"]:
+  # The stored record must agree too: the flag never outlives what a restart would reload.
+  stored = runtime.controller.verification(runtime.store.load())
+  if busy or not verification["complete"] or not stored["complete"] or not vehicle["configured"]:
     return _response({"ok": False, "error": "모든 시험을 이 차에서 통과해야 합니다.", **verification}, 409)
-  saved = _write_verified(runtime.params, True)
-  if not saved:
+  # Persist the grant (bound to this car) first, then raise the flag.
+  if not runtime._persist(results, verified=vehicle["fingerprint"]) or not _write_verified(runtime.params, True):
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
@@ -266,14 +326,11 @@ async def api_reset(request: web.Request) -> web.Response:
     return body
   runtime = request.app[RUNTIME]
   with runtime.lock:
-    runtime.controller.stop(runtime.clock(), "user")
+    runtime.controller.cancel()     # also during settling: nothing may recreate a result
     runtime.controller.results.clear()
-    runtime.controller.changed = False
-  try:
-    runtime.store.save({})
-  except OSError:
-    pass
-  if not _write_verified(runtime.params, False):
+    runtime.controller.changed = runtime.controller.revoke = False
+  saved = runtime._persist({}, verified="")
+  if not _write_verified(runtime.params, False) or not saved:
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
@@ -295,8 +352,14 @@ def _write_verified(params, value: bool) -> bool:
   return True
 
 
+async def _startup(app: web.Application) -> None:
+  # The sampler also runs the fingerprint guard while no page is open.
+  app[RUNTIME].ensure_running()
+
+
 def register(app: web.Application, runtime: Runtime | None = None) -> None:
   app[RUNTIME] = runtime or Runtime()
+  app.on_startup.append(_startup)
   app.router.add_get("/api/kick_test", api_state)
   app.router.add_post("/api/kick_test/heartbeat", api_heartbeat)
   app.router.add_post("/api/kick_test/start", api_start)

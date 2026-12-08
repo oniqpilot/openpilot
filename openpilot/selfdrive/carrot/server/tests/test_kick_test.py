@@ -83,9 +83,9 @@ def test_parked_lamp_trial_passes_on_a_healthy_car():
   result = c.results["parked_left"]
   assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
   values = {ch["key"]: ch["value"] for ch in result["checks"]}
-  # Judged from Kick accepting the request; the page-to-card hop is reported separately.
-  assert values["onset"] == pytest.approx(.3, abs=.06)
-  assert result["split"]["total"] == pytest.approx(.4, abs=.06)
+  # End to end from the page request (PM: <= 1.0 s); segment times are kept.
+  assert values["onset"] == pytest.approx(.4, abs=.06)
+  assert result["split"]["accepted"] == pytest.approx(.05, abs=.06)
   assert values["held"] >= 15.
   # carState reads dark 0.5 s after the lamp; the gate judges the lamp.
   assert values["off"] == pytest.approx(.3, abs=.06)
@@ -95,7 +95,7 @@ def test_parked_lamp_trial_passes_on_a_healthy_car():
 
 
 @pytest.mark.parametrize("fault, failed", [
-  ({"on_delay": .8}, "onset"),                                       # cluster too slow
+  ({"on_delay": 1.1}, "onset"),                                      # lamp later than 1 s end to end
   ({"off_delay": 1.9}, "off"),                                       # lamp lingers after release
   ({"overrides": {"can_err": lambda t: [0, 3 if t > 105 else 0, 0]}}, "can"),
   ({"overrides": {"right": lambda t: 106 < t < 106.1}}, "opposite"),
@@ -135,7 +135,7 @@ def test_interruptions_do_not_revoke_but_real_failures_do():
   c.stop(101.)
   assert c.results["parked_left"]["aborted"] == "user" and not c.revoke
   c, token = start_parked()
-  Car(c, on_delay=.8).run(100., 25., token)
+  Car(c, on_delay=1.1).run(100., 25., token)
   assert not c.results["parked_left"]["passed"] and c.revoke
 
 
@@ -226,12 +226,18 @@ def test_moving_stages_stay_locked_until_parked_stages_pass():
   assert c.start(100., "moving_left", moving)[0]
 
 
+def test_moving_start_needs_the_car_already_in_band():
+  c = kick_test.Controller(parked_done(), fingerprint="HYUNDAI_IONIQ_9")
+  ok, error, _ = c.start(100., "moving_right", snap(100., v=10 * KPH, standstill=False, brake=False))
+  assert not ok and "시속 30–50km로 주행 중" in error
+
+
 def test_moving_trial_waits_for_the_band_then_runs_untouched():
   c = kick_test.Controller(parked_done(), fingerprint="HYUNDAI_IONIQ_9")
-  ok, _, token = c.start(100., "moving_right", snap(100., v=10 * KPH, standstill=False, brake=False))
+  ok, _, token = c.start(100., "moving_right", snap(100., v=40 * KPH, standstill=False, brake=False))
   assert ok and c.trial.state == "armed" and c.lamp() is None
   car = Car(c, place="moving")
-  speed = {"v": lambda t: 20 * KPH if t < 110 else 40 * KPH}
+  speed = {"v": lambda t: 28 * KPH if t < 110 else 40 * KPH}   # a dip below the band restarts the 2 s
   car.overrides = speed
   t, lamp = 100., None
   while t < 111.9:
@@ -245,6 +251,20 @@ def test_moving_trial_waits_for_the_band_then_runs_untouched():
     lamp = c.step(t, car.frame(t, lamp))
   result = c.results["moving_right"]
   assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
+
+
+def test_armed_trial_never_lights_while_a_lane_change_is_active():
+  c = kick_test.Controller(parked_done(), fingerprint="HYUNDAI_IONIQ_9")
+  _, _, token = c.start(100., "moving_left", snap(100., v=40 * KPH))
+  car = Car(c, place="moving")
+  car.overrides = {"lc_state": lambda t: 1 if t > 100.5 else 0}
+  t, lamp, lit = 100., None, False
+  while c.trial is not None and t < 110:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+    lit |= lamp is not None
+  assert not lit and c.trial is None
 
 
 def test_moving_trial_aborts_outside_the_speed_window():
@@ -277,6 +297,72 @@ def test_lever_trial_passes_when_kick_yields_fast():
   c, token = start_parked("parked_lever")
   result = lever_run(c, token)
   assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
+
+
+def test_lever_trial_does_not_credit_the_drivers_lamp_as_kick_onset():
+  # Kick accepted the request but never submitted a frame; the stock lamp lights from the lever.
+  c, token = start_parked("parked_lever")
+  t = 100.
+  lamp_id = c.trial.lamp_id
+  while c.trial is not None and t < 120:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    pressed = 100.2 <= t < 100.6
+    s = snap(t, left=pressed, drv_dir=1 if pressed else 0, lever=pressed)
+    s["kick"] = {**s["kick"], "request_id": lamp_id if t < 100.3 else None, "request_started": 100.05, "first_sent": None}
+    c.step(t, s)
+  checks = {ch["key"]: ch["ok"] for ch in c.results["parked_lever"]["checks"]}
+  assert checks["onset"] is False and not c.results["parked_lever"]["passed"]
+
+
+def test_lever_yield_ignores_a_cached_status_from_before_acceptance():
+  samples, lamp_id = [], "kick-test:parked_lever:x"
+  for i in range(60):
+    t = round(100 + i * DT, 3)
+    s = snap(t, left=100.4 <= t < 101.0, drv_dir=1 if 101.0 <= t < 101.4 else 0)
+    if t < 101.05:
+      s["kick"] = {"time": 99.9, "request_id": None}                    # idle status cached before the request
+    if 100.1 <= t < 101.5:
+      s["kick"] = {"time": t, "request_id": lamp_id, "request_started": 100.05, "first_sent": 100.1}
+    if t >= 101.5:
+      s["kick"] = {"time": t, "request_id": None}                       # Kick ended 0.5 s after the lever
+    samples.append({**s, "t": t})
+  result = kick_test.evaluate("lever", "left", samples, 100., 102., lamp_id, lever_at=101.)
+  checks = {ch["key"]: ch for ch in result["checks"]}
+  assert checks["yield"]["ok"] is False and checks["yield"]["value"] == pytest.approx(.5, abs=.06)
+
+
+def test_missing_carstate_after_release_is_not_a_dark_lamp():
+  c, token = start_parked()
+  car = Car(c)
+  car.overrides = {"left": lambda t: None if t > 117.05 else (car.lamp_since is not None and t - car.lamp_since >= .3),
+                   "right": lambda t: None if t > 117.05 else False}
+  car.run(100., 25., token)
+  checks = {ch["key"]: ch["ok"] for ch in c.results["parked_left"]["checks"]}
+  assert checks["held"] and checks["off"] is False
+
+
+def test_non_ascii_token_is_ignored_not_an_error():
+  c, token = start_parked()
+  c.heartbeat(100.1, "토큰")
+  c.heartbeat(100.1, "\ud800")      # a lone surrogate from JSON "\\ud800" must not raise
+  c.heartbeat(100.1, token)
+  assert c.trial.beat == 100.1
+
+
+def test_cancel_during_settling_records_nothing():
+  c, token = start_parked()
+  car = Car(c)
+  t, lamp = 100., c.lamp()
+  while c.trial is None or c.trial.state != "settling":
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+  c.cancel()
+  for _ in range(60):
+    t = round(t + DT, 3)
+    c.step(t, car.frame(t, None))
+  assert c.trial is None and "parked_left" not in c.results
 
 
 @pytest.mark.parametrize("kwargs, failed", [
@@ -387,15 +473,23 @@ def test_http_start_needs_preflight_and_verify_needs_all_stages(runtime):
 
   async def go():
     async with client_for(rt) as client:
-      r = await client.post("/api/kick_test/start", json={"stage": "parked_left"})
+      async def nonce():
+        return (await (await client.post("/api/kick_test/heartbeat", json={})).json())["nonce"]
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left", "nonce": await nonce()})
       assert r.status == 409          # no device snapshot yet: nothing is known, nothing starts
       rt.snap, rt.snap_at = snap(100.), 99.5          # older than 0.3 s: not trusted
-      r = await client.post("/api/kick_test/start", json={"stage": "parked_left"})
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left", "nonce": await nonce()})
       assert r.status == 409
       rt.snap_at = 99.9
       r = await client.post("/api/kick_test/start", json={"stage": "parked_left"})
+      assert r.status == 409          # no nonce from an open page
+      used = await nonce()
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left", "nonce": used})
       body = await r.json()
       assert r.status == 200 and body["token"] and body["trial"]["stage"] == "parked_left"
+      await client.post("/api/kick_test/stop", json={})
+      r = await client.post("/api/kick_test/start", json={"stage": "parked_left", "nonce": used})
+      assert r.status == 409          # single use
       r = await client.post("/api/kick_test/stop", json={})
       assert (await r.json())["trial"] is None
       confirm = {"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)}
@@ -403,14 +497,17 @@ def test_http_start_needs_preflight_and_verify_needs_all_stages(runtime):
       assert r.status == 409 and fake.values["OvertakeKickVerified"] is False
       passed = {"passed": True, "checks": [], "fingerprint": "HYUNDAI_IONIQ_9"}
       rt.controller.results = {stage: dict(passed) for stage in kick_test.STAGES}
+      r = await client.post("/api/kick_test/verify", json=confirm)
+      assert r.status == 409          # memory says complete, but the stored record does not
+      rt.store.save(rt.controller.results)
       r = await client.post("/api/kick_test/verify", json={"confirmations": {**confirm["confirmations"], "noDtc": False}})
       assert r.status == 400 and fake.values["OvertakeKickVerified"] is False
       r = await client.post("/api/kick_test/verify", json=confirm)
       assert r.status == 200 and (await r.json())["verified"] is True
-      assert fake.values["OvertakeKickVerified"] is True
+      assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
       r = await client.post("/api/kick_test/reset", json={})
       assert r.status == 200 and fake.values["OvertakeKickVerified"] is False
-      assert rt.controller.results == {} and rt.store.load() == {}
+      assert rt.controller.results == {} and rt.store.load() == {} and rt.store.verified_fingerprint() == ""
   run(go())
 
 
@@ -427,6 +524,78 @@ def test_verify_refuses_results_from_another_car(runtime, monkeypatch):
       assert r.status == 409
   run(go())
   assert fake.values["OvertakeKickVerified"] is False
+
+
+def test_verification_is_bound_to_the_car_it_was_granted_for(runtime, monkeypatch):
+  rt, fake, _ = runtime
+  rt.store.save({}, verified="HYUNDAI_IONIQ_9")
+  fake.values["OvertakeKickVerified"] = True
+  assert rt.state()["verified"] is True
+  other = {"onroad": True, "kick_param": True, "configured": True, "fingerprint": "KIA_EV9"}
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: other)
+  rt.vehicle_at = -1e9
+  assert rt.state()["verified"] is False                 # never shown as unlocked for another car
+  rt.guard(other)
+  assert fake.values["OvertakeKickVerified"] is False    # and the flag itself is withdrawn
+  fake.values["OvertakeKickVerified"] = True
+  rt.guard({**other, "fingerprint": ""})
+  assert fake.values["OvertakeKickVerified"] is True     # unknown identity: no rewrite on a guess
+
+
+def test_failed_save_never_raises_the_flag(runtime):
+  rt, fake, _ = runtime
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {stage: dict(PASSED) for stage in kick_test.STAGES}
+  rt.store.save({stage: dict(PASSED) for stage in kick_test.STAGES if stage != "moving_right"})
+
+  def broken(results, verified=None):
+    raise OSError("disk full")
+  rt.store.save = broken
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      return r.status
+  assert run(go()) == 409
+  assert fake.values["OvertakeKickVerified"] is False
+
+
+def test_failed_result_save_retries_on_the_next_tick(runtime):
+  rt, _, _ = runtime
+  calls = []
+  real = rt.store.save
+
+  def flaky(results, verified=None):
+    calls.append(dict(results))
+    if len(calls) == 1:
+      raise OSError("busy")
+    real(results, verified)
+  rt.store.save = flaky
+  rt.controller.results = {"parked_left": dict(PASSED)}
+  rt.controller.changed = True
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.tick(sm)
+    assert rt.controller.changed is True
+    rt.tick(sm)
+  finally:
+    kick_test.snapshot = original
+  assert rt.controller.changed is False and rt.store.load() == {"parked_left": PASSED}
+
+
+def test_reset_during_settling_leaves_no_result(runtime):
+  rt, _, _ = runtime
+  ok, _, token = rt.controller.start(100., "parked_left", snap(100.))
+  rt.controller.trial.state, rt.controller.trial.released_at = "settling", 116.
+
+  async def go():
+    async with client_for(rt) as client:
+      return (await client.post("/api/kick_test/reset", json={})).status
+  assert run(go()) == 200
+  assert rt.controller.step(130., snap(130.)) is None
+  assert rt.controller.trial is None and rt.controller.results == {}
 
 
 def test_tick_renews_the_request_file_and_removes_it_when_unwatched(runtime):
@@ -474,6 +643,7 @@ def test_profile_qr_and_backup_restore_refuse_the_verification_flag():
 def test_real_failure_after_verification_clears_the_flag(runtime):
   rt, fake, _ = runtime
   fake.values["OvertakeKickVerified"] = True
+  rt.store.save({}, verified="HYUNDAI_IONIQ_9")
   sm = NS(update=lambda timeout: None)
   original = kick_test.snapshot
   try:
@@ -482,7 +652,7 @@ def test_real_failure_after_verification_clears_the_flag(runtime):
     rt.tick(sm)
   finally:
     kick_test.snapshot = original
-  assert fake.values["OvertakeKickVerified"] is False
+  assert fake.values["OvertakeKickVerified"] is False and rt.store.verified_fingerprint() == ""
 
 
 def test_service_write_restore_and_backup_paths_refuse_the_verification_flag():

@@ -29,8 +29,10 @@ STAGES: dict[str, tuple[str, str, str]] = {
 }
 CONFIRMATIONS = ("clusterLamp", "noWarning", "noDtc")
 
-LAMP_SECONDS = 16.        # one lamp trial; the pass needs >= HOLD_MIN of it lit
-ONSET_MAX = .5            # design §8 T1: cluster lamp within 0.5 s
+LAMP_SECONDS = 17.        # one lamp trial: HOLD_MIN lit even when onset takes the full ONSET_MAX, plus margin
+# PM 2026-12-08: end-to-end (page request -> lamp) within 1.0 s. The overtake signal lead is
+# >= 3 s, so the design's 0.5 s is not needed. Segment times stay recorded.
+ONSET_MAX = 1.
 HOLD_MIN = 15.
 OFF_MAX = 1.              # physical lamp off within 1 s of release
 BLINKER_LATCH = .5        # carState holds the lamp 50 frames after it goes dark (update_blinker_from_lamp(50, ...))
@@ -42,7 +44,7 @@ PARKED_SPEED_MAX = .3
 MOVING_BAND = (30 * KPH, 50 * KPH)
 MOVING_ABORT = (25 * KPH, 60 * KPH)
 BAND_HOLD = 2.
-ARM_TIMEOUT = 180.
+ARM_TIMEOUT = 30.         # armed only while already in band; give up quickly otherwise
 HEARTBEAT_TIMEOUT = .75
 WATCH_SECONDS = 5.
 LC_OFF = 0                # log.LaneChangeState.off
@@ -83,16 +85,25 @@ def preflight(stage: str, snap: dict, parked_ok: bool = False) -> list[dict]:
     _check("driver_signal", kick.get("driver_valid") is True, "운전자 레버 신호 읽힘"),
     _check("gear", snap.get("gear") == "drive", "기어 D"),
     _check("lamps_off", snap.get("left") is False and snap.get("right") is False, "깜빡이 꺼짐"),
-    _check("lever_neutral", snap.get("drv_dir") == 0 and snap.get("lever") is False, "레버 중립"),
+    _check("lever_neutral", snap.get("drv_dir") == 0 and snap.get("lever") is False and snap.get("drv_valid") is True,
+           "레버 중립"),
+    _check("lane_change_off", snap.get("lc_state") == LC_OFF, "차로 변경 중 아님"),
   ]
+  v = snap.get("v")
   if place == "parked":
-    checks.append(_check("parked", _finite(snap.get("v")) and abs(snap["v"]) < PARKED_SPEED_MAX and snap.get("brake") is True,
+    checks.append(_check("parked", _finite(v) and abs(v) < PARKED_SPEED_MAX and snap.get("brake") is True,
                          "정차 · 브레이크 밟음"))
+  else:
+    checks.append(_check("in_band", _finite(v) and MOVING_BAND[0] <= v <= MOVING_BAND[1], "시속 30–50km로 주행 중"))
   return checks
 
 
 def _target(sample: dict, side: str) -> bool:
   return bool(sample.get(side))
+
+
+def _known(sample: dict) -> bool:
+  return isinstance(sample.get("left"), bool) and isinstance(sample.get("right"), bool)
 
 
 def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, released_at: float | None,
@@ -103,21 +114,21 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
   live = [s for s in window if released_at is None or s["t"] <= released_at]
   checks = []
 
-  onset_sample = next((s for s in live if _target(s, side)), None)
+  before_lever = [s for s in live if lever_at is None or s["t"] < lever_at]
   ours = [s["kick"] for s in window if isinstance(s.get("kick"), dict) and s["kick"].get("request_id") == lamp_id]
   accepted = next((k["request_started"] for k in ours if _finite(k.get("request_started"))), None)
   first_sent = next((k["first_sent"] for k in ours if _finite(k.get("first_sent"))), None)
-  # Gate from Kick accepting the request (card clock), so the page's file hop and the
-  # 10 Hz card read are not charged to the car. The total from the page is kept as information.
-  onset = None if onset_sample is None or accepted is None else max(onset_sample["t"] - accepted, 0.)
-  checks.append(_check("onset", onset is not None and onset <= ONSET_MAX, "Kick 요청 후 0.5초 안에 깜빡이 켜짐",
+  # Only a lamp after Kick really submitted a frame, and before any lever press, is Kick's lamp.
+  onset_sample = None if first_sent is None else next(
+    (s for s in before_lever if s["t"] >= first_sent and _target(s, side)), None)
+  onset = None if onset_sample is None else onset_sample["t"] - requested_at
+  checks.append(_check("onset", onset is not None and onset <= ONSET_MAX, "요청 후 1초 안에 깜빡이 켜짐",
                        None if onset is None else round(onset, 3)))
   split = {"total": None if onset_sample is None else round(onset_sample["t"] - requested_at, 3),
            "accepted": None if accepted is None else round(accepted - requested_at, 3),
            "sent": None if first_sent is None or accepted is None else round(first_sent - accepted, 3),
            "lamp_after_sent": None if first_sent is None or onset_sample is None else round(onset_sample["t"] - first_sent, 3)}
 
-  before_lever = [s for s in live if lever_at is None or s["t"] < lever_at]
   # After a lever press the stock lamp follows the driver, so only the Kick-owned part is judged.
   checks.append(_check("opposite", not any(_target(s, other) for s in (window if kind == "lamp" else before_lever)),
                        "반대쪽 깜빡이는 켜지지 않음"))
@@ -150,10 +161,12 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
     checks.append(_check("held", held >= HOLD_MIN, "15초 이상 계속 켜짐", round(held, 2)))
     after = [s for s in window if released_at is not None and s["t"] >= released_at]
     off_at = None
-    for index, s in enumerate(after):
-      if not _target(s, side) and not any(_target(rest, side) for rest in after[index:]):
-        off_at = s["t"]
-        break
+    # A missing carState is not a dark lamp: every sample after release must be known.
+    if after and all(_known(s) for s in after):
+      for index, s in enumerate(after):
+        if not _target(s, side) and not any(_target(rest, side) for rest in after[index:]):
+          off_at = s["t"]
+          break
     # carState reads dark BLINKER_LATCH after the lamp; judge the lamp, report the raw value too.
     off = None if off_at is None else max(off_at - released_at - BLINKER_LATCH, 0.)
     checks.append(_check("off", off is not None and off <= OFF_MAX, "끈 뒤 1초 안에 꺼짐", None if off is None else round(off, 3)))
@@ -161,10 +174,14 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
   else:
     checks.append(_check("lever", lever_at is not None, "레버 조작 감지"))
     ended_at = None
-    if lever_at is not None:
-      # Card stamps its status when written (10 Hz); use that stamp, not our later receive time.
-      ended_at = next((s["kick"]["time"] for s in window if s["t"] >= lever_at and isinstance(s.get("kick"), dict)
-                       and s["kick"].get("request_id") != lamp_id and _finite(s["kick"].get("time"))), None)
+    statuses = [s["kick"] for s in window if isinstance(s.get("kick"), dict) and _finite(s["kick"].get("time"))]
+    last_ours = max((k["time"] for k in statuses if k.get("request_id") == lamp_id), default=None)
+    if lever_at is not None and last_ours is not None:
+      # The end is the first card status written after Kick last reported our request. A cached
+      # status from before acceptance is older than that and never counts. Card stamps its
+      # status when written (10 Hz); our lever time is when the sample arrived, so clamp at zero.
+      ended_at = min((k["time"] for k in statuses if k["time"] > last_ours and k.get("request_id") != lamp_id),
+                     default=None)
       ended_at = None if ended_at is None else max(ended_at, lever_at)
     yielded = None if ended_at is None else ended_at - lever_at
     checks.append(_check("yield", yielded is not None and yielded <= LEVER_END_MAX, "레버를 쓰면 0.3초 안에 Kick 요청 종료",
@@ -217,7 +234,8 @@ class Controller:
 
   def heartbeat(self, now: float, token: str | None = None) -> None:
     self.watched_at = now
-    if self.trial is not None and token is not None and secrets.compare_digest(token, self.trial.token):
+    if (self.trial is not None and token is not None and
+        secrets.compare_digest(token.encode("utf-8", "surrogatepass"), self.trial.token.encode())):
       self.trial.beat = now
 
   def start(self, now: float, stage: str, snap: dict) -> tuple[bool, str | None, str | None]:
@@ -245,6 +263,10 @@ class Controller:
     else:
       self.trial = None
       self.notice = _ABORT_TEXT.get(reason, reason)
+
+  def cancel(self) -> None:
+    """Drop any trial at once, whatever its state, without recording a result (reset)."""
+    self.trial = None
 
   def lamp(self) -> dict | None:
     trial = self.trial
@@ -302,16 +324,19 @@ class Controller:
 
   def _armed(self, now: float, snap: dict) -> None:
     trial = self.trial
-    common = [c for c in preflight(trial.stage, snap, self.parked_ok()) if c["key"] not in ("lamps_off", "lever_neutral")]
+    common = [c for c in preflight(trial.stage, snap, self.parked_ok()) if c["key"] not in ("lamps_off", "lever_neutral", "in_band")]
     if not all(c["ok"] for c in common):
       self.stop(now, "conditions")
+      return None
+    v = snap.get("v")
+    if not _finite(v) or not MOVING_ABORT[0] <= v <= MOVING_ABORT[1]:
+      self.stop(now, "speed")
       return None
     if now - trial.armed_at >= ARM_TIMEOUT:
       self.stop(now, "timeout")
       return None
-    v = snap.get("v")
-    in_band = (_finite(v) and MOVING_BAND[0] <= v <= MOVING_BAND[1] and snap.get("left") is False and
-               snap.get("right") is False and snap.get("drv_dir") == 0 and snap.get("lever") is False)
+    # Every start condition, judged on this same frame, before any lamp is published.
+    in_band = all(c["ok"] for c in preflight(trial.stage, snap, self.parked_ok()))
     trial.band_since = (trial.band_since if trial.band_since is not None else now) if in_band else None
     if trial.band_since is not None and now - trial.band_since >= BAND_HOLD:
       self._run(now)
@@ -359,10 +384,11 @@ class Controller:
     return all(self.results.get(stage, {}).get("passed") is True and self.fingerprint and
                self.results[stage].get("fingerprint") == self.fingerprint for stage in PARKED_STAGES)
 
-  def verification(self) -> dict:
+  def verification(self, results: dict | None = None) -> dict:
+    results = self.results if results is None else results
     missing = [stage for stage in STAGES
-               if not (self.results.get(stage, {}).get("passed") is True
-                       and self.results[stage].get("fingerprint") == self.fingerprint and self.fingerprint)]
+               if not (results.get(stage, {}).get("passed") is True
+                       and results[stage].get("fingerprint") == self.fingerprint and self.fingerprint)]
     return {"complete": not missing, "missing": missing}
 
   def public(self, now: float) -> dict:
@@ -384,7 +410,7 @@ _ABORT_TEXT = {
   "moved": "차가 움직이거나 브레이크가 풀려 시험을 멈췄습니다.",
   "speed": "속도가 시속 25–60km 밖으로 나가 시험을 멈췄습니다.",
   "conditions": "준비 조건이 깨져 대기를 멈췄습니다.",
-  "timeout": "3분 안에 시속 30–50km에 들지 않아 대기를 멈췄습니다.",
+  "timeout": "30초 안에 조건이 2초 이어지지 않아 대기를 멈췄습니다.",
   "desire": "차로 변경 상태가 켜져 깜빡이를 바로 껐습니다.",
   "driver": "깜빡이가 운전자 레버로 읽혀(또는 레버 신호가 끊겨) 바로 껐습니다.",
 }
@@ -433,21 +459,32 @@ class Store:
   def __init__(self, path: str):
     self.path = path
 
-  def load(self) -> dict:
+  def _read(self) -> dict:
     try:
       with open(self.path, encoding="utf-8") as f:
         value = json.load(f)
     except (OSError, ValueError):
       return {}
-    results = value.get("results") if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
+
+  def load(self) -> dict:
+    results = self._read().get("results")
     return {k: v for k, v in results.items() if k in STAGES and isinstance(v, dict)} if isinstance(results, dict) else {}
 
-  def save(self, results: dict) -> None:
+  def verified_fingerprint(self) -> str:
+    """The car OvertakeKickVerified was granted for; empty when none."""
+    value = self._read().get("verified")
+    return value if isinstance(value, str) else ""
+
+  def save(self, results: dict, verified: str | None = None) -> None:
+    """Write results; verified=None keeps the stored grant, "" clears it."""
+    if verified is None:
+      verified = self.verified_fingerprint()
     os.makedirs(os.path.dirname(self.path), exist_ok=True)
     temporary = f"{self.path}.{secrets.token_hex(4)}.tmp"
     try:
       with open(temporary, "w", encoding="utf-8") as f:
-        json.dump({"results": results}, f, ensure_ascii=False)
+        json.dump({"results": results, "verified": verified}, f, ensure_ascii=False)
       os.replace(temporary, self.path)
     finally:
       if os.path.exists(temporary):
