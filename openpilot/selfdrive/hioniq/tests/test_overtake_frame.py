@@ -23,6 +23,8 @@ def _frame(state, reason="none", direction="none"):
   ("armed", "none", "none", None),
   ("signal", "none", "left", {"state": "signal", "direction": "left"}),
   ("changing", "none", "left", {"state": "changing", "direction": "left"}),
+  ("passing", "none", "none", {"state": "passing"}),
+  ("passing", "none", "right", {"state": "passing", "direction": "right"}),
   ("cancelled", "torqueSignal", "left", {"state": "cancelled", "reason": "torqueSignal", "direction": "left"}),
   ("aborted", "timeout", "none", {"state": "aborted", "reason": "timeout"}),
 ])

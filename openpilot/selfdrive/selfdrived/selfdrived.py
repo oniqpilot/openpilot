@@ -381,12 +381,7 @@ class SelfdriveD:
 
     self.update_atc_events()
 
-    # Handle lane change
-    lane_change = lane_change_event(self.sm['modelV2'].meta, CS)
-    if lane_change is not None:
-      self.events.add(lane_change)
-    if self.overtake_chime.update(self.sm['modelV2'].meta.overtakeState, self.overtake_chime_enabled):
-      self.events.add(EventName.audioPrompt)
+    self.update_lane_change_events(CS)
 
     if self.vehicle_fault_monitor.update_pandas(
         self.sm['pandaStates'], self.sm.logMonoTime['pandaStates'] * 1e-9,
@@ -713,6 +708,12 @@ class SelfdriveD:
       cloudlog.warning(f"Impact suspected: acceleration={accel}, aEgo={CS.aEgo}")
     if self.impact_dashcam.committed and not was_committed:
       cloudlog.warning("Impact dashcam countdown completed; openpilot disabled, reboot requested")
+
+  def update_lane_change_events(self, CS):
+    meta = self.sm['modelV2'].meta
+    lane_change = self.overtake_chime.update(meta.overtakeState, self.overtake_chime_enabled, lane_change_event(meta, CS))
+    if lane_change is not None:
+      self.events.add(lane_change)
 
   def update_alerts(self, CS):
     clear_event_types = set()

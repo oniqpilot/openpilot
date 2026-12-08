@@ -171,6 +171,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     overtakeWaiting @134;    # overtake assist: lamp on, checking the target lane
     overtakeCancelled @135;  # overtake assist: cancelled by opposite steering torque
     overtakeAborted @136;    # overtake assist: stopped, reason in modelV2.meta.overtakeReason
+    overtakeWaitingChime @137;  # overtake assist: overtakeWaiting on the lamp-on frame, carrying the one chime
 
     soundsUnavailableDEPRECATED @47;
   }

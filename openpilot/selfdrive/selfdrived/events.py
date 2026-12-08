@@ -480,13 +480,23 @@ OVERTAKE_TORQUE_REASONS = ("torqueSignal", "torqueMoving", "torqueLate")
 OVERTAKE_ALERT_TAIL_S = .2  # the overtake state machine holds cancelled/aborted ~2 s itself
 
 
-def overtake_waiting_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+def _overtake_waiting(CS: car.CarState, sm: messaging.SubMaster, audible_alert) -> Alert:
   # capnp enums are keyed by name: a reader's enum does not hash like the schema's integer.
   direction = str(sm['modelV2'].meta.laneChangeDirection)
   if direction == "none" and CS.leftBlinker != CS.rightBlinker:
     direction = "left" if CS.leftBlinker else "right"
   text1, text2 = OVERTAKE_WAITING_TEXT.get(direction, OVERTAKE_WAITING_UNKNOWN_SIDE)
-  return Alert(text1, text2, AlertStatus.normal, AlertSize.mid, Priority.LOW, VisualAlert.none, AudibleAlert.none, .1)
+  # Priority LOW, as laneChangeBlocked: a blind-spot alert raised later starts later and replaces this one.
+  return Alert(text1, text2, AlertStatus.normal, AlertSize.mid, Priority.LOW, VisualAlert.none, audible_alert, .1)
+
+
+def overtake_waiting_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  return _overtake_waiting(CS, sm, AudibleAlert.none)
+
+
+def overtake_waiting_chime_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  # The lamp-on frame only (OvertakeChime); soundd plays the one-shot prompt to the end as the next frame drops it.
+  return _overtake_waiting(CS, sm, AudibleAlert.prompt)
 
 
 def overtake_aborted_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -747,6 +757,10 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventName.overtakeWaiting: {
     ET.WARNING: overtake_waiting_alert,
+  },
+
+  EventName.overtakeWaitingChime: {
+    ET.WARNING: overtake_waiting_chime_alert,
   },
 
   EventName.overtakeCancelled: {

@@ -59,12 +59,21 @@ def overtake_event(meta, CS: car.CarState):
 def lane_change_event(meta, CS: car.CarState):
   """Lane-change alert for this frame, or None. An active overtake (overtake_event) takes the display first.
 
-  desire_helper enters preLaneChange one frame before it fills laneChangeDirection, and with
+  A held cancel / abort notice is information only: a blind-spot block for the driver's own next lane change still wins.
+  """
+  ordinary = _ordinary_lane_change_event(meta, CS)
+  if meta.overtakeState not in _OVERTAKE_DISPLAY_STATES:
+    return ordinary
+  if meta.overtakeState != OvertakeState.signal and ordinary == EventName.laneChangeBlocked:
+    return ordinary
+  return overtake_event(meta, CS)
+
+
+def _ordinary_lane_change_event(meta, CS: car.CarState):
+  """desire_helper enters preLaneChange one frame before it fills laneChangeDirection, and with
   LaneChangeNeedTorque=0 that frame is often the only preLaneChange frame. The driver's lamp gives the side;
   without exactly one lamp the side is unknown and no pre-alert (or blind-spot check) is made.
   """
-  if meta.overtakeState in _OVERTAKE_DISPLAY_STATES:
-    return overtake_event(meta, CS)
   state = meta.laneChangeState
   if state in _LANE_CHANGE_MOVING:
     return EventName.laneChange
@@ -81,17 +90,22 @@ def lane_change_event(meta, CS: car.CarState):
 class OvertakeChime:
   """One prompt per overtake, on the frame its lamp comes on (overtakeState enters signal).
 
-  Keyed on the overtake state, not on the displayed alert, so a blind-spot interruption while signalling
-  (overtakeWaiting -> laneChangeBlocked -> overtakeWaiting) does not chime again.
+  The prompt rides on the waiting alert itself (overtakeWaitingChime), at the same priority as the blind-spot
+  block, so a blind-spot alert raised later always replaces it. A lamp that comes on with the target blind spot
+  already occupied gets the blind-spot warning instead and no prompt. Keyed on the overtake state, not on the
+  displayed alert, so a blind-spot interruption while signalling does not chime again.
   """
 
   def __init__(self) -> None:
     self._prev = OvertakeState.off
 
-  def update(self, state, enabled: bool) -> bool:
+  def update(self, state, enabled: bool, event):
+    """The lane-change event to raise this frame: event, or overtakeWaitingChime in its place on the lamp-on frame."""
     entered = state == OvertakeState.signal and self._prev != OvertakeState.signal
     self._prev = state
-    return enabled and entered
+    if enabled and entered and event == EventName.overtakeWaiting:
+      return EventName.overtakeWaitingChime
+    return event
 
 
 class ExcessiveActuationType(StrEnum):

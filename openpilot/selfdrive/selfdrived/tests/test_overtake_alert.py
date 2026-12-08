@@ -1,10 +1,13 @@
+import ast
 import itertools
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from openpilot.cereal import car, log
 from openpilot.selfdrive.selfdrived import events
+from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, AlertStatus, AudibleAlert
 from openpilot.selfdrive.selfdrived.helpers import OvertakeChime, lane_change_event, overtake_event
@@ -128,22 +131,120 @@ def test_full_overtake_sequence():
                  EventName.overtakeWaiting, EventName.laneChange, EventName.laneChange, None]
 
 
-class TestChime:
+def test_a_held_notice_never_hides_the_blind_spot_for_the_next_manual_lane_change():
+  # The overtake has ended and its notice is still held (~2 s); the driver signals right into an occupied blind spot.
+  cs = car_state(right=True, right_bsd=True)
+  for overtake, reason in ((Overtake.cancelled, Reason.torqueSignal), (Overtake.aborted, Reason.timeout), (Overtake.aborted, Reason.rear)):
+    for direction in (Direction.none, Direction.right):
+      assert lane_change_event(meta(State.preLaneChange, direction, overtake, reason), cs) == EventName.laneChangeBlocked
+    # Without a blind-spot car the notice keeps the display.
+    assert lane_change_event(meta(State.preLaneChange, Direction.right, overtake, reason), car_state(right=True)) \
+      in (EventName.overtakeCancelled, EventName.overtakeAborted)
+
+
+class TestChimeLogic:
   def test_once_per_overtake_through_a_blind_spot_interruption(self):
     chime = OvertakeChime()
     states = [Overtake.off, Overtake.watch, Overtake.armed, Overtake.signal, Overtake.signal, Overtake.signal,
               Overtake.changing, Overtake.passing, Overtake.watch, Overtake.armed, Overtake.signal, Overtake.cancelled]
-    assert [chime.update(s, True) for s in states] == [False, False, False, True, False, False,
-                                                        False, False, False, False, True, False]
+    got = [chime.update(s, True, EventName.overtakeWaiting) == EventName.overtakeWaitingChime for s in states]
+    assert got == [False, False, False, True, False, False, False, False, False, False, True, False]
 
   def test_off_by_param(self):
     chime = OvertakeChime()
-    assert [chime.update(s, False) for s in (Overtake.watch, Overtake.signal, Overtake.signal)] == [False, False, False]
+    for s in (Overtake.watch, Overtake.signal, Overtake.signal):
+      assert chime.update(s, False, EventName.overtakeWaiting) == EventName.overtakeWaiting
 
   def test_turning_the_param_on_mid_signal_does_not_chime_late(self):
     chime = OvertakeChime()
-    assert not chime.update(Overtake.signal, False)
-    assert not chime.update(Overtake.signal, True)
+    assert chime.update(Overtake.signal, False, EventName.overtakeWaiting) == EventName.overtakeWaiting
+    assert chime.update(Overtake.signal, True, EventName.overtakeWaiting) == EventName.overtakeWaiting
+
+  def test_a_lamp_that_comes_on_beside_a_blind_spot_car_gets_the_warning_not_the_prompt(self):
+    chime = OvertakeChime()
+    assert chime.update(Overtake.signal, True, EventName.laneChangeBlocked) == EventName.laneChangeBlocked
+    assert chime.update(Overtake.signal, True, EventName.overtakeWaiting) == EventName.overtakeWaiting
+
+
+def selfdrived_method(name, namespace):
+  # Execute the real SelfdriveD method without importing device-only IPC/runtime modules (as test_cutin_chime does).
+  path = Path(events.__file__).resolve().parent / 'selfdrived.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SelfdriveD')
+  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
+  exec(compile(ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[])), str(path), 'exec'), namespace)
+  return namespace[name]
+
+
+class Selfdrived:
+  """The real SelfdriveD lane-change dispatch and alert publishing, one control frame at a time, while engaged."""
+
+  def __init__(self, chime_enabled):
+    namespace = {'EventName': EventName, 'ET': ET, 'lane_change_event': lane_change_event,
+                 'LONGITUDINAL_PERSONALITY_MAP': {v: k for k, v in log.LongitudinalPersonality.schema.enumerants.items()}}
+    self._dispatch = selfdrived_method('update_lane_change_events', namespace)
+    self._publish = selfdrived_method('update_alerts', namespace)
+    self.overtake_chime, self.overtake_chime_enabled = OvertakeChime(), chime_enabled
+    self.AM = AlertManager()
+    self.CP, self.is_metric, self.enabled, self.personality = car.CarParams(), True, True, log.LongitudinalPersonality.standard
+    self.state_machine = SimpleNamespace(current_alert_types=[ET.PERMANENT, ET.WARNING], soft_disable_timer=0)
+    self.frame = 0
+
+  def step(self, m, cs):
+    self.frame += 1
+    self.sm = _Messages(self.frame, m)
+    self.events = events.Events()
+    self._dispatch(self, cs)
+    self._publish(self, cs)
+    alert = self.AM.current_alert
+    return alert.alert_type, alert.audible_alert
+
+
+class _Messages(dict):
+  def __init__(self, frame, m):
+    super().__init__(modelV2=SimpleNamespace(meta=m))
+    self.frame = frame
+
+
+SIGNAL_LEFT = (State.preLaneChange, Direction.left, Overtake.signal)
+
+
+class TestChimeDispatch:
+  def test_enabled_chime_plays_the_prompt_once_on_the_waiting_alert(self):
+    sd = Selfdrived(chime_enabled=True)
+    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True)) for _ in range(30)]
+    assert published[0] == ('overtakeWaitingChime/warning', AudibleAlert.prompt)
+    # From the next frame on the same text continues silently; soundd finishes the one-shot prompt.
+    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published[1:])
+    assert sum(sound == AudibleAlert.prompt for _, sound in published) == 1
+
+  def test_disabled_chime_is_silent(self):
+    sd = Selfdrived(chime_enabled=False)
+    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True)) for _ in range(30)]
+    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published)
+
+  @pytest.mark.parametrize("chime_enabled", [True, False])
+  def test_a_blind_spot_car_at_lamp_on_gets_the_warning_and_no_prompt(self, chime_enabled):
+    # The review case: the target blind spot is occupied for the first five frames, then clears while signalling.
+    sd = Selfdrived(chime_enabled)
+    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True, left_bsd=i < 5)) for i in range(30)]
+    assert all(p == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning) for p in published[:5])
+    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published[5:])
+
+  @pytest.mark.parametrize("arrives", [1, 3, 9])
+  def test_a_blind_spot_car_right_after_the_prompt_takes_over_at_once(self, arrives):
+    sd = Selfdrived(chime_enabled=True)
+    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True, left_bsd=arrives <= i < arrives + 2)) for i in range(20)]
+    assert published[0] == ('overtakeWaitingChime/warning', AudibleAlert.prompt)
+    assert published[arrives] == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning)
+    assert published[arrives + 1] == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning)
+
+  def test_a_held_notice_publishes_the_blind_spot_warning_for_a_manual_lane_change(self):
+    sd = Selfdrived(chime_enabled=True)
+    sd.step(meta(State.off, Direction.none, Overtake.cancelled, Reason.torqueSignal), car_state())
+    published = sd.step(meta(State.preLaneChange, Direction.right, Overtake.cancelled, Reason.torqueSignal),
+                        car_state(right=True, right_bsd=True))
+    assert published == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning)
 
 
 class TestAlertText:
@@ -159,10 +260,15 @@ class TestAlertText:
     unknown = alert_for(EventName.overtakeWaiting, meta(State.off, Direction.none, Overtake.signal), car_state())
     assert unknown.alert_text_2 == "Steer the Other Way to Cancel"
 
-  def test_waiting_is_silent(self):
-    # The one chime is the separate audioPrompt on lamp-on (OvertakeChime).
-    alert = alert_for(EventName.overtakeWaiting, meta(State.preLaneChange, Direction.left, Overtake.signal))
-    assert alert.audible_alert == AudibleAlert.none
+  def test_waiting_is_silent_and_the_chime_variant_only_adds_the_prompt(self):
+    m = meta(State.preLaneChange, Direction.left, Overtake.signal)
+    waiting, chime = alert_for(EventName.overtakeWaiting, m), alert_for(EventName.overtakeWaitingChime, m)
+    assert waiting.audible_alert == AudibleAlert.none
+    assert chime.audible_alert == AudibleAlert.prompt
+    assert (chime.alert_text_1, chime.alert_text_2, chime.alert_size, chime.priority) == \
+      (waiting.alert_text_1, waiting.alert_text_2, waiting.alert_size, waiting.priority)
+    # Same priority as the blind-spot block, so a later blind-spot alert replaces the prompt.
+    assert chime.priority == EVENTS[EventName.laneChangeBlocked][ET.WARNING].priority
 
   def test_every_abort_reason_has_a_line_and_rear_warns(self):
     for name, reason in Reason.schema.enumerants.items():
@@ -198,3 +304,12 @@ class TestAlertText:
     assert not missing
     assert translations["Overtake: Checking Left Lane"] == "추월 · 왼쪽 차로 확인 중"
     assert translations["Steer Right to Cancel"] == "오른쪽으로 돌리면 취소"
+
+
+def test_update_events_runs_the_lane_change_dispatch():
+  # The dispatch tests above exercise update_lane_change_events; pin that the control loop actually calls it.
+  path = Path(events.__file__).resolve().parent / 'selfdrived.py'
+  cls = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(n, ast.ClassDef) and n.name == 'SelfdriveD')
+  update_events = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update_events')
+  calls = {n.func.attr for n in ast.walk(update_events) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+  assert 'update_lane_change_events' in calls
