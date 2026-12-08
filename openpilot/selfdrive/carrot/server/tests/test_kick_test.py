@@ -264,7 +264,9 @@ def test_armed_trial_never_lights_while_a_lane_change_is_active():
     c.heartbeat(t, token)
     lamp = c.step(t, car.frame(t, lamp))
     lit |= lamp is not None
-  assert not lit and c.trial is None
+  # Armed (unlit) trials end without a result; it must be the lane change at 100.5 s that ended it.
+  assert not lit and c.trial is None and "moving_left" not in c.results
+  assert 100.5 < t <= 100.6 and c.notice == kick_test._ABORT_TEXT["conditions"]
 
 
 def test_moving_trial_aborts_outside_the_speed_window():
@@ -546,7 +548,7 @@ def test_failed_save_never_raises_the_flag(runtime):
   rt, fake, _ = runtime
   rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
   rt.controller.results = {stage: dict(PASSED) for stage in kick_test.STAGES}
-  rt.store.save({stage: dict(PASSED) for stage in kick_test.STAGES if stage != "moving_right"})
+  rt.store.save({stage: dict(PASSED) for stage in kick_test.STAGES})   # complete: only the save can stop it
 
   def broken(results, verified=None):
     raise OSError("disk full")
@@ -556,8 +558,39 @@ def test_failed_save_never_raises_the_flag(runtime):
     async with client_for(rt) as client:
       r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
       return r.status
-  assert run(go()) == 409
+  assert run(go()) == 500
   assert fake.values["OvertakeKickVerified"] is False
+
+
+def test_failed_save_still_withdraws_the_flag(runtime):
+  rt, fake, _ = runtime
+  fake.values["OvertakeKickVerified"] = True
+  rt.store.save({}, verified="HYUNDAI_IONIQ_9")   # granted for this car, so guard() is not what clears it
+  real = rt.store.save
+
+  def broken(results, verified=None):
+    raise OSError("disk full")
+  rt.store.save = broken
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.controller.revoke = True
+    rt.tick(sm)
+    assert fake.values["OvertakeKickVerified"] is False and rt.controller.revoke is True   # store write retried
+    rt.store.save = real
+    rt.tick(sm)
+    assert rt.controller.revoke is False and rt.store.verified_fingerprint() == ""
+  finally:
+    kick_test.snapshot = original
+
+  fake.values["OvertakeKickVerified"] = True
+  rt.store.save = broken
+
+  async def go():
+    async with client_for(rt) as client:
+      return (await client.post("/api/kick_test/reset", json={})).status
+  assert run(go()) == 500 and fake.values["OvertakeKickVerified"] is False
 
 
 def test_failed_result_save_retries_on_the_next_tick(runtime):
@@ -596,6 +629,7 @@ def test_reset_during_settling_leaves_no_result(runtime):
   assert run(go()) == 200
   assert rt.controller.step(130., snap(130.)) is None
   assert rt.controller.trial is None and rt.controller.results == {}
+  assert rt.controller.changed is False and rt.store.load() == {}   # nothing left for the sampler to save
 
 
 def test_tick_renews_the_request_file_and_removes_it_when_unwatched(runtime):

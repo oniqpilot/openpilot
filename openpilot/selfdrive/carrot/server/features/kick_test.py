@@ -114,8 +114,10 @@ class Runtime:
       changed, revoke = self.controller.changed, self.controller.revoke
       results = dict(self.controller.results)
     if revoke:
-      # A real failure after verification withdraws it; the page then shows the lock again.
-      if self._persist(results, verified="") and _write_verified(self.params, False):
+      # A real failure withdraws verification. The flag drops first and regardless of the
+      # store; both steps retry on the next tick until both succeed.
+      cleared = _write_verified(self.params, False)
+      if self._persist(results, verified="") and cleared:
         with self.lock:
           self.controller.revoke = self.controller.changed = False
     elif changed and self._persist(results):
@@ -329,8 +331,8 @@ async def api_reset(request: web.Request) -> web.Response:
     runtime.controller.cancel()     # also during settling: nothing may recreate a result
     runtime.controller.results.clear()
     runtime.controller.changed = runtime.controller.revoke = False
-  saved = runtime._persist({}, verified="")
-  if not _write_verified(runtime.params, False) or not saved:
+  cleared = _write_verified(runtime.params, False)   # the flag drops even when the store write fails
+  if not runtime._persist({}, verified="") or not cleared:
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
