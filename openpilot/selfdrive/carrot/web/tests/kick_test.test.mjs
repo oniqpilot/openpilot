@@ -95,6 +95,33 @@ test("the page's heartbeat follows the document's own visibility", async () => {
   assert.deepEqual(posts, [{ token: "t1" }]);          // visible again: beats at once
 });
 
+test("the page's interval keeps renewing the token while visible and stops when hidden", async () => {
+  const doc = { hidden: false, addEventListener: () => {} };
+  let tick = null;
+  const posts = [];
+  startHeartbeat({
+    doc,
+    every: (fn) => { tick = fn; },
+    post: async (url, body) => { posts.push(body); return { trial: { stage: "parked_left" } }; },
+    getToken: () => "t1",
+    setToken: () => {},
+    onState: () => {},
+    onError: () => {},
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  await settle();
+  posts.length = 0;                                    // drop the immediate first beat
+  tick();
+  await settle();
+  tick();
+  await settle();
+  assert.deepEqual(posts, [{ token: "t1" }, { token: "t1" }]);   // each interval tick renews
+  doc.hidden = true;
+  tick();
+  await settle();
+  assert.equal(posts.length, 2);                       // hidden: the interval sends nothing
+});
+
 test("the page wires the heartbeat through startHeartbeat", () => {
   const source = readFileSync(new URL("../src/entries/kick_test.js", import.meta.url), "utf8");
   const init = source.slice(source.indexOf("function init("));
