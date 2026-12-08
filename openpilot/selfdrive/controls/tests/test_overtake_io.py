@@ -231,6 +231,13 @@ class FakeParams:
   ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 0}, True, (True, False)),
   ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 0, 'AutoBlinkerControl': 2}, True, (True, False)),
   ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, False, (True, False)),
+  # Automatic lane change must be "Signal only" (0): "Gently push the wheel" (1) or "Off" (-1) never arm an overtake.
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2,
+    'LaneChangeNeedTorque': 1}, True, (False, True)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2,
+    'LaneChangeNeedTorque': -1}, True, (False, True)),
+  ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2,
+    'LaneChangeNeedTorque': 'unreadable'}, True, (False, True)),
 ])
 def test_lock(values, kick, expected):
   assert io.read_lock(FakeParams(**values), kick, 'HYUNDAI_IONIQ_9', 'HYUNDAI_IONIQ_9') == expected
@@ -409,3 +416,13 @@ def test_event_log_write_failure_is_swallowed(tmp_path):
   blocker.write_text('x')
   log = io.EventLog(directory=str(blocker / 'sub'), threaded=False)
   log(event())  # must not raise
+
+
+def test_settings_text_says_overtake_needs_signal_only_lane_change():
+  from pathlib import Path
+  catalog = json.loads((Path(io.__file__).parents[2] / 'carrot_settings.json').read_text(encoding='utf-8'))
+  items = catalog if isinstance(catalog, list) else catalog['params']
+  item = next(x for x in items if isinstance(x, dict) and x.get('name') == 'OvertakeAssistHighway')
+  assert '「자동 차로 변경」이 「지시등만 켜면」일 때만' in item['descr']
+  assert 'Automatic lane change is set to "Signal only"' in item['edescr']
+  assert '变道使用转向力矩' in item['cdescr']

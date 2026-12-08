@@ -227,8 +227,15 @@ def read_lock(params, kick_supported, fingerprint, granted_for):
       return params.get_int(key)
     except Exception:
       return 0
+  def signal_only():
+    try:
+      return params.get_int('LaneChangeNeedTorque') == 0
+    except Exception:
+      return False
   same_car = bool(fingerprint) and granted_for == fingerprint
-  enabled = same_car and get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified')
+  # Automatic lane change must be "Signal only" (LaneChangeNeedTorque 0): with "Gently push the wheel" the driver's
+  # nudge starts every change, with "Off" none starts, so an overtake that would start by itself never arms.
+  enabled = same_car and get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified') and signal_only()
   kick_ready = bool(kick_supported) and get_bool('CanfdBlinkerKick') and get_int('AutoBlinkerControl') == 2
   return enabled, kick_ready
 

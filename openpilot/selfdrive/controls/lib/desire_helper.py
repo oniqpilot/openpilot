@@ -745,7 +745,9 @@ class DesireHelper:
               # The request must still be this overtake's own admitted lamp (Kick permission fresh this frame), never
               # a Bluetooth/ATC left request that happens to arrive after the signal wait.
               ot = self.overtake
+              # LaneChangeNeedTorque != 0: the driver's setting wants a nudge (or no change at all); never by itself.
               if (ot is not None and ot.start_ok and self.overtake_lamp == self.overtake_origin_id and driver_enabled and
+                  self.laneChangeNeedTorque == 0 and
                   blinker_state == BLINKER_LEFT and side is self.left and
                   side.lane_change_available and side.lane_change_available_geom and not bsd_active and
                   not side.side_object_detected and self.lane_change_delay == 0):

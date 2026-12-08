@@ -319,3 +319,16 @@ def test_opposite_stalk_press_while_changing_aborts_the_whole_overtake(how):
   assert r.ot.state == S.aborted
   assert r.h.overtake_origin_id is None and r.h.desire != log.Desire.laneChangeLeft
   assert r.events[-1]['outcome'] == 'aborted' and r.events[-1]['returned']
+
+
+@pytest.mark.parametrize('need_torque', [1, -1])
+def test_overtake_never_starts_unless_lane_change_is_signal_only(need_torque):
+  """LaneChangeNeedTorque 1 ("Gently push the wheel") wants the driver's nudge, -1 turns lane changes off: the
+  overtake must not start a change by itself through the legal signalling lead, with zero steering torque."""
+  r = Rig()
+  r.h.laneChangeNeedTorque = need_torque
+  r.warm()
+  for _ in range(int(20. / DT_MDL)):
+    r.step()
+    assert r.h.lane_change_state != LC.laneChangeStarting
+  assert not any(e['t']['start'] for e in r.events)
