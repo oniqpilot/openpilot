@@ -777,6 +777,41 @@ def test_a_result_newer_than_the_save_stays_dirty(runtime):
   assert rt.controller.changed is False
   assert rt.store.load()["parked_left"]["passed"] is False
 
+
+def test_a_result_newer_than_a_revocation_save_stays_dirty(runtime):
+  """A real failure is being saved (revocation: flag down, store without the grant). A parked retest of a passed stage
+  starts and is stopped before that save returns: its abort is newer than the snapshot on disk and must stay dirty."""
+  rt, fake, _ = runtime
+  fake.values["OvertakeKickVerified"] = True
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {"parked_left": dict(PASSED), "parked_right": {**PASSED, "passed": False}}
+  rt.controller.changed = rt.controller.revoke = True
+  real = rt.store.save
+  saved = []
+
+  def save(results, verified=None):
+    saved.append((dict(results), verified))
+    if len(saved) == 1:
+      with rt.lock:
+        ok, _, _ = rt.controller.start(100., "parked_left", snap(100.))
+        assert ok
+        rt.controller.stop(100., "user")
+    real(results, verified)
+  rt.store.save = save
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.tick(sm)
+    assert saved[0][1] == "" and saved[0][0]["parked_left"]["passed"] is True   # the revocation save, old snapshot
+    assert fake.values["OvertakeKickVerified"] is False
+    assert rt.controller.changed is True       # the abort is newer than what was written
+    rt.tick(sm)
+  finally:
+    kick_test.snapshot = original
+  assert rt.controller.changed is False and rt.controller.revoke is False
+  assert rt.store.load()["parked_left"]["passed"] is False and rt.store.verified_fingerprint() == ""
+
 def test_reset_during_settling_leaves_no_result(runtime):
   rt, _, _ = runtime
   ok, _, token = rt.controller.start(100., "parked_left", snap(100.))
