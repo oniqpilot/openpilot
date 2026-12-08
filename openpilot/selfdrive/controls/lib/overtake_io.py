@@ -267,6 +267,14 @@ class OvertakeFrames:
       return OvertakeInputs(now=now)
 
 
+
+def publish_overtake(ot, dh, meta):
+  """modeld, after DesireHelper.update: the overtake learns how DesireHelper took this frame (post), and modelV2.meta
+  carries its state and reason; the Kick lamp request and the display read them from there."""
+  ot.post(dh.overtake_origin_id is not None, dh.lane_change_state, dh.crossing.since, dh.lane_change_end)
+  meta.overtakeState = ot.state
+  meta.overtakeReason = ot.reason
+
 LOCAL_ONLY_KEYS = frozenset({'route', 'wall_time', 'place', 'latitude', 'longitude'})
 
 

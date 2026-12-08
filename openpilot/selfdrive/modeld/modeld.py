@@ -24,7 +24,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_observer import BoundaryObserver
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
 from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist
-from openpilot.selfdrive.controls.lib.overtake_io import EventLog, OvertakeFrames, OvertakeLock
+from openpilot.selfdrive.controls.lib.overtake_io import EventLog, OvertakeFrames, OvertakeLock, publish_overtake
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
@@ -619,9 +619,7 @@ def main(demo=False):
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
                 turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose, overtake=OT)
       if OT is not None:
-        OT.post(DH.overtake_origin_id is not None, DH.lane_change_state, DH.crossing.since, DH.lane_change_end)
-        modelv2_send.modelV2.meta.overtakeState = OT.state
-        modelv2_send.modelV2.meta.overtakeReason = OT.reason
+        publish_overtake(OT, DH, modelv2_send.modelV2.meta)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot

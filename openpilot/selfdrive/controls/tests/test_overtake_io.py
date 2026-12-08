@@ -323,9 +323,9 @@ def test_modeld_entry_carries_a_live_marking_and_stalk_steps_into_the_overtake(t
   assert frames.inputs(FakeSM(now, cs), now, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS).lever
 
 
-def test_modeld_feeds_the_overtake_only_through_the_entry_point():
+def test_modeld_feeds_and_publishes_the_overtake_only_through_the_entry_points():
   """modeld builds one OvertakeFrames for the run and calls OT.pre(OT_FRAMES.inputs(...)) every frame; it never calls
-  build_inputs itself (where the trackers could be left out)."""
+  build_inputs itself (where the trackers could be left out). After DesireHelper it publishes through publish_overtake."""
   import ast
   from pathlib import Path
   tree = ast.parse((Path(io.__file__).parents[2] / 'modeld' / 'modeld.py').read_text())
@@ -339,6 +339,14 @@ def test_modeld_feeds_the_overtake_only_through_the_entry_point():
   assert len(made) == 1 and isinstance(made[0].value, ast.Call) and getattr(made[0].value.func, 'id', None) == 'OvertakeFrames'
   names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
   assert 'build_inputs' not in names and 'frame_inputs' not in names
+  # After DesireHelper.update, one publish_overtake(OT, DH, modelv2_send.modelV2.meta): post() and the meta fields the
+  # Kick lamp request reads. modeld never calls OT.post or writes the meta fields itself.
+  dh_update = [c for c in calls if c.func.attr == 'update' and isinstance(c.func.value, ast.Name) and c.func.value.id == 'DH']
+  publish = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'publish_overtake']
+  assert len(dh_update) == 1 and len(publish) == 1 and publish[0].lineno > dh_update[0].lineno > pre[0].lineno
+  assert [ast.unparse(a) for a in publish[0].args] == ['OT', 'DH', 'modelv2_send.modelV2.meta']
+  assert not [c for c in calls if c.func.attr == 'post' and getattr(c.func.value, 'id', None) == 'OT']
+  assert 'overtakeState' not in names and 'overtakeReason' not in names
 
 def test_unreadable_frame_fails_closed(tmp_path):
   params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)

@@ -10,7 +10,7 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
-from openpilot.selfdrive.controls.lib.overtake_io import StalkPresses
+from openpilot.selfdrive.controls.lib.overtake_io import StalkPresses, publish_overtake
 from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist, OvertakeState as S, OvertakeReason as R, SIGNAL_MIN_S
 from openpilot.selfdrive.controls.tests.test_overtake import good, Lead, V
 
@@ -48,6 +48,7 @@ class Rig:
     self.started_at = None
     self.stalks = [0, 0]
     self.stalk_io = StalkPresses()
+    self.published = []
 
   def model(self):
     # Left current lane line: approaches during the change, then the model relabels it (LaneCrossing).
@@ -98,8 +99,10 @@ class Rig:
       if self.h.lane_change_state == LC.off:
         self.started_at = None
       if self.ot is not None:
-        self.ot.post(self.h.overtake_origin_id is not None, self.h.lane_change_state, self.h.crossing.since,
-                     self.h.lane_change_end)
+        # modeld's own publish step: post() with this frame's DesireHelper result, then modelV2.meta.
+        model = log.ModelDataV2.new_message()
+        publish_overtake(self.ot, self.h, model.meta)
+        self.published.append((model.meta.overtakeState, model.meta.overtakeReason))
       self.t += DT_MDL
     return self
 
@@ -332,3 +335,20 @@ def test_overtake_never_starts_unless_lane_change_is_signal_only(need_torque):
     r.step()
     assert r.h.lane_change_state != LC.laneChangeStarting
   assert not any(e['t']['start'] for e in r.events)
+
+
+def test_modeld_publish_step_carries_the_overtake_state_after_desire_helper():
+  """Every frame goes through publish_overtake (modeld's step after DesireHelper.update): the published meta follows
+  the full overtake, and an abort reason reaches the meta too."""
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.passing)
+  states = [s for s, _ in r.published]
+  for state in (S.armed, S.signal, S.changing, S.passing):
+    assert state in states
+  assert states.index(S.armed) < states.index(S.signal) < states.index(S.changing) < states.index(S.passing)
+  assert r.published[-1] == (r.ot.state, r.ot.reason)
+  r2 = Rig().warm()
+  r2.until(lambda: r2.h.lane_change_state == LC.laneChangeStarting)
+  r2.stalks[1] += 1
+  r2.step(DT_MDL)
+  assert r2.published[-1] == (S.aborted, R.system)
