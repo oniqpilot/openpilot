@@ -137,7 +137,7 @@ class OvertakeInputs:
   right_zone_clear: bool = False
   hda_mode: int = 0                   # carState.adrvHdaMode (stock HDA_MODE2); rear zones are populated mainly at 2
   stock_lc_msg: int = 0               # carState.adrvLaneChangeMsg; logged only until field data shows its meaning
-  left_line: int = -1                 # carState.leftLaneLine: colour*10 + type
+  left_line: int = -1                 # carState.leftLaneLine (colour*10 + type) while its marking frame is fresh, else -1
   left_geom: bool = False
   left_last_lane: bool = True
   left_lane_width: float = float('nan')

@@ -6,6 +6,8 @@ from types import SimpleNamespace as NS
 import pytest
 
 from openpilot.common.constants import CV
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib import overtake as ot
 from openpilot.selfdrive.controls.lib import overtake_io as io
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
@@ -28,7 +30,7 @@ def messages(**cs_kw):
   cs = {'vEgo': 25., 'vCruise': 110., 'canValid': True, 'gearShifter': 'drive', 'vehicleSensorsInvalid': False, 'trailerConnected': False,
             'steeringPressed': False, 'steeringTorque': 0., 'steeringAngleDeg': 0., 'brakePressed': False, 'gasPressed': False,
             'turnSignalDriverValid': True, 'turnSignalDriverDirection': 0, 'blinkerLever': 0, 'leftBlinker': False, 'rightBlinker': False,
-            'tbtRearInputsAvailable': True, 'leftBlindspot': False, 'leftRearLongDist': 0., 'leftLaneLine': 10,
+            'tbtRearInputsAvailable': True, 'leftBlindspot': False, 'leftRearLongDist': 0., 'leftLaneLine': 10, 'laneLineInfoMonoTime': int(99.9e9),
             'naviMotorway': True, 'naviTunnel': False, 'schoolZoneActive': False, 'vehicleNaviFrwInfo': 0,
             'vehicleNaviJunctionType': 0, 'vehicleNaviJunctionDistance': 0.,
             'vehicleGps': NS(valid=True, latitude=37.5123, longitude=127.0456),
@@ -102,6 +104,23 @@ def test_rear_zone_fields_map_and_fail_closed():
   i = build(FakeSM(100., old))
   assert not i.left_zone_clear and i.hda_mode == 0
 
+
+
+@pytest.mark.parametrize('stamp_s', [0., 99.5, 100.5])
+def test_stale_or_unknown_lane_marking_is_no_evidence(stamp_s):
+  """A fresh carState still carries the last cached OEM marking; only a current marking frame counts (dashed gate)."""
+  i = build(FakeSM(100., messages(leftLaneLine=10, laneLineInfoMonoTime=int(stamp_s * 1e9))))
+  assert i.left_line == -1 and not ot.OvertakeAssist.line_dashed_white(i.left_line)
+  assert not ot.OvertakeAssist.line_solid(i.left_line)
+
+
+def test_fresh_lane_marking_maps_and_stale_one_fails_the_dashed_gate():
+  assert build(FakeSM(100., messages(leftLaneLine=10))).left_line == 10
+  a = ot.OvertakeAssist()
+  for k in range(int(3. / DT_MDL)):  # fresh carState frames, the marking frame stopped 0.5 s before the first one
+    now = 100. + k * DT_MDL
+    a.pre(build(FakeSM(now, messages(leftLaneLine=10, laneLineInfoMonoTime=int(99.5e9))), now=now))
+  assert a.line_ok.since is None
 
 def test_stalk_counter_step_is_driver_input():
   stalk = io.StalkPresses()

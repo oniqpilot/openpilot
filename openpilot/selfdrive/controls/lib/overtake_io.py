@@ -22,6 +22,7 @@ NAVI_TIMEOUT_S = 2.0
 NAVI_ROAD_TIMEOUT_S = 10.0
 PLAN_HORIZON_S = 4.0
 PLACE_DEG = 1e-3  # ~100 m cells for the per-drive cancel suppression
+LANE_LINE_FRESH_S = .25  # same limit as the manual-indicator marking check (desire_lib/boundary_lane.py)
 
 
 def _fresh(sm, name, now, limit=FRESH_S):
@@ -52,6 +53,18 @@ def nav_road_category(sm, now):
     return int(lane.roadCategory)
   except (AttributeError, KeyError, TypeError, ValueError):
     return None
+
+
+def left_lane_line(cs, now):
+  """carState.leftLaneLine only while its OEM marking frame is current (laneLineInfoMonoTime), else -1 (unknown).
+  carState keeps the last decoded marking when the camera frame stops, so a fresh carState alone is no evidence."""
+  try:
+    stamp = int(cs.laneLineInfoMonoTime) / 1e9
+    if stamp > 0 and 0 <= now - stamp <= LANE_LINE_FRESH_S:
+      return int(cs.leftLaneLine)
+  except (AttributeError, TypeError, ValueError):
+    pass
+  return -1
 
 
 def curvature_ahead(model, v_ego, t_idxs, horizon=PLAN_HORIZON_S):
@@ -128,7 +141,7 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None)
     lamps_dark=not cs.leftBlinker and not cs.rightBlinker and mask == 0,
     lead=lead, left_targets=targets,
     bsd_fresh=bool(getattr(cs, 'tbtRearInputsAvailable', False)), left_bsd=bool(cs.leftBlindspot),
-    left_rear_d=float(cs.leftRearLongDist), left_line=int(cs.leftLaneLine),
+    left_rear_d=float(cs.leftRearLongDist), left_line=left_lane_line(cs, now),
     left_zone_valid=bool(getattr(cs, 'leftRearZoneValid', False)) and car_fresh,
     left_zone_clear=bool(getattr(cs, 'leftRearZoneClear', False)) and car_fresh,
     right_zone_valid=bool(getattr(cs, 'rightRearZoneValid', False)) and car_fresh,
