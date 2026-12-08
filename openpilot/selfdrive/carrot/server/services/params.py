@@ -418,7 +418,7 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 DEVICE_ONLY_PARAMS = frozenset({"IonpilotWebTerminalAllowed", PAIRING_PARAM, FAILURES_PARAM})
 INTERNAL_SESSION_PARAMS = frozenset({
   "DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", "HioniqSetupOpen", "HioniqPairingUntil",
-  "Ioniq9LinkCheckResult", CONNECTION_METHOD_PARAM,
+  "Ioniq9LinkCheckResult", CONNECTION_METHOD_PARAM, "OvertakeKickVerified",
 }) | DEVICE_ONLY_PARAMS
 BACKUP_INTERNAL_PARAMS = INTERNAL_SESSION_PARAMS - {CONNECTION_METHOD_PARAM}
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
@@ -474,8 +474,8 @@ def _overtake_unlocked() -> bool:
 def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -> None:
   if name in INTERNAL_SESSION_PARAMS:
     raise ValueError(f"{name} is controlled internally")
-  # The overtake toggle stays locked until the Kick lamp test passed (design §8). modeld enforces the same
-  # lock at runtime, so a restored backup cannot enable it either.
+  # The overtake toggle stays locked until the Kick lamp test passed (design §8). OvertakeKickVerified itself is
+  # internal (written only by the lamp test result), and modeld enforces the same lock at runtime.
   if name in OVERTAKE_TOGGLES and _coerce_bool(value) and not _overtake_unlocked():
     raise ValueError("깜빡이(Kick) 시험을 먼저 통과해야 켤 수 있어요")
   from .link_check import connection_settings_write

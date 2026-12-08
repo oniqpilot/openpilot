@@ -36,6 +36,10 @@ LEGAL_SIGNAL_M = 100.                 # 시행령 별표 2: 고속도로 100 m b
 SIGNAL_MIN_S = 3.0
 SIGNAL_TIMEOUT_S = 12.
 ADMIT_TIMEOUT_S = 3.                  # lamp requested -> lit and admitted by DesireHelper
+# Hard gate failures that also end CHANGING before the crossing. Lane-geometry/lead reasons (roadClass, junction,
+# solidLine, leadGone) stay SIGNAL-only: they are judged before the move, not re-read halfway over the line.
+CHANGING_HARD = frozenset({'system', 'driverMonitor'})
+HDA_READY = 2  # stock HDA_MODE2 at which the ADRV populates its rear zones (rear-detect report §1)
 REAR_QUIET_S = 5.                     # T_rear: no left BSD and no rear-zone reading
 REAR_READING_M = 0.05                 # corner zone reports 0 with nothing; 0.1-25.0 m with a car (25.0 = distance unknown)
 FRONT_GAP_S, FRONT_GAP_M = 1.5, 30.
@@ -126,7 +130,13 @@ class OvertakeInputs:
   left_targets: tuple = ()            # Target(dRel, vRel, vLead) of every left radar target
   bsd_fresh: bool = False             # OEM BSD frame (0x1BA) fresh
   left_bsd: bool = True
-  left_rear_d: float = float('nan')
+  left_rear_d: float = float('nan')     # logged only; admission uses the zone flags below
+  left_zone_valid: bool = False       # carState.leftRearZoneValid: every discovered rear display source fresh
+  left_zone_clear: bool = False       # carState.leftRearZoneClear: valid and exactly "nothing" (silence is never clear)
+  right_zone_valid: bool = False
+  right_zone_clear: bool = False
+  hda_mode: int = 0                   # carState.adrvHdaMode (stock HDA_MODE2); rear zones are populated mainly at 2
+  stock_lc_msg: int = 0               # carState.adrvLaneChangeMsg; logged only until field data shows its meaning
   left_line: int = -1                 # carState.leftLaneLine: colour*10 + type
   left_geom: bool = False
   left_last_lane: bool = True
@@ -205,6 +215,7 @@ class OvertakeAssist:
     self.line_ok = Held()
     self.geom_ok = Held()
     self.rear_quiet = Held()
+    self.zones_alive = False  # R4: a rear zone produced a reading this drive, so its "nothing" is believable
     self.lead_lost = Held()
     self.last_steer = self.last_lever = self.last_pedal = -1e9
     self.last_lane_change = -1e9
@@ -249,7 +260,13 @@ class OvertakeAssist:
     return isinstance(raw, int) and raw >= 0 and raw % 10 != 0
 
   def rear_reading(self, i):
-    return not i.bsd_fresh or i.left_bsd or not finite(i.left_rear_d) or i.left_rear_d > REAR_READING_M
+    """Anything but fresh, live evidence of an empty left rear counts as a reading (rear-detect report, R1-R5):
+    stale/absent BSD, a lit BSD, an invalid or non-empty left zone, or the stock HDA not ready (zones unpopulated)."""
+    return not i.bsd_fresh or i.left_bsd or not i.left_zone_clear or i.hda_mode != HDA_READY
+
+  def zone_reading(self, i):
+    return i.hda_mode == HDA_READY and ((i.left_zone_valid and not i.left_zone_clear) or
+                                        (i.right_zone_valid and not i.right_zone_clear))
 
   def front_left(self, i, gap_s=FRONT_GAP_S, gap_m=FRONT_GAP_M, project=True):
     if not i.radar_valid or not finite(i.v_ego):
@@ -314,7 +331,7 @@ class OvertakeAssist:
       ('speed', finite(i.v_ego) and SPEED_MIN <= i.v_ego <= SPEED_MAX),
       ('line', self.line_ok.since is not None and i.now - self.line_ok.since >= LINE_STABLE_S),
       ('geometry', self.geom_ok.since is not None and i.now - self.geom_ok.since >= GEOM_STABLE_S),
-      ('rear', self.rear_quiet.since is not None and i.now - self.rear_quiet.since >= REAR_QUIET_S),
+      ('rear', self.zones_alive and self.rear_quiet.since is not None and i.now - self.rear_quiet.since >= REAR_QUIET_S),
       ('front', self.front_left(i)),
       ('lead', self.lead_behaviour(i)),
       ('curvature', finite(i.curvature_max) and i.curvature_max <= CURVATURE_MAX),
@@ -385,6 +402,8 @@ class OvertakeAssist:
     elif s == OvertakeState.changing:
       if self.cancel.update(i.steering_pressed, i.steering_torque, i.steering_angle):
         self._cancelled(i, 'torqueLate' if self.crossed else 'torqueMoving', 'late' if self.crossed else 'moving')
+      elif not self.crossed and hard in CHANGING_HARD:
+        self._end(i, OvertakeState.aborted, hard)  # system/driver-monitor failure before the crossing: go back
       elif not self.crossed and (self.rear_reading(i) or not self.front_left(i, FRONT_ABORT_S, 0., project=False)):
         self._end(i, OvertakeState.aborted, 'rear' if self.rear_reading(i) else 'front')
         self.drop_change = True
@@ -435,6 +454,7 @@ class OvertakeAssist:
     self.geom_ok.update(i.now, i.left_geom and not i.left_last_lane and finite(i.left_lane_width, i.left_edge_dist) and
                         i.left_lane_width >= LANE_WIDTH_MIN and i.left_edge_dist >= EDGE_LANES_MIN * i.left_lane_width)
     self.rear_quiet.update(i.now, not self.rear_reading(i))
+    self.zones_alive |= self.zone_reading(i)
     self.lead_lost.update(i.now, not i.lead.status)
     if i.steering_pressed:
       self.last_steer = i.now
@@ -454,8 +474,9 @@ class OvertakeAssist:
       if self.state == OvertakeState.changing:
         near = self.event['near_miss']
         near['bsd'] |= bool(i.left_bsd)
-        if finite(i.left_rear_d) and i.left_rear_d > REAR_READING_M:
+        if (i.left_zone_valid and not i.left_zone_clear) or (finite(i.left_rear_d) and i.left_rear_d > REAR_READING_M):
           near['zone'] = True
+        if finite(i.left_rear_d) and i.left_rear_d > REAR_READING_M:
           near['min_rear_d'] = i.left_rear_d if near['min_rear_d'] is None else min(near['min_rear_d'], i.left_rear_d)
 
   def _measure_cancel(self, i):
@@ -556,6 +577,8 @@ class OvertakeAssist:
       'lead': {'status': lead.status, 'd_rel': r(lead.d_rel), 'v_lead': r(lead.v_lead), 'a_lead': r(lead.a_lead)},
       'left_lead': {'d_rel': r(left_lead.d_rel), 'v_rel': r(left_lead.v_rel)} if left_lead else None,
       'left_bsd': i.left_bsd, 'bsd_fresh': i.bsd_fresh, 'left_rear_d': r(i.left_rear_d),
+      'left_zone_valid': i.left_zone_valid, 'left_zone_clear': i.left_zone_clear, 'hda_mode': i.hda_mode,
+      'stock_lc_msg': i.stock_lc_msg,
       'left_line': i.left_line, 'left_lane_width': r(i.left_lane_width), 'left_edge_dist': r(i.left_edge_dist),
       'curvature_max': r(i.curvature_max), 'dm_alert': i.dm_alert, 'place': list(i.place) if i.place else None,
     }

@@ -43,6 +43,7 @@ class Rig:
     self.force_lamp = None
     self.force_flag = None
     self.started_at = None
+    self.stalks = [0, 0]
 
   def model(self):
     # Left current lane line: approaches during the change, then the model relabels it (LaneCrossing).
@@ -69,15 +70,17 @@ class Rig:
     if self.force_lamp is not None:
       self.lamp = self.force_lamp
 
-  def step(self, seconds=DT_MDL, torque=0., pressed=False, lever=0, prob=None, **inputs):
+  def step(self, seconds=DT_MDL, torque=0., pressed=False, lever=0, prob=None, driver=0, remote=None, **inputs):
     for _ in range(max(1, int(round(seconds / DT_MDL)))):
+      self.h.bluetooth_commands.read = lambda allowed=True: remote if allowed else None
       if self.ot is not None:
-        self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever),
+        self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever or driver),
                          lamps_dark=not self.lamp, **inputs))
       self.kick()
       cs = SimpleNamespace(canValid=True, leftBlinker=self.lamp, rightBlinker=False, vEgo=V, aEgo=0., trailerConnected=False,
-                           steeringTorque=torque, steeringPressed=pressed, turnSignalDriverValid=True, turnSignalDriverDirection=0,
-                           blinkerLever=lever, blinkerLamp=1 if self.lamp else 0, leftBlinkerStalkCount=0, rightBlinkerStalkCount=0,
+                           steeringTorque=torque, steeringPressed=pressed, turnSignalDriverValid=True, turnSignalDriverDirection=driver,
+                           blinkerLever=lever, blinkerLamp=1 if self.lamp else 0, leftBlinkerStalkCount=self.stalks[0],
+                           rightBlinkerStalkCount=self.stalks[1],
                            gearShifter='drive', steeringAngleDeg=0.)
       lc_prob = prob if prob is not None else (0.6 if self.h.lane_change_state == LC.laneChangeStarting and
                                                self.started_at is not None and self.t - self.started_at < 2.5 else 0.)
@@ -230,3 +233,39 @@ def test_ordinary_lane_change_keeps_its_cancel_rule():
   assert r.h.lane_change_state in (LC.preLaneChange, LC.laneChangeStarting)
   r.step(torque=-300., pressed=True)
   assert r.h.lane_change_state == LC.off  # unchanged: one opposite frame cancels an ordinary change
+
+
+def test_bluetooth_left_request_cannot_start_an_overtake_whose_lamp_went_dark():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.h.left.bsd_hold_counter = 1  # hold the start back so start_ok is reached while still in preLaneChange
+  r.until(lambda: r.ot.start_ok, limit=10.)
+  assert r.h.lane_change_state == LC.preLaneChange
+  # The lamp and Kick permission are gone; a same-frame Bluetooth laneLeft arrives while start_ok is still true.
+  r.h.left.bsd_hold_counter = 0
+  r.force_lamp, r.force_flag = False, ''
+  for _ in range(10):
+    r.step(remote='laneLeft')
+    assert r.h.lane_change_state != LC.laneChangeStarting
+
+
+def test_bluetooth_left_request_alone_never_starts_while_signalling():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.force_flag = ''  # permission lost while the lamp stays lit
+  for _ in range(int(6. / DT_MDL)):
+    r.step(remote='laneLeft')
+    assert r.h.lane_change_state != LC.laneChangeStarting or r.h.overtake_origin_id is None
+
+
+def test_driver_stalk_during_signal_hands_over_to_an_ordinary_lane_change():
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  # One-touch left press: driver direction for three frames, stalk counter advances, then released.
+  r.stalks[0] += 1
+  r.step(3 * DT_MDL, driver=1)
+  assert r.ot.state == S.aborted
+  r.step(DT_MDL)
+  assert r.h.overtake_origin_id is None and not r.h.blinker_ignore
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting, limit=5.)
+  assert r.h.overtake_origin_id is None and r.h.desire == log.Desire.laneChangeLeft

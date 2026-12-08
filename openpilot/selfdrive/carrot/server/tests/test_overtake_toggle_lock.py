@@ -37,3 +37,71 @@ def test_setting_is_a_default_off_high_risk_toggle_in_the_lane_change_menu():
   assert "운전대를 반대로 돌려 취소" in entry["descr"]
   menus = json.dumps(catalog["menu"], ensure_ascii=False)
   assert "OvertakeAssistHighway" in menus
+
+
+# --- OvertakeKickVerified is written only by the Kick lamp test result, never by a web/backup path.
+
+LOCK = "OvertakeKickVerified"
+PACKAGE = "openpilot.selfdrive.carrot.server.features"
+FEATURES = Path(__file__).resolve().parents[1] / "features"
+
+
+def _param_routes():
+  import importlib
+  import sys
+  import types
+  namespace = types.ModuleType(PACKAGE)
+  namespace.__path__ = [str(FEATURES)]
+  before = set(sys.modules)
+  with pytest.MonkeyPatch.context() as patch:
+    patch.setitem(sys.modules, PACKAGE, namespace)
+    module = importlib.import_module(f"{PACKAGE}.params")
+  for name in set(sys.modules) - before:
+    if name.startswith(PACKAGE + "."):
+      del sys.modules[name]
+  return module
+
+
+@pytest.fixture
+def real_params():
+  from openpilot.common.params import Params
+  params = Params()
+  params.put_bool(LOCK, False)
+  params.put_bool("OvertakeAssistHighway", False)
+  yield params
+  params.put_bool(LOCK, False)
+  params.put_bool("OvertakeAssistHighway", False)
+
+
+@pytest.mark.asyncio
+async def test_no_web_endpoint_can_set_the_kick_verification(real_params, monkeypatch):
+  from aiohttp import FormData, web
+  from aiohttp.test_utils import TestClient, TestServer
+  routes = _param_routes()
+  monkeypatch.setattr(routes, "append_param_change", lambda *a, **k: None)
+  monkeypatch.setattr(routes, "is_drive_engaged", lambda request: False)
+  app = web.Application()
+  routes.register(app)
+  async with TestClient(TestServer(app)) as client:
+    resp = await client.post("/api/param_set", json={"name": LOCK, "value": 1})
+    assert resp.status == 403
+    await client.post("/api/params_restore_json", json={"values": {LOCK: "1", "OvertakeAssistHighway": "1"}})
+    form = FormData()
+    form.add_field("file", json.dumps({LOCK: "1", "OvertakeAssistHighway": "1"}).encode(), filename="b.json")
+    await client.post("/api/params_restore", data=form)
+    resp = await client.post("/api/param_set", json={"name": "OvertakeAssistHighway", "value": 1})
+    assert resp.status != 200 or (await resp.json())["ok"] is False
+  assert real_params.get_bool(LOCK) is False
+  assert real_params.get_bool("OvertakeAssistHighway") is False
+
+
+def test_no_service_path_can_set_the_kick_verification(real_params):
+  with pytest.raises(ValueError):
+    service.set_param_value(LOCK, 1)
+  service.restore_param_values_from_backup({LOCK: "1"})
+  service.restore_param_values_validated({LOCK: "1"})
+  assert real_params.get_bool(LOCK) is False
+  assert all(not e["apply"] for e in service.preview_param_restore_values({LOCK: "1"})["entries"] if e["key"] == LOCK)
+  assert LOCK not in service.filter_param_backup_values({LOCK: "1"})
+  real_params.put_bool(LOCK, True)
+  assert LOCK not in service.get_all_param_values_for_backup()

@@ -31,11 +31,13 @@ def messages(**cs_kw):
             'tbtRearInputsAvailable': True, 'leftBlindspot': False, 'leftRearLongDist': 0., 'leftLaneLine': 10,
             'naviMotorway': True, 'naviTunnel': False, 'schoolZoneActive': False, 'vehicleNaviFrwInfo': 0,
             'vehicleNaviJunctionType': 0, 'vehicleNaviJunctionDistance': 0.,
-            'vehicleGps': NS(valid=True, latitude=37.5123, longitude=127.0456)}
+            'vehicleGps': NS(valid=True, latitude=37.5123, longitude=127.0456),
+            'leftRearZoneValid': True, 'leftRearZoneClear': True, 'rightRearZoneValid': True, 'rightRearZoneClear': False,
+            'adrvHdaMode': 2, 'adrvLaneChangeMsg': 1}
   cs.update(cs_kw)
   errors = NS(canError=False, radarFault=False, wrongConfig=False, radarUnavailableTemporary=False)
   return {
-    'carState': NS(**cs), 'carControl': NS(latActive=True), 'selfdriveState': NS(active=True),
+    'carState': NS(**cs), 'carControl': NS(latActive=True, longActive=True), 'selfdriveState': NS(active=True),
     'radarState': NS(radarErrors=errors, leadOne=lead(), leadsLeft=[lead(d=80., v_lead=33., v_rel=8.)], leadLeft=lead(False)),
     'driverMonitoringState': NS(alertLevel='none'), 'carrotMan': NS(xTurnInfo=0, xDistToTurn=0.),
     'carrotNavi': NS(schemaVersion=1, connected=True, sessionId='s',
@@ -88,6 +90,26 @@ def test_car_state_details(cs_kw, check):
   assert check(build(FakeSM(100., messages(**cs_kw))))
 
 
+def test_rear_zone_fields_map_and_fail_closed():
+  i = build(FakeSM(100., messages()))
+  assert i.left_zone_valid and i.left_zone_clear and i.right_zone_valid and not i.right_zone_clear
+  assert i.hda_mode == 2 and i.stock_lc_msg == 1
+  stale = build(FakeSM(100., messages(), stale=('carState',)))
+  assert not stale.left_zone_valid and not stale.left_zone_clear and stale.hda_mode == 0
+  old = messages()
+  for key in ('leftRearZoneValid', 'leftRearZoneClear', 'rightRearZoneValid', 'rightRearZoneClear', 'adrvHdaMode'):
+    delattr(old['carState'], key)  # a car state without the new fields (older opendbc) never reads as clear
+  i = build(FakeSM(100., old))
+  assert not i.left_zone_clear and i.hda_mode == 0
+
+
+def test_lateral_only_engagement_is_not_longitudinal():
+  msgs = messages()
+  msgs['carControl'] = NS(latActive=True, longActive=False)
+  i = build(FakeSM(100., msgs))
+  assert i.lat_active and not i.long_active
+
+
 def test_radar_error_drops_targets():
   msgs = messages()
   msgs['radarState'].radarErrors.radarFault = True
@@ -125,7 +147,71 @@ class FakeParams:
   ({'OvertakeAssistHighway': 1, 'OvertakeKickVerified': 1, 'CanfdBlinkerKick': 1, 'AutoBlinkerControl': 2}, False, (True, False)),
 ])
 def test_lock(values, kick, expected):
-  assert io.read_lock(FakeParams(**values), kick) == expected
+  assert io.read_lock(FakeParams(**values), kick, 'HYUNDAI_IONIQ_9', 'HYUNDAI_IONIQ_9') == expected
+
+
+@pytest.mark.parametrize('fingerprint,granted_for', [
+  ('HYUNDAI_IONIQ_9', 'KIA_EV9'),  # the car was swapped; the raw param may still read 1 for a few seconds
+  ('HYUNDAI_IONIQ_9', ''), ('', ''), ('', 'HYUNDAI_IONIQ_9'),
+])
+def test_lock_needs_the_kick_test_granted_for_this_car(fingerprint, granted_for):
+  values = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
+  assert io.read_lock(values, True, fingerprint, granted_for) == (False, True)
+
+
+def store(path, value):
+  path.write_text(json.dumps(value))
+  return path
+
+
+def test_kick_test_grant_reads_ticket_one_store(tmp_path):
+  path = tmp_path / 'kick_lamp_test.json'
+  grant = io.KickTestGrant(str(path))
+  assert grant.fingerprint() == ''  # missing file
+  store(path, {'results': {}, 'verified': 'HYUNDAI_IONIQ_9'})
+  assert grant.fingerprint() == 'HYUNDAI_IONIQ_9'
+  store(path, {'results': {}, 'verified': ''})  # ticket 1 clears the grant
+  assert grant.fingerprint() == ''
+  for bad in ('{', '[]', '{"verified": 1}'):
+    path.write_text(bad)
+    assert grant.fingerprint() == ''
+  assert io.KICK_TEST_STORE.endswith('/state/kick_lamp_test.json')
+
+
+def lock_for(params, path, fingerprint='HYUNDAI_IONIQ_9'):
+  return io.OvertakeLock(params, True, fingerprint, grant=io.KickTestGrant(str(path)))
+
+
+def test_switching_off_takes_effect_on_the_next_frame(tmp_path):
+  """modeld calls frame_inputs every model frame; no cached lock survives a settings write."""
+  params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
+  path = store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'})
+  lock = lock_for(params, path)
+  helper = dh()
+  sm = FakeSM(100., messages())
+
+  def frame():
+    return io.frame_inputs(sm, 100., lock, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
+
+  assert frame().enabled and frame().kick_ready
+  store(path, {'verified': 'KIA_EV9_LONGER'})  # granted for another car
+  assert not frame().enabled
+  store(path, {'verified': 'HYUNDAI_IONIQ_9'})
+  assert frame().enabled
+  params.values['OvertakeAssistHighway'] = 0
+  assert not frame().enabled
+  params.values.update(OvertakeAssistHighway=1, OvertakeKickVerified=0)  # the Kick test revoked its pass
+  assert not frame().enabled
+  params.values.update(OvertakeKickVerified=1, CanfdBlinkerKick=0)
+  assert not frame().kick_ready
+
+
+def test_unreadable_frame_fails_closed(tmp_path):
+  params = FakeParams(OvertakeAssistHighway=1, OvertakeKickVerified=1, CanfdBlinkerKick=1, AutoBlinkerControl=2)
+  lock = lock_for(params, store(tmp_path / 'kick_lamp_test.json', {'verified': 'HYUNDAI_IONIQ_9'}))
+  helper = NS(kick_supported=True)  # no boundary_indicator/left: build_inputs raises
+  i = io.frame_inputs(FakeSM(100., messages()), 100., lock, dh=helper, model=model(), t_idxs=ModelConstants.T_IDXS)
+  assert not i.enabled and i.now == 100.
 
 
 def event(n=0):
@@ -146,6 +232,22 @@ def test_event_log_appends_and_mirrors_cloudlog(tmp_path):
   first = json.loads(lines[0])
   assert first['route'] == '0000004c--a1b2c3d4e5' and first['wall_time'] and first['v'] == 1
   assert logged[0][0] == 'overtakeEvent' and logged[0][1]['id'] == '1-overtake'
+
+
+def test_cloudlog_copy_has_no_route_time_or_place(tmp_path):
+  logged = []
+  log = io.EventLog(directory=str(tmp_path), route=lambda: '0000004c--a1b2c3d4e5',
+                    cloudlog_event=lambda name, **kw: logged.append(kw), threaded=False)
+  e = event(1)
+  e['ctx_armed'] = {'v_ego': 25., 'place': [37512, 127046]}
+  e['ctx_start'] = {'v_ego': 26., 'place': [37513, 127046]}
+  log(e)
+  local = json.loads((tmp_path / 'events.jsonl').read_text().splitlines()[0])
+  assert local['route'] and local['wall_time'] and local['ctx_armed']['place'] == [37512, 127046]
+  text = json.dumps(logged[0])
+  for key in ('route', 'wall_time', 'place', '0000004c', '37512'):
+    assert key not in text
+  assert logged[0]['ctx_armed'] == {'v_ego': 25.} and logged[0]['outcome'] == 'aborted'
 
 
 def test_event_log_rotates_at_cap_without_rewriting(tmp_path):

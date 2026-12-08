@@ -24,6 +24,8 @@ def good(now, **kw):
     'left_targets': (), 'bsd_fresh': True, 'left_bsd': False, 'left_rear_d': 0., 'left_line': 10, 'left_geom': True, 'left_last_lane': False,
     'left_lane_width': 3.5, 'left_edge_dist': 7.0, 'curvature_max': 1 / 5000., 'motorway': True, 'nav_road_category': None,
     'tunnel': False, 'school_zone': False, 'fork_info': 0, 'junction_distance': None, 'route_turn_distance': None,
+    # Left rear zone live and empty, a car in the right rear zone (proof that the zones are populated), HDA ready.
+    'left_zone_valid': True, 'left_zone_clear': True, 'right_zone_valid': True, 'right_zone_clear': False, 'hda_mode': 2,
   }
   base.update(kw)
   return OvertakeInputs(**base)
@@ -188,12 +190,39 @@ class TestGates:
 
   def test_rear_reading_or_stale_bsd_blocks_until_five_quiet_seconds(self):
     a, dh, t = warmed()
-    for change in ({'left_bsd': True}, {'left_rear_d': 25.0}, {'left_rear_d': 3.2}, {'bsd_fresh': False}, {'left_rear_d': math.nan}):
+    for change in ({'left_bsd': True}, {'bsd_fresh': False}, {'left_zone_clear': False},  # a car in the left rear zone
+                   {'left_zone_valid': False, 'left_zone_clear': False},  # zone source stale / never attached
+                   {'hda_mode': 0}, {'hda_mode': 1}):  # stock HDA not ready: zones unpopulated
       t, _ = run(a, dh, t, 0.5, **change)
       t, hist = run(a, dh, t, 4.9)
       assert not a.gates(good(t), 'active')[0] and a.blocked_by == 'rear'
       t, _ = run(a, dh, t, 0.2)
       assert a.gates(good(t), 'active')[0]
+
+  def test_zero_distance_from_an_absent_zone_is_not_clear(self):
+    # The original gap: leftRearLongDist reads 0 when the zone source was never attached or went stale.
+    a, dh, t = warmed()
+    t, _ = run(a, dh, t, 30., left_rear_d=0., left_zone_valid=False, left_zone_clear=False)
+    assert not a.gates(good(t, left_zone_valid=False, left_zone_clear=False), 'active')[0] and a.blocked_by == 'rear'
+
+  def test_zones_must_have_shown_a_reading_this_drive(self):
+    a, dh = OvertakeAssist(), FakeDH()
+    quiet = {'right_zone_clear': True}  # both zones empty for the whole drive: no proof they are populated
+    t, hist = run(a, dh, 0., 120., **quiet)
+    assert first(hist, S.armed) is None and a.blocked_by == 'rear'
+    t, _ = run(a, dh, t, 0.05)  # one right-rear reading proves the zones are live
+    t, hist = run(a, dh, t, 30., **quiet)
+    assert first(hist, S.armed) is not None
+
+  def test_hda_drop_before_crossing_aborts_rear_and_returns(self):
+    events = []
+    a, dh, t = warmed()
+    a.sink = events.append
+    t, hist = run(a, dh, t, 12.5)
+    assert a.state == S.changing and dh.crossing < 0
+    t, hist = run(a, dh, t, 0.05, hda_mode=0)
+    assert a.state == S.aborted and a.reason == R.rear and hist[-1][4] and events[-1]['returned']
+    assert events[-1]['ctx_start']['hda_mode'] == 2 and events[-1]['ctx_start']['left_zone_clear'] is True
 
   def test_class_needs_sixty_seconds_of_expressway_speed(self):
     a, dh = OvertakeAssist(), FakeDH()
@@ -331,6 +360,20 @@ class TestTrace:
     assert first(hist, S.armed) is None  # cooldown, and the trigger must hold again
     t = until(a, dh, t, lambda: a.state == S.armed, limit=200.)
     assert t - t_abort >= max(ot.COOLDOWN_ATTEMPT_S, ot.COOLDOWN_OVERTAKE_S - 15.)
+
+  @pytest.mark.parametrize('fault,reason', [
+    ({'kick_ready': False}, 'system'), ({'can_valid': False}, 'system'), ({'radar_valid': False}, 'system'),
+    ({'dm_alert': True}, 'driverMonitor'),
+  ])
+  def test_system_failure_before_crossing_aborts_and_returns(self, fault, reason):
+    events = []
+    a, dh, t = warmed()
+    a.sink = events.append
+    t, hist = run(a, dh, t, 12.5)
+    assert a.state == S.changing and dh.crossing < 0
+    t, hist = run(a, dh, t, 0.05, **fault)
+    assert a.state == S.aborted and a.reason == getattr(R, reason) and hist[-1][4] and dh.state == LC.off
+    assert events[-1]['abort_reason'] == reason and events[-1]['returned']
 
   def test_signal_phase_abort_is_not_a_return(self):
     events = []

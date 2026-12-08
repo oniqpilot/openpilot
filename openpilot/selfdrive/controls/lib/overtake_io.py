@@ -11,6 +11,7 @@ import threading
 import time
 
 from openpilot.common.constants import CV
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.overtake import Lead, OvertakeInputs, Target
 
 EVENTS_DIR = '/data/media/0/overtake'
@@ -100,7 +101,8 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
   return OvertakeInputs(
     now=now, mono_ns=int(sm.logMonoTime['carState']), enabled=enabled, kick_ready=kick_ready,
     v_ego=v_ego, v_cruise=float(cs.vCruise) * CV.KPH_TO_MS, speed_limit=None,
-    long_active=bool(ss.active) and _fresh(sm, 'selfdriveState', now), lat_active=bool(cc.latActive),
+    long_active=bool(ss.active) and bool(cc.longActive) and _fresh(sm, 'selfdriveState', now),
+    lat_active=bool(cc.latActive),
     drive=str(cs.gearShifter) == 'drive', can_valid=bool(cs.canValid) and car_fresh,
     sensors_valid=not getattr(cs, 'vehicleSensorsInvalid', True), trailer=bool(cs.trailerConnected), radar_valid=radar_ok,
     dm_alert=not _fresh(sm, 'driverMonitoringState', now, 1.0) or str(dm.alertLevel) != 'none',
@@ -110,6 +112,12 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
     lead=lead, left_targets=targets,
     bsd_fresh=bool(getattr(cs, 'tbtRearInputsAvailable', False)), left_bsd=bool(cs.leftBlindspot),
     left_rear_d=float(cs.leftRearLongDist), left_line=int(cs.leftLaneLine),
+    left_zone_valid=bool(getattr(cs, 'leftRearZoneValid', False)) and car_fresh,
+    left_zone_clear=bool(getattr(cs, 'leftRearZoneClear', False)) and car_fresh,
+    right_zone_valid=bool(getattr(cs, 'rightRearZoneValid', False)) and car_fresh,
+    right_zone_clear=bool(getattr(cs, 'rightRearZoneClear', False)) and car_fresh,
+    hda_mode=int(getattr(cs, 'adrvHdaMode', 0)) if car_fresh else 0,
+    stock_lc_msg=int(getattr(cs, 'adrvLaneChangeMsg', 0)),
     left_geom=bool(left is not None and left.lane_change_available_geom),
     left_last_lane=bool(left is None or dh._is_last_lane(left)),
     left_lane_width=float(left.lane_width) if left is not None else float('nan'),
@@ -122,8 +130,37 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
   )
 
 
-def read_lock(params, kick_supported):
-  """(enabled, kick_ready). The toggle works only after the Kick test page set OvertakeKickVerified (§8)."""
+# Ticket 1 (carrot server features/kick_test.py STORE_PATH) keeps the car fingerprint the Kick lamp test granted
+# OvertakeKickVerified for under the key "verified". Keep this path in step with it.
+KICK_TEST_STORE = os.path.join(os.environ.get('CARROT_DATA_DIR', '/data/carrot'), 'state', 'kick_lamp_test.json')
+
+
+class KickTestGrant:
+  """The fingerprint stored with the Kick test pass; '' when absent or unreadable. Re-read only when the file changes."""
+  def __init__(self, path=KICK_TEST_STORE):
+    self.path, self.key, self.value = path, None, ''
+
+  def fingerprint(self):
+    try:
+      st = os.stat(self.path)
+    except OSError:
+      self.key, self.value = None, ''
+      return ''
+    key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    if key != self.key:
+      try:
+        with open(self.path, encoding='utf-8') as f:
+          data = json.load(f)
+        value = data.get('verified') if isinstance(data, dict) else ''
+      except (OSError, ValueError):
+        value = ''
+      self.key, self.value = key, value if isinstance(value, str) else ''
+    return self.value
+
+
+def read_lock(params, kick_supported, fingerprint, granted_for):
+  """(enabled, kick_ready). The toggle works only after the Kick test page set OvertakeKickVerified for this very
+  car (§8): a car swap can leave the raw param set for a few seconds, so the stored fingerprint must match too."""
   def get_bool(key):
     try:
       return params.get_bool(key)
@@ -134,16 +171,51 @@ def read_lock(params, kick_supported):
       return params.get_int(key)
     except Exception:
       return 0
-  enabled = get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified')
+  same_car = bool(fingerprint) and granted_for == fingerprint
+  enabled = same_car and get_bool('OvertakeAssistHighway') and get_bool('OvertakeKickVerified')
   kick_ready = bool(kick_supported) and get_bool('CanfdBlinkerKick') and get_int('AutoBlinkerControl') == 2
   return enabled, kick_ready
+
+
+class OvertakeLock:
+  """modeld's per-frame view of the settings lock."""
+  def __init__(self, params, kick_supported, fingerprint, grant=None):
+    self.params, self.kick_supported, self.fingerprint = params, kick_supported, str(fingerprint or '')
+    self.grant = grant if grant is not None else KickTestGrant()
+
+  def read(self):
+    return read_lock(self.params, self.kick_supported, self.fingerprint, self.grant.fingerprint())
+
+
+def frame_inputs(sm, now, lock, *, dh, model, t_idxs):
+  """The per-frame entry point for modeld. The lock is read every frame so that switching the setting off (or a
+  revoked OvertakeKickVerified) takes effect on the next model frame, never after a polling interval."""
+  enabled, kick_ready = lock.read()
+  try:
+    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs)
+  except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
+    cloudlog.exception("overtake inputs")
+    return OvertakeInputs(now=now)
+
+
+LOCAL_ONLY_KEYS = frozenset({'route', 'wall_time', 'place', 'latitude', 'longitude'})
+
+
+def cloud_copy(value):
+  """The event without anything that identifies a drive, a time of day or a place."""
+  if isinstance(value, dict):
+    return {k: cloud_copy(v) for k, v in value.items() if k not in LOCAL_ONLY_KEYS}
+  if isinstance(value, (list, tuple)):
+    return [cloud_copy(v) for v in value]
+  return value
 
 
 class EventLog:
   """Append one JSON line per finished event (ticket 6 schema), off the model loop.
 
   At EVENTS_CAP_BYTES the file is renamed to events-YYYYmmdd-HHMMSS.jsonl and a new one starts; lines are never
-  rewritten. Also mirrored to cloudlog as overtakeEvent.
+  rewritten. Also mirrored to cloudlog as overtakeEvent, without route, wall-clock time or position: those stay in
+  the local file only (NAS feedback reads them there).
   """
   def __init__(self, directory=EVENTS_DIR, route=lambda: None, cloudlog_event=None, cap=EVENTS_CAP_BYTES, threaded=True):
     self.directory, self.route, self.cloudlog_event, self.cap = directory, route, cloudlog_event, cap
@@ -162,7 +234,7 @@ class EventLog:
     event['wall_time'] = datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
     if self.cloudlog_event is not None:
       try:
-        self.cloudlog_event('overtakeEvent', **event)
+        self.cloudlog_event('overtakeEvent', **cloud_copy(event))
       except Exception:
         pass
     if self.thread is None:

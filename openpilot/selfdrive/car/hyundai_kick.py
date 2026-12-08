@@ -34,6 +34,7 @@ class KickOutput:
     self.request_id = None
     self.tbt_lane_id = None
     self.overtake_lane_id = None  # left mirror of tbt_lane_id for overtake assist (overtake.py)
+    self.overtake_claim = None  # overtake id claimed while no lamp was isolated; published once our frames go out
     self.request_side = 0
     self.accepted_id = None
     self.last_sent = -1.
@@ -244,8 +245,14 @@ class KickOutput:
                       self.request_id == self.overtake_lane_id == self.record.get('overtake_lane_request') == hold.get('id') and
                       hold.get('source') == 'lane' and hold.get('direction') == 'left' and self.record.get('ok') is True and
                       fresh(self.record.get('stamp'), now, .2))
-          if overtake and model is not None and (model.meta.indicatorIsolationMask == 0 or
-                                                 overtake_request(previous, now) == self.overtake_lane_id):
+          # Claim only while no other indication is isolated, but publish the permission only in a call that also
+          # submits our left frames (the model already isolates left), so it always follows a lamp Kick lit.
+          if not overtake or model is None:
+            self.overtake_claim = None
+          elif model.meta.indicatorIsolationMask == 0:
+            self.overtake_claim = self.overtake_lane_id
+          elif (model.meta.indicatorIsolationMask & direction and
+                self.overtake_lane_id in (self.overtake_claim, overtake_request(previous, now))):
             journal['overtake_lane_request'] = self.overtake_lane_id
           atomic_json(RUNTIME/'boundary-indicator.json', journal)
           self.direction, self.last_journal = direction, now

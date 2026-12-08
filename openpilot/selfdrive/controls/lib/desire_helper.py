@@ -735,8 +735,11 @@ class DesireHelper:
             elif self.overtake_origin_id is not None:
               # Overtake-only start: none of the edge-detect, solid-line, BSD-release or torque branches below may
               # start it, and nothing bypasses the legal blinker lead that overtake.start_ok carries.
+              # The request must still be this overtake's own admitted lamp (Kick permission fresh this frame), never
+              # a Bluetooth/ATC left request that happens to arrive after the signal wait.
               ot = self.overtake
-              if (ot is not None and ot.start_ok and blinker_state == BLINKER_LEFT and side is self.left and
+              if (ot is not None and ot.start_ok and self.overtake_lamp == self.overtake_origin_id and driver_enabled and
+                  blinker_state == BLINKER_LEFT and side is self.left and
                   side.lane_change_available and side.lane_change_available_geom and not bsd_active and
                   not side.side_object_detected and self.lane_change_delay == 0):
                 self.lane_change_state = LaneChangeState.laneChangeStarting
@@ -848,7 +851,13 @@ class DesireHelper:
       if self.overtake is None or self.overtake.drop_change:
         self.lane_change_direction = LaneChangeDirection.none
         self.lane_change_state = LaneChangeState.off
-        self.blinker_ignore = True
+        if self._manual_signal_direction != BLINKER_NONE or stalk_press != BLINKER_NONE:
+          # The driver's lever ended it: hand over. Their request must start an ordinary change on the next frame,
+          # so neither ignore the lamp nor remember this frame's request as already seen.
+          self.overtake_origin_id = None
+          self.prev_desire_enabled = False
+        else:
+          self.blinker_ignore = True
     elif steering_pressed_cancel and self.lane_change_state != LaneChangeState.off:
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_state = LaneChangeState.off

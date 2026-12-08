@@ -314,13 +314,19 @@ def test_admitted_overtake_writes_left_permission_and_removes_it_at_the_end(sour
   assert gate.isolate(frames, model, 10.01) == []  # waits for the model to acknowledge ownership
   path = tmp_path/'boundary-indicator.json'
   journal = kick.read_json(path, {})
-  assert journal['mask'] == 1 and overtake_request(journal, 10.02) == 'ot-1'
+  # No frame went out yet, so no permission: a lamp seen now cannot be attributed to Kick.
+  assert journal['mask'] == 1 and overtake_request(journal, 10.02) is None
   assert lane_request(journal, 10.02) is None  # never a right/TBT permission
   model.meta.indicatorIsolationMask = 1
   hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
   assert gate.request(cs, 10.15, True, True) == 3
-  assert gate.isolate(frames, model, 10.15) == frames
-  assert overtake_request(kick.read_json(path, {}), 10.16) == 'ot-1'
+  assert gate.isolate(frames, model, 10.15) == frames  # the same call that submits the frames publishes it
+  journal = kick.read_json(path, {})
+  assert overtake_request(journal, 10.16) == 'ot-1' and lane_request(journal, 10.16) is None
+  hold_record(record, 10.3, ident='ot-1', direction='left', started=10.)
+  assert gate.request(cs, 10.3, True, True) == 3
+  assert gate.isolate(frames, model, 10.3) == frames
+  assert overtake_request(kick.read_json(path, {}), 10.31) == 'ot-1'  # renewed while the frames keep going out
   record.update(stamp=10.2, overtake_lane_request=None)
   if ending == 'released':
     record['hold'] = None
@@ -347,6 +353,12 @@ def test_overtake_permission_cannot_promote_other_lamps(source_output, monkeypat
   model = NS(meta=NS(indicatorIsolationMask=1 if fault == 'other_mask' else 0))
   gate.isolate(submitted(side), model, 10.01)
   assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.02) is None
+  if fault == 'other_mask':
+    # Left was already isolated by another indication before this request: frames pass, still no permission.
+    hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
+    gate.request(cs, 10.15, True, True)
+    gate.isolate(submitted(side), model, 10.15)
+    assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.16) is None
 
 
 @pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask', 'long_id'])

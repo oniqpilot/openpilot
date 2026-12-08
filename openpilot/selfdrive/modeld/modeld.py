@@ -23,8 +23,8 @@ from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_observer import BoundaryObserver
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
-from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist, OvertakeInputs
-from openpilot.selfdrive.controls.lib.overtake_io import EventLog, build_inputs, read_lock as read_overtake_lock
+from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist
+from openpilot.selfdrive.controls.lib.overtake_io import EventLog, OvertakeLock, frame_inputs as overtake_frame_inputs
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
@@ -434,7 +434,7 @@ def main(demo=False):
     route = params.get("CurrentRoute")
     return route.decode() if isinstance(route, bytes) else route
   OT = OvertakeAssist(sink=EventLog(route=current_route, cloudlog_event=cloudlog.event)) if DH.kick_supported else None
-  overtake_enabled, overtake_kick_ready = read_overtake_lock(params, DH.kick_supported)
+  OT_LOCK = OvertakeLock(params, DH.kick_supported, CP.carFingerprint)
   nav_input = MapInput()
 
 
@@ -455,8 +455,6 @@ def main(demo=False):
       long_delay = params.get_float("LongActuatorDelay")*0.01
       vEgoStopping = get_stopping_speed(params)
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
-      if OT is not None:
-        overtake_enabled, overtake_kick_ready = read_overtake_lock(params, DH.kick_supported)
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
       usbgpu_present_now = usbgpu_present()
@@ -613,13 +611,8 @@ def main(demo=False):
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
       if OT is not None:
-        try:
-          overtake_inputs = build_inputs(sm, indicator_now, dh=DH, model=modelv2_send.modelV2, enabled=overtake_enabled,
-                                         kick_ready=overtake_kick_ready, t_idxs=ModelConstants.T_IDXS)
-        except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
-          cloudlog.exception("overtake inputs")
-          overtake_inputs = OvertakeInputs(now=indicator_now)
-        OT.pre(overtake_inputs)
+        OT.pre(overtake_frame_inputs(sm, indicator_now, OT_LOCK, dh=DH, model=modelv2_send.modelV2,
+                                     t_idxs=ModelConstants.T_IDXS))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
