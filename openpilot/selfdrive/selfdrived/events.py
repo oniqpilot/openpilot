@@ -495,7 +495,7 @@ def overtake_waiting_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.Su
 
 
 def overtake_waiting_chime_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
-  # The lamp-on frame only (OvertakeChime); soundd plays the one-shot prompt to the end as the next frame drops it.
+  # Held from lamp-on for OVERTAKE_CHIME_HOLD_FRAMES (OvertakeChime); soundd plays the one-shot prompt once, to the end.
   return _overtake_waiting(CS, sm, AudibleAlert.prompt)
 
 

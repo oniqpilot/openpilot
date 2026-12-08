@@ -87,24 +87,32 @@ def _ordinary_lane_change_event(meta, CS: car.CarState):
   return None
 
 
-class OvertakeChime:
-  """One prompt per overtake, on the frame its lamp comes on (overtakeState enters signal).
+# soundd reads selfdriveState at 20 Hz, conflated: the prompt must stay published for several of its reads.
+OVERTAKE_CHIME_HOLD_FRAMES = int(0.25 / DT_CTRL)
 
-  The prompt rides on the waiting alert itself (overtakeWaitingChime), at the same priority as the blind-spot
-  block, so a blind-spot alert raised later always replaces it. A lamp that comes on with the target blind spot
-  already occupied gets the blind-spot warning instead and no prompt. Keyed on the overtake state, not on the
-  displayed alert, so a blind-spot interruption while signalling does not chime again.
+
+class OvertakeChime:
+  """One prompt per overtake, from the frame its lamp comes on (overtakeState enters signal).
+
+  The prompt rides on the waiting alert itself (overtakeWaitingChime) for OVERTAKE_CHIME_HOLD_FRAMES, at the same priority
+  as the blind-spot block, so a blind-spot alert raised meanwhile replaces it and ends the hold. A lamp that comes on
+  with the target blind spot already occupied gets the blind-spot warning instead and no prompt. Keyed on the overtake
+  state, not on the displayed alert, so a blind-spot interruption while signalling does not chime again.
   """
 
   def __init__(self) -> None:
     self._prev = OvertakeState.off
+    self._hold = 0
 
   def update(self, state, enabled: bool, event):
-    """The lane-change event to raise this frame: event, or overtakeWaitingChime in its place on the lamp-on frame."""
-    entered = state == OvertakeState.signal and self._prev != OvertakeState.signal
+    """The lane-change event to raise this frame: event, or overtakeWaitingChime in its place while the prompt is held."""
+    if state == OvertakeState.signal and self._prev != OvertakeState.signal:
+      self._hold = OVERTAKE_CHIME_HOLD_FRAMES if enabled and event == EventName.overtakeWaiting else 0
     self._prev = state
-    if enabled and entered and event == EventName.overtakeWaiting:
+    if self._hold > 0 and state == OvertakeState.signal and event == EventName.overtakeWaiting:
+      self._hold -= 1
       return EventName.overtakeWaitingChime
+    self._hold = 0
     return event
 
 

@@ -10,7 +10,7 @@ from openpilot.selfdrive.selfdrived import events
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, AlertStatus, AudibleAlert
-from openpilot.selfdrive.selfdrived.helpers import OvertakeChime, lane_change_event, overtake_event
+from openpilot.selfdrive.selfdrived.helpers import OVERTAKE_CHIME_HOLD_FRAMES, OvertakeChime, lane_change_event, overtake_event
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations
 
 EventName = log.OnroadEvent.EventName
@@ -145,10 +145,11 @@ def test_a_held_notice_never_hides_the_blind_spot_for_the_next_manual_lane_chang
 class TestChimeLogic:
   def test_once_per_overtake_through_a_blind_spot_interruption(self):
     chime = OvertakeChime()
-    states = [Overtake.off, Overtake.watch, Overtake.armed, Overtake.signal, Overtake.signal, Overtake.signal,
+    hold = OVERTAKE_CHIME_HOLD_FRAMES
+    states = [Overtake.off, Overtake.watch, Overtake.armed, *[Overtake.signal] * (hold + 5),
               Overtake.changing, Overtake.passing, Overtake.watch, Overtake.armed, Overtake.signal, Overtake.cancelled]
     got = [chime.update(s, True, EventName.overtakeWaiting) == EventName.overtakeWaitingChime for s in states]
-    assert got == [False, False, False, True, False, False, False, False, False, False, True, False]
+    assert got == [False] * 3 + [True] * hold + [False] * 5 + [False] * 4 + [True, False]
 
   def test_off_by_param(self):
     chime = OvertakeChime()
@@ -210,13 +211,23 @@ SIGNAL_LEFT = (State.preLaneChange, Direction.left, Overtake.signal)
 
 
 class TestChimeDispatch:
-  def test_enabled_chime_plays_the_prompt_once_on_the_waiting_alert(self):
+  def test_enabled_chime_holds_the_prompt_on_the_waiting_alert(self):
     sd = Selfdrived(chime_enabled=True)
-    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True)) for _ in range(30)]
-    assert published[0] == ('overtakeWaitingChime/warning', AudibleAlert.prompt)
-    # From the next frame on the same text continues silently; soundd finishes the one-shot prompt.
-    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published[1:])
-    assert sum(sound == AudibleAlert.prompt for _, sound in published) == 1
+    hold = OVERTAKE_CHIME_HOLD_FRAMES
+    assert hold * DT_CTRL >= .25
+    published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True)) for _ in range(hold + 30)]
+    # One unchanged alert carrying the one-shot prompt (soundd plays it once), then the same text silently.
+    assert all(p == ('overtakeWaitingChime/warning', AudibleAlert.prompt) for p in published[:hold])
+    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published[hold:])
+
+  @pytest.mark.parametrize("phase", range(5))
+  def test_soundd_reading_at_20hz_sees_the_prompt(self, phase):
+    # soundd reads selfdriveState at 20 Hz, conflated: every fifth control frame, at any phase. Lamp on at frame 2.
+    sd = Selfdrived(chime_enabled=True)
+    frames = [meta(State.off, Direction.none, Overtake.armed)] * 2 + [meta(*SIGNAL_LEFT)] * 40
+    published = [sd.step(m, car_state(left=m.overtakeState == Overtake.signal)) for m in frames]
+    reads = [published[i][1] for i in range(phase, len(published), 5)]
+    assert AudibleAlert.prompt in reads
 
   def test_disabled_chime_is_silent(self):
     sd = Selfdrived(chime_enabled=False)
@@ -236,8 +247,11 @@ class TestChimeDispatch:
     sd = Selfdrived(chime_enabled=True)
     published = [sd.step(meta(*SIGNAL_LEFT), car_state(left=True, left_bsd=arrives <= i < arrives + 2)) for i in range(20)]
     assert published[0] == ('overtakeWaitingChime/warning', AudibleAlert.prompt)
+    assert all(p == ('overtakeWaitingChime/warning', AudibleAlert.prompt) for p in published[:arrives])
     assert published[arrives] == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning)
     assert published[arrives + 1] == ('laneChangeBlocked/warning', AudibleAlert.bsdWarning)
+    # The blind-spot alert ended the prompt's hold: no second prompt once it clears.
+    assert all(p == ('overtakeWaiting/warning', AudibleAlert.none) for p in published[arrives + 2:])
 
   def test_a_held_notice_publishes_the_blind_spot_warning_for_a_manual_lane_change(self):
     sd = Selfdrived(chime_enabled=True)
