@@ -2,7 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from opendbc.car.hyundai.rear_gap import REAR_INPUT_MAX_AGE_NS, rear_distance_blocks, rear_lane_change_blocks
+from opendbc.car.hyundai.rear_gap import (REAR_INPUT_MAX_AGE_NS, adrv_hda_inputs, rear_distance_blocks,
+                                         rear_lane_change_blocks, rear_zone_inputs)
 
 
 def inputs(distance=20.0, status=1):
@@ -154,3 +155,64 @@ def test_front_corner_1e5_bsd_blocks_when_1ba_indicators_are_zero(field, expecte
   bsm.vl['BLINDSPOTS_FRONT_CORNER_1'] = {'INDICATOR_LEFT': 0, 'INDICATOR_RIGHT': 0, field: 1}
   assert rear_lane_change_blocks(camera, bsm, sources) == expected
   assert tbt_bsd_inputs(bsm, now) == (True, expected[1])
+
+
+# --- overtake assist: rear_zone_inputs / adrv_hda_inputs (silence is never clear)
+
+
+def zones(camera, sources):
+  return rear_zone_inputs(camera, sources, camera._last_update_nanos)
+
+
+def test_fresh_zero_is_clear_on_both_sides():
+  camera, _, sources = inputs(0, 0)
+  assert zones(camera, sources) == ((True, True), (True, True))
+
+
+@pytest.mark.parametrize('distance,status', [
+  (20.0, 1), (24.9, 1), (25.0, 1), (25.0, 0), (5.0, 0), (0.0, 1), (0.0, 30),
+])
+def test_any_reading_is_valid_but_not_clear(distance, status):
+  camera, _, sources = inputs(distance, status)
+  assert zones(camera, sources) == ((True, True), (False, False))
+
+
+@pytest.mark.parametrize('fault', ['no_sources', 'stale', 'bus_timeout', 'short', 'missing_parser'])
+def test_silence_is_invalid_not_clear(fault):
+  camera, _, sources = inputs(0, 0)
+  if fault == 'no_sources':
+    sources = ()
+  if fault == 'stale':
+    camera.ts_nanos['CCNC_0x162'] = {"COUNTER": camera._last_update_nanos - REAR_INPUT_MAX_AGE_NS - 1}
+  if fault == 'bus_timeout':
+    camera.bus_timeout = True
+  if fault == 'short':
+    camera.dat[0x1EA] = bytes(8)
+  if fault == 'missing_parser':
+    assert rear_zone_inputs(None, sources, 0) == ((False, False), (False, False))
+    return
+  assert zones(camera, sources) == ((False, False), (False, False))
+
+
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), None, 'x'])
+def test_unreadable_side_is_invalid_only_on_that_side(value):
+  camera, _, sources = inputs(0, 0)
+  camera.vl['ADRV_0x1ea']['LR_DETECT_DISTANCE'] = value
+  assert zones(camera, sources) == ((False, True), (False, True))
+
+
+def test_one_source_reading_spoils_clear_even_if_the_other_is_zero():
+  camera, _, sources = inputs(0, 0)
+  camera.vl['CCNC_0x162']['LR_DETECT_DISTANCE'] = 25.0  # raw 250: present, no distance
+  assert zones(camera, sources) == ((True, True), (False, True))
+
+
+def test_adrv_hda_inputs_fresh_only():
+  camera, _, _ = inputs(0, 0)
+  camera.vl['ADRV_0x1ea'].update(HDA_MODE2=2, AUTOLANECHANGE_MSG=3)
+  now = camera._last_update_nanos
+  assert adrv_hda_inputs(camera, now) == (2, 3)
+  assert adrv_hda_inputs(camera, now + REAR_INPUT_MAX_AGE_NS + 1) == (0, 0)
+  camera.vl['ADRV_0x1ea'].pop('HDA_MODE2')
+  assert adrv_hda_inputs(camera, now) == (0, 0)
+  assert adrv_hda_inputs(None, now) == (0, 0)

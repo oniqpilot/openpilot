@@ -313,6 +313,15 @@ struct CarState {
   vehicleNaviJunctionDistance @130 :Float32; # meters to upcoming junction/taper (0 while inside active taper)
   vehicleNaviJunctionLane @131 :UInt8; # 1-indexed lane number from 0x094/0x4B7 ptype=16 v1>>1 (0 unknown)
   vehicleNaviFrwInfo @132 :UInt8; # fresh 0x364/0x4A3 Frwinfo (0 none, 1..4 fork within ~500 m)
+  # Overtake assist rear evidence (silence is never clear). Valid: every discovered stock rear display source
+  # (ADRV 0x1EA / CCNC 0x162, bus 2) is fresh and the side's DETECT/DISTANCE are finite. Clear: valid and every source
+  # reports exactly DETECT 0 and DISTANCE 0; 24.9 m (saturated), 25.0 m (present, no distance) and any detection are not.
+  leftRearZoneValid @133 :Bool;
+  rightRearZoneValid @134 :Bool;
+  leftRearZoneClear @135 :Bool;
+  rightRearZoneClear @136 :Bool;
+  adrvHdaMode @137 :UInt8; # raw ADRV 0x1EA HDA_MODE2 while fresh, else 0; rear zones are populated mainly at 2
+  adrvLaneChangeMsg @138 :UInt8; # raw ADRV 0x1EA AUTOLANECHANGE_MSG (stock lane-change check/refusal) while fresh, else 0
 
   struct TeslaTrafficControl {
     available @0 :Bool;

@@ -71,6 +71,50 @@ def rear_lane_change_blocks(camera, bsm, sources, front=None):
 
 
 
+def rear_zone_inputs(camera, sources, now):
+  """Per side ((left_valid, right_valid), (left_clear, right_clear)) for overtake assist.
+
+  Unlike rear_distance_blocks (a measured 20-24.9 m gap does not veto the TBT trigger), clear here means exactly
+  DETECT 0 and DISTANCE 0 from every discovered source. A missing, stale or never-seen source is invalid, not clear.
+  """
+  invalid = ((False, False), (False, False))
+  if camera is None or not sources:
+    return invalid
+  valid, clear = [True, True], [True, True]
+  for name in sources:
+    address, _ = REAR_SOURCES[name]
+    if not _fresh(camera, name, address, 32, now):
+      return invalid
+    values = camera.vl.get(name, {})
+    for index, side in enumerate(("LR", "RR")):
+      try:
+        state = float(values[f"{side}_DETECT"])
+        distance = float(values[f"{side}_DETECT_DISTANCE"])
+      except (KeyError, TypeError, ValueError):
+        valid[index] = clear[index] = False
+        continue
+      if not math.isfinite(state) or not math.isfinite(distance):
+        valid[index] = clear[index] = False
+        continue
+      clear[index] = clear[index] and state == 0 and distance == 0
+  return tuple(valid), tuple(clear)
+
+
+def adrv_hda_inputs(camera, now):
+  """(HDA_MODE2, AUTOLANECHANGE_MSG) from a fresh stock ADRV 0x1EA, else (0, 0)."""
+  name = "ADRV_0x1ea"
+  if camera is None or not _fresh(camera, name, REAR_SOURCES[name][0], 32, now):
+    return 0, 0
+  values = camera.vl.get(name, {})
+  try:
+    mode, message = float(values["HDA_MODE2"]), float(values["AUTOLANECHANGE_MSG"])
+  except (KeyError, TypeError, ValueError):
+    return 0, 0
+  if not math.isfinite(mode) or not math.isfinite(message):
+    return 0, 0
+  return int(mode), int(message)
+
+
 def tbt_bsd_inputs(bsm, now, front=None):
   """Fresh OEM right BSD only; corner distance/display slots have no authority."""
   name = "BLINDSPOTS_REAR_CORNERS"

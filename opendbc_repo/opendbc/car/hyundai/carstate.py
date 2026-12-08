@@ -12,7 +12,7 @@ from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.section_average import DISTANCE_SCALE as SECTION_DISTANCE_SCALE, SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
-from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
+from opendbc.car.hyundai.rear_gap import adrv_hda_inputs, rear_zone_inputs, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
@@ -2457,6 +2457,14 @@ class CarState(CarStateBase):
     if self.CP.enableBsm:
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
         self.cp_bsm, now, self.cp_bsm_front)
+
+    # Overtake assist: per-side rear evidence from the discovered stock display sources; silence is never clear.
+    rear_sources = [name for name, info in (("ADRV_0x1ea", self.adrv_0x1ea), ("CCNC_0x162", self.ccnc_0x162))
+                    if info is not None]
+    (ret.leftRearZoneValid, ret.rightRearZoneValid), (ret.leftRearZoneClear, ret.rightRearZoneClear) = \
+      rear_zone_inputs(cp_cam, rear_sources, now)
+    if self.adrv_0x1ea is not None:
+      ret.adrvHdaMode, ret.adrvLaneChangeMsg = adrv_hda_inputs(cp_cam, now)
 
     speed_limit_cam = False
     corner = False
