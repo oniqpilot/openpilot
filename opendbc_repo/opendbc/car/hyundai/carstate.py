@@ -12,7 +12,7 @@ from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.section_average import DISTANCE_SCALE as SECTION_DISTANCE_SCALE, SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
-from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
+from opendbc.car.hyundai.rear_gap import adrv_hda_inputs, rear_zone_inputs, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
@@ -1440,6 +1440,12 @@ class CarState(CarStateBase):
   def _update_vehicle_navi_junction_output(self, ret, link_class, frw_info, hda_fresh):
     self.vehicleNaviJunctions = [j for j in self.vehicleNaviJunctions if j["end"] >= self.totalDistance]
     road_ok = hda_fresh and link_class in VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES
+    # Overtake assist junction gate: every junction stock navigation announced (up to 2500 m), not only the 600 m the
+    # navigation output below publishes. Only with route guidance; without it nothing is known (-1).
+    ahead = [max(0.0, j["start"] - self.totalDistance) for j in self.vehicleNaviJunctions
+             if j["start"] - self.totalDistance <= VEHICLE_NAVI_JUNCTION_MAX_DISTANCE]
+    ret.vehicleNaviJunctionAheadDistance = (min(ahead) if road_ok and self.vehicleNaviCurveRouteState in (0, 1) and ahead
+                                            else -1.0)
     if road_ok and self.vehicleNaviCurveRouteState in (0, 1):
       candidates = [j for j in self.vehicleNaviJunctions if j["start"] - self.totalDistance <= 600.0]
       if candidates:
@@ -1856,6 +1862,7 @@ class CarState(CarStateBase):
     ret.vehicleNaviJunctionDistance = 0.0
     ret.vehicleNaviJunctionLane = 0
     ret.vehicleNaviFrwInfo = 0
+    ret.vehicleNaviJunctionAheadDistance = -1.0
     if self.canfd_wrapped_navi:
       self._update_pv5_navi_section(cp, cp_alt)
     profile_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)
@@ -2067,6 +2074,9 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
     link_class, frw_info, hda_fresh = self._vehicle_navi_hda_state(cp)
+    ret.naviMotorway = hda_fresh and link_class == 1  # overtake assist road class; stale or ramp (2) is not a motorway
+    # Overtake assist tunnel gate: any non-zero stock TunnelExist on a fresh frame counts as a tunnel.
+    ret.naviTunnel = hda_fresh and int(self.hda_info_4a3.get("TunnelExist", 0)) != 0
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
@@ -2457,6 +2467,14 @@ class CarState(CarStateBase):
     if self.CP.enableBsm:
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
         self.cp_bsm, now, self.cp_bsm_front)
+
+    # Overtake assist: per-side rear evidence from the discovered stock display sources; silence is never clear.
+    rear_sources = [name for name, info in (("ADRV_0x1ea", self.adrv_0x1ea), ("CCNC_0x162", self.ccnc_0x162))
+                    if info is not None]
+    (ret.leftRearZoneValid, ret.rightRearZoneValid), (ret.leftRearZoneClear, ret.rightRearZoneClear) = \
+      rear_zone_inputs(cp_cam, rear_sources, now)
+    if self.adrv_0x1ea is not None:
+      ret.adrvHdaMode, ret.adrvLaneChangeMsg = adrv_hda_inputs(cp_cam, now)
 
     speed_limit_cam = False
     corner = False

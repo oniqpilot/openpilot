@@ -23,6 +23,8 @@ from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_observer import BoundaryObserver
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
+from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist
+from openpilot.selfdrive.controls.lib.overtake_io import EventLog, OvertakeFrames, OvertakeLock, publish_overtake
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
@@ -384,7 +386,8 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
-                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute"])
+                  "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute",
+                  "carrotNavi"])
 
   publish_state = PublishState()
   params = Params()
@@ -425,6 +428,13 @@ def main(demo=False):
                     kick_supported=CP.brand == 'hyundai' and not CP.passive and
                                    any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in CP.safetyConfigs))
   boundary_observer = BoundaryObserver(cloudlog.event) if DH.boundary_indicator_supported else None
+  # Overtake assist (expressway, ticket 2): Kick cars only; inert unless OvertakeAssistHighway and the
+  # OvertakeKickVerified lock are both set and Kick is active with AutoBlinkerControl 2.
+  def current_route():
+    route = params.get("CurrentRoute")
+    return route.decode() if isinstance(route, bytes) else route
+  OT = OvertakeAssist(sink=EventLog(route=current_route, cloudlog_event=cloudlog.event)) if DH.kick_supported else None
+  OT_FRAMES = OvertakeFrames(OvertakeLock(params, DH.kick_supported, CP.carFingerprint))
   nav_input = MapInput()
 
 
@@ -600,12 +610,16 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      if OT is not None:
+        OT.pre(OT_FRAMES.inputs(sm, indicator_now, dh=DH, model=modelv2_send.modelV2, t_idxs=ModelConstants.T_IDXS))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
                 assistant_valid=indicator_valid and sm.valid['radarState'] and sm.alive['radarState'] and
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
-                turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose)
+                turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose, overtake=OT)
+      if OT is not None:
+        publish_overtake(OT, DH, modelv2_send.modelV2.meta)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot

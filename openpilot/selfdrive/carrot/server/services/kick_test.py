@@ -233,6 +233,7 @@ class Controller:
     self.watched_at = -math.inf
     self.notice: str | None = None
     self.changed = False          # results changed since the store last saved them
+    self.version = 0              # bumped with every new result; a save only clears `changed` for the version it wrote
     self.revoke = False           # a real failure: the feature layer clears OvertakeKickVerified
 
   def watched(self, now: float) -> bool:
@@ -294,6 +295,7 @@ class Controller:
     self.results[trial.stage] = {"passed": False, "aborted": aborted, "checks": [], "fingerprint": self.fingerprint,
                                  "at": time.time_ns() // 1_000_000_000}
     self.changed = True
+    self.version += 1
     self.revoke |= aborted in FAILURE_ABORTS
     self.notice = _ABORT_TEXT.get(aborted, aborted)
     self.trial = None
@@ -323,6 +325,7 @@ class Controller:
                         trial.lamp_id, trial.lever_at)
       self.results[trial.stage] = {**result, "fingerprint": self.fingerprint, "at": time.time_ns() // 1_000_000_000}
       self.changed = True
+      self.version += 1
       self.revoke |= not result["passed"]
       self.notice = None
       self.trial = None

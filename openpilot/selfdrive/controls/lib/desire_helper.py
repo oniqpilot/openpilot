@@ -5,7 +5,9 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
-from openpilot.common.tbt_signal import lane_request
+from collections import deque
+
+from openpilot.common.tbt_signal import lane_request, overtake_request
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, RUNTIME, read_json
 from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_indicator import BoundaryIndicator
@@ -54,6 +56,13 @@ class DesireHelper:
     # modeld from CarParams) takes lamp ownership for it; every other car keeps the previous lamp interpretation.
     self.kick_supported = kick_supported
     self.tbt_lane_signal = False
+    # Overtake assist (overtake.py): the Kick-written left journal id, the id this maneuver latched at admission,
+    # and ids already used (a lamp tail after a cancel/abort must never be admitted again).
+    self.overtake = None
+    self.overtake_lane_signal = None
+    self.overtake_lamp = None
+    self.overtake_origin_id = None
+    self.overtake_consumed = deque(maxlen=32)
     self.manual_indicator_minimum = 0.
     self.frame = 0
 
@@ -97,6 +106,7 @@ class DesireHelper:
     self.lever_wait = LeverRequestWait()
     self.lever_forced_turn = LeverForcedTurn()
     self.crossing = LaneCrossing()
+    self.lane_change_end = None
     self.auto_turn_signal = LaneChangeDirection.none
     self.auto_turn_signal_lane_change = False
     self.blinker_hold_direction = LaneChangeDirection.none  # modelV2.meta.laneChangeBlinkerHold
@@ -155,6 +165,7 @@ class DesireHelper:
       stamp, direction = journal.get('time'), journal.get('mask', journal.get('direction'))
       now = time.monotonic()
       self.tbt_lane_signal = bool(self.kick_supported and kick and mode == 2 and lane_request(journal, now))
+      self.overtake_lane_signal = overtake_request(journal, now) if self.kick_supported and kick and mode == 2 else None
       if (type(stamp) in (int, float) and math.isfinite(stamp) and self.indicator_journal_time < stamp <= now and
           now-stamp < 20 and type(direction) is int and direction in (1, 2, 3)):
         self.boundary_indicator.own(now, direction)
@@ -227,6 +238,10 @@ class DesireHelper:
         not carstate.steeringPressed and not getattr(carstate, 'blinkerLever', 0) and
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
       st = BLINKER_RIGHT
+    if getattr(self, 'overtake', None) is not None:
+      st = self._admit_overtake_lamp(carstate, lamps, st, valid)
+    else:
+      self.overtake_lamp = None
     changed = st != self.driver_blinker_state
     self.driver_blinker_state = st
 
@@ -234,6 +249,25 @@ class DesireHelper:
     if self.laneChangeNeedTorque < 0:
       enabled = False
     return st, changed, enabled
+
+  def _admit_overtake_lamp(self, carstate, lamps, st, valid):
+    """Mirror of the TBT admission, left only: the self-lit lamp counts as a lane-change request only while
+    overtake.py asks for it, the Kick journal id is fresh, and the driver's lever is valid and neutral.
+
+    A new id additionally needs no steering press. Once latched, a short steering blip must not drop the request
+    (overtake.py owns the strict cancel), so the latched id is admitted without that check.
+    """
+    flag, origin, ot = self.overtake_lane_signal, self.overtake_origin_id, self.overtake
+    self.overtake_lamp = None
+    if (ot is not None and ot.lamp_admissible and flag and valid and lamps == BLINKER_LEFT and st == BLINKER_NONE and
+        self._manual_signal_direction == BLINKER_NONE and carstate.vEgo >= LANE_CHANGE_SPEED_MIN and
+        not getattr(carstate, 'blinkerLever', 0) and getattr(carstate, 'turnSignalDriverValid', False) and
+        getattr(carstate, 'turnSignalDriverDirection', 0) == 0 and
+        (flag == origin or (origin is None and self.lane_change_state == LaneChangeState.off and
+                           flag not in self.overtake_consumed and not carstate.steeringPressed))):
+      self.overtake_lamp = flag
+      return BLINKER_LEFT
+    return st
 
   def _update_stalk(self, carstate, *, valid=True) -> int:
     """Side of a turn-signal lever press since the last update (BLINKER_LEFT/RIGHT), else BLINKER_NONE.
@@ -410,8 +444,9 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
-             indicator_yaw_rate=None):
+             indicator_yaw_rate=None, overtake=None):
     self.frame += 1
+    self.overtake = overtake
     self._update_params_periodic()
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
@@ -579,6 +614,12 @@ class DesireHelper:
       self.next_lane_change = False
 
     # ───────────────────────── FSM ─────────────────────────
+    # How a lane change ended on this frame: 'finished' (laneChangeFinishing ran out), 'timeout' (LANE_CHANGE_TIME_MAX)
+    # or None. The overtake log must not call a timed-out change completed just because the crossing was seen.
+    self.lane_change_end = None
+    if (self.lane_change_timer > LANE_CHANGE_TIME_MAX and
+        self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)):
+      self.lane_change_end = 'timeout'
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
@@ -606,6 +647,8 @@ class DesireHelper:
         new_type = "none"
       if self.tesla_auto_signals and self._auto_app_direction:
         new_type = "lane_change"
+      if self.overtake_lamp or self.overtake_origin_id is not None:
+        new_type = "lane_change"  # an overtake is never a turn
       if self.assistant_lane.active and not self.assistant_lane.active['began'] and new_type != 'lane_change':
         try:
           self.assistant_lane.publish('rejected', 'not_a_lane_change')
@@ -620,7 +663,7 @@ class DesireHelper:
       lever_type, lever_undecided = (None, False)
       if driver_enabled and side is not None:
         lever_type, lever_undecided = lever_maneuver(lever, v_ego, self.blinkerLatchedTurn, forced_turn)
-      if lever_type is not None:
+      if lever_type is not None and not (self.overtake_lamp or self.overtake_origin_id is not None):
         new_type = lever_type
       lever_decided_turn = lever_type == "turn"
 
@@ -696,6 +739,19 @@ class DesireHelper:
             if not desire_enabled or below_lane_change_speed:
               self.lane_change_state = LaneChangeState.off
               self.lane_change_direction = LaneChangeDirection.none
+            elif self.overtake_origin_id is not None:
+              # Overtake-only start: none of the edge-detect, solid-line, BSD-release or torque branches below may
+              # start it, and nothing bypasses the legal blinker lead that overtake.start_ok carries.
+              # The request must still be this overtake's own admitted lamp (Kick permission fresh this frame), never
+              # a Bluetooth/ATC left request that happens to arrive after the signal wait.
+              ot = self.overtake
+              # LaneChangeNeedTorque != 0: the driver's setting wants a nudge (or no change at all); never by itself.
+              if (ot is not None and ot.start_ok and self.overtake_lamp == self.overtake_origin_id and driver_enabled and
+                  self.laneChangeNeedTorque == 0 and
+                  blinker_state == BLINKER_LEFT and side is self.left and
+                  side.lane_change_available and side.lane_change_available_geom and not bsd_active and
+                  not side.side_object_detected and self.lane_change_delay == 0):
+                self.lane_change_state = LaneChangeState.laneChangeStarting
             else:
               # 차선변경 시작 조건:
               # - side.lane_change_available는 BSD+object 포함(요구사항)
@@ -771,8 +827,9 @@ class DesireHelper:
             self.queued_lane_change = stalk_press
           self.lane_change_ll_prob = min(self.lane_change_ll_prob + DT_MDL, 1.0)
           if self.lane_change_ll_prob > 0.99:
+            self.lane_change_end = 'finished'
             self.lane_change_direction = LaneChangeDirection.none
-            if desire_enabled:
+            if desire_enabled and self.overtake_origin_id is None:
               self.lane_change_state = LaneChangeState.preLaneChange
               # Holding the blinker through the change still needs torque for the next one; a lever press
               # made during finishing (same side as the lamp) is an explicit request and does not.
@@ -798,10 +855,29 @@ class DesireHelper:
       (carstate.steeringTorque < 0 and blinker_state == BLINKER_LEFT) or
       (carstate.steeringTorque > 0 and blinker_state == BLINKER_RIGHT)
     )
-    if steering_pressed_cancel and self.lane_change_state != LaneChangeState.off:
+    if self.overtake_origin_id is not None:
+      # Overtake-origin: overtake.py applies the strict opposite-torque cancel (§5) and the pre-crossing abort
+      # (§3.4) on the latched direction; dropping the change before the crossing returns the car to its lane.
+      if self.overtake is None or self.overtake.drop_change:
+        self.lane_change_direction = LaneChangeDirection.none
+        self.lane_change_state = LaneChangeState.off
+        if self._manual_signal_direction != BLINKER_NONE or stalk_press != BLINKER_NONE:
+          # The driver's lever ended it: hand over. Their request must start an ordinary change on the next frame,
+          # so neither ignore the lamp nor remember this frame's request as already seen.
+          self.overtake_origin_id = None
+          self.prev_desire_enabled = False
+        else:
+          self.blinker_ignore = True
+    elif steering_pressed_cancel and self.lane_change_state != LaneChangeState.off:
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_state = LaneChangeState.off
       self.blinker_ignore = True
+    if (self.overtake_lamp and self.overtake_origin_id is None and prev_lane_change_state == LaneChangeState.off and
+        self.lane_change_state == LaneChangeState.preLaneChange):
+      self.overtake_origin_id = self.overtake_lamp
+      self.overtake_consumed.append(self.overtake_lamp)
+    if self.lane_change_state == LaneChangeState.off:
+      self.overtake_origin_id = None
 
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
       self.crossing = LaneCrossing()

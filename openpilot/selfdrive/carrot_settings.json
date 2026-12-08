@@ -176,7 +176,8 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "OvertakeAssistHighway"
               ]
             },
             {
@@ -3030,6 +3031,24 @@
       "max": 1,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "OvertakeAssistHighway",
+      "title": "고속도로 추월 보조",
+      "descr": "고속도로에서 앞차가 느리면 왼쪽 깜빡이를 먼저 켜고, 옆 차로 · 뒤 · 앞 간격이 괜찮아지면 왼쪽 차로로 옮겨요. 기본 꺼짐.\n깜빡이를 켠 뒤 최소 100 m(3초 이상) 지나야 움직이고, 12초 안에 조건이 안 되면 깜빡이를 끄고 그만둬요.\n뒤에서 아주 빠르게 오는 차는 감지하지 못할 수 있어요. 깜빡이가 켜지면 거울을 확인하고, 원치 않으면 운전대를 반대로 돌려 취소하세요.\n「Panda/SPAS 깜박이 출력」 시험 페이지에서 깜빡이 시험을 통과해야 켤 수 있어요. 깜박이 자동제어 2와 Panda/SPAS 깜박이 출력이 켜져 있어야 동작해요. 「자동 차로 변경」이 「지시등만 켜면」일 때만 동작하고, 「운전대를 살짝 밀면」이나 「끄기」이면 추월을 시작하지 않아요. 브레이크는 평소처럼 크루즈만 끕니다.",
+      "egroup": "LAT",
+      "etitle": "Expressway overtake assist",
+      "edescr": "On expressways, when the car ahead is slow, the left indicator comes on first and the car moves to the left lane once the adjacent lane, rear and front gaps are clear. Default off.\nIt moves only after at least 100 m (and 3 s) of signalling, and gives up and turns the indicator off after 12 s if conditions never clear.\nVery fast cars from behind may not be detected. Check your mirrors when the indicator comes on, and steer the other way to cancel.\nCan be enabled only after the Kick indicator test on the Panda/SPAS indicator test page has passed. Requires Automatic turn signals 2 and Panda/SPAS indicator output. Works only when Automatic lane change is set to \"Signal only\"; with \"Gently push the wheel\" or \"Off\" it never starts an overtake. The brake only turns cruise off as usual.",
+      "cgroup": "转向",
+      "ctitle": "高速公路超车辅助",
+      "cdescr": "在高速公路上前车较慢时，先打开左转向灯，待相邻车道、后方和前方间距安全后换到左侧车道。默认关闭。\n打灯至少100米（且3秒以上）后才会移动，12秒内条件不满足则关闭转向灯并放弃。\n可能无法检测后方高速接近的车辆。转向灯亮起时请查看后视镜，不需要时向反方向转动方向盘即可取消。\n需先在 Panda/SPAS 转向灯测试页面通过转向灯测试后才能开启。需要自动转向灯为2并开启 Panda/SPAS 转向灯输出。仅在“变道使用转向力矩”为 0（立即变道）时工作；为 1（需要力矩）或 -1（关闭）时不会开始超车。刹车照常仅关闭巡航。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "조향일반",

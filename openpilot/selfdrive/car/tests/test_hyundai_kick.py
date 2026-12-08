@@ -164,7 +164,7 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
   method = next(node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
                 if isinstance(node, ast.FunctionDef) and node.name == '_update_params_periodic')
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
-           'lane_request':kick.lane_request}
+           'lane_request':kick.lane_request, 'overtake_request':kick.overtake_request}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
@@ -298,6 +298,132 @@ def test_native_tbt_permission_is_bounded(fault):
   if fault == 'wrong_direction': journal['direction'] = 1
   if fault == 'wrong_mask': journal['mask'] = 1
   assert lane_request(journal, 10.) is None
+
+
+@pytest.mark.parametrize('ending', ['released', 'handover'])
+def test_admitted_overtake_writes_left_permission_and_removes_it_at_the_end(source_output, monkeypatch, tmp_path, ending):
+  from openpilot.common.tbt_signal import overtake_request, lane_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = True
+  hold_record(record, 10., ident='ot-1', direction='left')
+  record['overtake_lane_request'] = 'ot-1'
+  assert gate.request(cs, 10., True, True) == 3
+  frames = submitted(3)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  assert gate.isolate(frames, model, 10.01) == []  # waits for the model to acknowledge ownership
+  path = tmp_path/'boundary-indicator.json'
+  journal = kick.read_json(path, {})
+  # No frame went out yet, so no permission: a lamp seen now cannot be attributed to Kick.
+  assert journal['mask'] == 1 and overtake_request(journal, 10.02) is None
+  assert lane_request(journal, 10.02) is None  # never a right/TBT permission
+  model.meta.indicatorIsolationMask = 1
+  hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
+  assert gate.request(cs, 10.15, True, True) == 3
+  assert gate.isolate(frames, model, 10.15) == frames
+  assert overtake_request(kick.read_json(path, {}), 10.16) is None  # not before card handed the frames to sendcan
+  gate.feedback(cs, 10.16, frames)  # card calls this only after pm.send('sendcan') returned
+  journal = kick.read_json(path, {})
+  assert overtake_request(journal, 10.16) == 'ot-1' and lane_request(journal, 10.16) is None
+  hold_record(record, 10.3, ident='ot-1', direction='left', started=10.)
+  assert gate.request(cs, 10.3, True, True) == 3
+  assert gate.isolate(frames, model, 10.3) == frames
+  assert overtake_request(kick.read_json(path, {}), 10.31) == 'ot-1'  # renewed while the frames keep going out
+  record.update(stamp=10.2, overtake_lane_request=None)
+  if ending == 'released':
+    record['hold'] = None
+  gate.request(cs, 10.2, True, True)
+  journal = kick.read_json(path, {})
+  assert journal['mask'] == 1 and overtake_request(journal, 10.2) is None  # the lamp tail stays isolated
+
+
+
+def test_overtake_permission_lapses_when_the_renewal_send_fails(source_output, monkeypatch, tmp_path):
+  """Only a send that went out extends the permission: a journal rewrite (renewal) whose frames sendcan never took
+  must not keep the id valid past the last successful send."""
+  from openpilot.common.tbt_signal import overtake_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = True
+  path = tmp_path/'boundary-indicator.json'
+  frames = submitted(3)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  hold_record(record, 9.85, ident='ot-1', direction='left')
+  record['overtake_lane_request'] = 'ot-1'
+  gate.request(cs, 9.85, True, True)
+  gate.isolate(frames, model, 9.85)               # claim while nothing is isolated
+  model.meta.indicatorIsolationMask = 1
+  hold_record(record, 10., ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10., True, True)
+  gate.isolate(frames, model, 10.)
+  gate.feedback(cs, 10., frames)                  # granted after a successful send at 10.00
+  assert overtake_request(kick.read_json(path, {}), 10.01) == 'ot-1'
+  hold_record(record, 10.15, ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10.15, True, True)
+  gate.isolate(frames, model, 10.15)              # renewal ...
+  gate.feedback(cs, 10.15, [])                    # ... but sendcan never took the frames
+  assert overtake_request(kick.read_json(path, {}), 10.16) == 'ot-1'   # still within 0.2 s of the 10.00 send
+  assert overtake_request(kick.read_json(path, {}), 10.25) is None
+  hold_record(record, 10.3, ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10.3, True, True)
+  gate.isolate(frames, model, 10.3)
+  assert overtake_request(kick.read_json(path, {}), 10.31) is None     # a renewal alone does not revive it
+  gate.feedback(cs, 10.31, frames)                # the next successful send grants it again
+  assert overtake_request(kick.read_json(path, {}), 10.32) == 'ot-1'
+
+@pytest.mark.parametrize('fault', ['missing', 'wrong_id', 'observation', 'old', 'other_mask', 'no_owner', 'right'])
+def test_overtake_permission_cannot_promote_other_lamps(source_output, monkeypatch, tmp_path, fault):
+  from openpilot.common.tbt_signal import overtake_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = fault != 'no_owner'
+  side = 4 if fault == 'right' else 3
+  hold_record(record, 10., ident='ot-1', direction='right' if fault == 'right' else 'left')
+  if fault != 'missing':
+    record['overtake_lane_request'] = 'other' if fault == 'wrong_id' else 'ot-1'
+  if fault == 'observation':
+    record['hold']['source'] = 'observation'
+  gate.request(cs, 10., True, True)
+  if fault == 'old':
+    record['stamp'] = 9.
+  model = NS(meta=NS(indicatorIsolationMask=1 if fault == 'other_mask' else 0))
+  gate.isolate(submitted(side), model, 10.01)
+  assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.02) is None
+  if fault == 'other_mask':
+    # Left was already isolated by another indication before this request: frames pass, still no permission.
+    hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
+    gate.request(cs, 10.15, True, True)
+    gate.isolate(submitted(side), model, 10.15)
+    assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.16) is None
+
+
+@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask', 'long_id',
+                                   'sent_expired', 'sent_future', 'sent_missing'])
+def test_overtake_permission_is_bounded(fault):
+  from openpilot.common.tbt_signal import overtake_request
+  journal = {'time': 10., 'direction': 1, 'mask': 1, 'overtake_lane_request': 'request', 'overtake_sent': 9.9}
+  assert overtake_request(journal, 10.) == 'request'
+  if fault == 'sent_expired':
+    journal['overtake_sent'] = 9.79  # the journal is fresh, the last successful send is not
+  if fault == 'sent_future':
+    journal['overtake_sent'] = 10.05
+  if fault == 'sent_missing':
+    journal.pop('overtake_sent')
+  if fault == 'expired':
+    journal['time'] = 9.79
+  if fault == 'future':
+    journal['time'] = 10.1
+  if fault == 'zero':
+    journal['time'] = 0.
+  if fault == 'missing_id':
+    journal.pop('overtake_lane_request')
+  if fault == 'wrong_direction':
+    journal['direction'] = 2
+  if fault == 'wrong_mask':
+    journal['mask'] = 2
+  if fault == 'long_id':
+    journal['overtake_lane_request'] = 'x' * 101
+  assert overtake_request(journal, 10.) is None
 
 
 def lever_frame(direction, stamp=10., bus=0):
@@ -542,6 +668,82 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
   ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
   with log.Event.from_bytes(sent[-1][1]) as event:
     assert len(event.sendcan) == int(blocked is None)
+
+
+@pytest.mark.parametrize('send_fails', [False, True])
+def test_overtake_permission_waits_for_the_card_send_boundary(output, monkeypatch, tmp_path, send_fails):
+  """Through production card.controls_update: the overtake permission appears only after sendcan was published with
+  our left frame. A failing publish leaves the journal without it, so no lamp seen meanwhile can be admitted."""
+  import ast
+  from pathlib import Path
+  from openpilot.cereal import car, log
+  from openpilot.common.tbt_signal import overtake_request
+  from openpilot.selfdrive.pandad import can_list_to_can_capnp
+
+  gate, values = output
+  record = {}
+  worker = NS(process=NS(poll=lambda:None), latest=lambda:record, send=lambda value:True, close=lambda **kw:None)
+  monkeypatch.setattr(kick, 'Process', lambda *args:worker)
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  clock = [10.]
+  path = Path(__file__).parents[1] / 'card.py'
+  method = next(n for n in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+                if isinstance(n, ast.FunctionDef) and n.name == 'controls_update')
+  ns = {'car':car, 'REPLAY':False, 'can_list_to_can_capnp':can_list_to_can_capnp,
+        'time':NS(monotonic=lambda:clock[0], monotonic_ns=lambda:int(clock[0] * 1e9))}
+  exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
+  model = log.ModelDataV2.new_message()
+
+  class Messages(dict):
+    def all_alive(self, services):
+      return True
+  sm = Messages(radarState=None)
+  sm.valid = sm.alive = dict.fromkeys(('carControl', 'modelV2', 'radarState'), True)
+  controller = NS(kick_output_ready=False)
+  payload = bytearray(32)
+  payload[16] = 3 << 5
+
+  def apply(*args):
+    frames = [(0x16A, bytes(payload), 0)] if controller.kick_output_ready and controller.kick_direction else []
+    return car.CarControl.Actuators.new_message().as_reader(), frames
+  stages = ('apply', 'sendcan', 'total')
+  sent, failing = [], [False]
+
+  def send(*args):
+    if failing[0]:
+      raise OSError('sendcan publish failed')
+    sent.append(args)
+  card = NS(kick_output=gate, spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True,
+            params=gate.params, sm=sm, CI=NS(CC=controller, apply=apply), tesla_signals=NS(configured=False),
+            lateral_startup=NS(update=lambda *args:True), pm=NS(send=send),
+            card_diag_recv_ns=10_000_000_000, card_diag_stage_names=stages,
+            card_diag_stage_current=dict.fromkeys(stages, 0), card_diag_stage_sum_us=dict.fromkeys(stages, 0),
+            card_diag_stage_max_us=dict.fromkeys(stages, 0), card_diag_process_max_us=0,
+            card_diag_slow_process=0, card_diag_frames=0)
+  prime_contract(gate)
+  cs = car.CarState.new_message(canValid=True, gearShifter='drive')
+
+  def cycle(now, mask, fail=False):
+    clock[0] = now  # all cycles stay inside the 0.35 s driver-message window primed at 10.0
+    hold_record(record, now, ident='ot-1', direction='left', started=10.)
+    record['overtake_lane_request'] = 'ot-1'
+    model.meta.indicatorIsolationMask = mask
+    sm['modelV2'] = model.as_reader()
+    sm.recv_time = dict.fromkeys(sm.valid, now)
+    failing[0] = fail
+    try:
+      ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
+    except OSError:
+      assert fail
+    return overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), now)
+
+  assert cycle(10., 0) is None  # claim; the frames are held back until the model isolates left
+  assert cycle(10.15, 1, fail=send_fails) == (None if send_fails else 'ot-1')
+  if send_fails:
+    # The frames were never published, so no permission. The next cycle whose left frame is published grants it.
+    assert cycle(10.2, 1) == 'ot-1'
+  with log.Event.from_bytes(sent[-1][1]) as event:
+    assert len(event.sendcan) == 1
 
 
 def prime_contract(gate, now=10., fault=None):

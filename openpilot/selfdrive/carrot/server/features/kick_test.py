@@ -63,6 +63,7 @@ class Runtime:
     self.guarded_at = -1e9
     self.generation = 0                 # bumped by reset; a save copied before it is dropped
     self.save_lock = threading.Lock()   # orders the generation check with the store write
+    self.verify_lock = threading.Lock()  # held across /verify's flag and grant writes; guard() waits for both
 
   def ensure_running(self) -> None:
     with self.lock:
@@ -81,7 +82,7 @@ class Runtime:
           self._release_file()
           if now - self.guarded_at >= GUARD_PERIOD:
             self.guarded_at = now
-            self.guard(self._vehicle(now))
+            self.guard()
           time.sleep(.25)
           continue
         if sm is None:
@@ -114,20 +115,24 @@ class Runtime:
       lamp = self.controller.step(now, snap)
       watched = self.controller.watched(now)
       changed, revoke = self.controller.changed, self.controller.revoke
-      results, generation = dict(self.controller.results), self.generation
+      results, generation, version = dict(self.controller.results), self.generation, self.controller.version
+    # A result recorded while the save below runs is newer than `results`: the flags stay up for it (version check),
+    # so the next tick writes it instead of a restart reloading the older snapshot.
     if revoke:
       # A real failure withdraws verification. The flag drops first and regardless of the
       # store; both steps retry on the next tick until both succeed.
       cleared = _write_verified(self.params, False)
       if self._persist(results, verified="", generation=generation) and cleared:
         with self.lock:
-          self.controller.revoke = self.controller.changed = False
+          if self.controller.version == version:
+            self.controller.revoke = self.controller.changed = False
     elif changed and self._persist(results, generation=generation):
       with self.lock:
-        self.controller.changed = False   # a failed save retries on the next tick
+        if self.controller.version == version:
+          self.controller.changed = False   # a failed save retries on the next tick
     if now - self.guarded_at >= GUARD_PERIOD:
       self.guarded_at = now
-      self.guard(vehicle)
+      self.guard()
     if watched and (lamp != self.written_lamp or now - self.written_at >= RENEW):
       self.write(kick_lamp_test.REQUEST_PATH, kick_lamp_test.request_payload(now, lamp))
       self.written_at, self.written_lamp, self.file_live = now, lamp, True
@@ -148,14 +153,17 @@ class Runtime:
         log.exception("kick lamp test store")
         return False
 
-  def guard(self, vehicle: dict) -> None:
-    """Withdraw OvertakeKickVerified when it was granted for another car (or for none)."""
-    fingerprint = vehicle.get("fingerprint") or ""
-    if not fingerprint or not read_verified(self.params):
-      return  # identity unknown yet: report unverified, but do not rewrite on a guess
-    if self.store.verified_fingerprint() != fingerprint:
-      log.warning("kick lamp test: verification belongs to another car; clearing")
-      _write_verified(self.params, False)
+  def guard(self) -> None:
+    """Withdraw OvertakeKickVerified when it was granted for another car (or for none). Never between /verify's flag
+    and grant writes: that would read a first verification as 'flag without grant' and clear it. The car is read
+    inside the lock: a guard that waited across a car swap and a verification compares against the car now."""
+    with self.verify_lock:
+      fingerprint = read_vehicle(self.params).get("fingerprint") or ""
+      if not fingerprint or not read_verified(self.params):
+        return  # identity unknown yet: report unverified, but do not rewrite on a guess
+      if self.store.verified_fingerprint() != fingerprint:
+        log.warning("kick lamp test: verification belongs to another car; clearing")
+        _write_verified(self.params, False)
 
   def verified(self, vehicle: dict) -> bool:
     fingerprint = vehicle.get("fingerprint") or ""
@@ -325,10 +333,15 @@ async def api_verify(request: web.Request) -> web.Response:
   stored = runtime.controller.verification(runtime.store.load())
   if busy or not verification["complete"] or not stored["complete"] or not vehicle["configured"]:
     return _response({"ok": False, "error": "모든 시험을 이 차에서 통과해야 합니다.", **verification}, 409)
-  # Persist the grant (bound to this car) first, then raise the flag.
-  if (not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation)
-      or not _write_verified(runtime.params, True)):
-    return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
+  # Raise the flag first and write the car-bound grant last. Every reader (settings, modeld) needs both, so a failed
+  # flag write never leaves a grant behind for a legacy true flag, and a failed grant write leaves the flag locked
+  # (no grant for this car); the flag is dropped again on a best-effort basis. The sampler's guard waits for both.
+  with runtime.verify_lock:
+    if not _write_verified(runtime.params, True):
+      return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
+    if not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation):
+      _write_verified(runtime.params, False)
+      return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
 

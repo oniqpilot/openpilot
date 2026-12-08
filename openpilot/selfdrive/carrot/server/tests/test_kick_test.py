@@ -631,10 +631,11 @@ def test_verification_is_bound_to_the_car_it_was_granted_for(runtime, monkeypatc
   monkeypatch.setattr(feature, "read_vehicle", lambda params=None: other)
   assert rt.vehicle["fingerprint"] == "HYUNDAI_IONIQ_9"  # the 1 s vehicle cache still holds the old car
   assert rt.state()["verified"] is False                 # never shown as unlocked for another car
-  rt.guard(other)
+  rt.guard()
   assert fake.values["OvertakeKickVerified"] is False    # and the flag itself is withdrawn
   fake.values["OvertakeKickVerified"] = True
-  rt.guard({**other, "fingerprint": ""})
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: {**other, "fingerprint": ""})
+  rt.guard()
   assert fake.values["OvertakeKickVerified"] is True     # unknown identity: no rewrite on a guess
 
 
@@ -767,6 +768,143 @@ def test_failed_result_save_retries_on_the_next_tick(runtime):
     kick_test.snapshot = original
   assert rt.controller.changed is False and rt.store.load() == {"parked_left": PASSED}
 
+
+
+def test_a_result_newer_than_the_save_stays_dirty(runtime):
+  """The sampler copied a pass; a parked retest of that stage starts and is stopped before the save returns. The
+  abort must still be saved: clearing the dirty flag would let a restart reload the old pass."""
+  rt, _, _ = runtime
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {"parked_left": dict(PASSED)}
+  rt.controller.changed = True
+  real = rt.store.save
+  saved = []
+
+  def save(results, verified=None):
+    saved.append(dict(results))
+    if len(saved) == 1:   # the user's retest lands while the old snapshot is being written
+      with rt.lock:
+        ok, _, _ = rt.controller.start(100., "parked_left", snap(100.))
+        assert ok
+        rt.controller.stop(100., "user")
+    real(results, verified)
+  rt.store.save = save
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.tick(sm)
+    assert saved[0]["parked_left"]["passed"] is True
+    assert rt.controller.changed is True       # the abort is newer than what was written
+    rt.tick(sm)
+  finally:
+    kick_test.snapshot = original
+  assert rt.controller.changed is False
+  assert rt.store.load()["parked_left"]["passed"] is False
+
+
+def test_a_result_newer_than_a_revocation_save_stays_dirty(runtime):
+  """A real failure is being saved (revocation: flag down, store without the grant). A parked retest of a passed stage
+  starts and is stopped before that save returns: its abort is newer than the snapshot on disk and must stay dirty."""
+  rt, fake, _ = runtime
+  fake.values["OvertakeKickVerified"] = True
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {"parked_left": dict(PASSED), "parked_right": {**PASSED, "passed": False}}
+  rt.controller.changed = rt.controller.revoke = True
+  real = rt.store.save
+  saved = []
+
+  def save(results, verified=None):
+    saved.append((dict(results), verified))
+    if len(saved) == 1:
+      with rt.lock:
+        ok, _, _ = rt.controller.start(100., "parked_left", snap(100.))
+        assert ok
+        rt.controller.stop(100., "user")
+    real(results, verified)
+  rt.store.save = save
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.tick(sm)
+    assert saved[0][1] == "" and saved[0][0]["parked_left"]["passed"] is True   # the revocation save, old snapshot
+    assert fake.values["OvertakeKickVerified"] is False
+    assert rt.controller.changed is True       # the abort is newer than what was written
+    rt.tick(sm)
+  finally:
+    kick_test.snapshot = original
+  assert rt.controller.changed is False and rt.controller.revoke is False
+  assert rt.store.load()["parked_left"]["passed"] is False and rt.store.verified_fingerprint() == ""
+
+
+def test_guard_never_clears_a_first_verification_in_flight(runtime):
+  """/verify raises the flag, then writes the car-bound grant. The sampler's guard runs between the two for the
+  same car: it must not see 'flag without grant' and clear it, or the request answers 200 with the toggle locked."""
+  rt, fake, _ = runtime
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {stage: dict(PASSED) for stage in kick_test.STAGES}
+  rt.store.save({stage: dict(PASSED) for stage in kick_test.STAGES})
+  real = rt.store.save
+  guards = []
+
+  def save(results, verified=None):
+    if verified == "HYUNDAI_IONIQ_9":           # the grant write of /verify: the flag is already up
+      assert fake.values["OvertakeKickVerified"] is True
+      guard = threading.Thread(target=rt.guard, name="sampler-guard")
+      guard.start()
+      guard.join(.3)                             # give a racing guard every chance to run now
+      guards.append(guard)
+    real(results, verified)
+  rt.store.save = save
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      return r.status, await r.json()
+  status, body = run(go())
+  guards[0].join(2)
+  assert not guards[0].is_alive()
+  assert status == 200 and body["verified"] is True
+  assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
+  rt.guard()   # a later guard for the same car keeps it
+  assert fake.values["OvertakeKickVerified"] is True
+
+
+def test_a_guard_queued_across_a_car_swap_checks_the_car_now(runtime, monkeypatch):
+  """The old car's grant is on disk and the car was swapped. /verify for the new car holds verify_lock (flag still
+  false) while the sampler's guard, started while the old car was current, waits for it. After the verification the
+  guard must compare the new grant with the car now, not with the car it saw before it waited."""
+  rt, fake, _ = runtime
+  car = {"onroad": True, "kick_param": True, "configured": True, "fingerprint": "KIA_EV9"}
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: dict(car))
+  car["fingerprint"] = "HYUNDAI_IONIQ_9"      # the swap
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {stage: {**PASSED, "fingerprint": "HYUNDAI_IONIQ_9"} for stage in kick_test.STAGES}
+  rt.store.save(rt.controller.results, verified="KIA_EV9")
+  real = feature._write_verified
+  guards = []
+
+  def write(params, value):
+    if value is True and not guards:          # inside verify_lock, before the flag is raised
+      assert rt.verify_lock.locked() and fake.values["OvertakeKickVerified"] is False
+      rt.vehicle, rt.vehicle_at = {**car, "fingerprint": "KIA_EV9"}, rt.clock()   # the sampler's view: the old car
+      guard = threading.Thread(target=rt.guard, name="sampler-guard")
+      guard.start()
+      guard.join(.3)                            # queued on the lock
+      assert guard.is_alive()
+      guards.append(guard)
+    return real(params, value)
+  monkeypatch.setattr(feature, "_write_verified", write)
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      return r.status, await r.json()
+  status, body = run(go())
+  guards[0].join(2)
+  assert status == 200 and body["verified"] is True
+  assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
 
 def test_reset_during_settling_leaves_no_result(runtime):
   rt, _, _ = runtime
