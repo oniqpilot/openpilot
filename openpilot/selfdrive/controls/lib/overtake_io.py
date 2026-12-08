@@ -145,6 +145,9 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None,
   junction = None
   if getattr(cs, 'vehicleNaviJunctionType', 0) != 0:
     junction = float(cs.vehicleNaviJunctionDistance)
+  ahead = float(getattr(cs, 'vehicleNaviJunctionAheadDistance', -1.))
+  if not math.isfinite(ahead) or ahead >= 0:  # NaN fails the gate below; -1 = none announced
+    junction = ahead if junction is None else min(junction, ahead)
   route_turn = None
   if _fresh(sm, 'carrotMan', now, 1.0) and nav.xTurnInfo > 0 and nav.xDistToTurn > 0:
     route_turn = float(nav.xDistToTurn)

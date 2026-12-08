@@ -102,3 +102,46 @@ def test_no_tunnel_and_a_stale_frame_read_as_no_stock_tunnel(ioniq9):
   CS, parsers, packer = ioniq9
   assert car_state(CS, parsers, packer, 10., 1, TunnelExist=1).naviTunnel
   assert not car_state(CS, parsers, packer, 12.5, None).naviTunnel   # past the 2 s HDA timeout
+
+
+def junction_inputs(ioniq9, ahead_m, *, route_state=0, frw_info=0):
+  """CarState's junction output with one known stock taper `ahead_m` metres ahead -> overtake inputs and gate."""
+  CS, _, _ = ioniq9
+  CS.totalDistance = 10_000.
+  CS.vehicleNaviCurveRouteState = route_state
+  CS.vehicleNaviJunctions = [{"start": 10_000. + ahead_m, "end": 10_000. + ahead_m + 200., "type": 1, "side": 2, "lane": 0,
+                              "source": "taper"}] if ahead_m is not None else []
+  ret = structs.CarState.new_message(vEgo=25.)
+  CS._update_vehicle_navi_junction_output(ret, 1, frw_info, True)
+  i = build(FakeSM(100., messages(**{f: getattr(ret, f) for f in ROAD_FIELDS + JUNCTION_FIELDS})))
+  return ret, i, OvertakeAssist().junction_near(i)
+
+
+JUNCTION_FIELDS = ('vehicleNaviJunctionAheadDistance',)
+
+
+@pytest.mark.parametrize('ahead_m', [0., 599., 1000., 1499.])
+def test_a_known_stock_junction_within_the_gate_range_blocks(ioniq9, ahead_m):
+  ret, i, near = junction_inputs(ioniq9, ahead_m)
+  assert near and i.junction_distance == pytest.approx(ahead_m)
+  # The 600 m navigation output used by speed control and the display is unchanged.
+  assert ret.vehicleNaviJunctionType == (1 if ahead_m <= 600. else 0)
+
+
+@pytest.mark.parametrize('ahead_m', [1600., None])
+def test_a_junction_beyond_the_range_or_none_known_leaves_the_gate_open(ioniq9, ahead_m):
+  ret, i, near = junction_inputs(ioniq9, ahead_m)
+  assert not near
+  if ahead_m is None:
+    assert i.junction_distance is None and ret.vehicleNaviJunctionAheadDistance == -1.
+  else:
+    assert i.junction_distance == pytest.approx(ahead_m) == ret.vehicleNaviJunctionAheadDistance
+
+
+def test_junctions_are_unknown_without_stock_route_guidance(ioniq9):
+  """Without route guidance (route state 2/3) stock navigation announces no junction distances at all: the gate then
+  rests on Frwinfo (a fork within ~500 m) and the route-turn distance, as documented on JUNCTION_MIN_M."""
+  ret, i, near = junction_inputs(ioniq9, 1000., route_state=3)
+  assert ret.vehicleNaviJunctionAheadDistance == -1. and not near
+  _, i, near = junction_inputs(ioniq9, None, route_state=3, frw_info=2)
+  assert near

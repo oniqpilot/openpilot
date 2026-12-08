@@ -1440,6 +1440,12 @@ class CarState(CarStateBase):
   def _update_vehicle_navi_junction_output(self, ret, link_class, frw_info, hda_fresh):
     self.vehicleNaviJunctions = [j for j in self.vehicleNaviJunctions if j["end"] >= self.totalDistance]
     road_ok = hda_fresh and link_class in VEHICLE_NAVI_CURVE_ALLOWED_LINK_CLASSES
+    # Overtake assist junction gate: every junction stock navigation announced (up to 2500 m), not only the 600 m the
+    # navigation output below publishes. Only with route guidance; without it nothing is known (-1).
+    ahead = [max(0.0, j["start"] - self.totalDistance) for j in self.vehicleNaviJunctions
+             if j["start"] - self.totalDistance <= VEHICLE_NAVI_JUNCTION_MAX_DISTANCE]
+    ret.vehicleNaviJunctionAheadDistance = (min(ahead) if road_ok and self.vehicleNaviCurveRouteState in (0, 1) and ahead
+                                            else -1.0)
     if road_ok and self.vehicleNaviCurveRouteState in (0, 1):
       candidates = [j for j in self.vehicleNaviJunctions if j["start"] - self.totalDistance <= 600.0]
       if candidates:
@@ -1856,6 +1862,7 @@ class CarState(CarStateBase):
     ret.vehicleNaviJunctionDistance = 0.0
     ret.vehicleNaviJunctionLane = 0
     ret.vehicleNaviFrwInfo = 0
+    ret.vehicleNaviJunctionAheadDistance = -1.0
     if self.canfd_wrapped_navi:
       self._update_pv5_navi_section(cp, cp_alt)
     profile_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)

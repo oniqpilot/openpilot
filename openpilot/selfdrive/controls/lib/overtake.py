@@ -59,6 +59,10 @@ CURVATURE_MAX = 1 / 1500.
 DRIVER_STEER_QUIET_S = 3.
 DRIVER_LEVER_QUIET_S = 5.
 DRIVER_PEDAL_QUIET_S = 5.
+# Coverage (be honest about it): junction distances exist only while stock navigation has route guidance, and only
+# for the junctions it announced (up to 2500 m, carState.vehicleNaviJunctionAheadDistance). Without guidance the gate
+# rests on what is known anyway: the expressway class (road_class), Frwinfo (a fork within ~500 m), tunnels, and the
+# navigation route-turn distance. An unannounced junction farther than ~500 m is not seen.
 JUNCTION_MIN_M = 1500.
 ROUTE_EXIT_MIN_M = 2000.
 COOLDOWN_LANE_CHANGE_S = 20.

@@ -322,6 +322,7 @@ struct CarState {
   rightRearZoneClear @136 :Bool;
   adrvHdaMode @137 :UInt8; # raw ADRV 0x1EA HDA_MODE2 while fresh, else 0; rear zones are populated mainly at 2
   adrvLaneChangeMsg @138 :UInt8; # raw ADRV 0x1EA AUTOLANECHANGE_MSG (stock lane-change check/refusal) while fresh, else 0
+  vehicleNaviJunctionAheadDistance @139 :Float32 = -1; # meters to the nearest junction/taper stock navigation announced (route guidance, <= 2500 m); -1 none known
 
   struct TeslaTrafficControl {
     available @0 :Bool;
