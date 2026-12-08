@@ -82,7 +82,7 @@ class Runtime:
           self._release_file()
           if now - self.guarded_at >= GUARD_PERIOD:
             self.guarded_at = now
-            self.guard(self._vehicle(now))
+            self.guard()
           time.sleep(.25)
           continue
         if sm is None:
@@ -132,7 +132,7 @@ class Runtime:
           self.controller.changed = False   # a failed save retries on the next tick
     if now - self.guarded_at >= GUARD_PERIOD:
       self.guarded_at = now
-      self.guard(vehicle)
+      self.guard()
     if watched and (lamp != self.written_lamp or now - self.written_at >= RENEW):
       self.write(kick_lamp_test.REQUEST_PATH, kick_lamp_test.request_payload(now, lamp))
       self.written_at, self.written_lamp, self.file_live = now, lamp, True
@@ -153,11 +153,12 @@ class Runtime:
         log.exception("kick lamp test store")
         return False
 
-  def guard(self, vehicle: dict) -> None:
+  def guard(self) -> None:
     """Withdraw OvertakeKickVerified when it was granted for another car (or for none). Never between /verify's flag
-    and grant writes: that would read a first verification as 'flag without grant' and clear it."""
-    fingerprint = vehicle.get("fingerprint") or ""
+    and grant writes: that would read a first verification as 'flag without grant' and clear it. The car is read
+    inside the lock: a guard that waited across a car swap and a verification compares against the car now."""
     with self.verify_lock:
+      fingerprint = read_vehicle(self.params).get("fingerprint") or ""
       if not fingerprint or not read_verified(self.params):
         return  # identity unknown yet: report unverified, but do not rewrite on a guess
       if self.store.verified_fingerprint() != fingerprint:

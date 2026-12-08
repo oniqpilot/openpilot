@@ -607,10 +607,11 @@ def test_verification_is_bound_to_the_car_it_was_granted_for(runtime, monkeypatc
   monkeypatch.setattr(feature, "read_vehicle", lambda params=None: other)
   assert rt.vehicle["fingerprint"] == "HYUNDAI_IONIQ_9"  # the 1 s vehicle cache still holds the old car
   assert rt.state()["verified"] is False                 # never shown as unlocked for another car
-  rt.guard(other)
+  rt.guard()
   assert fake.values["OvertakeKickVerified"] is False    # and the flag itself is withdrawn
   fake.values["OvertakeKickVerified"] = True
-  rt.guard({**other, "fingerprint": ""})
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: {**other, "fingerprint": ""})
+  rt.guard()
   assert fake.values["OvertakeKickVerified"] is True     # unknown identity: no rewrite on a guess
 
 
@@ -826,7 +827,7 @@ def test_guard_never_clears_a_first_verification_in_flight(runtime):
   def save(results, verified=None):
     if verified == "HYUNDAI_IONIQ_9":           # the grant write of /verify: the flag is already up
       assert fake.values["OvertakeKickVerified"] is True
-      guard = threading.Thread(target=rt.guard, args=({"fingerprint": "HYUNDAI_IONIQ_9"},), name="sampler-guard")
+      guard = threading.Thread(target=rt.guard, name="sampler-guard")
       guard.start()
       guard.join(.3)                             # give a racing guard every chance to run now
       guards.append(guard)
@@ -842,8 +843,44 @@ def test_guard_never_clears_a_first_verification_in_flight(runtime):
   assert not guards[0].is_alive()
   assert status == 200 and body["verified"] is True
   assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
-  rt.guard({"fingerprint": "HYUNDAI_IONIQ_9"})   # a later guard for the same car keeps it
+  rt.guard()   # a later guard for the same car keeps it
   assert fake.values["OvertakeKickVerified"] is True
+
+
+def test_a_guard_queued_across_a_car_swap_checks_the_car_now(runtime, monkeypatch):
+  """The old car's grant is on disk and the car was swapped. /verify for the new car holds verify_lock (flag still
+  false) while the sampler's guard, started while the old car was current, waits for it. After the verification the
+  guard must compare the new grant with the car now, not with the car it saw before it waited."""
+  rt, fake, _ = runtime
+  car = {"onroad": True, "kick_param": True, "configured": True, "fingerprint": "KIA_EV9"}
+  monkeypatch.setattr(feature, "read_vehicle", lambda params=None: dict(car))
+  car["fingerprint"] = "HYUNDAI_IONIQ_9"      # the swap
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {stage: {**PASSED, "fingerprint": "HYUNDAI_IONIQ_9"} for stage in kick_test.STAGES}
+  rt.store.save(rt.controller.results, verified="KIA_EV9")
+  real = feature._write_verified
+  guards = []
+
+  def write(params, value):
+    if value is True and not guards:          # inside verify_lock, before the flag is raised
+      assert rt.verify_lock.locked() and fake.values["OvertakeKickVerified"] is False
+      rt.vehicle, rt.vehicle_at = {**car, "fingerprint": "KIA_EV9"}, rt.clock()   # the sampler's view: the old car
+      guard = threading.Thread(target=rt.guard, name="sampler-guard")
+      guard.start()
+      guard.join(.3)                            # queued on the lock
+      assert guard.is_alive()
+      guards.append(guard)
+    return real(params, value)
+  monkeypatch.setattr(feature, "_write_verified", write)
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      return r.status, await r.json()
+  status, body = run(go())
+  guards[0].join(2)
+  assert status == 200 and body["verified"] is True
+  assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
 
 def test_reset_during_settling_leaves_no_result(runtime):
   rt, _, _ = runtime
