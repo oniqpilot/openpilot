@@ -1,6 +1,6 @@
 """Coordinate native Kick output with external adapters and model lamp isolation."""
 from collections import deque
-from openpilot.common.tbt_signal import lane_request
+from openpilot.common.tbt_signal import lane_request, overtake_request
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -33,6 +33,7 @@ class KickOutput:
     self.seen = deque(maxlen=256)
     self.request_id = None
     self.tbt_lane_id = None
+    self.overtake_lane_id = None  # left mirror of tbt_lane_id for overtake assist (overtake.py)
     self.request_side = 0
     self.accepted_id = None
     self.last_sent = -1.
@@ -161,6 +162,15 @@ class KickOutput:
         except OSError:
           pass  # The permission still expires after 200 ms without renewal.
         self.tbt_lane_id = None
+      if self.overtake_lane_id is not None and (ended or record.get('overtake_lane_request') != self.overtake_lane_id):
+        try:
+          previous = read_json(RUNTIME/'boundary-indicator.json', {})
+          if isinstance(previous, dict) and previous.get('overtake_lane_request') == self.overtake_lane_id:
+            previous.pop('overtake_lane_request')
+            atomic_json(RUNTIME/'boundary-indicator.json', previous)
+        except OSError:
+          pass  # The permission still expires after 200 ms without renewal.
+        self.overtake_lane_id = None
       if ended:
         if self.event is not None:
           self.event('canfdIndicatorRequestEnd', request=self.request_id, side=self.request_side,
@@ -177,6 +187,8 @@ class KickOutput:
         self.request_started, self.tap_until = now, now + 1.6
         self.tbt_lane_id = (ident if side == 4 and isinstance(hold, dict) and hold.get('source') == 'lane' and
                             record.get('tbt_lane_request') == ident else None)
+        self.overtake_lane_id = (ident if side == 3 and isinstance(hold, dict) and hold.get('source') == 'lane' and
+                                 record.get('overtake_lane_request') == ident else None)
         self.first_sent = None
         self.tapping = not isinstance(hold, dict)
     return self.request_side if healthy else 0
@@ -228,6 +240,13 @@ class KickOutput:
           # may renew the same request; the mask itself is always retained.
           if tbt and model is not None and (model.meta.indicatorIsolationMask == 0 or lane_request(previous, now) == self.tbt_lane_id):
             journal['tbt_lane_request'] = self.tbt_lane_id
+          overtake = (direction == 1 and self.ready and self.overtake_lane_id is not None and
+                      self.request_id == self.overtake_lane_id == self.record.get('overtake_lane_request') == hold.get('id') and
+                      hold.get('source') == 'lane' and hold.get('direction') == 'left' and self.record.get('ok') is True and
+                      fresh(self.record.get('stamp'), now, .2))
+          if overtake and model is not None and (model.meta.indicatorIsolationMask == 0 or
+                                                 overtake_request(previous, now) == self.overtake_lane_id):
+            journal['overtake_lane_request'] = self.overtake_lane_id
           atomic_json(RUNTIME/'boundary-indicator.json', journal)
           self.direction, self.last_journal = direction, now
         if model is not None and model.meta.indicatorIsolationMask & direction:

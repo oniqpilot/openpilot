@@ -54,6 +54,14 @@ def turn_heading(sm, now):
                                   pose.orientationNED.valid and finite(pose.orientationNED.z)) else None
 
 
+def overtake_lamp_requested(meta):
+  """overtake.py wants the left lamp while armed, signalling or changing (left-only in ticket 2)."""
+  try:
+    return str(meta.overtakeState) in ('armed', 'signal', 'changing')
+  except (AttributeError, ValueError):
+    return False
+
+
 class Events:
   def __init__(self, started):
     self.started = started
@@ -193,17 +201,28 @@ def main(fd, spas=False, ble=False, kick=False):
     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
                    right_front_clear(sm['radarState']))
+    # Overtake assist (selfdrive/controls/lib/overtake.py) asks for the left lamp through modelV2.meta.
+    # It needs AutoBlinkerControl 2 like the TBT lane request, but not a fresh navigation message.
+    ot_meta_fresh = ('modelV2' in sm.services and sm.valid['modelV2'] and sm.alive['modelV2'] and
+                     fresh(sm.recv_time['modelV2'], now, .35))
+    overtake_valid = (kick and ok and ot_meta_fresh and not auto_paused and sm['carControl'].latActive and
+                      automatic_control_allowed(cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), False))
+    overtake_wanted = overtake_valid and overtake_lamp_requested(sm['modelV2'].meta)
     tbt_auto = tbt.update(now, enabled=tbt_enabled, distance_limit=tbt_distance,
                           front_clear=front_clear,
                           valid=(auto_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
                                  sm['carControl'].latActive and params.get_int('LaneChangeNeedTorque') == 0),
                           cs=cs, model=sm['modelV2'] if auto_fresh else None, nav=sm['carrotMan'] if auto_fresh else None,
                           manual=bool(commands) or (fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'),
-                          busy=auto is not None or (policy.hold is not None and tbt.phase not in ('waiting', 'changing', 'finishing')))
+                          busy=auto is not None or overtake_wanted or
+                               (policy.hold is not None and tbt.phase not in ('waiting', 'changing', 'finishing')))
     if tbt_auto is not None:
       if tbt_auto[0] != 'tbt_display' or low_speed_ownership.ready(now, tbt.started, sm['modelV2'].meta,
           record_ownership):
         auto = tbt_auto
+    overtake_auto = ('lane', 'left') if overtake_wanted and auto is None else None
+    if overtake_auto is not None:
+      auto = overtake_auto
     model_fresh = ('modelV2' in sm.services and sm.valid['modelV2'] and sm.alive['modelV2'] and fresh(sm.recv_time['modelV2'], now, .35))
     meta = sm['modelV2'].meta if model_fresh else None
     observed_source = str(getattr(meta, 'observedIndicatorSource', ''))
@@ -236,7 +255,8 @@ def main(fd, spas=False, ble=False, kick=False):
     if voice_auto:
       auto = voice_auto
     local_observation = (auto is not None and auto[0] == 'observation') or (auto is None and (policy.hold is None or policy.hold['source'] == 'observation'))
-    policy_valid = (not auto_paused and ok and model_fresh) if local_observation else auto_valid
+    policy_valid = ((not auto_paused and ok and model_fresh) if local_observation else
+                    overtake_valid if overtake_auto is not None and auto == overtake_auto else auto_valid)
     commands, hold = policy.update(now, mode, ok, commands, cs.vEgo, cs.steeringAngleDeg,
                                   str(cs.gearShifter), remote, auto, policy_valid)
     if voice.bind(hold):
@@ -323,6 +343,11 @@ def main(fd, spas=False, ble=False, kick=False):
                         # observation holds remain isolated even with source=lane.
                         'tbt_lane_request': (hold['id'] if kick and hold and not voice_hold and
                           tbt_auto == ('lane', 'right') and hold['source'] == 'lane' and hold['direction'] == 'right' else None),
+                        # Overtake assist: the same contract for its left lamp. Kick writes the journal flag
+                        # only after its own left frames were sent; DesireHelper admits only that id.
+                        'overtake_lane_request': (hold['id'] if kick and hold and not voice_hold and
+                          overtake_auto is not None and auto == overtake_auto and
+                          hold['source'] == 'lane' and hold['direction'] == 'left' else None),
                         'indicator_origin':hold['source'] if hold else None}))
       submitted = True
     except BlockingIOError:

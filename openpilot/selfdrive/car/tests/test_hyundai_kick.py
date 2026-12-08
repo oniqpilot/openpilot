@@ -164,7 +164,7 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
   method = next(node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
                 if isinstance(node, ast.FunctionDef) and node.name == '_update_params_periodic')
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
-           'lane_request':kick.lane_request}
+           'lane_request':kick.lane_request, 'overtake_request':kick.overtake_request}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
@@ -298,6 +298,66 @@ def test_native_tbt_permission_is_bounded(fault):
   if fault == 'wrong_direction': journal['direction'] = 1
   if fault == 'wrong_mask': journal['mask'] = 1
   assert lane_request(journal, 10.) is None
+
+
+@pytest.mark.parametrize('ending', ['released', 'handover'])
+def test_admitted_overtake_writes_left_permission_and_removes_it_at_the_end(source_output, monkeypatch, tmp_path, ending):
+  from openpilot.common.tbt_signal import overtake_request, lane_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = True
+  hold_record(record, 10., ident='ot-1', direction='left')
+  record['overtake_lane_request'] = 'ot-1'
+  assert gate.request(cs, 10., True, True) == 3
+  frames = submitted(3)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  assert gate.isolate(frames, model, 10.01) == []  # waits for the model to acknowledge ownership
+  path = tmp_path/'boundary-indicator.json'
+  journal = kick.read_json(path, {})
+  assert journal['mask'] == 1 and overtake_request(journal, 10.02) == 'ot-1'
+  assert lane_request(journal, 10.02) is None  # never a right/TBT permission
+  model.meta.indicatorIsolationMask = 1
+  hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
+  assert gate.request(cs, 10.15, True, True) == 3
+  assert gate.isolate(frames, model, 10.15) == frames
+  assert overtake_request(kick.read_json(path, {}), 10.16) == 'ot-1'
+  record.update(stamp=10.2, overtake_lane_request=None)
+  if ending == 'released': record['hold'] = None
+  gate.request(cs, 10.2, True, True)
+  journal = kick.read_json(path, {})
+  assert journal['mask'] == 1 and overtake_request(journal, 10.2) is None  # the lamp tail stays isolated
+
+
+@pytest.mark.parametrize('fault', ['missing', 'wrong_id', 'observation', 'old', 'other_mask', 'no_owner', 'right'])
+def test_overtake_permission_cannot_promote_other_lamps(source_output, monkeypatch, tmp_path, fault):
+  from openpilot.common.tbt_signal import overtake_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = fault != 'no_owner'
+  side = 4 if fault == 'right' else 3
+  hold_record(record, 10., ident='ot-1', direction='right' if fault == 'right' else 'left')
+  if fault != 'missing': record['overtake_lane_request'] = 'other' if fault == 'wrong_id' else 'ot-1'
+  if fault == 'observation': record['hold']['source'] = 'observation'
+  gate.request(cs, 10., True, True)
+  if fault == 'old': record['stamp'] = 9.
+  model = NS(meta=NS(indicatorIsolationMask=1 if fault == 'other_mask' else 0))
+  gate.isolate(submitted(side), model, 10.01)
+  assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.02) is None
+
+
+@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask', 'long_id'])
+def test_overtake_permission_is_bounded(fault):
+  from openpilot.common.tbt_signal import overtake_request
+  journal = dict(time=10., direction=1, mask=1, overtake_lane_request='request')
+  assert overtake_request(journal, 10.) == 'request'
+  if fault == 'expired': journal['time'] = 9.79
+  if fault == 'future': journal['time'] = 10.1
+  if fault == 'zero': journal['time'] = 0.
+  if fault == 'missing_id': journal.pop('overtake_lane_request')
+  if fault == 'wrong_direction': journal['direction'] = 2
+  if fault == 'wrong_mask': journal['mask'] = 2
+  if fault == 'long_id': journal['overtake_lane_request'] = 'x' * 101
+  assert overtake_request(journal, 10.) is None
 
 
 def lever_frame(direction, stamp=10., bus=0):
