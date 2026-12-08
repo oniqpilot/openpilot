@@ -61,6 +61,8 @@ class Runtime:
     self.thread: threading.Thread | None = None
     self.nonces: dict[str, float] = {}
     self.guarded_at = -1e9
+    self.generation = 0                 # bumped by reset; a save copied before it is dropped
+    self.save_lock = threading.Lock()   # orders the generation check with the store write
 
   def ensure_running(self) -> None:
     with self.lock:
@@ -112,15 +114,15 @@ class Runtime:
       lamp = self.controller.step(now, snap)
       watched = self.controller.watched(now)
       changed, revoke = self.controller.changed, self.controller.revoke
-      results = dict(self.controller.results)
+      results, generation = dict(self.controller.results), self.generation
     if revoke:
       # A real failure withdraws verification. The flag drops first and regardless of the
       # store; both steps retry on the next tick until both succeed.
       cleared = _write_verified(self.params, False)
-      if self._persist(results, verified="") and cleared:
+      if self._persist(results, verified="", generation=generation) and cleared:
         with self.lock:
           self.controller.revoke = self.controller.changed = False
-    elif changed and self._persist(results):
+    elif changed and self._persist(results, generation=generation):
       with self.lock:
         self.controller.changed = False   # a failed save retries on the next tick
     if now - self.guarded_at >= GUARD_PERIOD:
@@ -132,13 +134,19 @@ class Runtime:
     elif not watched:
       self._release_file()
 
-  def _persist(self, results: dict, verified: str | None = None) -> bool:
-    try:
-      self.store.save(results, verified)
-      return True
-    except OSError:
-      log.exception("kick lamp test store")
-      return False
+  def _persist(self, results: dict, verified: str | None = None, generation: int | None = None) -> bool:
+    """Save; with generation, only if no reset happened since the results were copied."""
+    with self.save_lock:
+      with self.lock:
+        stale = generation is not None and generation != self.generation
+      if stale:
+        return False
+      try:
+        self.store.save(results, verified)
+        return True
+      except OSError:
+        log.exception("kick lamp test store")
+        return False
 
   def guard(self, vehicle: dict) -> None:
     """Withdraw OvertakeKickVerified when it was granted for another car (or for none)."""
@@ -311,14 +319,15 @@ async def api_verify(request: web.Request) -> web.Response:
   with runtime.lock:
     runtime.controller.fingerprint = vehicle["fingerprint"]
     verification = runtime.controller.verification()
-    results = dict(runtime.controller.results)
+    results, generation = dict(runtime.controller.results), runtime.generation
     busy = runtime.controller.trial is not None
   # The stored record must agree too: the flag never outlives what a restart would reload.
   stored = runtime.controller.verification(runtime.store.load())
   if busy or not verification["complete"] or not stored["complete"] or not vehicle["configured"]:
     return _response({"ok": False, "error": "모든 시험을 이 차에서 통과해야 합니다.", **verification}, 409)
   # Persist the grant (bound to this car) first, then raise the flag.
-  if not runtime._persist(results, verified=vehicle["fingerprint"]) or not _write_verified(runtime.params, True):
+  if (not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation)
+      or not _write_verified(runtime.params, True)):
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
@@ -332,6 +341,7 @@ async def api_reset(request: web.Request) -> web.Response:
     runtime.controller.cancel()     # also during settling: nothing may recreate a result
     runtime.controller.results.clear()
     runtime.controller.changed = runtime.controller.revoke = False
+    runtime.generation += 1         # any save copied before this point is now stale
   cleared = _write_verified(runtime.params, False)   # the flag drops even when the store write fails
   if not runtime._persist({}, verified="") or not cleared:
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)

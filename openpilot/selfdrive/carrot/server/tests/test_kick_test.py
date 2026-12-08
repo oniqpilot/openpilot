@@ -359,6 +359,41 @@ def test_lever_yield_ignores_a_cached_status_from_before_acceptance():
   assert checks["yield"]["ok"] is False and checks["yield"]["value"] == pytest.approx(.5, abs=.06)
 
 
+def test_kick_quitting_before_the_lever_is_not_a_yield():
+  def status(t):
+    if 100.1 <= t < 100.6:
+      return {"time": t, **OURS}
+    return {"time": t if t >= 100.6 else 99.9, "request_id": None}   # Kick ended at 100.6, lever only at 101.0
+  result = kick_test.evaluate("lever", "left", lever_trace(status), 100., 102., LEVER_ID, lever_at=101.)
+  checks = {ch["key"]: ch for ch in result["checks"]}
+  assert checks["yield"]["ok"] is False and checks["yield"]["value"] == pytest.approx(-.4, abs=.06)
+
+
+def test_lost_panda_telemetry_fails_the_can_check():
+  c, token = start_parked()
+  car = Car(c)
+  car.overrides = {"can_err": lambda t: [0, 0, 0] if t < 101 else None,      # pandaStates stop after 1 s
+                   "panda_fresh": lambda t: t < 101}
+  car.run(100., 25., token)
+  result = c.results["parked_left"]
+  assert [ch["key"] for ch in result["checks"] if not ch["ok"]] == ["can"]
+
+
+@pytest.mark.parametrize("v", [.2, .05])
+def test_parked_stage_refuses_a_car_that_is_not_at_standstill(v):
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  ok, error, _ = c.start(100., "parked_left", snap(100., v=v, standstill=False))
+  assert not ok and "정차" in error
+
+
+def test_parked_lamp_is_released_when_standstill_ends():
+  c, token = start_parked()
+  car = Car(c)
+  car.overrides = {"standstill": lambda t: t < 102}                  # creeping at vEgo 0 with the brake held
+  t = car.run(100., 25., token)
+  assert t < 102.2 and c.results["parked_left"]["aborted"] == "moved"
+
+
 def test_lever_restart_after_the_first_end_fails_no_resume():
   def status(t):
     if 100.1 <= t < 101.0 or t == 101.25:
@@ -602,6 +637,37 @@ def test_a_result_save_never_clobbers_a_grant_written_meanwhile(tmp_path):
   sampler.join(2)
   grant.join(2)
   assert store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
+
+
+def test_reset_wins_over_a_sampler_save_copied_before_it(runtime):
+  rt, _, _ = runtime
+  rt.controller.results = {"parked_left": dict(PASSED)}
+  rt.controller.changed = True
+  reached, go_on = threading.Event(), threading.Event()
+  real = rt._persist
+
+  def paused(*args, **kwargs):
+    if threading.current_thread().name == "sampler":
+      reached.set()
+      go_on.wait(2)                                      # the sampler has copied the results, not written yet
+    return real(*args, **kwargs)
+  rt._persist = paused
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sampler = threading.Thread(target=rt.tick, args=(NS(update=lambda timeout: None),), name="sampler")
+    sampler.start()
+    assert reached.wait(2)
+
+    async def go():
+      async with client_for(rt) as client:
+        return (await client.post("/api/kick_test/reset", json={})).status
+    assert run(go()) == 200
+    go_on.set()
+    sampler.join(2)
+  finally:
+    kick_test.snapshot = original
+  assert rt.store.load() == {} and rt.controller.results == {}
 
 
 def test_failed_save_never_raises_the_flag(runtime):

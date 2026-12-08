@@ -41,7 +41,8 @@ GAP_MAX = .6              # carState latches the lamp for 0.5 s, so a longer dar
 SETTLE = 2.2              # samples kept after release: covers OFF_MAX plus the latch
 LEVER_END_MAX = .3        # Kick must yield to the lever this fast
 LEVER_WAIT = 12.          # how long a lever trial waits for the lever after the lamp is lit
-PARKED_SPEED_MAX = .3
+PARKED_SPEED_MAX = .1      # with carState.standstill: the parked stages need the car truly stopped
+LEVER_SKEW = .1            # card may stamp the end up to one sampler period before our lever sample
 MOVING_BAND = (30 * KPH, 50 * KPH)
 MOVING_ABORT = (25 * KPH, 60 * KPH)
 BAND_HOLD = 2.
@@ -92,8 +93,8 @@ def preflight(stage: str, snap: dict, parked_ok: bool = False) -> list[dict]:
   ]
   v = snap.get("v")
   if place == "parked":
-    checks.append(_check("parked", _finite(v) and abs(v) < PARKED_SPEED_MAX and snap.get("brake") is True,
-                         "정차 · 브레이크 밟음"))
+    checks.append(_check("parked", _finite(v) and abs(v) < PARKED_SPEED_MAX and snap.get("standstill") is True
+                         and snap.get("brake") is True, "정차 · 브레이크 밟음"))
   else:
     checks.append(_check("in_band", _finite(v) and MOVING_BAND[0] <= v <= MOVING_BAND[1], "시속 30–50km로 주행 중"))
   return checks
@@ -142,8 +143,10 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
   checks.append(_check("desire", bool(window) and all(s.get("lc_state") == LC_OFF for s in window),
                        "차로 변경 상태는 꺼진 채 유지"))
   errors = [tuple(s["can_err"]) for s in window if isinstance(s.get("can_err"), (list, tuple))]
-  checks.append(_check("can", len(errors) >= 2 and errors[0] == errors[-1] and not any(s.get("bus_off") for s in window),
-                       "CAN 오류 카운터 변화 없음",
+  missing = len(window) - len(errors)   # Panda telemetry lost mid-trial fails closed
+  checks.append(_check("can", missing == 0 and len(errors) >= 2 and errors[0] == errors[-1]
+                       and not any(s.get("bus_off") for s in window), "CAN 오류 카운터 변화 없음",
+                       f"판다 상태 {missing}회 빠짐" if missing else
                        None if len(errors) < 2 else [b - a for a, b in zip(errors[0], errors[-1], strict=True)]))
 
   if kind == "lamp":
@@ -174,7 +177,6 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
     split["off_raw"] = None if off_at is None else round(off_at - released_at, 3)
   else:
     checks.append(_check("lever", lever_at is not None, "레버 조작 감지"))
-    ended_at = None
     statuses = [s["kick"] for s in window if isinstance(s.get("kick"), dict) and _finite(s["kick"].get("time"))]
     first_ours = min((k["time"] for k in statuses if k.get("request_id") == lamp_id), default=None)
     end_status = None
@@ -183,14 +185,16 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
       # A cached status from before acceptance is older than that and never counts.
       end_status = min((k["time"] for k in statuses if k["time"] > first_ours and k.get("request_id") != lamp_id),
                        default=None)
-    # Card stamps its status when written (10 Hz); our lever time is when the sample arrived, so clamp at zero.
-    ended_at = None if end_status is None else max(end_status, lever_at)
-    yielded = None if ended_at is None else ended_at - lever_at
-    checks.append(_check("yield", yielded is not None and yielded <= LEVER_END_MAX, "레버를 쓰면 0.3초 안에 Kick 요청 종료",
+    # Card stamps its status when written (10 Hz) and our lever time is when the sample arrived, so an
+    # end up to LEVER_SKEW early counts as zero. Earlier than that Kick had already quit: not a yield.
+    yielded = None if end_status is None else end_status - lever_at
+    if yielded is not None and yielded >= -LEVER_SKEW:
+      yielded = max(yielded, 0.)
+    checks.append(_check("yield", yielded is not None and 0. <= yielded <= LEVER_END_MAX, "레버를 쓰면 0.3초 안에 Kick 요청 종료",
                          None if yielded is None else round(yielded, 3)))
     # Any status card wrote after that end still carrying our request is a restart.
     resumed = end_status is not None and any(k["time"] > end_status and k.get("request_id") == lamp_id for k in statuses)
-    checks.append(_check("no_resume", ended_at is not None and not resumed, "레버를 놓은 뒤 다시 켜지지 않음"))
+    checks.append(_check("no_resume", end_status is not None and not resumed, "레버를 놓은 뒤 다시 켜지지 않음"))
   return {"passed": all(c["ok"] for c in checks), "checks": checks, "split": split}
 
 
@@ -355,7 +359,8 @@ class Controller:
     v = snap.get("v")
     if not _finite(v):
       return "signals"
-    if trial.place == "parked" and (abs(v) >= PARKED_SPEED_MAX or snap.get("brake") is not True):
+    if trial.place == "parked" and (abs(v) >= PARKED_SPEED_MAX or snap.get("standstill") is not True
+                                    or snap.get("brake") is not True):
       return "moved"
     if trial.place == "moving" and not MOVING_ABORT[0] <= v <= MOVING_ABORT[1]:
       return "speed"
