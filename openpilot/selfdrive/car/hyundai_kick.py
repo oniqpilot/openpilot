@@ -174,6 +174,7 @@ class KickOutput:
           previous = read_json(RUNTIME/'boundary-indicator.json', {})
           if isinstance(previous, dict) and previous.get('overtake_lane_request') == self.overtake_lane_id:
             previous.pop('overtake_lane_request')
+            previous.pop('overtake_sent', None)
             atomic_json(RUNTIME/'boundary-indicator.json', previous)
         except OSError:
           pass  # The permission still expires after 200 ms without renewal.
@@ -232,7 +233,8 @@ class KickOutput:
       journal = read_json(RUNTIME/'boundary-indicator.json', {})
       if (isinstance(journal, dict) and journal.get('direction') == 1 and journal.get('mask') in (1, 3) and
           fresh(journal.get('time'), now, .2)):
-        journal['overtake_lane_request'] = grant
+        # Stamped with the journal write that let these frames through (never later than the send that just went out).
+        journal['overtake_lane_request'], journal['overtake_sent'] = grant, journal['time']
         atomic_json(RUNTIME/'boundary-indicator.json', journal)
     except (OSError, TypeError, ValueError):
       pass
@@ -266,9 +268,10 @@ class KickOutput:
                       self.request_id == self.overtake_lane_id == self.record.get('overtake_lane_request') == hold.get('id') and
                       hold.get('source') == 'lane' and hold.get('direction') == 'left' and self.record.get('ok') is True and
                       fresh(self.record.get('stamp'), now, .2))
-          # Claim only while no other indication is isolated. The first permission is written by feedback(), after
-          # card handed this call's left frames to sendcan, so it always follows a lamp Kick actually lit; while those
-          # frames keep going out, each journal rewrite renews it.
+          # Claim only while no other indication is isolated. The permission is written by feedback(), after card
+          # handed this call's left frames to sendcan, so it always follows a lamp Kick actually lit. A rewrite here
+          # carries it over with the time of the last send that went out (overtake_sent), never a new one: only the
+          # next successful send extends it, and a failed send lets it lapse 0.2 s after the last good one.
           self.overtake_grant = None
           if not overtake or model is None:
             self.overtake_claim = None
@@ -277,6 +280,8 @@ class KickOutput:
           elif model.meta.indicatorIsolationMask & direction:
             if overtake_request(previous, now) == self.overtake_lane_id:
               journal['overtake_lane_request'] = self.overtake_lane_id
+              journal['overtake_sent'] = previous['overtake_sent']
+              self.overtake_grant = self.overtake_lane_id
             elif self.overtake_claim == self.overtake_lane_id:
               self.overtake_grant = self.overtake_lane_id
           atomic_json(RUNTIME/'boundary-indicator.json', journal)

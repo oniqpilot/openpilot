@@ -337,6 +337,40 @@ def test_admitted_overtake_writes_left_permission_and_removes_it_at_the_end(sour
   assert journal['mask'] == 1 and overtake_request(journal, 10.2) is None  # the lamp tail stays isolated
 
 
+
+def test_overtake_permission_lapses_when_the_renewal_send_fails(source_output, monkeypatch, tmp_path):
+  """Only a send that went out extends the permission: a journal rewrite (renewal) whose frames sendcan never took
+  must not keep the id valid past the last successful send."""
+  from openpilot.common.tbt_signal import overtake_request
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  gate.owner.held = True
+  path = tmp_path/'boundary-indicator.json'
+  frames = submitted(3)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  hold_record(record, 9.85, ident='ot-1', direction='left')
+  record['overtake_lane_request'] = 'ot-1'
+  gate.request(cs, 9.85, True, True)
+  gate.isolate(frames, model, 9.85)               # claim while nothing is isolated
+  model.meta.indicatorIsolationMask = 1
+  hold_record(record, 10., ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10., True, True)
+  gate.isolate(frames, model, 10.)
+  gate.feedback(cs, 10., frames)                  # granted after a successful send at 10.00
+  assert overtake_request(kick.read_json(path, {}), 10.01) == 'ot-1'
+  hold_record(record, 10.15, ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10.15, True, True)
+  gate.isolate(frames, model, 10.15)              # renewal ...
+  gate.feedback(cs, 10.15, [])                    # ... but sendcan never took the frames
+  assert overtake_request(kick.read_json(path, {}), 10.16) == 'ot-1'   # still within 0.2 s of the 10.00 send
+  assert overtake_request(kick.read_json(path, {}), 10.25) is None
+  hold_record(record, 10.3, ident='ot-1', direction='left', started=9.85)
+  gate.request(cs, 10.3, True, True)
+  gate.isolate(frames, model, 10.3)
+  assert overtake_request(kick.read_json(path, {}), 10.31) is None     # a renewal alone does not revive it
+  gate.feedback(cs, 10.31, frames)                # the next successful send grants it again
+  assert overtake_request(kick.read_json(path, {}), 10.32) == 'ot-1'
+
 @pytest.mark.parametrize('fault', ['missing', 'wrong_id', 'observation', 'old', 'other_mask', 'no_owner', 'right'])
 def test_overtake_permission_cannot_promote_other_lamps(source_output, monkeypatch, tmp_path, fault):
   from openpilot.common.tbt_signal import overtake_request
@@ -363,11 +397,18 @@ def test_overtake_permission_cannot_promote_other_lamps(source_output, monkeypat
     assert overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.16) is None
 
 
-@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask', 'long_id'])
+@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask', 'long_id',
+                                   'sent_expired', 'sent_future', 'sent_missing'])
 def test_overtake_permission_is_bounded(fault):
   from openpilot.common.tbt_signal import overtake_request
-  journal = {'time': 10., 'direction': 1, 'mask': 1, 'overtake_lane_request': 'request'}
+  journal = {'time': 10., 'direction': 1, 'mask': 1, 'overtake_lane_request': 'request', 'overtake_sent': 9.9}
   assert overtake_request(journal, 10.) == 'request'
+  if fault == 'sent_expired':
+    journal['overtake_sent'] = 9.79  # the journal is fresh, the last successful send is not
+  if fault == 'sent_future':
+    journal['overtake_sent'] = 10.05
+  if fault == 'sent_missing':
+    journal.pop('overtake_sent')
   if fault == 'expired':
     journal['time'] = 9.79
   if fault == 'future':
