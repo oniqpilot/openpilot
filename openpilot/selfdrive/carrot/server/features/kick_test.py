@@ -325,9 +325,13 @@ async def api_verify(request: web.Request) -> web.Response:
   stored = runtime.controller.verification(runtime.store.load())
   if busy or not verification["complete"] or not stored["complete"] or not vehicle["configured"]:
     return _response({"ok": False, "error": "모든 시험을 이 차에서 통과해야 합니다.", **verification}, 409)
-  # Persist the grant (bound to this car) first, then raise the flag.
-  if (not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation)
-      or not _write_verified(runtime.params, True)):
+  # Raise the flag first and write the car-bound grant last. Every reader (settings, modeld) needs both, so a failed
+  # flag write never leaves a grant behind for a legacy true flag, and a failed grant write leaves the flag locked
+  # (no grant for this car); the flag is dropped again on a best-effort basis.
+  if not _write_verified(runtime.params, True):
+    return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
+  if not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation):
+    _write_verified(runtime.params, False)
     return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
