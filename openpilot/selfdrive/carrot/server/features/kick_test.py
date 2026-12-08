@@ -63,6 +63,7 @@ class Runtime:
     self.guarded_at = -1e9
     self.generation = 0                 # bumped by reset; a save copied before it is dropped
     self.save_lock = threading.Lock()   # orders the generation check with the store write
+    self.verify_lock = threading.Lock()  # held across /verify's flag and grant writes; guard() waits for both
 
   def ensure_running(self) -> None:
     with self.lock:
@@ -153,13 +154,15 @@ class Runtime:
         return False
 
   def guard(self, vehicle: dict) -> None:
-    """Withdraw OvertakeKickVerified when it was granted for another car (or for none)."""
+    """Withdraw OvertakeKickVerified when it was granted for another car (or for none). Never between /verify's flag
+    and grant writes: that would read a first verification as 'flag without grant' and clear it."""
     fingerprint = vehicle.get("fingerprint") or ""
-    if not fingerprint or not read_verified(self.params):
-      return  # identity unknown yet: report unverified, but do not rewrite on a guess
-    if self.store.verified_fingerprint() != fingerprint:
-      log.warning("kick lamp test: verification belongs to another car; clearing")
-      _write_verified(self.params, False)
+    with self.verify_lock:
+      if not fingerprint or not read_verified(self.params):
+        return  # identity unknown yet: report unverified, but do not rewrite on a guess
+      if self.store.verified_fingerprint() != fingerprint:
+        log.warning("kick lamp test: verification belongs to another car; clearing")
+        _write_verified(self.params, False)
 
   def verified(self, vehicle: dict) -> bool:
     fingerprint = vehicle.get("fingerprint") or ""
@@ -331,12 +334,13 @@ async def api_verify(request: web.Request) -> web.Response:
     return _response({"ok": False, "error": "모든 시험을 이 차에서 통과해야 합니다.", **verification}, 409)
   # Raise the flag first and write the car-bound grant last. Every reader (settings, modeld) needs both, so a failed
   # flag write never leaves a grant behind for a legacy true flag, and a failed grant write leaves the flag locked
-  # (no grant for this car); the flag is dropped again on a best-effort basis.
-  if not _write_verified(runtime.params, True):
-    return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
-  if not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation):
-    _write_verified(runtime.params, False)
-    return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
+  # (no grant for this car); the flag is dropped again on a best-effort basis. The sampler's guard waits for both.
+  with runtime.verify_lock:
+    if not _write_verified(runtime.params, True):
+      return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
+    if not runtime._persist(results, verified=vehicle["fingerprint"], generation=generation):
+      _write_verified(runtime.params, False)
+      return _response({"ok": False, "error": "설정 저장을 확인할 수 없습니다."}, 500)
   return _response({"ok": True, **runtime.state()})
 
 

@@ -812,6 +812,39 @@ def test_a_result_newer_than_a_revocation_save_stays_dirty(runtime):
   assert rt.controller.changed is False and rt.controller.revoke is False
   assert rt.store.load()["parked_left"]["passed"] is False and rt.store.verified_fingerprint() == ""
 
+
+def test_guard_never_clears_a_first_verification_in_flight(runtime):
+  """/verify raises the flag, then writes the car-bound grant. The sampler's guard runs between the two for the
+  same car: it must not see 'flag without grant' and clear it, or the request answers 200 with the toggle locked."""
+  rt, fake, _ = runtime
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {stage: dict(PASSED) for stage in kick_test.STAGES}
+  rt.store.save({stage: dict(PASSED) for stage in kick_test.STAGES})
+  real = rt.store.save
+  guards = []
+
+  def save(results, verified=None):
+    if verified == "HYUNDAI_IONIQ_9":           # the grant write of /verify: the flag is already up
+      assert fake.values["OvertakeKickVerified"] is True
+      guard = threading.Thread(target=rt.guard, args=({"fingerprint": "HYUNDAI_IONIQ_9"},), name="sampler-guard")
+      guard.start()
+      guard.join(.3)                             # give a racing guard every chance to run now
+      guards.append(guard)
+    real(results, verified)
+  rt.store.save = save
+
+  async def go():
+    async with client_for(rt) as client:
+      r = await client.post("/api/kick_test/verify", json={"confirmations": dict.fromkeys(kick_test.CONFIRMATIONS, True)})
+      return r.status, await r.json()
+  status, body = run(go())
+  guards[0].join(2)
+  assert not guards[0].is_alive()
+  assert status == 200 and body["verified"] is True
+  assert fake.values["OvertakeKickVerified"] is True and rt.store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
+  rt.guard({"fingerprint": "HYUNDAI_IONIQ_9"})   # a later guard for the same car keeps it
+  assert fake.values["OvertakeKickVerified"] is True
+
 def test_reset_during_settling_leaves_no_result(runtime):
   rt, _, _ = runtime
   ok, _, token = rt.controller.start(100., "parked_left", snap(100.))
