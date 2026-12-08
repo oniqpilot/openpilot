@@ -2067,6 +2067,7 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
     link_class, frw_info, hda_fresh = self._vehicle_navi_hda_state(cp)
+    ret.naviMotorway = hda_fresh and link_class == 1  # overtake assist road class; stale or ramp (2) is not a motorway
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 

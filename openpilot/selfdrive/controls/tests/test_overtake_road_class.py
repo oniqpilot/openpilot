@@ -1,0 +1,90 @@
+"""The expressway signal reaches overtake.py through the production Hyundai CarState path (stock 0x4A3 LinkClass)."""
+import pytest
+
+from opendbc.can.packer import CANPacker
+from opendbc.car import Bus, structs
+from opendbc.car.hyundai import carstate as hyundai_carstate
+from opendbc.car.hyundai.carstate import CarState
+from opendbc.car.hyundai.values import CAR, HyundaiFlags
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist
+from openpilot.selfdrive.controls.tests.test_overtake_io import FakeSM, build, messages
+
+# The carState fields CarState._update_vehicle_navi_events writes that overtake_io reads for the road class.
+ROAD_FIELDS = ('naviMotorway', 'vehicleNaviFrwInfo', 'vehicleNaviJunctionType', 'vehicleNaviJunctionDistance')
+
+
+class FakeParams:
+  def get_int(self, key):
+    return 0
+
+  def get_bool(self, key):
+    return key == "ControlsReady"  # lets CarState register the 0x4A3 frames it has seen
+
+  def put_bool(self, key, value):
+    pass
+
+  def get(self, key):
+    return repr({k: [] for k in range(-4, 8)}) if key == "FingerPrints" else ""
+
+
+@pytest.fixture
+def ioniq9(monkeypatch):
+  monkeypatch.setattr(hyundai_carstate, "Params", FakeParams)
+  CP = structs.CarParams.new_message()
+  CP.carFingerprint = CAR.HYUNDAI_IONIQ_9
+  CP.flags = int(HyundaiFlags.CANFD)
+  CP.safetyConfigs = [structs.CarParams.SafetyConfig.new_message()]
+  CS = CarState(CP)
+  CS.controls_ready_count = 122
+  parsers = CS.get_can_parsers_canfd(CP)
+  CS.cp, CS.cp_cam, CS.cp_alt = parsers[Bus.pt], parsers[Bus.cam], parsers.get(Bus.alt)
+  assert CS.hda_info_msg == "HDA_INFO_4A3"
+  return CS, parsers, CANPacker("hyundai_canfd_generated")
+
+
+def car_state(CS, parsers, packer, t, link_class):
+  """One CarState update with a fresh 0x4A3 (or none when link_class is None); the real capnp CarState it fills."""
+  frames = {bus: [] for bus in parsers}
+  if link_class is not None:
+    frames[Bus.pt].append(packer.make_can_msg("HDA_INFO_4A3", parsers[Bus.pt].bus, {"LinkClass": link_class, "Frwinfo": 0}))
+  for bus, parser in parsers.items():
+    parser.update([(int(round(t * 1e9)), frames[bus])])
+  CS.monitor_fingerprint(parsers, True)
+  ret = structs.CarState.new_message(vEgo=25.)
+  CS._update_vehicle_navi_events(parsers[Bus.pt], ret, False, parsers.get(Bus.alt))
+  return ret
+
+
+def drive(ioniq9, seconds, link_class, t0=1.):
+  """Hyundai CarState -> overtake_io.build_inputs -> OvertakeAssist at model rate; road_class per frame."""
+  CS, parsers, packer = ioniq9
+  a, history = OvertakeAssist(), []
+  for k in range(int(seconds / DT_MDL)):
+    t = t0 + k * DT_MDL
+    ret = car_state(CS, parsers, packer, t, link_class)
+    i = build(FakeSM(t, messages(**{f: getattr(ret, f) for f in ROAD_FIELDS})), now=t)
+    a.pre(i)
+    history.append((t - t0, i.motorway, a.road_class(i)))
+  return history
+
+
+def test_link_class_motorway_held_60s_arms_the_road_class(ioniq9):
+  history = drive(ioniq9, 61., link_class=1)
+  assert all(motorway for _, motorway, _ in history[5:])
+  assert not any(road for t, _, road in history if t < 59.9)
+  assert history[-1][2]
+
+
+@pytest.mark.parametrize('link_class', [0, 2, None])
+def test_no_motorway_link_class_never_arms(ioniq9, link_class):
+  history = drive(ioniq9, 61., link_class=link_class)
+  assert not any(motorway or road for _, motorway, road in history)
+
+
+def test_stale_link_class_drops_the_motorway_signal(ioniq9):
+  CS, parsers, packer = ioniq9
+  assert car_state(CS, parsers, packer, 1., 1).naviMotorway
+  assert car_state(CS, parsers, packer, 1.5, None).naviMotorway  # within the 2 s HDA timeout
+  assert not car_state(CS, parsers, packer, 3.5, None).naviMotorway
+
