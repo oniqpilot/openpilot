@@ -2068,6 +2068,8 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_ramp_and_stub(cp)
     link_class, frw_info, hda_fresh = self._vehicle_navi_hda_state(cp)
     ret.naviMotorway = hda_fresh and link_class == 1  # overtake assist road class; stale or ramp (2) is not a motorway
+    # Overtake assist tunnel gate: any non-zero stock TunnelExist on a fresh frame counts as a tunnel.
+    ret.naviTunnel = hda_fresh and int(self.hda_info_4a3.get("TunnelExist", 0)) != 0
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
