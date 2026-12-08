@@ -16,8 +16,9 @@ LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
 OvertakeState = log.OvertakeState
 
-# Overtake states that do not own the driver display: an ordinary lane change alerts as before.
-_OVERTAKE_SILENT_STATES = (OvertakeState.off, OvertakeState.watch, OvertakeState.armed)
+# Overtake states that own the driver display. In every other state (off, watch, armed, and changing / passing, where the
+# move itself is an ordinary lane change) the ordinary lane-change alert applies, so a driver's own change still warns.
+_OVERTAKE_DISPLAY_STATES = (OvertakeState.signal, OvertakeState.cancelled, OvertakeState.aborted)
 _LANE_CHANGE_MOVING = (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
 
 
@@ -40,11 +41,11 @@ def overtake_event(meta, CS: car.CarState):
   """Overtake alert for this frame, or None when the overtake does not own the display.
 
   SIGNAL replaces preLaneChange (whose "Steer Left to Start" is wrong for a system-lit lamp) and keeps the existing blind-spot
-  alert on the target side; the move itself keeps the ordinary "Changing Lanes". Cancelled / aborted are held by the
+  alert on the target side; the move itself (changing / passing) is left to the ordinary mapping, "Changing Lanes". Cancelled / aborted are held by the
   overtake state machine, so these alerts carry only a short tail.
   """
   state = meta.overtakeState
-  if state in _OVERTAKE_SILENT_STATES:
+  if state not in _OVERTAKE_DISPLAY_STATES:
     return None
   if state == OvertakeState.cancelled:
     return EventName.overtakeCancelled
@@ -52,9 +53,7 @@ def overtake_event(meta, CS: car.CarState):
     return EventName.overtakeAborted
   if meta.laneChangeState in _LANE_CHANGE_MOVING:
     return EventName.laneChange
-  if state == OvertakeState.signal:
-    return EventName.laneChangeBlocked if _target_blindspot(_target_side(meta, CS), CS) else EventName.overtakeWaiting
-  return None
+  return EventName.laneChangeBlocked if _target_blindspot(_target_side(meta, CS), CS) else EventName.overtakeWaiting
 
 
 def lane_change_event(meta, CS: car.CarState):
@@ -64,7 +63,7 @@ def lane_change_event(meta, CS: car.CarState):
   LaneChangeNeedTorque=0 that frame is often the only preLaneChange frame. The driver's lamp gives the side;
   without exactly one lamp the side is unknown and no pre-alert (or blind-spot check) is made.
   """
-  if meta.overtakeState not in _OVERTAKE_SILENT_STATES:
+  if meta.overtakeState in _OVERTAKE_DISPLAY_STATES:
     return overtake_event(meta, CS)
   state = meta.laneChangeState
   if state in _LANE_CHANGE_MOVING:

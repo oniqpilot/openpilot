@@ -63,13 +63,20 @@ def _pre_overtake_lane_change_event(m, CS):
   return None
 
 
-@pytest.mark.parametrize("overtake", [Overtake.off, Overtake.watch, Overtake.armed])
-def test_silent_overtake_states_leave_ordinary_lane_change_alerts_unchanged(overtake):
+@pytest.mark.parametrize("overtake", [Overtake.off, Overtake.watch, Overtake.armed, Overtake.changing, Overtake.passing])
+def test_states_without_an_overtake_prompt_leave_ordinary_lane_change_alerts_unchanged(overtake):
   for state, direction, lamps in itertools.product(LANE_STATES, DIRECTIONS, itertools.product(BOOLS, repeat=4)):
     cs = car_state(*lamps)
     m = meta(state, direction, overtake)
     assert lane_change_event(m, cs) == _pre_overtake_lane_change_event(m, cs), (state, direction, lamps)
     assert overtake_event(m, cs) is None
+
+
+def test_a_driver_lane_change_while_passing_still_warns_of_the_blind_spot():
+  # After the overtake has moved over, the driver signals right themselves: the ordinary prompt and BSD block apply.
+  m = meta(State.preLaneChange, Direction.right, Overtake.passing)
+  assert lane_change_event(m, car_state(right=True, right_bsd=True)) == EventName.laneChangeBlocked
+  assert lane_change_event(m, car_state(right=True)) == EventName.preLaneChangeRight
 
 
 def test_signal_replaces_the_steer_to_start_prompt():
