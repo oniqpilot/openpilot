@@ -1,13 +1,21 @@
 {
-  "version": "2026.12.6",
+  "version": "2026.12.7",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "카메라 보정 중에는 화면 색이 차오르고 마크 픽셀이 켜지면서 진행 정도를 보여 줘요.",
-    "하이오닉 앱이 신호등 색과 정지 요청 상태, 보정 진행을 받을 수 있게 됐어요. 앱도 함께 업데이트해야 보여요."
+    "왼쪽으로 차선을 바꿀 때 「우측」 경고가 뜨던 문제를 고쳤어요. 이제 깜빡이 방향대로 경고해요.",
+    "끼어들기 소리는 끼어든 차가 빠르게 가까워질 때만 울려요. 화면 표시는 그대로예요.",
+    "오토홀드 때문에 크루즈가 안 켜지면 한국어로 알려 주고, 가속 페달을 살짝 밟은 뒤 켜라고 안내해요.",
+    "내리막에서 갑자기 빨라지지 않게 가속을 줄이고, 40 km/h 아래에서는 앞길에 맞는 속도로 달려요. 「가속도설정 1」 기본값을 160으로 낮췄어요. 이미 200으로 저장돼 있으면 직접 바꿔 주세요.",
+    "주행 중 기기 연결 화면을 열 때 「즉시 차량을 직접 제어하세요」 경고가 잠깐 뜨던 문제를 고쳤어요. 아직 실제 주행에서는 확인하지 못했어요.",
+    "홈 화면 로고를 오른쪽 아래로 옮기고 화면 순서를 알림-홈-시계로 바꿨어요. 하이오닉 연결은 기능 설정 맨 위에 있어요."
   ],
   "notes_en": [
-    "While the camera calibrates, the screen fills with colour and the mark lights up pixel by pixel to show progress.",
-    "The Hioniq app can now receive traffic-light colour, stop-request status and calibration progress. Update the app too to see them."
+    "Fixed a \"right\" warning appearing when changing lanes to the left. The warning now follows the turn-signal side.",
+    "The cut-in sound now plays only when the car cutting in is closing in fast. The on-screen marker is unchanged.",
+    "When Auto Hold blocks engaging, the alert explains it and tells you to press the gas pedal lightly, then engage.",
+    "Acceleration is limited downhill, and below 40 km/h speed follows the road ahead. The AccelSet1 default is now 160. If 200 is already saved, change it yourself.",
+    "Fixed a brief \"take control immediately\" warning when opening the device-connection screen while driving. Not yet confirmed on a real drive.",
+    "The home-screen logo moved to the bottom right and pages now go alerts, home, clock. Hioniq connection is the first item in feature settings."
   ]
 }
