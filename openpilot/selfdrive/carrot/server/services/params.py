@@ -458,9 +458,26 @@ def read_param_backup_values(path: str) -> dict[str, Any]:
   return filter_param_backup_values(values)
 
 
+OVERTAKE_TOGGLES = frozenset({"OvertakeAssistHighway"})
+OVERTAKE_LOCK_PARAM = "OvertakeKickVerified"
+
+
+def _overtake_unlocked() -> bool:
+  if not HAS_PARAMS:
+    return _coerce_bool(_mem_store.get(OVERTAKE_LOCK_PARAM, "0"))
+  try:
+    return Params().get_bool(OVERTAKE_LOCK_PARAM)
+  except Exception:
+    return False
+
+
 def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -> None:
   if name in INTERNAL_SESSION_PARAMS:
     raise ValueError(f"{name} is controlled internally")
+  # The overtake toggle stays locked until the Kick lamp test passed (design §8). modeld enforces the same
+  # lock at runtime, so a restored backup cannot enable it either.
+  if name in OVERTAKE_TOGGLES and _coerce_bool(value) and not _overtake_unlocked():
+    raise ValueError("깜빡이(Kick) 시험을 먼저 통과해야 켤 수 있어요")
   from .link_check import connection_settings_write
 
   with connection_settings_write((name,)):
