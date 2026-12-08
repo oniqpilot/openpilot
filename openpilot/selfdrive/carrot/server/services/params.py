@@ -160,6 +160,14 @@ def _unregistered_param_paths(params: "Params", key: str) -> tuple[str, str]:
 def _read_param_value(params: "Params", name: str, default: Any) -> Any:
   if name in secret_param_names():
     return default
+  if name in OVERTAKE_TOGGLES:
+    # Shown off while locked, so the page never shows an enabled toggle modeld ignores (e.g. an install verified
+    # before the Kick test stored its car-bound grant).
+    try:
+      on = bool(params.get_bool(name))
+    except Exception:
+      on = False
+    return on and overtake_unlocked(params)
   try:
     t = params.get_type(name)
 
@@ -462,13 +470,36 @@ def read_param_backup_values(path: str) -> dict[str, Any]:
 
 OVERTAKE_TOGGLES = frozenset({"OvertakeAssistHighway"})
 OVERTAKE_LOCK_PARAM = "OvertakeKickVerified"
+# The Kick test page's grant file (features/kick_test.py STORE_PATH); modeld reads the same file
+# (controls/lib/overtake_io.py KICK_TEST_STORE).
+OVERTAKE_GRANT_FILE = "kick_lamp_test.json"
 
 
-def _overtake_unlocked() -> bool:
-  if not HAS_PARAMS:
-    return _coerce_bool(_mem_store.get(OVERTAKE_LOCK_PARAM, "0"))
+def _car_fingerprint(params) -> str:
   try:
-    return Params().get_bool(OVERTAKE_LOCK_PARAM)
+    raw = params.get("CarParams")
+    if not raw:
+      return ""
+    from openpilot.cereal import car
+    with car.CarParams.from_bytes(raw) as cp:
+      return str(cp.carFingerprint)
+  except Exception:
+    return ""
+
+
+def overtake_unlocked(params=None) -> bool:
+  """The rule the Kick test page (features/kick_test.py Runtime.verified) and modeld (overtake_io.OvertakeLock) use:
+  OvertakeKickVerified is set and the stored grant names this car. No grant file means locked."""
+  if params is None:
+    if not HAS_PARAMS:
+      return False
+    params = Params()
+  try:
+    from ..config import CARROT_STATE_DIR
+    from .kick_test import Store
+    fingerprint = _car_fingerprint(params)
+    granted = Store(os.path.join(CARROT_STATE_DIR, OVERTAKE_GRANT_FILE)).verified_fingerprint()
+    return bool(fingerprint and params.get_bool(OVERTAKE_LOCK_PARAM) and granted == fingerprint)
   except Exception:
     return False
 
@@ -478,7 +509,7 @@ def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -
     raise ValueError(f"{name} is controlled internally")
   # The overtake toggle stays locked until the Kick lamp test passed (design §8). OvertakeKickVerified itself is
   # internal (written only by the lamp test result), and modeld enforces the same lock at runtime.
-  if name in OVERTAKE_TOGGLES and _coerce_bool(value) and not _overtake_unlocked():
+  if name in OVERTAKE_TOGGLES and _coerce_bool(value) and not overtake_unlocked():
     raise ValueError("깜빡이(Kick) 시험을 먼저 통과해야 켤 수 있어요")
   from .link_check import connection_settings_write
 

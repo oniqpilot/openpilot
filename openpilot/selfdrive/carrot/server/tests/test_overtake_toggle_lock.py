@@ -22,12 +22,13 @@ def test_enable_is_refused_until_the_kick_test_passed(memory, value):
   assert "OvertakeAssistHighway" not in memory
 
 
-def test_enable_after_verification_and_disable_always(memory):
+def test_disable_always_and_no_unlock_without_a_car(memory):
   service.set_param_value("OvertakeAssistHighway", 0)
   assert memory["OvertakeAssistHighway"] == "0"
-  memory["OvertakeKickVerified"] = "1"
-  service.set_param_value("OvertakeAssistHighway", 1)
-  assert memory["OvertakeAssistHighway"] == "1"
+  memory["OvertakeKickVerified"] = "1"  # the raw flag alone never unlocks: the grant must name the current car
+  with pytest.raises(ValueError):
+    service.set_param_value("OvertakeAssistHighway", 1)
+  # The positive path through ticket 1's real grant writer is in test_overtake_kick_grant.py.
 
 
 def test_setting_is_a_default_off_high_risk_toggle_in_the_lane_change_menu():

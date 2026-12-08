@@ -103,6 +103,26 @@ def test_rear_zone_fields_map_and_fail_closed():
   assert not i.left_zone_clear and i.hda_mode == 0
 
 
+def test_stalk_counter_step_is_driver_input():
+  stalk = io.StalkPresses()
+  sm = FakeSM(100., messages(leftBlinkerStalkCount=4, rightBlinkerStalkCount=2))
+
+  def frame():
+    return build_with_stalk(sm, stalk)
+  assert not frame().lever  # first sample only sets the baseline
+  assert not frame().lever
+  sm['carState'].leftBlinkerStalkCount = 5  # lever and direction stay neutral
+  assert frame().lever
+  assert not frame().lever
+  sm['carState'].rightBlinkerStalkCount = 3
+  assert frame().lever
+
+
+def build_with_stalk(sm, stalk):
+  return io.build_inputs(sm, 100., dh=dh(), model=model(), enabled=True, kick_ready=True, t_idxs=ModelConstants.T_IDXS,
+                         stalk=stalk)
+
+
 def test_lateral_only_engagement_is_not_longitudinal():
   msgs = messages()
   msgs['carControl'] = NS(latActive=True, longActive=False)

@@ -70,7 +70,22 @@ def _target(lead):
   return Target(float(lead.dRel), float(lead.vRel), float(lead.vLead))
 
 
-def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
+class StalkPresses:
+  """A press that reached carState only as a stalk-counter step (press and release between model frames, lever and
+  direction already neutral) is still driver input: it ends the overtake and hands the request over (§5)."""
+  def __init__(self):
+    self.last = None
+
+  def update(self, cs):
+    try:
+      counts = (int(cs.leftBlinkerStalkCount), int(cs.rightBlinkerStalkCount))
+    except (AttributeError, TypeError, ValueError):
+      return False
+    last, self.last = self.last, counts
+    return last is not None and counts != last
+
+
+def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None):
   """One frame of OvertakeInputs from modeld's SubMaster and the DesireHelper of the previous frame."""
   cs, cc, ss = sm['carState'], sm['carControl'], sm['selfdriveState']
   radar, dm, nav = sm['radarState'], sm['driverMonitoringState'], sm['carrotMan']
@@ -84,7 +99,9 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs):
               float(lead_msg.aLeadK)) if radar_ok and lead_msg.status else Lead(False)
   targets = tuple(_target(t) for t in (*radar.leadsLeft, radar.leadLeft) if t.status) if radar_ok else ()
   driver_valid = bool(getattr(cs, 'turnSignalDriverValid', False))
-  lever = (not driver_valid or bool(getattr(cs, 'blinkerLever', 0)) or getattr(cs, 'turnSignalDriverDirection', 0) != 0)
+  pressed = stalk.update(cs) if stalk is not None else False
+  lever = (not driver_valid or bool(getattr(cs, 'blinkerLever', 0)) or getattr(cs, 'turnSignalDriverDirection', 0) != 0 or
+           pressed)
   gps = getattr(cs, 'vehicleGps', None)
   place = None
   if gps is not None and getattr(gps, 'valid', False) and _finite(gps.latitude) and _finite(gps.longitude):
@@ -187,12 +204,12 @@ class OvertakeLock:
     return read_lock(self.params, self.kick_supported, self.fingerprint, self.grant.fingerprint())
 
 
-def frame_inputs(sm, now, lock, *, dh, model, t_idxs):
+def frame_inputs(sm, now, lock, *, dh, model, t_idxs, stalk=None):
   """The per-frame entry point for modeld. The lock is read every frame so that switching the setting off (or a
   revoked OvertakeKickVerified) takes effect on the next model frame, never after a polling interval."""
   enabled, kick_ready = lock.read()
   try:
-    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs)
+    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs, stalk=stalk)
   except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
     cloudlog.exception("overtake inputs")
     return OvertakeInputs(now=now)
@@ -214,8 +231,12 @@ class EventLog:
   """Append one JSON line per finished event (ticket 6 schema), off the model loop.
 
   At EVENTS_CAP_BYTES the file is renamed to events-YYYYmmdd-HHMMSS.jsonl and a new one starts; lines are never
-  rewritten. Also mirrored to cloudlog as overtakeEvent, without route, wall-clock time or position: those stay in
-  the local file only (NAS feedback reads them there).
+  rewritten. Also mirrored to cloudlog as overtakeEvent.
+
+  Privacy, by design: the local file keeps the route ID, the wall-clock time and the coarse position cell
+  (ctx_*.place, ~100 m). It is device-local and user-owned; the owner's own NAS feedback loop (ticket 6) needs them
+  to find the drive and the spot again. Nothing that identifies a drive, a time of day or a place leaves the device:
+  the cloudlog copy goes through cloud_copy(), which strips LOCAL_ONLY_KEYS at any depth.
   """
   def __init__(self, directory=EVENTS_DIR, route=lambda: None, cloudlog_event=None, cap=EVENTS_CAP_BYTES, threaded=True):
     self.directory, self.route, self.cloudlog_event, self.cap = directory, route, cloudlog_event, cap

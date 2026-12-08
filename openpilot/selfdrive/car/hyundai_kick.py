@@ -36,6 +36,7 @@ class KickOutput:
     self.tbt_lane_id = None
     self.overtake_lane_id = None  # left mirror of tbt_lane_id for overtake assist (overtake.py)
     self.overtake_claim = None  # overtake id claimed while no lamp was isolated; published once our frames go out
+    self.overtake_grant = None  # first permission for this id, written by feedback() after the send succeeded
     self.request_side = 0
     self.accepted_id = None
     self.last_sent = -1.
@@ -204,6 +205,9 @@ class KickOutput:
     sent = self.request_id is not None and any(
       address == 0x16A and len(data) == 32 and (data[16] >> 5) & 7 == self.request_side
       for address, data, _ in frames)
+    grant, self.overtake_grant = self.overtake_grant, None
+    if grant is not None and sent and self.request_side == 3 and grant == self.overtake_lane_id == self.request_id:
+      self._grant_overtake(grant, now)
     if sent:
       if self.first_sent is None:
         self.first_sent = now
@@ -221,6 +225,17 @@ class KickOutput:
                         'first_sent': self.first_sent if self.ready and self.accepted_id else None})
       self.feedback_at = now + .05
     self.lamp_test.publish(now, self)
+
+  def _grant_overtake(self, grant, now):
+    """Add the overtake permission to the journal isolate() wrote this cycle; called only after the send."""
+    try:
+      journal = read_json(RUNTIME/'boundary-indicator.json', {})
+      if (isinstance(journal, dict) and journal.get('direction') == 1 and journal.get('mask') in (1, 3) and
+          fresh(journal.get('time'), now, .2)):
+        journal['overtake_lane_request'] = grant
+        atomic_json(RUNTIME/'boundary-indicator.json', journal)
+    except (OSError, TypeError, ValueError):
+      pass
 
   def isolate(self, frames, model, now):
     if not self.configured:
@@ -251,15 +266,19 @@ class KickOutput:
                       self.request_id == self.overtake_lane_id == self.record.get('overtake_lane_request') == hold.get('id') and
                       hold.get('source') == 'lane' and hold.get('direction') == 'left' and self.record.get('ok') is True and
                       fresh(self.record.get('stamp'), now, .2))
-          # Claim only while no other indication is isolated, but publish the permission only in a call that also
-          # submits our left frames (the model already isolates left), so it always follows a lamp Kick lit.
+          # Claim only while no other indication is isolated. The first permission is written by feedback(), after
+          # card handed this call's left frames to sendcan, so it always follows a lamp Kick actually lit; while those
+          # frames keep going out, each journal rewrite renews it.
+          self.overtake_grant = None
           if not overtake or model is None:
             self.overtake_claim = None
           elif model.meta.indicatorIsolationMask == 0:
             self.overtake_claim = self.overtake_lane_id
-          elif (model.meta.indicatorIsolationMask & direction and
-                self.overtake_lane_id in (self.overtake_claim, overtake_request(previous, now))):
-            journal['overtake_lane_request'] = self.overtake_lane_id
+          elif model.meta.indicatorIsolationMask & direction:
+            if overtake_request(previous, now) == self.overtake_lane_id:
+              journal['overtake_lane_request'] = self.overtake_lane_id
+            elif self.overtake_claim == self.overtake_lane_id:
+              self.overtake_grant = self.overtake_lane_id
           atomic_json(RUNTIME/'boundary-indicator.json', journal)
           self.direction, self.last_journal = direction, now
         if model is not None and model.meta.indicatorIsolationMask & direction:

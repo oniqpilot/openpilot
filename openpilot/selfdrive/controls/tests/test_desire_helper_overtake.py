@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.controls.lib.overtake_io import StalkPresses
 from openpilot.selfdrive.controls.lib.overtake import OvertakeAssist, OvertakeState as S, OvertakeReason as R, SIGNAL_MIN_S
 from openpilot.selfdrive.controls.tests.test_overtake import good, Lead, V
 
@@ -44,6 +45,7 @@ class Rig:
     self.force_flag = None
     self.started_at = None
     self.stalks = [0, 0]
+    self.stalk_io = StalkPresses()
 
   def model(self):
     # Left current lane line: approaches during the change, then the model relabels it (LaneCrossing).
@@ -73,8 +75,11 @@ class Rig:
   def step(self, seconds=DT_MDL, torque=0., pressed=False, lever=0, prob=None, driver=0, remote=None, **inputs):
     for _ in range(max(1, int(round(seconds / DT_MDL)))):
       self.h.bluetooth_commands.read = lambda allowed=True: remote if allowed else None
+      # The overtake sees the driver the way modeld's overtake_io does: lever, direction or a stalk-counter step.
+      counter_press = self.stalk_io.update(SimpleNamespace(leftBlinkerStalkCount=self.stalks[0],
+                                                           rightBlinkerStalkCount=self.stalks[1]))
       if self.ot is not None:
-        self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever or driver),
+        self.ot.pre(good(self.t, steering_pressed=pressed, steering_torque=torque, lever=bool(lever or driver or counter_press),
                          lamps_dark=not self.lamp, **inputs))
       self.kick()
       cs = SimpleNamespace(canValid=True, leftBlinker=self.lamp, rightBlinker=False, vEgo=V, aEgo=0., trailerConnected=False,
@@ -264,6 +269,19 @@ def test_driver_stalk_during_signal_hands_over_to_an_ordinary_lane_change():
   # One-touch left press: driver direction for three frames, stalk counter advances, then released.
   r.stalks[0] += 1
   r.step(3 * DT_MDL, driver=1)
+  assert r.ot.state == S.aborted
+  r.step(DT_MDL)
+  assert r.h.overtake_origin_id is None and not r.h.blinker_ignore
+  r.until(lambda: r.h.lane_change_state == LC.laneChangeStarting, limit=5.)
+  assert r.h.overtake_origin_id is None and r.h.desire == log.Desire.laneChangeLeft
+
+
+def test_counter_only_stalk_press_during_signal_hands_over():
+  """Press and release between model ticks: lever and direction already neutral, only the stalk counter moved."""
+  r = Rig().warm()
+  r.until(lambda: r.ot.state == S.signal)
+  r.stalks[0] += 1
+  r.step(DT_MDL)
   assert r.ot.state == S.aborted
   r.step(DT_MDL)
   assert r.h.overtake_origin_id is None and not r.h.blinker_ignore

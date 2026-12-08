@@ -320,7 +320,9 @@ def test_admitted_overtake_writes_left_permission_and_removes_it_at_the_end(sour
   model.meta.indicatorIsolationMask = 1
   hold_record(record, 10.15, ident='ot-1', direction='left', started=10.)
   assert gate.request(cs, 10.15, True, True) == 3
-  assert gate.isolate(frames, model, 10.15) == frames  # the same call that submits the frames publishes it
+  assert gate.isolate(frames, model, 10.15) == frames
+  assert overtake_request(kick.read_json(path, {}), 10.16) is None  # not before card handed the frames to sendcan
+  gate.feedback(cs, 10.16, frames)  # card calls this only after pm.send('sendcan') returned
   journal = kick.read_json(path, {})
   assert overtake_request(journal, 10.16) == 'ot-1' and lane_request(journal, 10.16) is None
   hold_record(record, 10.3, ident='ot-1', direction='left', started=10.)
@@ -625,6 +627,82 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
   ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
   with log.Event.from_bytes(sent[-1][1]) as event:
     assert len(event.sendcan) == int(blocked is None)
+
+
+@pytest.mark.parametrize('send_fails', [False, True])
+def test_overtake_permission_waits_for_the_card_send_boundary(output, monkeypatch, tmp_path, send_fails):
+  """Through production card.controls_update: the overtake permission appears only after sendcan was published with
+  our left frame. A failing publish leaves the journal without it, so no lamp seen meanwhile can be admitted."""
+  import ast
+  from pathlib import Path
+  from openpilot.cereal import car, log
+  from openpilot.common.tbt_signal import overtake_request
+  from openpilot.selfdrive.pandad import can_list_to_can_capnp
+
+  gate, values = output
+  record = {}
+  worker = NS(process=NS(poll=lambda:None), latest=lambda:record, send=lambda value:True, close=lambda **kw:None)
+  monkeypatch.setattr(kick, 'Process', lambda *args:worker)
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  clock = [10.]
+  path = Path(__file__).parents[1] / 'card.py'
+  method = next(n for n in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+                if isinstance(n, ast.FunctionDef) and n.name == 'controls_update')
+  ns = {'car':car, 'REPLAY':False, 'can_list_to_can_capnp':can_list_to_can_capnp,
+        'time':NS(monotonic=lambda:clock[0], monotonic_ns=lambda:int(clock[0] * 1e9))}
+  exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
+  model = log.ModelDataV2.new_message()
+
+  class Messages(dict):
+    def all_alive(self, services):
+      return True
+  sm = Messages(radarState=None)
+  sm.valid = sm.alive = dict.fromkeys(('carControl', 'modelV2', 'radarState'), True)
+  controller = NS(kick_output_ready=False)
+  payload = bytearray(32)
+  payload[16] = 3 << 5
+
+  def apply(*args):
+    frames = [(0x16A, bytes(payload), 0)] if controller.kick_output_ready and controller.kick_direction else []
+    return car.CarControl.Actuators.new_message().as_reader(), frames
+  stages = ('apply', 'sendcan', 'total')
+  sent, failing = [], [False]
+
+  def send(*args):
+    if failing[0]:
+      raise OSError('sendcan publish failed')
+    sent.append(args)
+  card = NS(kick_output=gate, spas_signals=NS(enabled=False), native_voice_indicator=None, initialized_prev=True,
+            params=gate.params, sm=sm, CI=NS(CC=controller, apply=apply), tesla_signals=NS(configured=False),
+            lateral_startup=NS(update=lambda *args:True), pm=NS(send=send),
+            card_diag_recv_ns=10_000_000_000, card_diag_stage_names=stages,
+            card_diag_stage_current=dict.fromkeys(stages, 0), card_diag_stage_sum_us=dict.fromkeys(stages, 0),
+            card_diag_stage_max_us=dict.fromkeys(stages, 0), card_diag_process_max_us=0,
+            card_diag_slow_process=0, card_diag_frames=0)
+  prime_contract(gate)
+  cs = car.CarState.new_message(canValid=True, gearShifter='drive')
+
+  def cycle(now, mask, fail=False):
+    clock[0] = now  # all cycles stay inside the 0.35 s driver-message window primed at 10.0
+    hold_record(record, now, ident='ot-1', direction='left', started=10.)
+    record['overtake_lane_request'] = 'ot-1'
+    model.meta.indicatorIsolationMask = mask
+    sm['modelV2'] = model.as_reader()
+    sm.recv_time = dict.fromkeys(sm.valid, now)
+    failing[0] = fail
+    try:
+      ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
+    except OSError:
+      assert fail
+    return overtake_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), now)
+
+  assert cycle(10., 0) is None  # claim; the frames are held back until the model isolates left
+  assert cycle(10.15, 1, fail=send_fails) == (None if send_fails else 'ot-1')
+  if send_fails:
+    # The frames were never published, so no permission. The next cycle whose left frame is published grants it.
+    assert cycle(10.2, 1) == 'ot-1'
+  with log.Event.from_bytes(sent[-1][1]) as event:
+    assert len(event.sendcan) == 1
 
 
 def prime_contract(gate, now=10., fault=None):
