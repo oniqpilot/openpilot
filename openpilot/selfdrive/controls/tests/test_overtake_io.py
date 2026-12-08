@@ -56,8 +56,9 @@ def model():
   return NS(orientationRate=NS(z=[0.002] * len(ModelConstants.T_IDXS)))
 
 
-def build(sm, now=100.):
-  return io.build_inputs(sm, now, dh=dh(), model=model(), enabled=True, kick_ready=True, t_idxs=ModelConstants.T_IDXS)
+def build(sm, now=100., marking=None):
+  return io.build_inputs(sm, now, dh=dh(), model=model(), enabled=True, kick_ready=True, t_idxs=ModelConstants.T_IDXS,
+                         marking=marking)
 
 
 def test_good_frame_maps_every_field():
@@ -106,21 +107,44 @@ def test_rear_zone_fields_map_and_fail_closed():
 
 
 
-@pytest.mark.parametrize('stamp_s', [0., 99.5, 100.5])
-def test_stale_or_unknown_lane_marking_is_no_evidence(stamp_s):
-  """A fresh carState still carries the last cached OEM marking; only a current marking frame counts (dashed gate)."""
-  i = build(FakeSM(100., messages(leftLaneLine=10, laneLineInfoMonoTime=int(stamp_s * 1e9))))
-  assert i.left_line == -1 and not ot.OvertakeAssist.line_dashed_white(i.left_line)
-  assert not ot.OvertakeAssist.line_solid(i.left_line)
+def drive_marking(stamps, line=10, now0=100.):
+  """modeld frames at DT_MDL on its own clock; stamps[k] = carState.laneLineInfoMonoTime (CAN boot clock) at frame k."""
+  marking, a, lines = io.LaneMarking(), ot.OvertakeAssist(), []
+  for k, stamp in enumerate(stamps):
+    now = now0 + k * DT_MDL
+    i = build(FakeSM(now, messages(leftLaneLine=line, laneLineInfoMonoTime=stamp)), now=now, marking=marking)
+    a.pre(i)
+    lines.append(i.left_line)
+  return a, lines
 
 
-def test_fresh_lane_marking_maps_and_stale_one_fails_the_dashed_gate():
-  assert build(FakeSM(100., messages(leftLaneLine=10))).left_line == 10
-  a = ot.OvertakeAssist()
-  for k in range(int(3. / DT_MDL)):  # fresh carState frames, the marking frame stopped 0.5 s before the first one
-    now = 100. + k * DT_MDL
-    a.pre(build(FakeSM(now, messages(leftLaneLine=10, laneLineInfoMonoTime=int(99.5e9))), now=now))
-  assert a.line_ok.since is None
+# The CAN stamp is CLOCK_BOOTTIME (pandad), modeld runs on time.monotonic(): after a suspend the boot clock is ahead,
+# and the two never share an origin. Only a change of the stamp, timed on modeld's clock, may count.
+@pytest.mark.parametrize('offset_s', [0., 1., 37., -90.])
+@pytest.mark.parametrize('every', [1, 2])  # a camera frame every model frame, or at 10 Hz
+def test_marking_freshness_is_timed_on_modelds_own_clock(offset_s, every):
+  stamps = [int((100. + offset_s + (k // every) * every * DT_MDL - .02) * 1e9) for k in range(int(3. / DT_MDL))]
+  a, lines = drive_marking(stamps)
+  assert lines[0] == -1  # the first stamp seen says nothing about its age
+  assert all(x == 10 for x in lines[every:])
+  assert a.line_ok.since is not None and 100. + 3. - DT_MDL - a.line_ok.since >= ot.LINE_STABLE_S
+
+
+def test_a_frozen_marking_stamp_is_no_evidence():
+  live = [int((101. + k * DT_MDL) * 1e9) for k in range(20)]
+  a, lines = drive_marking(live + [live[-1]] * 60)  # carState stays fresh, the camera marking frame stopped
+  frozen_at = 100. + 19 * DT_MDL
+  assert all(x == 10 for x in lines[1:20])
+  assert all(x == (10 if 100. + k * DT_MDL - frozen_at <= io.LANE_LINE_FRESH_S else -1) for k, x in enumerate(lines) if k >= 20)
+  assert lines[-1] == -1 and a.line_ok.since is None
+  assert not ot.OvertakeAssist.line_dashed_white(-1) and not ot.OvertakeAssist.line_solid(-1)
+
+
+def test_unknown_marking_stamp_or_no_tracker_is_no_evidence():
+  _, lines = drive_marking([0] * 20)
+  assert all(x == -1 for x in lines)
+  assert build(FakeSM(100., messages(leftLaneLine=10))).left_line == -1  # no tracker: fail closed
+
 
 def test_stalk_counter_step_is_driver_input():
   stalk = io.StalkPresses()

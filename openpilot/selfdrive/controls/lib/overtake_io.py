@@ -22,7 +22,7 @@ NAVI_TIMEOUT_S = 2.0
 NAVI_ROAD_TIMEOUT_S = 10.0
 PLAN_HORIZON_S = 4.0
 PLACE_DEG = 1e-3  # ~100 m cells for the per-drive cancel suppression
-LANE_LINE_FRESH_S = .25  # same limit as the manual-indicator marking check (desire_lib/boundary_lane.py)
+LANE_LINE_FRESH_S = .25  # a new OEM marking frame within this much of modeld's clock (see LaneMarking)
 
 
 def _fresh(sm, name, now, limit=FRESH_S):
@@ -55,16 +55,31 @@ def nav_road_category(sm, now):
     return None
 
 
-def left_lane_line(cs, now):
-  """carState.leftLaneLine only while its OEM marking frame is current (laneLineInfoMonoTime), else -1 (unknown).
-  carState keeps the last decoded marking when the camera frame stops, so a fresh carState alone is no evidence."""
-  try:
-    stamp = int(cs.laneLineInfoMonoTime) / 1e9
-    if stamp > 0 and 0 <= now - stamp <= LANE_LINE_FRESH_S:
-      return int(cs.leftLaneLine)
-  except (AttributeError, TypeError, ValueError):
-    pass
-  return -1
+class LaneMarking:
+  """carState.leftLaneLine only while its OEM marking frame is current, else -1 (unknown). carState keeps the last
+  decoded marking when the camera frame stops, so a fresh carState alone is no evidence.
+
+  laneLineInfoMonoTime is a CAN receive stamp on the boot clock (pandad, CLOCK_BOOTTIME); modeld's `now` is
+  time.monotonic(), and carState.logMonoTime is too (Python messaging). The clocks differ by a boot offset and by any
+  suspend, so the stamp is never compared with `now`: the marking is current while the stamp last changed (a new
+  frame arrived) within LANE_LINE_FRESH_S of modeld's own clock. The first stamp seen tells nothing about its age."""
+  def __init__(self):
+    self.stamp, self.changed_at = 0, None
+
+  def left_line(self, cs, now):
+    try:
+      stamp, line = int(cs.laneLineInfoMonoTime), int(cs.leftLaneLine)
+    except (AttributeError, TypeError, ValueError):
+      stamp, line = 0, -1
+    if stamp <= 0:
+      self.stamp, self.changed_at = 0, None
+      return -1
+    if stamp != self.stamp:
+      self.changed_at = now if self.stamp else None
+      self.stamp = stamp
+    if self.changed_at is not None and 0 <= now - self.changed_at <= LANE_LINE_FRESH_S:
+      return line
+    return -1
 
 
 def curvature_ahead(model, v_ego, t_idxs, horizon=PLAN_HORIZON_S):
@@ -98,7 +113,7 @@ class StalkPresses:
     return last is not None and counts != last
 
 
-def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None):
+def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None, marking=None):
   """One frame of OvertakeInputs from modeld's SubMaster and the DesireHelper of the previous frame."""
   cs, cc, ss = sm['carState'], sm['carControl'], sm['selfdriveState']
   radar, dm, nav = sm['radarState'], sm['driverMonitoringState'], sm['carrotMan']
@@ -141,7 +156,7 @@ def build_inputs(sm, now, *, dh, model, enabled, kick_ready, t_idxs, stalk=None)
     lamps_dark=not cs.leftBlinker and not cs.rightBlinker and mask == 0,
     lead=lead, left_targets=targets,
     bsd_fresh=bool(getattr(cs, 'tbtRearInputsAvailable', False)), left_bsd=bool(cs.leftBlindspot),
-    left_rear_d=float(cs.leftRearLongDist), left_line=left_lane_line(cs, now),
+    left_rear_d=float(cs.leftRearLongDist), left_line=marking.left_line(cs, now) if marking is not None else -1,
     left_zone_valid=bool(getattr(cs, 'leftRearZoneValid', False)) and car_fresh,
     left_zone_clear=bool(getattr(cs, 'leftRearZoneClear', False)) and car_fresh,
     right_zone_valid=bool(getattr(cs, 'rightRearZoneValid', False)) and car_fresh,
@@ -217,12 +232,13 @@ class OvertakeLock:
     return read_lock(self.params, self.kick_supported, self.fingerprint, self.grant.fingerprint())
 
 
-def frame_inputs(sm, now, lock, *, dh, model, t_idxs, stalk=None):
+def frame_inputs(sm, now, lock, *, dh, model, t_idxs, stalk=None, marking=None):
   """The per-frame entry point for modeld. The lock is read every frame so that switching the setting off (or a
   revoked OvertakeKickVerified) takes effect on the next model frame, never after a polling interval."""
   enabled, kick_ready = lock.read()
   try:
-    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs, stalk=stalk)
+    return build_inputs(sm, now, dh=dh, model=model, enabled=enabled, kick_ready=kick_ready, t_idxs=t_idxs, stalk=stalk,
+                        marking=marking)
   except Exception:  # unreadable inputs fail closed (disabled), never stop the model loop
     cloudlog.exception("overtake inputs")
     return OvertakeInputs(now=now)
