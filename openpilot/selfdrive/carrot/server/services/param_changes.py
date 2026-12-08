@@ -44,6 +44,7 @@ PARAM_CHANGE_SOURCES = frozenset({
   "reset_defaults",
   "intro",
   "link_check",
+  "kick_test",
   "undo",
   # Something outside the web server changed the value -- in practice the
   # driving code, which writes MyDrivingMode and LongitudinalPersonality
