@@ -35,6 +35,16 @@ export function createHeartbeat({ post, isHidden, getToken, setToken, onState, o
   };
 }
 
+/** Wires the heartbeat to the page: the document's own visibility gates it, and becoming
+ * visible again or each interval beats. Returns the beat function. */
+export function startHeartbeat({ doc, every, post, getToken, setToken, onState, onError }) {
+  const beat = createHeartbeat({ post, isHidden: () => doc.hidden, getToken, setToken, onState, onError });
+  doc.addEventListener("visibilitychange", () => { void beat(); });
+  every(() => { void beat(); }, HEARTBEAT_MS);
+  void beat();
+  return beat;
+}
+
 export function resultText(result) {
   if (!result) return "아직 안 함";
   if (result.passed) return "통과";
@@ -158,9 +168,10 @@ function init() {
     renderStages();
   }
 
-  const beat = createHeartbeat({
+  startHeartbeat({
+    doc: document,
+    every: setInterval,
     post,
-    isHidden: () => document.hidden,
     getToken: () => token,
     setToken: (value) => { token = value; },
     onState: (reply) => { state = reply; render(); },
@@ -212,10 +223,7 @@ function init() {
     notice.textContent = "시험 기록을 지웠습니다. 추월 보조는 다시 잠깁니다.";
   }));
   confirmBoxes.forEach((box) => box.addEventListener("change", render));
-  document.addEventListener("visibilitychange", () => { void beat(); });
-  setInterval(() => { void beat(); }, HEARTBEAT_MS);
   render();
-  void beat();
 }
 
 if (typeof document !== "undefined") init();

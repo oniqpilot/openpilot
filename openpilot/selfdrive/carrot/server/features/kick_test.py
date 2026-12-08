@@ -185,7 +185,8 @@ class Runtime:
         payload["nonce"] = self.issue_nonce(now)
     payload["preflight"] = {name: kick_test.preflight(name, snap, parked_ok) for name in kick_test.STAGES}
     payload["vehicle"] = {key: snap.get(key) for key in ("v", "gear", "left", "right", "drv_dir", "brake")}
-    payload["verified"] = self.verified(vehicle)
+    # Read CarParams fresh: the 1 s vehicle cache must never show one car's grant on another.
+    payload["verified"] = self.verified(read_vehicle(self.params))
     return payload
 
 

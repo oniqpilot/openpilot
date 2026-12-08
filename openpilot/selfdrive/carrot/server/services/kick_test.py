@@ -15,6 +15,7 @@ import json
 import math
 import os
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -175,19 +176,20 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
     checks.append(_check("lever", lever_at is not None, "레버 조작 감지"))
     ended_at = None
     statuses = [s["kick"] for s in window if isinstance(s.get("kick"), dict) and _finite(s["kick"].get("time"))]
-    last_ours = max((k["time"] for k in statuses if k.get("request_id") == lamp_id), default=None)
-    if lever_at is not None and last_ours is not None:
-      # The end is the first card status written after Kick last reported our request. A cached
-      # status from before acceptance is older than that and never counts. Card stamps its
-      # status when written (10 Hz); our lever time is when the sample arrived, so clamp at zero.
-      ended_at = min((k["time"] for k in statuses if k["time"] > last_ours and k.get("request_id") != lamp_id),
-                     default=None)
-      ended_at = None if ended_at is None else max(ended_at, lever_at)
+    first_ours = min((k["time"] for k in statuses if k.get("request_id") == lamp_id), default=None)
+    end_status = None
+    if lever_at is not None and first_ours is not None:
+      # The end is the first card status written after Kick first reported our request without it.
+      # A cached status from before acceptance is older than that and never counts.
+      end_status = min((k["time"] for k in statuses if k["time"] > first_ours and k.get("request_id") != lamp_id),
+                       default=None)
+    # Card stamps its status when written (10 Hz); our lever time is when the sample arrived, so clamp at zero.
+    ended_at = None if end_status is None else max(end_status, lever_at)
     yielded = None if ended_at is None else ended_at - lever_at
     checks.append(_check("yield", yielded is not None and yielded <= LEVER_END_MAX, "레버를 쓰면 0.3초 안에 Kick 요청 종료",
                          None if yielded is None else round(yielded, 3)))
-    resumed = ended_at is not None and any(s["t"] > ended_at + .2 and isinstance(s.get("kick"), dict)
-                                           and s["kick"].get("request_id") == lamp_id for s in window)
+    # Any status card wrote after that end still carrying our request is a restart.
+    resumed = end_status is not None and any(k["time"] > end_status and k.get("request_id") == lamp_id for k in statuses)
     checks.append(_check("no_resume", ended_at is not None and not resumed, "레버를 놓은 뒤 다시 켜지지 않음"))
   return {"passed": all(c["ok"] for c in checks), "checks": checks, "split": split}
 
@@ -458,6 +460,7 @@ class Store:
   """Stage results survive between the parked and the driving session."""
   def __init__(self, path: str):
     self.path = path
+    self.lock = threading.Lock()   # the sampler and /verify both save: keep-the-grant reads must not race a grant
 
   def _read(self) -> dict:
     try:
@@ -478,14 +481,15 @@ class Store:
 
   def save(self, results: dict, verified: str | None = None) -> None:
     """Write results; verified=None keeps the stored grant, "" clears it."""
-    if verified is None:
-      verified = self.verified_fingerprint()
-    os.makedirs(os.path.dirname(self.path), exist_ok=True)
-    temporary = f"{self.path}.{secrets.token_hex(4)}.tmp"
-    try:
-      with open(temporary, "w", encoding="utf-8") as f:
-        json.dump({"results": results, "verified": verified}, f, ensure_ascii=False)
-      os.replace(temporary, self.path)
-    finally:
-      if os.path.exists(temporary):
-        os.unlink(temporary)
+    with self.lock:
+      if verified is None:
+        verified = self.verified_fingerprint()
+      os.makedirs(os.path.dirname(self.path), exist_ok=True)
+      temporary = f"{self.path}.{secrets.token_hex(4)}.tmp"
+      try:
+        with open(temporary, "w", encoding="utf-8") as f:
+          json.dump({"results": results, "verified": verified}, f, ensure_ascii=False)
+        os.replace(temporary, self.path)
+      finally:
+        if os.path.exists(temporary):
+          os.unlink(temporary)

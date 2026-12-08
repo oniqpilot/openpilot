@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { STAGES, canVerify, createHeartbeat, failedChecks, liveText, missingPreflight, resultText } from "../src/entries/kick_test.js";
+import { STAGES, canVerify, createHeartbeat, startHeartbeat, failedChecks, liveText, missingPreflight, resultText } from "../src/entries/kick_test.js";
 
 test("stage list matches the server stages in order", () => {
   const server = readFileSync(new URL("../../server/services/kick_test.py", import.meta.url), "utf8");
@@ -67,6 +67,39 @@ test("heartbeat stops carrying the token while the page is hidden", async () => 
   assert.equal(await rig.tick(), true);
   assert.deepEqual(rig.posts, [{ url: "/api/kick_test/heartbeat", body: { token: "t1" } }]);
   assert.equal(rig.token, "t1");
+});
+
+test("the page's heartbeat follows the document's own visibility", async () => {
+  const listeners = {};
+  const doc = { hidden: true, addEventListener: (name, fn) => { listeners[name] = fn; } };
+  let interval = null;
+  const posts = [];
+  const token = "t1";
+  startHeartbeat({
+    doc,
+    every: (fn, ms) => { interval = { fn, ms }; },
+    post: async (url, body) => { posts.push(body); return { trial: { stage: "parked_left" } }; },
+    getToken: () => token,
+    setToken: () => {},
+    onState: () => {},
+    onError: () => {},
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(interval.ms, 250);
+  interval.fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(posts, []);                         // a hidden tab never sends the trial token
+  doc.hidden = false;
+  listeners.visibilitychange();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(posts, [{ token: "t1" }]);          // visible again: beats at once
+});
+
+test("the page wires the heartbeat through startHeartbeat", () => {
+  const source = readFileSync(new URL("../src/entries/kick_test.js", import.meta.url), "utf8");
+  const init = source.slice(source.indexOf("function init("));
+  assert.match(init, /startHeartbeat\(\{\s*doc: document,/);
+  assert.doesNotMatch(init, /createHeartbeat\(/);
 });
 
 test("heartbeat without a token only watches", async () => {

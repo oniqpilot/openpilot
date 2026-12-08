@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
@@ -253,6 +254,20 @@ def test_moving_trial_waits_for_the_band_then_runs_untouched():
   assert result["passed"], [ch for ch in result["checks"] if not ch["ok"]]
 
 
+def test_armed_trial_gives_up_after_30_s_out_of_band():
+  c = kick_test.Controller(parked_done(), fingerprint="HYUNDAI_IONIQ_9")
+  _, _, token = c.start(100., "moving_left", snap(100., v=40 * KPH))
+  car = Car(c, place="moving")
+  car.overrides = {"v": lambda t: 28 * KPH}            # inside the abort window, below the run band
+  t, lamp, lit = 100., None, False
+  while c.trial is not None and t < 200:
+    t = round(t + DT, 3)
+    c.heartbeat(t, token)
+    lamp = c.step(t, car.frame(t, lamp))
+    lit |= lamp is not None
+  assert not lit and 130. <= t <= 130.1 and c.notice == kick_test._ABORT_TEXT["timeout"]
+
+
 def test_armed_trial_never_lights_while_a_lane_change_is_active():
   c = kick_test.Controller(parked_done(), fingerprint="HYUNDAI_IONIQ_9")
   _, _, token = c.start(100., "moving_left", snap(100., v=40 * KPH))
@@ -317,21 +332,41 @@ def test_lever_trial_does_not_credit_the_drivers_lamp_as_kick_onset():
   assert checks["onset"] is False and not c.results["parked_lever"]["passed"]
 
 
-def test_lever_yield_ignores_a_cached_status_from_before_acceptance():
-  samples, lamp_id = [], "kick-test:parked_lever:x"
+def lever_trace(status):
+  """A lever trial trace: lamp lit 100.4-101.0, lever pressed at 101.0; status(t) gives card's report."""
+  samples = []
   for i in range(60):
     t = round(100 + i * DT, 3)
     s = snap(t, left=100.4 <= t < 101.0, drv_dir=1 if 101.0 <= t < 101.4 else 0)
-    if t < 101.05:
-      s["kick"] = {"time": 99.9, "request_id": None}                    # idle status cached before the request
-    if 100.1 <= t < 101.5:
-      s["kick"] = {"time": t, "request_id": lamp_id, "request_started": 100.05, "first_sent": 100.1}
-    if t >= 101.5:
-      s["kick"] = {"time": t, "request_id": None}                       # Kick ended 0.5 s after the lever
+    s["kick"] = status(t)
     samples.append({**s, "t": t})
-  result = kick_test.evaluate("lever", "left", samples, 100., 102., lamp_id, lever_at=101.)
+  return samples
+
+
+LEVER_ID = "kick-test:parked_lever:x"
+OURS = {"request_id": LEVER_ID, "request_started": 100.05, "first_sent": 100.1}
+
+
+def test_lever_yield_ignores_a_cached_status_from_before_acceptance():
+  def status(t):
+    if t < 100.1 or 101.0 <= t < 101.1:
+      return {"time": 99.9, "request_id": None}          # idle status cached before the request, seen again after the press
+    if t < 101.5:
+      return {"time": t, **OURS}
+    return {"time": t, "request_id": None}               # Kick really ended 0.5 s after the lever
+  result = kick_test.evaluate("lever", "left", lever_trace(status), 100., 102., LEVER_ID, lever_at=101.)
   checks = {ch["key"]: ch for ch in result["checks"]}
   assert checks["yield"]["ok"] is False and checks["yield"]["value"] == pytest.approx(.5, abs=.06)
+
+
+def test_lever_restart_after_the_first_end_fails_no_resume():
+  def status(t):
+    if 100.1 <= t < 101.0 or t == 101.25:
+      return {"time": t, **OURS}                         # ...and the same request once more 0.25 s after the end
+    return {"time": t if t >= 101.0 else 99.9, "request_id": None}
+  result = kick_test.evaluate("lever", "left", lever_trace(status), 100., 102., LEVER_ID, lever_at=101.)
+  checks = {ch["key"]: ch["ok"] for ch in result["checks"]}
+  assert checks["yield"] and checks["no_resume"] is False and not result["passed"]
 
 
 def test_missing_carstate_after_release_is_not_a_dark_lamp():
@@ -535,13 +570,38 @@ def test_verification_is_bound_to_the_car_it_was_granted_for(runtime, monkeypatc
   assert rt.state()["verified"] is True
   other = {"onroad": True, "kick_param": True, "configured": True, "fingerprint": "KIA_EV9"}
   monkeypatch.setattr(feature, "read_vehicle", lambda params=None: other)
-  rt.vehicle_at = -1e9
+  assert rt.vehicle["fingerprint"] == "HYUNDAI_IONIQ_9"  # the 1 s vehicle cache still holds the old car
   assert rt.state()["verified"] is False                 # never shown as unlocked for another car
   rt.guard(other)
   assert fake.values["OvertakeKickVerified"] is False    # and the flag itself is withdrawn
   fake.values["OvertakeKickVerified"] = True
   rt.guard({**other, "fingerprint": ""})
   assert fake.values["OvertakeKickVerified"] is True     # unknown identity: no rewrite on a guess
+
+
+def test_a_result_save_never_clobbers_a_grant_written_meanwhile(tmp_path):
+  store = kick_test.Store(str(tmp_path / "kick.json"))
+  store.save({"parked_left": PASSED})
+  read_grant, go_on = threading.Event(), threading.Event()
+  real = store.verified_fingerprint
+
+  def slow_read():
+    value = real()
+    if threading.current_thread().name == "sampler":
+      read_grant.set()
+      go_on.wait(2)                                        # the sampler pauses right after reading "no grant"
+    return value
+  store.verified_fingerprint = slow_read
+  sampler = threading.Thread(target=store.save, args=({"parked_left": PASSED},), name="sampler")
+  sampler.start()
+  assert read_grant.wait(2)
+  grant = threading.Thread(target=store.save, args=({"parked_left": PASSED}, "HYUNDAI_IONIQ_9"))
+  grant.start()
+  grant.join(.2)
+  go_on.set()
+  sampler.join(2)
+  grant.join(2)
+  assert store.verified_fingerprint() == "HYUNDAI_IONIQ_9"
 
 
 def test_failed_save_never_raises_the_flag(runtime):
