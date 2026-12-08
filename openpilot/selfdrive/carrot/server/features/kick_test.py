@@ -25,6 +25,7 @@ PARAM = "OvertakeKickVerified"
 STORE_PATH = os.path.join(CARROT_STATE_DIR, "kick_lamp_test.json")
 RENEW = .2
 TICK = .05
+SNAP_MAX_AGE = .3
 log = logging.getLogger(__name__)
 
 
@@ -41,6 +42,7 @@ class Runtime:
     self.lock = threading.Lock()
     self.controller = kick_test.Controller(self.store.load())
     self.snap: dict = {}
+    self.snap_at = -1e9
     self.vehicle = {"onroad": False, "kick_param": False, "configured": False, "fingerprint": ""}
     self.vehicle_at = -1e9
     self.written_at = -1e9
@@ -91,11 +93,15 @@ class Runtime:
                               kick_param=vehicle["kick_param"], configured=vehicle["configured"])
     with self.lock:
       self.controller.fingerprint = vehicle["fingerprint"]
-      self.snap = snap
+      self.snap, self.snap_at = snap, now
       lamp = self.controller.step(now, snap)
       watched = self.controller.watched(now)
       changed, self.controller.changed = self.controller.changed, False
+      revoke, self.controller.revoke = self.controller.revoke, False
       results = dict(self.controller.results)
+    if revoke and read_verified(self.params):
+      # A real failure after verification withdraws it; the page then shows the lock again.
+      _write_verified(self.params, False)
     if changed:
       try:
         self.store.save(results)
@@ -119,8 +125,9 @@ class Runtime:
     now = self.clock()
     with self.lock:
       payload = self.controller.public(now)
-      snap = dict(self.snap)
-    payload["preflight"] = {name: kick_test.preflight(name, snap) for name in kick_test.STAGES}
+      snap = dict(self.snap) if now - self.snap_at < SNAP_MAX_AGE else {}
+      parked_ok = self.controller.parked_ok()
+    payload["preflight"] = {name: kick_test.preflight(name, snap, parked_ok) for name in kick_test.STAGES}
     payload["vehicle"] = {key: snap.get(key) for key in ("v", "gear", "left", "right", "drv_dir", "brake")}
     payload["verified"] = read_verified(self.params)
     return payload
@@ -212,7 +219,10 @@ async def api_start(request: web.Request) -> web.Response:
   stage = body.get("stage")
   runtime.ensure_running()
   with runtime.lock:
-    ok, error, token = runtime.controller.start(runtime.clock(), stage if isinstance(stage, str) else "", dict(runtime.snap))
+    now = runtime.clock()
+    # Judge preconditions on a live sample only; an old one may predate a brake release.
+    snap = dict(runtime.snap) if now - runtime.snap_at < SNAP_MAX_AGE else {}
+    ok, error, token = runtime.controller.start(now, stage if isinstance(stage, str) else "", snap)
   if not ok:
     return _response({"ok": False, "error": error}, 409)
   return _response({"ok": True, "token": token, **runtime.state()})

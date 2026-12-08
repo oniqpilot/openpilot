@@ -20,7 +20,7 @@
       "kind": "bundle",
       "source": "src/entries/kick_test.js",
       "path": "js/generated/kick-test.js",
-      "hash": "6e24d40ed51dc0a1208e200c6c69d10632f59e303007d8e91e3d6f7a0e558aca"
+      "hash": "dcc12806aae706e0f4a5be8bd2fd1d196011f9c19fa7468954579da2d2555faf"
     },
     {
       "id": "kick-test.styles",

@@ -140,10 +140,14 @@ function init() {
     if (beating) return;
     beating = true;
     try {
-      state = await post("/api/kick_test/heartbeat", token && state?.trial ? { token } : {});
-      if (!state.trial) token = null;
+      // Always carry the token: a reply sent before start may land after it and show no trial.
+      const sent = token;
+      const reply = await post("/api/kick_test/heartbeat", sent ? { token: sent } : {});
+      if (token !== sent) return;   // a start or stop replaced the token meanwhile; this reply is stale
+      state = reply;
+      if (!state.trial && sent) token = null;
     } catch {
-      notice.textContent = "기기와 연결이 끊겼습니다. 깜빡이는 1초 안에 저절로 꺼집니다.";
+      notice.textContent = "기기와 연결이 끊겼습니다. 깜빡이는 2초 안에 저절로 꺼집니다.";
     } finally {
       beating = false;
       render();
@@ -178,7 +182,7 @@ function init() {
     try {
       state = await post("/api/kick_test/stop", {});
     } catch {
-      notice.textContent = "끄기 요청이 닿지 않았습니다. 깜빡이는 1초 안에 저절로 꺼집니다.";
+      notice.textContent = "끄기 요청이 닿지 않았습니다. 깜빡이는 2초 안에 저절로 꺼집니다.";
     }
     render();
   });

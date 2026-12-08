@@ -32,9 +32,10 @@ CONFIRMATIONS = ("clusterLamp", "noWarning", "noDtc")
 LAMP_SECONDS = 16.        # one lamp trial; the pass needs >= HOLD_MIN of it lit
 ONSET_MAX = .5            # design §8 T1: cluster lamp within 0.5 s
 HOLD_MIN = 15.
-OFF_MAX = 1.              # lamp off within 1 s of release
+OFF_MAX = 1.              # physical lamp off within 1 s of release
+BLINKER_LATCH = .5        # carState holds the lamp 50 frames after it goes dark (update_blinker_from_lamp(50, ...))
 GAP_MAX = .6              # carState latches the lamp for 0.5 s, so a longer dark gap is a real drop
-SETTLE = 1.5              # samples kept after release to judge the off latency
+SETTLE = 2.2              # samples kept after release: covers OFF_MAX plus the latch
 LEVER_END_MAX = .3        # Kick must yield to the lever this fast
 LEVER_WAIT = 12.          # how long a lever trial waits for the lever after the lamp is lit
 PARKED_SPEED_MAX = .3
@@ -55,11 +56,23 @@ def _check(key: str, ok: bool, label: str, value: Any = None) -> dict:
   return {"key": key, "ok": bool(ok), "label": label, "value": value}
 
 
-def preflight(stage: str, snap: dict) -> list[dict]:
-  """What must hold before a trial may start. Unknown counts as not OK."""
+PARKED_STAGES = tuple(stage for stage, (place, _, _) in STAGES.items() if place == "parked")
+# Real failures (not interruptions) withdraw an earlier verification.
+FAILURE_ABORTS = frozenset({"desire", "driver"})
+
+
+def preflight(stage: str, snap: dict, parked_ok: bool = False) -> list[dict]:
+  """What must hold before a trial may start. Unknown counts as not OK.
+
+  parked_ok: every parked stage has passed on this car. Moving stages stay locked until then,
+  so a lamp is never first lit at speed.
+  """
   place = STAGES[stage][0]
   kick = snap.get("kick") or {}
-  checks = [
+  checks = []
+  if place == "moving":
+    checks.append(_check("parked_first", parked_ok, "정차 시험 세 개를 먼저 통과"))
+  checks += [
     _check("kick_configured", snap.get("kick_configured") is True, "차량 안전 설정에 Kick 허용(CANFD_BLINKER_KICK)이 있음"),
     _check("kick_param", snap.get("kick_param") is True, "설정 「CanfdBlinkerKick」 켜짐(켠 뒤 재시작)"),
     _check("onroad", snap.get("onroad") is True, "차량 시동 · 주행 준비 상태"),
@@ -91,12 +104,17 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
   checks = []
 
   onset_sample = next((s for s in live if _target(s, side)), None)
-  onset = onset_sample["t"] - requested_at if onset_sample else None
-  checks.append(_check("onset", onset is not None and onset <= ONSET_MAX, "요청 후 0.5초 안에 깜빡이 켜짐",
+  ours = [s["kick"] for s in window if isinstance(s.get("kick"), dict) and s["kick"].get("request_id") == lamp_id]
+  accepted = next((k["request_started"] for k in ours if _finite(k.get("request_started"))), None)
+  first_sent = next((k["first_sent"] for k in ours if _finite(k.get("first_sent"))), None)
+  # Gate from Kick accepting the request (card clock), so the page's file hop and the
+  # 10 Hz card read are not charged to the car. The total from the page is kept as information.
+  onset = None if onset_sample is None or accepted is None else max(onset_sample["t"] - accepted, 0.)
+  checks.append(_check("onset", onset is not None and onset <= ONSET_MAX, "Kick 요청 후 0.5초 안에 깜빡이 켜짐",
                        None if onset is None else round(onset, 3)))
-  first_sent = next((s["kick"]["first_sent"] for s in window if isinstance(s.get("kick"), dict)
-                     and s["kick"].get("request_id") == lamp_id and _finite(s["kick"].get("first_sent"))), None)
-  split = {"sent": None if first_sent is None else round(first_sent - requested_at, 3),
+  split = {"total": None if onset_sample is None else round(onset_sample["t"] - requested_at, 3),
+           "accepted": None if accepted is None else round(accepted - requested_at, 3),
+           "sent": None if first_sent is None or accepted is None else round(first_sent - accepted, 3),
            "lamp_after_sent": None if first_sent is None or onset_sample is None else round(onset_sample["t"] - first_sent, 3)}
 
   before_lever = [s for s in live if lever_at is None or s["t"] < lever_at]
@@ -136,8 +154,10 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
       if not _target(s, side) and not any(_target(rest, side) for rest in after[index:]):
         off_at = s["t"]
         break
-    off = None if off_at is None else off_at - released_at
+    # carState reads dark BLINKER_LATCH after the lamp; judge the lamp, report the raw value too.
+    off = None if off_at is None else max(off_at - released_at - BLINKER_LATCH, 0.)
     checks.append(_check("off", off is not None and off <= OFF_MAX, "끈 뒤 1초 안에 꺼짐", None if off is None else round(off, 3)))
+    split["off_raw"] = None if off_at is None else round(off_at - released_at, 3)
   else:
     checks.append(_check("lever", lever_at is not None, "레버 조작 감지"))
     ended_at = None
@@ -190,6 +210,7 @@ class Controller:
     self.watched_at = -math.inf
     self.notice: str | None = None
     self.changed = False          # results changed since the store last saved them
+    self.revoke = False           # a real failure: the feature layer clears OvertakeKickVerified
 
   def watched(self, now: float) -> bool:
     return self.trial is not None or 0 <= now - self.watched_at < WATCH_SECONDS
@@ -204,7 +225,7 @@ class Controller:
       return False, "알 수 없는 시험입니다.", None
     if self.trial is not None:
       return False, "이미 진행 중인 시험이 있습니다.", None
-    failed = [c["label"] for c in preflight(stage, snap) if not c["ok"]]
+    failed = [c["label"] for c in preflight(stage, snap, self.parked_ok()) if not c["ok"]]
     if failed:
       return False, "준비가 안 됐습니다: " + ", ".join(failed), None
     token = secrets.token_urlsafe(24)
@@ -245,6 +266,7 @@ class Controller:
     self.results[trial.stage] = {"passed": False, "aborted": aborted, "checks": [], "fingerprint": self.fingerprint,
                                  "at": time.time_ns() // 1_000_000_000}
     self.changed = True
+    self.revoke |= aborted in FAILURE_ABORTS
     self.notice = _ABORT_TEXT.get(aborted, aborted)
     self.trial = None
 
@@ -273,13 +295,14 @@ class Controller:
                         trial.lamp_id, trial.lever_at)
       self.results[trial.stage] = {**result, "fingerprint": self.fingerprint, "at": time.time_ns() // 1_000_000_000}
       self.changed = True
+      self.revoke |= not result["passed"]
       self.notice = None
       self.trial = None
     return self.lamp()
 
   def _armed(self, now: float, snap: dict) -> None:
     trial = self.trial
-    common = [c for c in preflight(trial.stage, snap) if c["key"] not in ("lamps_off", "lever_neutral")]
+    common = [c for c in preflight(trial.stage, snap, self.parked_ok()) if c["key"] not in ("lamps_off", "lever_neutral")]
     if not all(c["ok"] for c in common):
       self.stop(now, "conditions")
       return None
@@ -309,6 +332,12 @@ class Controller:
       return "moved"
     if trial.place == "moving" and not MOVING_ABORT[0] <= v <= MOVING_ABORT[1]:
       return "speed"
+    # Release at once, not after the trial: with LaneChangeNeedTorque=0 a lamp read as the
+    # driver, or a lane change starting, could move the car at 30-50 km/h.
+    if snap.get("lc_state") != LC_OFF:
+      return "desire"
+    if trial.lever_at is None and (snap.get("drv_valid") is not True or (trial.kind == "lamp" and snap.get("drv_dir") != 0)):
+      return "driver"
     return None
 
   def _lever(self, now: float, snap: dict) -> None:
@@ -325,6 +354,10 @@ class Controller:
     if kick.get("request_id") != trial.lamp_id or now - trial.lever_at >= 1.:
       # Release our side too; Kick has already consumed the id and never restarts it.
       self._finish(now)
+
+  def parked_ok(self) -> bool:
+    return all(self.results.get(stage, {}).get("passed") is True and self.fingerprint and
+               self.results[stage].get("fingerprint") == self.fingerprint for stage in PARKED_STAGES)
 
   def verification(self) -> dict:
     missing = [stage for stage in STAGES
@@ -352,6 +385,8 @@ _ABORT_TEXT = {
   "speed": "속도가 시속 25–60km 밖으로 나가 시험을 멈췄습니다.",
   "conditions": "준비 조건이 깨져 대기를 멈췄습니다.",
   "timeout": "3분 안에 시속 30–50km에 들지 않아 대기를 멈췄습니다.",
+  "desire": "차로 변경 상태가 켜져 깜빡이를 바로 껐습니다.",
+  "driver": "깜빡이가 운전자 레버로 읽혀(또는 레버 신호가 끊겨) 바로 껐습니다.",
 }
 
 _SAMPLE_KEYS = ("left", "right", "drv_dir", "drv_valid", "stalk", "lever", "lc_state", "can_err", "bus_off", "kick", "v")
