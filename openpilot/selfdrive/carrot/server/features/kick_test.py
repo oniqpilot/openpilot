@@ -114,17 +114,21 @@ class Runtime:
       lamp = self.controller.step(now, snap)
       watched = self.controller.watched(now)
       changed, revoke = self.controller.changed, self.controller.revoke
-      results, generation = dict(self.controller.results), self.generation
+      results, generation, version = dict(self.controller.results), self.generation, self.controller.version
+    # A result recorded while the save below runs is newer than `results`: the flags stay up for it (version check),
+    # so the next tick writes it instead of a restart reloading the older snapshot.
     if revoke:
       # A real failure withdraws verification. The flag drops first and regardless of the
       # store; both steps retry on the next tick until both succeed.
       cleared = _write_verified(self.params, False)
       if self._persist(results, verified="", generation=generation) and cleared:
         with self.lock:
-          self.controller.revoke = self.controller.changed = False
+          if self.controller.version == version:
+            self.controller.revoke = self.controller.changed = False
     elif changed and self._persist(results, generation=generation):
       with self.lock:
-        self.controller.changed = False   # a failed save retries on the next tick
+        if self.controller.version == version:
+          self.controller.changed = False   # a failed save retries on the next tick
     if now - self.guarded_at >= GUARD_PERIOD:
       self.guarded_at = now
       self.guard(vehicle)

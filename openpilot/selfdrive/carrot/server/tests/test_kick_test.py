@@ -744,6 +744,39 @@ def test_failed_result_save_retries_on_the_next_tick(runtime):
   assert rt.controller.changed is False and rt.store.load() == {"parked_left": PASSED}
 
 
+
+def test_a_result_newer_than_the_save_stays_dirty(runtime):
+  """The sampler copied a pass; a parked retest of that stage starts and is stopped before the save returns. The
+  abort must still be saved: clearing the dirty flag would let a restart reload the old pass."""
+  rt, _, _ = runtime
+  rt.controller.fingerprint = "HYUNDAI_IONIQ_9"
+  rt.controller.results = {"parked_left": dict(PASSED)}
+  rt.controller.changed = True
+  real = rt.store.save
+  saved = []
+
+  def save(results, verified=None):
+    saved.append(dict(results))
+    if len(saved) == 1:   # the user's retest lands while the old snapshot is being written
+      with rt.lock:
+        ok, _, _ = rt.controller.start(100., "parked_left", snap(100.))
+        assert ok
+        rt.controller.stop(100., "user")
+    real(results, verified)
+  rt.store.save = save
+  original = kick_test.snapshot
+  try:
+    kick_test.snapshot = lambda sm, now, **kw: snap(now)
+    sm = NS(update=lambda timeout: None)
+    rt.tick(sm)
+    assert saved[0]["parked_left"]["passed"] is True
+    assert rt.controller.changed is True       # the abort is newer than what was written
+    rt.tick(sm)
+  finally:
+    kick_test.snapshot = original
+  assert rt.controller.changed is False
+  assert rt.store.load()["parked_left"]["passed"] is False
+
 def test_reset_during_settling_leaves_no_result(runtime):
   rt, _, _ = runtime
   ok, _, token = rt.controller.start(100., "parked_left", snap(100.))
