@@ -188,7 +188,7 @@ def evaluate(kind: str, side: str, samples: list[dict], requested_at: float, rel
     # Card stamps its status when written (10 Hz) and our lever time is when the sample arrived, so an
     # end up to LEVER_SKEW early counts as zero. Earlier than that Kick had already quit: not a yield.
     yielded = None if end_status is None else end_status - lever_at
-    if yielded is not None and yielded >= -LEVER_SKEW:
+    if yielded is not None and yielded >= -(LEVER_SKEW + 1e-6):   # float stamps: exactly one period early counts
       yielded = max(yielded, 0.)
     checks.append(_check("yield", yielded is not None and 0. <= yielded <= LEVER_END_MAX, "레버를 쓰면 0.3초 안에 Kick 요청 종료",
                          None if yielded is None else round(yielded, 3)))

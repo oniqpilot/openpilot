@@ -369,6 +369,30 @@ def test_kick_quitting_before_the_lever_is_not_a_yield():
   assert checks["yield"]["ok"] is False and checks["yield"]["value"] == pytest.approx(-.4, abs=.06)
 
 
+def test_kick_ending_exactly_one_period_before_the_lever_sample_is_a_zero_yield():
+  def status(t):
+    if 100.1 <= t < 102.3:
+      return {"time": t, **OURS}
+    return {"time": t if t >= 102.3 else 99.9, "request_id": None}   # end stamped at 102.3, lever sampled at 102.4
+  result = kick_test.evaluate("lever", "left", lever_trace(status), 100., 103., LEVER_ID, lever_at=102.4)
+  checks = {ch["key"]: ch for ch in result["checks"]}
+  assert checks["yield"]["ok"] is True and checks["yield"]["value"] == 0.
+
+
+def test_parked_stage_refuses_creeping_at_standstill():
+  c = kick_test.Controller(fingerprint="HYUNDAI_IONIQ_9")
+  ok, error, _ = c.start(100., "parked_left", snap(100., v=.2, standstill=True, brake=True))
+  assert not ok and "정차" in error
+
+
+def test_parked_lamp_is_released_when_the_car_creeps_at_standstill():
+  c, token = start_parked()
+  car = Car(c)
+  car.overrides = {"v": lambda t: 0. if t < 102 else .2}            # standstill and brake still reported
+  t = car.run(100., 25., token)
+  assert t < 102.2 and c.results["parked_left"]["aborted"] == "moved"
+
+
 def test_lost_panda_telemetry_fails_the_can_check():
   c, token = start_parked()
   car = Car(c)
