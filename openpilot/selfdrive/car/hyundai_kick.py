@@ -7,6 +7,7 @@ from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.stalk_trial import crc
 from opendbc.car.hyundai.spas import Session, SPAS
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json, RUNTIME
+from openpilot.selfdrive.car.kick_lamp_test import LampTestSource
 from tools.jetlink.blink_owner import Owner  # noqa: TID251 -- shared physical output lease
 from tools.jetlink.blink_protocol import Process, fresh  # noqa: TID251 -- common indicator policy worker
 
@@ -42,6 +43,7 @@ class KickOutput:
     self.request_started = self.tap_until = 0.
     self.tapping = False
     self.ready = False
+    self.lamp_test = LampTestSource()
 
   def observe_driver(self, frames, cs, now):
     if not self.configured:
@@ -143,6 +145,9 @@ class KickOutput:
       if isinstance(events, list):
         candidate = next((event for event in reversed(events[-4:]) if isinstance(event, dict) and
                           fresh(event.get('time'), now, .4)), None)
+    if not candidate and self.configured:
+      # Lowest priority: the web lamp test, only while the common source offers nothing.
+      hold = candidate = self.lamp_test.hold(now)
     candidate = candidate or {}
     ident = candidate.get('id')
     side = {'left': 3, 'right': 4}.get(candidate.get('direction'), 0)
@@ -215,6 +220,7 @@ class KickOutput:
                         'accepted_id': self.accepted_id if self.ready else None,
                         'first_sent': self.first_sent if self.ready and self.accepted_id else None})
       self.feedback_at = now + .05
+    self.lamp_test.publish(now, self)
 
   def isolate(self, frames, model, now):
     if not self.configured:

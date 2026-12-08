@@ -17,6 +17,7 @@ export const CHANGE_SOURCE_LABEL_KEYS = Object.freeze({
   reset_defaults: "setting_history_source_reset",
   intro: "setting_history_source_intro",
   link_check: "setting_history_source_link_check",
+  kick_test: "setting_history_source_kick_test",
   undo: "setting_history_source_undo",
   device: "setting_history_source_device",
   unknown: "setting_history_source_unknown",
