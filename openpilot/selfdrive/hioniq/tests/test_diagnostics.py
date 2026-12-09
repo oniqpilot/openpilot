@@ -353,7 +353,10 @@ INTENT_PHASES = {
   "intent-curve": ({"xState": 2}, True, None, ("vturn", 45)),
   "intent-section": ({"xState": 2}, True, None, ("hda_section", 80)),
   "intent-cruise": ({"xState": 2}, True, None, ("road", 250)),
+  "intent-soft-hold": ({"xState": 5}, True, None, None),
 }
+# phases where the driver's soft hold is on (carState.softHoldActive)
+SOFT_HOLD_PHASES = {"intent-soft-hold"}
 
 
 @pytest.mark.parametrize("name", INTENT_PHASES)
@@ -368,6 +371,8 @@ def test_intent_wire_captures(tmp_path, name):
     events.append(radar(now - 30_000_000, v_lead=lead))
   if carrot is not None:
     events.append(event("carrotMan", now - 60_000_000, desiredSource=carrot[0], desiredSpeed=carrot[1]))
+  if name in SOFT_HOLD_PHASES:
+    events.append(event("carState", now - 25_000_000, softHoldActive=1))
   (tmp_path / "StopDistanceCarrot").write_text("550")
   (tmp_path / "TrafficStopDistanceAdjust").write_text("-150")
   state = diagnostics.Diagnostics(SimpleNamespace(receive=lambda: events), tmp_path)
@@ -378,6 +383,7 @@ def test_intent_wire_captures(tmp_path, name):
   assert scene["version"] == 2 and intent["schemaVersion"] == 1
   assert intent["stopGapM"] == 5.5 and intent["stopAdjustM"] == -1.5
   assert ("slowdown" in intent) == (name in ("intent-curve", "intent-section"))
+  assert (intent["stopReason"] == "hold") == (name in SOFT_HOLD_PHASES)
   if CAPTURES:
     path = Path(CAPTURES)
     path.mkdir(parents=True, exist_ok=True)
