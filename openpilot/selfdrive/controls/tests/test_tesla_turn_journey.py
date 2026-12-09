@@ -170,7 +170,7 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
   namespace = {"DH": NS(tesla_auto_signals=True, update=lambda *args, **kwargs: received.append(kwargs)), "sm": sm,
                "indicator_now": 10., "indicator_valid": True, "turn_signal_context": turn_signal_context,
                "params": NS(get_bool=lambda name: False), "time": NS(clock_gettime_ns=lambda clock: N, CLOCK_MONOTONIC=1),
-               "modelv2_send": NS(modelV2=log.ModelDataV2.new_message()), "lane_change_prob": .5}
+               "modelv2_send": NS(modelV2=log.ModelDataV2.new_message()), "lane_change_prob": .5, "OT": None}
   block = next(node.body for node in ast.walk(tree) if isinstance(getattr(node, 'body', None), list) and init in node.body)
   code = compile(ast.Module(body=block[block.index(init):block.index(call) + 1], type_ignores=[]), str(path), "exec")
   exec(code, namespace)
