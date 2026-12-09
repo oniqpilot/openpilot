@@ -175,3 +175,84 @@ def test_a_tap_at_speed_on_a_false_red_releases_once_the_model_drops_it():
   set_model(sm, 10., 'green')
   run(p, sm, n=20, gas=False)
   assert p.xState.name == 'e2eCruise' and p.stop_dist >= 300.
+
+
+# Review r1 (signal-stop-fix-r1.md): stale filtered signal state and live-model distances around a gas override.
+
+def set_distance(sm, distance):
+  sm['modelV2'].position.x = [distance*i/32 for i in range(33)]
+
+
+def test_a_short_tap_at_standstill_does_not_let_a_stale_red_clear_the_hold():
+  # r1 :831 — a 1-3 frame tap ends while the filtered state is still red from before the go plan
+  p, sm = stopped_at_red()
+  set_model(sm, .4, 'green')
+  set_speed(sm, .4)
+  run(p, sm, n=2, gas=True)
+  set_speed(sm, .2)
+  run(p, sm, n=1, gas=False)
+  set_speed(sm, 0.)
+  set_model(sm, 0., 'green')
+  states = run(p, sm, n=60)  # the go plan persists: it may be the creep itself
+  assert 'e2eCruise' not in states and p.v_cruise == 0
+
+
+def test_a_stale_green_after_a_tap_at_speed_does_not_cancel_the_restored_stop():
+  # r1 :774 — 12 go frames under the pedal leave the filtered state green after the raw model plans a stop again
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  target = p.stop_dist
+  set_model(sm, 10., 'green')
+  set_distance(sm, 140.)
+  run(p, sm, n=12, gas=True)
+  set_model(sm, 10., 'red')
+  set_distance(sm, 29.)
+  dists, states = [], []
+  for _ in range(20):
+    states += run(p, sm, n=1, gas=False)
+    dists.append(p.stop_dist)
+  assert 'e2eCruise' not in states
+  assert max(dists) < target  # the latched point, not a target re-planned from the go trajectory
+
+
+def test_a_lead_beyond_the_latched_point_does_not_take_over_from_a_go_plan_distance():
+  # r1 :771 — lead_in_stop_range compares the lead with the live (go plan) distance, not the latched stop
+  p, sm = planner(), red_scene(speed=2.)
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  set_model(sm, 2., 'green')
+  set_distance(sm, 120.)
+  run(p, sm, n=30, gas=True)
+  sm['radarState'].leadOne = NS(status=True, dRel=80., vLead=5.)
+  states = run(p, sm, n=5, gas=False)
+  assert 'lead' not in states[1:] and p.xState.name == 'e2eStop' and p.stop_dist < 40.
+
+
+def test_turning_traffic_light_detection_off_under_the_pedal_drops_the_latch():
+  # r1 :809 — with detection off nothing can release a restored stop
+  for disable in ('detect_mode', 'high_mode'):
+    p, sm = planner(), red_scene(speed=2.)
+    run(p, sm)
+    run(p, sm, n=5, gas=True)
+    if disable == 'detect_mode':
+      p.trafficLightDetectMode = 0
+    else:
+      p.myDrivingMode = type(p.myDrivingMode).High
+    set_speed(sm, 0.)
+    states = run(p, sm, n=40, gas=False)
+    assert 'e2eStop' not in states and 'e2eStopped' not in states, disable
+
+
+def test_a_carrotman_red_to_green_under_the_pedal_arms_the_departure_lock():
+  # r1 :482 — the navigation green start cleared the latch but left no lock while in e2eCruise
+  cls, ns = planner_class((REPO/'openpilot/selfdrive/carrot/carrot_functions.py').read_text(encoding='utf-8'))
+  ns['get_carrot_man'] = lambda sm: sm.get('carrotMan')
+  p, sm = cls(), red_scene()
+  sm['carrotMan'] = NS(trafficState=1, atcType='', activeCarrot=0, xDistToTurn=0, desiredSpeed=250)
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  run(p, sm, n=3, gas=True)
+  sm['carrotMan'].trafficState = 2
+  run(p, sm, n=2, gas=True)
+  states = run(p, sm, n=10, gas=False)  # the model still says red, well before the stop point
+  assert 'e2eStop' not in states and p.stop_dist >= 300.
