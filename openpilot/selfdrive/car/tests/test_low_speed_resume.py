@@ -323,3 +323,117 @@ def test_res_hold_is_not_re_evaluated_as_ego_speed_rises(drive):
   for _ in range(3 * LONG_DELAY):
     drive.tick(35, enabled=False)
   assert drive.tick(35, enabled=False, event=(ButtonType.accelCruise, False)).v_cruise_kph == 60
+
+
+# --- review r1 ---
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_stop_hold_survives_frames_before_engagement_is_acknowledged(drive, button):
+  # selfdrived acknowledges the engagement a few frames after the release; those disengaged frames are not a disengagement.
+  model_speed_30_road_limit_50(drive)
+  drive.brake_from_60_to(0)
+  helper = drive.press(0, button)
+  for _ in range(3):
+    drive.tick(0, enabled=False, standstill=True)
+  for _ in range(20):
+    drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 5
+
+
+def test_stop_hold_ends_when_engagement_never_comes(drive):
+  # No-entry: the resume never engages. After the wait the hold is gone, and SET at the stop behaves as before.
+  model_speed_30_road_limit_50(drive)
+  drive.brake_from_60_to(0)
+  helper = drive.press(0)
+  for _ in range(cruise.RESUME_ENGAGE_WAIT_FRAMES + 1):
+    drive.tick(0, enabled=False, standstill=True)
+  assert not helper._resume_paused_at_stop
+  drive.press(0, ButtonType.setCruise)
+  for _ in range(5):
+    drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == 30
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_road_limit_change_during_stop_hold_keeps_resume_target(drive, button):
+  # AutoRoadSpeedAdjust -100 sets a changed road limit as the set speed; while the stop hold lasts it must not.
+  drive.values.update(AutoSpeedUptoRoadSpeedLimit=100, AutoRoadSpeedAdjust=-100, AutoRoadSpeedLimitOffset=0)
+  drive.carrot_man.nRoadLimitSpeed = 40
+  drive.brake_from_60_to(0)
+  helper = drive.press(0, button)
+  assert helper.v_cruise_kph == 5
+  drive.carrot_man.nRoadLimitSpeed = 50
+  for _ in range(20):
+    drive.tick(0, enabled=True, standstill=True)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 5
+  # The change was consumed during the hold; pulling away does not apply it late.
+  drive.tick(3, enabled=True)
+  assert helper.v_cruise_kph == 5
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+def test_long_res_restores_brake_speed_not_road_limit_offset(drive, button):
+  # AutoRoadSpeedLimitOffset > 0 makes auto speed-up write road limit + offset (45) as the resume speed every frame;
+  # a long press still restores the 60 saved at the brake.
+  drive.brake_from_60_to(8)
+  drive.values.update(AutoSpeedUptoRoadSpeedLimit=100, AutoRoadSpeedLimitOffset=5)
+  drive.carrot_man.nRoadLimitSpeed = 40
+  for _ in range(20):
+    drive.tick(8, enabled=False)
+  assert drive.press(8, button, hold_frames=LONG_DELAY + 2).v_cruise_kph == 60
+
+
+def test_long_res_after_set_does_not_revive_old_brake_speed(drive):
+  # SET clears the speed saved at the brake. A later CANCEL (no brake) and a long RES/+ take the native step, not 60.
+  drive.brake_from_60_to(8)
+  helper = drive.press(8, ButtonType.setCruise)
+  for _ in range(5):
+    drive.tick(8, enabled=True)
+  drive.tick(8, enabled=True, event=(ButtonType.cancel, True))
+  drive.tick(8, enabled=True, event=(ButtonType.cancel, False))
+  for _ in range(5):
+    drive.tick(8, enabled=False)
+  assert drive.press(8, hold_frames=LONG_DELAY + 2).v_cruise_kph == 10
+  assert helper.v_cruise_kph != 60
+
+
+@pytest.mark.parametrize("button", [ButtonType.accelCruise, ButtonType.resumeCruise])
+@pytest.mark.parametrize("hold_frames, expected", [(LONG_DELAY - 1, 8), (LONG_DELAY, 60)])
+def test_long_press_boundary_is_the_same_for_both_buttons(drive, button, hold_frames, expected):
+  # Released 40 frames after the press: short for RES/+ (its long fires only while still held), so short for RES too.
+  drive.brake_from_60_to(8)
+  assert drive.press(8, button, hold_frames=hold_frames).v_cruise_kph == expected
+
+
+def bluetooth(drive, action):
+  drive.helper.bluetooth_commands = SimpleNamespace(read=lambda allowed: action if allowed else None)
+  helper = drive.tick(8, enabled=False)
+  drive.helper.bluetooth_commands = SimpleNamespace(read=lambda allowed: None)
+  return helper
+
+
+def test_bluetooth_res_tap_below_30_resumes_at_current_speed(drive):
+  drive.brake_from_60_to(8)
+  helper = bluetooth(drive, 'accelCruise')
+  assert helper._activate_cruise == 1
+  assert helper.v_cruise_kph == 8
+  for _ in range(10):
+    drive.tick(8, enabled=True)
+  assert helper.v_cruise_kph == 8
+
+
+def test_bluetooth_res_long_action_below_30_restores_saved_speed(drive):
+  drive.brake_from_60_to(8)
+  helper = bluetooth(drive, 'accelCruiseLong')
+  assert helper._activate_cruise == 1
+  assert helper.v_cruise_kph == 60
+
+
+def test_bluetooth_res_long_action_without_saved_speed_uses_native_step(drive):
+  drive.brake_from_60_to(8)
+  drive.helper._v_cruise_kph_at_brake = 0
+  drive.helper.v_cruise_kph = 60
+  drive.tick(8, enabled=False)
+  helper = bluetooth(drive, 'accelCruiseLong')
+  assert helper._activate_cruise == 1
+  assert helper.v_cruise_kph == 70

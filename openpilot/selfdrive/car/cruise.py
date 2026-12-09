@@ -35,6 +35,9 @@ AUTO_CRUISE_MAX_STEERING_ANGLE = 70.0
 # Below this speed a short RES/+ while disengaged resumes at the current speed, like SET. Restoring the
 # set speed saved at the brake (60 at 5-17 km/h inside an apartment complex, route 9) needs a long press.
 LOW_SPEED_RESUME_MAX_KPH = 30
+# selfdrived acknowledges a resume a few frames after the release. The stop hold waits this long (1 s) for
+# CarControl.enabled before a still-disengaged resume counts as not engaged.
+RESUME_ENGAGE_WAIT_FRAMES = 100
 
 
 class ResumeTarget(NamedTuple):
@@ -217,6 +220,7 @@ class VCruiseCarrot:
     self._resume_latch = None  # long-press resume target taken when a disengaged RES press went down
     self._resume_applied = False  # a resume target was selected this frame
     self._resume_paused_at_stop = False  # ResumeTarget.hold_while_stopped of the last resume
+    self._resume_engage_wait = 0  # frames left for the last resume to show up as CarControl.enabled
 
     self.is_metric = True
 
@@ -308,8 +312,20 @@ class VCruiseCarrot:
   def _current_speed_for_initial_resume(self):
     return max(self.v_ego_kph_set, self._cruise_speed_min)
 
+  @property
+  def _v_cruise_kph_at_brake(self):
+    # Speed RES/+ resumes at. Every write here also sets the speed saved at the brake (_brake_saved_kph);
+    # only _auto_speed_up replaces the resume speed alone, with road limit + AutoRoadSpeedLimitOffset.
+    return self._resume_kph
+
+  @_v_cruise_kph_at_brake.setter
+  def _v_cruise_kph_at_brake(self, kph):
+    self._resume_kph = self._brake_saved_kph = kph
+
   def _resume_target(self, v_cruise_kph, long_press):
-    return resume_target(self._v_cruise_kph_at_brake, v_cruise_kph, self.v_ego_kph_set, long_press,
+    # A long press restores the speed saved at the brake, never the road-limit value auto speed-up wrote over it.
+    saved_kph = self._brake_saved_kph if long_press else self._v_cruise_kph_at_brake
+    return resume_target(saved_kph, v_cruise_kph, self.v_ego_kph_set, long_press,
                          self._cruise_speed_initialized, self._cruise_speed_min)
 
   def _resume_for(self, CC, button_type, v_cruise_kph, long_press):
@@ -325,6 +341,7 @@ class VCruiseCarrot:
     v_cruise_kph = resume.kph
     self._pause_auto_speed_up = resume.pause_auto_speed
     self._resume_paused_at_stop = resume.hold_while_stopped
+    self._resume_engage_wait = RESUME_ENGAGE_WAIT_FRAMES
     self._soft_hold_active = 0
     self._v_cruise_kph_at_brake = 0
     self._cruise_speed_initialized = True
@@ -621,8 +638,8 @@ class VCruiseCarrot:
 
     # Dedicated SET/RES are one-shot actions on release, even after a long hold.
     # They do not borrow +/- timers or their speed-step/swipe behavior; RES only records whether it was held long.
-    if self._resume_hold_cnt > 0:
-      self._resume_hold_cnt += 1
+    # The release frame is not counted, so RES and RES/+ (long fires only while still held) split at the same frame.
+    resume_held = self._resume_hold_cnt > 0
     for b in buttonEvents:
       if b.type == ButtonType.resumeCruise:
         if b.pressed:
@@ -631,6 +648,8 @@ class VCruiseCarrot:
         else:
           self.resume_long_hold = self._resume_hold_cnt > self._cruise_button_long_delay
           self._resume_hold_cnt = 0
+    if resume_held and self._resume_hold_cnt > 0:
+      self._resume_hold_cnt += 1
     if button_type != ButtonType.cancel:
       for b in buttonEvents:
         if not b.pressed and b.type in (ButtonType.setCruise, ButtonType.resumeCruise):
@@ -948,11 +967,12 @@ class VCruiseCarrot:
       return v_cruise_kph
 
     if self.autoRoadSpeedLimitOffset > 0:
-      self._v_cruise_kph_at_brake = self.nRoadLimitSpeed + self.autoRoadSpeedLimitOffset
+      self._resume_kph = self.nRoadLimitSpeed + self.autoRoadSpeedLimitOffset  # the speed saved at the brake stays
 
     if not self._pause_auto_speed_up and self.v_lead_kph + 5 > v_cruise_kph and v_cruise_kph < road_limit_kph and self.d_rel < 60:
       v_cruise_kph = min(v_cruise_kph + 5, road_limit_kph)
-    elif self.autoRoadSpeedAdjust < 0 and self.nRoadLimitSpeed != self.nRoadLimitSpeed_last:  # 도로제한속도가 바뀌면, 바뀐속도로 속도를 바꿈.
+    # 도로제한속도가 바뀌면, 바뀐속도로 속도를 바꿈. A change during the stop hold of a resume is dropped, not applied later.
+    elif self.autoRoadSpeedAdjust < 0 and self.nRoadLimitSpeed != self.nRoadLimitSpeed_last and not self._resume_paused_at_stop:
       if self.autoRoadSpeedLimitOffset < 0:
         v_cruise_kph = self.nRoadLimitSpeed * self.autoNaviSpeedSafetyFactor
       else:
@@ -1143,7 +1163,12 @@ class VCruiseCarrot:
       if self.v_ego_kph_set > v_cruise_kph and self.autoGasSyncSpeed:
         v_cruise_kph = self.v_ego_kph_set
 
-    if CS.vEgo >= 0.1 or self._gas_pressed_count == 1 or not (CC.enabled or self._resume_applied):
+    if CC.enabled:
+      self._resume_engage_wait = 0
+    elif self._resume_engage_wait > 0 and not self._resume_applied:
+      self._resume_engage_wait -= 1
+    # The hold ends when the car moves, gas is pressed, or the engagement ends (or never comes within the wait).
+    if CS.vEgo >= 0.1 or self._gas_pressed_count == 1 or not (CC.enabled or self._resume_engage_wait > 0):
       self._resume_paused_at_stop = False
     # A stop re-enables auto speed-up, except right after a resume at that stop (ResumeTarget.hold_while_stopped).
     if self._gas_pressed_count == 1 or (CS.vEgo < 0.1 and not self._resume_paused_at_stop):
