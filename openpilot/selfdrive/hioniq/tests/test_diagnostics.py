@@ -312,6 +312,9 @@ def test_intent_stop_params_are_reread_at_most_every_five_seconds(tmp_path):
   ({"xState": 5}, 0, 30, "stopped", "model"),
   # a carState the scene no longer uses (over 1 s) says nothing about the hold
   ({"xState": 5}, 1, 1100, "stopped", "model"),
+  # the red-signal guard owns the stop (planner publishes e2eStopped with trafficState red): not a hold
+  ({"xState": 5, "trafficState": 1}, 1, 30, "stopped", "model"),
+  ({"xState": 5, "trafficState": 2}, 1, 30, "stopped", "hold"),
   # soft hold only renames a standstill; a planned approach stays the model's
   ({"xState": 3}, 1, 30, "stopping", "model"),
 ])

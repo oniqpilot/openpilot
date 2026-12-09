@@ -234,7 +234,10 @@ class Diagnostics:
     # The planner's explicit user stop (user_stop_distance) also drives e2eStop/e2eStopped, but nothing sets it on the
     # device today, so it cannot be told apart here and would read as "model".
     if plan.xState == X_E2E_STOPPED:
-      stop, reason = "stopped", "hold" if self._soft_hold(tick_ns) else "model"
+      # The red-signal guard (trafficState red) has priority over the driver's hold in the planner, so a stop it owns
+      # keeps its model reason; hold only renames a standstill the guard does not own.
+      guard_owns = plan.trafficState == 1
+      stop, reason = "stopped", "hold" if not guard_owns and self._soft_hold(tick_ns) else "model"
     elif plan.xState in (X_E2E_STOP, X_E2E_STOP_PREPARE):
       stop, reason = "stopping", "model"
     elif plan.xState == X_LEAD and plan.hasLead and self._lead_stopped(tick_ns):
