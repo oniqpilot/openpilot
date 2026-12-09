@@ -2,7 +2,8 @@
 
 Route 9 (2026-12-07): a gas tap at a red bounced e2eStopped -> e2eStop -> e2eCruise, set the 10 s signal-stop lock,
 and on release the car accelerated toward set speed through the red. The stop target now stays latched under the
-pedal and is restored on release; only driving past the stop point retires it.
+pedal and is restored on release. Scope: only a press that starts below 3 m/s (a creep or tap at the line); a press
+at speed, and any press above 3 m/s, works as before (10 s red lock, nothing remembered).
 """
 from types import SimpleNamespace as NS
 
@@ -52,7 +53,7 @@ def stopped_at_red():
 
 
 def test_gas_tap_while_rolling_restores_the_stop_on_release_without_a_lockout():
-  p, sm = planner(), red_scene()
+  p, sm = planner(), red_scene(speed=2.)
   run(p, sm)
   assert p.xState.name == 'e2eStop'
   target = p.stop_dist
@@ -66,13 +67,13 @@ def test_gas_tap_while_rolling_restores_the_stop_on_release_without_a_lockout():
 
 
 def test_model_go_plan_under_the_pedal_does_not_release_the_red():
-  # route 9 02:21:17: gas while braking for a red at 36 km/h, the model flipped to go, the car sped up to 44 km/h
-  # (the release frame there was red again; a green after release at speed is the false-red case below)
-  p, sm = planner(), red_scene()
+  # route 9 02:21:17: gas while braking for a red, the model flipped to go. Kept only below 3 m/s (the incident was
+  # at 36 km/h: a press at speed now works as before, see test_a_press_at_speed_is_not_remembered)
+  p, sm = planner(), red_scene(speed=2.)
   run(p, sm)
-  set_model(sm, 10., 'green')
+  set_model(sm, 2., 'green')
   run(p, sm, n=5, gas=True)
-  set_model(sm, 10., 'red')
+  set_model(sm, 2., 'red')
   run(p, sm, n=10, gas=False)
   assert p.xState.name == 'e2eStop' and p.stop_dist < 40.
 
@@ -118,7 +119,7 @@ def test_driving_through_past_the_stop_point_retires_the_latch():
 
 
 def test_lead_during_the_override_hands_over_to_lead_following():
-  p, sm = planner(), red_scene()
+  p, sm = planner(), red_scene(speed=2.)
   run(p, sm)
   run(p, sm, n=3, gas=True)
   sm['radarState'].leadOne = NS(status=True, dRel=20., vLead=0.)
@@ -159,7 +160,7 @@ def test_a_zero_latch_after_off_frames_at_standstill_still_holds():
 
 
 def test_a_lead_beyond_the_stop_point_does_not_drop_the_red():
-  p, sm = planner(), red_scene()
+  p, sm = planner(), red_scene(speed=2.)
   run(p, sm)
   run(p, sm, n=3, gas=True)
   sm['radarState'].leadOne = NS(status=True, dRel=80., vLead=0.)
@@ -201,3 +202,15 @@ def test_after_a_creep_a_lead_beyond_the_line_does_not_take_over_at_standstill()
   sm['radarState'].leadOne = NS(status=True, dRel=1.5, vLead=0.)  # a lead at the latched point still hands over
   run(p, sm, n=3)
   assert p.xState.name == 'lead'
+
+
+def test_a_press_at_speed_is_not_remembered():
+  # scope: above 3 m/s the press is a drive-off: the old 10 s red lock, nothing latched, no later resurrection
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  run(p, sm, n=5, gas=True)
+  assert p._gas_stop_remaining is None and p.traffic_starting_count > 0
+  set_model(sm, 10., 'green')
+  states = run(p, sm, n=20, gas=False)
+  assert set(states) == {'e2eCruise'} and p.stop_dist >= 300.

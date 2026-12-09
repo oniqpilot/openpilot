@@ -3,6 +3,8 @@
 Each row drives the planner through steps and checks the frames of its last step. Dimensions: whether a model-red
 stop was latched, raw plan (red / go / slowing) and filtered state at release, speed at release, soft hold, signal
 detection mode, lead, and the navigation signal. Rows marked with a review id reproduce that review finding.
+Scope: only a press that starts below 3 m/s arms the latch; a press at speed works as before (10 s lock, nothing
+remembered), which test_signal_gas_latch_sweep.py checks frame by frame against the release planner.
 """
 from types import SimpleNamespace as NS
 
@@ -32,6 +34,9 @@ def render(sm, s):
   elif kind == 'taper':  # r3: 10 -> 6 m/s, 6 m to the side: both "go" (> 5 m/s) and "slower than 0.7 x now"
     model.velocity.x = [speed] + [10. - 4.*i/31 for i in range(32)]
     model.position.y = [6.*i/32 for i in range(33)]
+  elif kind == 'slowoff':  # v2r2-415: slows to 4.5 m/s on a path that leaves the lane (the classifier stays off)
+    model.velocity.x = [speed] + [10. - 5.5*i/31 for i in range(32)]
+    model.position.y = [6.*i/32 for i in range(33)]
   elif kind == 'slow':  # slows but neither stops nor goes
     model.velocity.x = [speed] + [4.5] * 32
   elif kind == 'off':  # at standstill: far and slow, neither a stop nor a go plan
@@ -53,6 +58,8 @@ def drive(steps):
         sm['carState'].gasPressed = value
       elif key == 'soft':
         sm['carState'].softHoldActive = value
+      elif key == 'blinker':
+        sm['carState'].leftBlinker = value
       elif key == 'lead':
         sm['radarState'].leadOne = NS(status=value is not None, dRel=value or 0., vLead=2.)
       elif key == 'detect':
@@ -60,6 +67,7 @@ def drive(steps):
           p.myDrivingMode = type(p.myDrivingMode).High
         else:
           p.trafficLightDetectMode = value
+          p.myDrivingMode = type(p.myDrivingMode).Normal
       elif key == 'carrot':
         sm['carrotMan'] = NS(trafficState=value, atcType='', activeCarrot=0, xDistToTurn=0, desiredSpeed=250)
       else:
@@ -137,14 +145,17 @@ ROWS = [
     (2, {'gas': True, 'speed': .4, 'plan': 'go'}), (30, {'gas': False, 'speed': 0.}), (20, {'plan': 'red', 'dist': 3.}),
     (20, {'plan': 'go'})], ends_free),
   # --- release at speed
-  ('r1-774 12 go frames under the pedal, raw stop on release (stale filtered green)', APPROACH + [
-    (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (20, {'gas': False, 'plan': 'red', 'dist': 29.})],
-   held_not_replanned),
+  ('r1-774 a press at 10 m/s works as before: 10 s lock, the red after release is not entered', APPROACH + [
+    (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (20, {'gas': False, 'plan': 'red', 'dist': 29.})], free),
   ('v2r1-833 false red tapped, go plan on release: no obstacle from the release frame', [
     (20, {'speed': 10., 'plan': 'red', 'dist': 15.}), (2, {'gas': True}), (20, {'gas': False, 'plan': 'go', 'dist': 70.})], free),
-  ('go under the pedal, go 3 frames after release, then a real red at 29 m', APPROACH + [
-    (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (3, {'gas': False}), (30, {'plan': 'red', 'dist': 29.})],
-   ends_stopped),
+  ('v2r2-407 press at speed, 22 go frames after release, then a red: as before, no obstacle', APPROACH + [
+    (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (22, {'gas': False}), (30, {'plan': 'red', 'dist': 45.})], free),
+  ('v2r2-415 press at speed, then a slowdown on a path that leaves the lane: no obstacle', APPROACH + [
+    (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (10, {'gas': False}), (10, {'plan': 'slowoff', 'dist': 70.})], free),
+  ('speeding up past 3 m/s under the pedal after a creep: nothing is remembered', SLOW_APPROACH + [
+    (5, {'gas': True}), (10, {'speed': 6., 'plan': 'go', 'dist': 140.}), (30, {'gas': False, 'plan': 'slowoff', 'dist': 70.})],
+   ends_free),
   ('released into a go plan, then a slowing plan that is not a stop: no stop frame', [
     (20, {'speed': 5.5, 'plan': 'red', 'dist': 40.}), (5, {'gas': True}), (5, {'gas': False, 'plan': 'go'}),
     (30, {'plan': 'slow'})], free),
@@ -169,6 +180,22 @@ ROWS = [
     (30, {'gas': True, 'plan': 'go', 'dist': 120.}), (40, {'gas': False, 'plan': 'red', 'dist': 20., 'lead': 28.})], ends_stopped),
   ('a lead before the latched point takes over', APPROACH + [
     (3, {'gas': True}), (3, {'lead': 20.}), (3, {'gas': False})], ends_lead),
+  # --- departure vetoes of the stopped state keep the stop latched (v2r2-800): the creep's go plan is not a green
+  ('v2r2-800 mode 1: stop for red, filtered green is waited out, creep, release at standstill', STOPPED + [
+    (1, {'detect': 1}), (20, {'plan': 'go'}), (10, {'gas': True, 'speed': .5}), (1, {'gas': False, 'speed': 0.}),
+    (60, {})], held),
+  ('v2r2-800 left blinker: a green does not depart, creep, release at standstill', STOPPED + [
+    (1, {'blinker': True}), (20, {'plan': 'go'}), (10, {'gas': True, 'speed': .5}), (1, {'gas': False, 'speed': 0.}),
+    (60, {})], held),
+  ('mode 2 with no veto: a stopped green departs and the press does not latch', STOPPED + [
+    (20, {'plan': 'go'}), (10, {'gas': True, 'speed': .5}), (1, {'gas': False, 'speed': 0.}), (20, {})], free),
+  # --- the stop's origin survives detect-mode toggles (v2r2-681)
+  ('v2r2-681 mode 0 briefly, back to 2, red persists, creep under a go plan, release at standstill', STOPPED + [
+    (3, {'detect': 0}), (20, {'detect': 2}), (10, {'gas': True, 'speed': .5, 'plan': 'go'}),
+    (1, {'gas': False, 'speed': 0.}), (60, {})], held),
+  ('v2r2-681 High driving mode briefly, then back: the same', STOPPED + [
+    (3, {'detect': 'high'}), (20, {'detect': 2}), (10, {'gas': True, 'speed': .5, 'plan': 'go'}),
+    (1, {'gas': False, 'speed': 0.}), (60, {})], held),
   # --- navigation signal
   ('r1-482 CarrotMan red to green under the pedal', [
     (20, {'speed': 10., 'plan': 'red', 'dist': 40., 'carrot': 1}), (3, {'gas': True}), (2, {'carrot': 2}),
