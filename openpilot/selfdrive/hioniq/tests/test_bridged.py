@@ -634,7 +634,7 @@ def test_default_shared_bus_subscribes_to_and_reads_diagnostics(monkeypatch):
 
   from openpilot.selfdrive.hioniq.hioniq_bridge import live
 
-  messages = {service: object() for service in ("longitudinalPlan", "carControl", "liveCalibration")}
+  messages = {service: object() for service in ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan")}
 
   def sub_sock(service, *, addr, conflate=False):
     assert addr == "127.0.0.1"
