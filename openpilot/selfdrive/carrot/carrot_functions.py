@@ -58,6 +58,13 @@ class TrafficState(Enum):
 A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
 class CarrotPlanner:
+  # A driver gas press during a signal stop keeps the stop target latched and restores it on release. Only driving
+  # past the latched stop point faster than this retires it (a deliberate drive-through); a creep never does.
+  GAS_STOP_DRIVE_THROUGH_SPEED = 3.0  # m/s
+  # 「정지합니다」 waits until the model stop has held this long. Route 9: stop entries collapsed after 0.2-0.7 s
+  # (02:23:08.6 announced 84 m out and dropped 0.2 s later); real stops held > 4 s.
+  STOP_ANNOUNCE_DELAY = 0.8  # s
+
   def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None):
     # SignalAssistMode defaults OFF; injected helpers support offline comparison.
     self.signal_assist = signal_assist
@@ -112,6 +119,12 @@ class CarrotPlanner:
     self.stopping_count = 0
     self.traffic_starting_count = 0
     self.user_stop_distance = -1
+    self._gas_stop_remaining = None
+    self._gas_restore_await_red = False
+    # What owns the current e2eStop/e2eStopped: None, 'red' (entered on a model red) or 'restored' (from the gas
+    # latch). Only a model-red stop can be latched; soft hold, user stops and signal holds cannot.
+    self._stop_origin = None
+    self._stop_announce_frames = -1
 
     self.t_follow_last = 1.5
     self._tf_base_last = 1.5
@@ -360,6 +373,47 @@ class CarrotPlanner:
     )
 
 
+  # Gas latch, one row per case (tests: test_signal_gas_latch_table.py ROWS, sweep: test_signal_gas_latch_sweep.py).
+  # Scope: only a press that starts below 3 m/s (a creep or tap at the line). Any other press works as before.
+  #   arm      gas below 3 m/s in a stop entered on a model red, with detection on, unless the stop would depart on
+  #            this green now (the e2eStopped departure test)
+  #   pressed  at >= 3 m/s the press is a drive-off, not a creep: the latch is dropped with the 10 s red lock, as before
+  #   release  < 3 m/s: restore at the latched point (a creep past it: where released) and wait for a red the raw plan
+  #            confirms before a green departs (the creep itself makes the model plan go)
+  #            Nothing is remembered above 3 m/s, so a go plan can never resurrect or block a stop later.
+  #   disarm   soft hold (keeps the wait for red), highway suspension, detection off, navigation red->green
+  def _clear_gas_stop_latch(self):
+    self._gas_stop_remaining = None
+    self._gas_restore_await_red = False
+
+  def _latch_gas_stop(self, green_departs, v_ego):
+    """Arm the latch on a driver gas press in a stop. False when this stop cannot be latched."""
+    detect_off = self.myDrivingMode == DrivingMode.High or self.trafficLightDetectMode == 0
+    if self._stop_origin is None or detect_off or green_departs or v_ego >= self.GAS_STOP_DRIVE_THROUGH_SPEED:
+      return False
+    if self._gas_stop_remaining is None:
+      self._gas_stop_remaining = max(0.0, self.actual_stop_distance)
+    self._gas_restore_await_red = False
+    return True
+
+  def _update_gas_stop_latch(self, gas_pressed, v_ego):
+    """Dead-reckon the latched stop point; restore the stop on release. True when restored."""
+    if self._gas_stop_remaining is None:
+      return False
+    if v_ego >= self.GAS_STOP_DRIVE_THROUGH_SPEED:
+      self._clear_gas_stop_latch()
+      self.traffic_starting_count = 10.0 / DT_MDL
+      return False
+    self._gas_stop_remaining = max(0.0, self._gas_stop_remaining - v_ego * DT_MDL)
+    if gas_pressed:
+      return False
+    self.xState = XState.e2eStop
+    self.actual_stop_distance = self._gas_stop_remaining
+    self._clear_gas_stop_latch()
+    self._stop_origin = 'restored'
+    self._gas_restore_await_red = True
+    return True
+
   def update_stop_dist(self, stop_x):
     stop_x = self.xStopFilter.process(stop_x, median = True)
     stop_x = self.xStopFilter2.process(stop_x)
@@ -433,6 +487,10 @@ class CarrotPlanner:
         elif self.xState in [XState.e2eStop, XState.e2eStopped]:
           self.xState = XState.e2eCruise
           self.traffic_starting_count = 10.0 / DT_MDL
+        elif self._gas_stop_remaining is not None:
+          # The driver is overriding the red stop (e2eCruise): the green ends it, and the model red must not re-enter.
+          self.traffic_starting_count = 10.0 / DT_MDL
+        self._clear_gas_stop_latch()
 
       self.activeCarrot = carrot_man.activeCarrot
       self.xDistToTurn = carrot_man.xDistToTurn
@@ -506,6 +564,7 @@ class CarrotPlanner:
         self.xState = XState.e2eCruise
         self.actual_stop_distance = 0.0
         self.stopping_count = 0
+      self._clear_gas_stop_latch()
     self._params_update()
     self._update_driving_mode(sm)
     self.leadAccelResponse = get_mode_lead_response(get_lead_response_for_gap(
@@ -555,11 +614,6 @@ class CarrotPlanner:
     )
 
 
-    # Red-light slow-roll hold: while a red stop rolls to the line below 3 m/s, a green/off frame does not end it.
-    # In a night drive log the model planned "go" 2 m before a red stop line and the car accelerated 1.4 -> 10 km/h.
-    # Once stopped (e2eStopped) a green starts the car as before.
-    stop_hold = self.xState == XState.e2eStop and v_ego < 3.0
-
     v_cruise_kph = self.cruise_eco_control(v_ego_cluster_kph, v_cruise_kph)
     v_cruise_kph, atc_active = self._update_carrot_man(sm, v_ego_kph, v_cruise_kph)
     
@@ -608,6 +662,27 @@ class CarrotPlanner:
 
     if self.myDrivingMode == DrivingMode.High or self.trafficLightDetectMode == 0:
       self.trafficState = TrafficState.off
+      self._clear_gas_stop_latch()
+      if self._stop_origin == 'restored' and self.xState in (XState.e2eStop, XState.e2eStopped):
+        self.xState = XState.e2eCruise  # a stop the pedal left goes as before; nothing could release this one
+
+    # The filtered state lags the model by ~0.5 s, so right after a gas override it still shows the plan seen under
+    # the pedal. The raw plan of this frame decides whether a red after a restore is current.
+    raw_model_go = v[-1] > 5.0 or v[-1] > v[0] + 2.0
+    raw_model_stop = not raw_model_go and v[-1] < max(3.0, v[0] * 0.7)
+    # Red-light slow-roll hold: while a red stop rolls to the line below 3 m/s, a green/off frame does not end it.
+    # In a night drive log the model planned "go" 2 m before a red stop line and the car accelerated 1.4 -> 10 km/h.
+    # Once stopped (e2eStopped) a green starts the car as before.
+    # A stop restored after a driver gas press also holds its target until the model shows red again: the model
+    # planned "go" (green) while the car crept under the pedal at a red in the route 9 log.
+    stop_hold = (self.xState == XState.e2eStop and v_ego < 3.0) or self._gas_restore_await_red
+    # A restored stop hands over to a lead only near its stop point by both measures: the model's and the latched
+    # point (or a nearer stop the raw plan shows now). The filtered distance can still carry the go plan seen under
+    # the pedal, and the latched point can lie past where the model stops now.
+    stop_lead = lead_in_stop_range
+    if self._stop_origin == 'restored':
+      stop_ref = min(self.actual_stop_distance, x[31]) if raw_model_stop else self.actual_stop_distance
+      stop_lead = stop_lead and (radarstate.leadOne.dRel - stop_ref) < 2.0
 
     start_hold = False
     self.signal_observation_color = 0
@@ -694,16 +769,21 @@ class CarrotPlanner:
         self.trafficState = TrafficState.red
     elif self.soft_hold_active > 0:
       self._signal_stop_owned = False
+      self._gas_stop_remaining = None  # the hold replaces a pending latch; a wait for red after a creep stays
+      self._stop_announce_frames = -1  # a driver hold is not the model stop the announcement waits for
       self.xState = XState.e2eStopped
       if trafficState_last in [TrafficState.off, TrafficState.red] and self.trafficState == TrafficState.green:
         self.add_signal_event(EventName.trafficSignChanged)
     elif self.xState == XState.e2eStopped:
+      green_departs = (self.trafficState == TrafficState.green and not self._gas_restore_await_red
+                       and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1)
       if carstate.gasPressed:
+        self._latch_gas_stop(green_departs, v_ego)
         self.xState = XState.e2eCruise #XState.e2ePrepare
-      elif lead_in_stop_range:
+      elif stop_lead:
         self.xState = XState.lead
       elif self.stopping_count == 0:
-        if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
+        if green_departs:
           #self.xState = XState.e2ePrepare
           self.xState = XState.e2eCruise  # 실험모드를 거치지 않고 바로 출발.
           self.add_signal_event(EventName.trafficSignGreen)
@@ -711,11 +791,12 @@ class CarrotPlanner:
       v_cruise = 0
     elif self.xState == XState.e2eStop:
       self.stopping_count = 0
-      if carstate.gasPressed:  # Stop detecting traffic signal for 10 seconds
-        #self.xState = XState.e2ePrepare
+      if carstate.gasPressed:
+        # The driver overrides the stop, not the red: below 3 m/s keep the target and restore it on release.
+        if not self._latch_gas_stop(self.trafficState == TrafficState.green and not stop_hold, v_ego):
+          self.traffic_starting_count = 10.0 / DT_MDL  # Stop detecting traffic signal for 10 seconds
         self.xState = XState.e2eCruise
-        self.traffic_starting_count = 10.0 / DT_MDL
-      elif lead_in_stop_range:
+      elif stop_lead:
         self.xState = XState.lead
       else:
         if self.trafficState == TrafficState.green and not stop_hold:
@@ -753,14 +834,37 @@ class CarrotPlanner:
         self.xState = XState.e2eCruise
     else: #XState.lead, XState.cruise, XState.e2eCruise
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
-      if lead_detected:
+      if self._update_gas_stop_latch(carstate.gasPressed, v_ego):
+        stop_hold = stop_hold or self._gas_restore_await_red
+        stop_model_x = 0.0
+      elif lead_detected:
         self.xState = XState.lead
-      elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0:
-        self.add_signal_event(EventName.trafficStopping)
+      elif (self.trafficState == TrafficState.red and self._gas_stop_remaining is None
+            and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0):
+        self._stop_announce_frames = 0
+        self._stop_origin = 'red'
         self.xState = XState.e2eStop
         self.actual_stop_distance = stop_model_x_rl
       else:
         self.xState = XState.e2eCruise
+
+    if self._stop_announce_frames >= 0:
+      if self.xState in (XState.e2eStop, XState.e2eStopped):
+        self._stop_announce_frames += 1
+        if self._stop_announce_frames * DT_MDL >= self.STOP_ANNOUNCE_DELAY:
+          self.add_signal_event(EventName.trafficStopping)
+          self._stop_announce_frames = -1
+      else:
+        self._stop_announce_frames = -1
+
+    # A red clears the wait only when the raw model plans a stop too: a 1-3 frame tap ends while the filtered state is
+    # still red from before the go plan.
+    if self._gas_restore_await_red and ((self.trafficState == TrafficState.red and not raw_model_go)
+                                        or self.signal_green_active
+                                        or self.xState not in (XState.e2eStop, XState.e2eStopped)):
+      self._gas_restore_await_red = False
+    if self.xState not in (XState.e2eStop, XState.e2eStopped):
+      self._stop_origin = None
 
     # The slow-roll hold keeps its stop target through off/green frames.
     if ((self.trafficState in [TrafficState.off, TrafficState.green] and not stop_hold)
@@ -773,6 +877,7 @@ class CarrotPlanner:
         stop_model_x = 0.0  # highway policy must not cancel an explicit user stop
       self.user_stop_distance = max(0, self.user_stop_distance - v_ego * DT_MDL)
       self.actual_stop_distance = self.user_stop_distance
+      self._stop_origin = None
       self.xState = XState.e2eStop if self.user_stop_distance > 0 else XState.e2eStopped
 
     if start_hold:
