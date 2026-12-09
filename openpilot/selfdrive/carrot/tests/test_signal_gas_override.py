@@ -214,3 +214,20 @@ def test_a_press_at_speed_is_not_remembered():
   set_model(sm, 10., 'green')
   states = run(p, sm, n=20, gas=False)
   assert set(states) == {'e2eCruise'} and p.stop_dist >= 300.
+
+
+def test_a_restored_stop_hands_over_to_a_lead_only_when_the_filtered_model_distance_agrees():
+  # r3: latch a 40 m stop at 2 m/s, a 12 m red plan under the pedal pulls the filtered model distance in to ~12 m;
+  # after one frame of release the red plan moves out to 30 m and a lead appears at 20 m: close to the latched point's
+  # side of the line but not to the filtered model distance, so the stop is kept. Without the filtered-distance veto
+  # (the round-2 predicate) it handed over to lead.
+  p, sm = planner(), red_scene(speed=2.)
+  run(p, sm)
+  assert p.xState.name == 'e2eStop' and p.stop_dist > 30.
+  set_distance(sm, 12.)
+  run(p, sm, n=30, gas=True)
+  run(p, sm, n=1, gas=False)
+  set_distance(sm, 30.)
+  sm['radarState'].leadOne = NS(status=True, dRel=20., vLead=0.)
+  states = run(p, sm, n=3)
+  assert p.xState.name == 'e2eStop' and 'lead' not in states
