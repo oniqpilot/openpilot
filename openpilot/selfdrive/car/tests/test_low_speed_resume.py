@@ -437,3 +437,19 @@ def test_bluetooth_res_long_action_without_saved_speed_uses_native_step(drive):
   helper = bluetooth(drive, 'accelCruiseLong')
   assert helper._activate_cruise == 1
   assert helper.v_cruise_kph == 70
+
+
+def test_long_dedicated_res_without_saved_speed_is_an_applied_resume(drive):
+  # Review r2: nothing saved at the brake, but auto speed-up wrote road limit + offset (45) as the resume speed.
+  # The dedicated RES fallback (45) is this frame's resume: the cluster shows it and the engage wait covers it.
+  drive.brake_from_60_to(8)
+  helper = drive.helper
+  helper._v_cruise_kph_at_brake = 0
+  drive.values.update(AutoSpeedUptoRoadSpeedLimit=100, AutoRoadSpeedLimitOffset=5)
+  drive.carrot_man.nRoadLimitSpeed = 40
+  for _ in range(20):
+    drive.tick(8, enabled=False)
+  assert helper._brake_saved_kph == 0 and helper._v_cruise_kph_at_brake == 45
+  drive.press(8, ButtonType.resumeCruise, hold_frames=LONG_DELAY + 2)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 45
+  assert helper._resume_applied and helper._resume_engage_wait == cruise.RESUME_ENGAGE_WAIT_FRAMES

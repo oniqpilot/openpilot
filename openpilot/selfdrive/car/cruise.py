@@ -771,10 +771,14 @@ class VCruiseCarrot:
           v_cruise_kph = self._current_speed_for_initial_resume()
         elif resume is not None:
           v_cruise_kph = self._apply_resume(resume)
-        elif self._v_cruise_kph_at_brake > 0:
-          v_cruise_kph = self._v_cruise_kph_at_brake
-        elif not self._cruise_speed_initialized:
-          v_cruise_kph = self._current_speed_for_initial_resume()
+        else:
+          if self._v_cruise_kph_at_brake > 0:
+            v_cruise_kph = self._v_cruise_kph_at_brake
+          elif not self._cruise_speed_initialized:
+            v_cruise_kph = self._current_speed_for_initial_resume()
+          if not CC.enabled:
+            # Dedicated RES held long with nothing saved at the brake: the fallback is still this frame's resume.
+            v_cruise_kph = self._apply_resume(ResumeTarget(v_cruise_kph))
         self._v_cruise_kph_at_brake = 0
         self._cruise_speed_initialized = True
 
