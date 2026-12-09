@@ -122,6 +122,14 @@ ROWS = [
     (60, {'speed': 0.})], held),
   ('red stop then soft hold, green, gas, release at 1 m/s: departs as before', STOPPED + [
     (20, {'soft': 1, 'plan': 'go'}), (10, {'soft': 0, 'gas': True, 'speed': 1.}), (40, {'gas': False, 'speed': 1.})], free),
+  ('a second press after a creep, while the go plan persists', STOPPED + [
+    (10, {'gas': True, 'speed': 1., 'plan': 'go'}), (1, {'gas': False, 'speed': .5}), (30, {'speed': 0.}),
+    (5, {'gas': True, 'speed': 1.}), (1, {'gas': False, 'speed': .5}), (60, {'speed': 0.})], held),
+  ('a tap during the slow-roll hold under a go plan', SLOW_APPROACH + [
+    (15, {'plan': 'go'}), (3, {'gas': True}), (1, {'gas': False}), (60, {'speed': 0.})], held),
+  ('creep, brake into soft hold, gas again under the same go plan', STOPPED + [
+    (10, {'gas': True, 'speed': 1., 'plan': 'go'}), (1, {'gas': False, 'speed': .5}), (20, {'speed': 0., 'soft': 1}),
+    (5, {'soft': 0, 'gas': True, 'speed': 1.}), (1, {'gas': False, 'speed': .5}), (60, {'speed': 0.})], held),
   # --- release below 3 m/s: restore and wait for a red the raw plan confirms
   ('r1-831 1-3 frame tap at standstill under a go plan', STOPPED + [
     (2, {'gas': True, 'speed': .4, 'plan': 'go'}), (1, {'gas': False, 'speed': .2}), (60, {'speed': 0.})], held),
@@ -137,6 +145,9 @@ ROWS = [
   ('go under the pedal, go 3 frames after release, then a real red at 29 m', APPROACH + [
     (12, {'gas': True, 'plan': 'go', 'dist': 140.}), (3, {'gas': False}), (30, {'plan': 'red', 'dist': 29.})],
    ends_stopped),
+  ('released into a go plan, then a slowing plan that is not a stop: no stop frame', [
+    (20, {'speed': 5.5, 'plan': 'red', 'dist': 40.}), (5, {'gas': True}), (5, {'gas': False, 'plan': 'go'}),
+    (30, {'plan': 'slow'})], free),
   ('r3-673 release into a path that is both go and slowing', APPROACH + [
     (5, {'gas': True}), (25, {'gas': False, 'plan': 'taper', 'dist': 70.})], ends_free),
   ('a slowing plan that is not a stop releases a stop restored at 5.5 m/s', [
