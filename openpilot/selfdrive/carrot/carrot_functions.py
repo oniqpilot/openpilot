@@ -662,6 +662,7 @@ class CarrotPlanner:
     # The filtered state lags the model by ~0.5 s, so right after a gas override it still shows the plan seen under
     # the pedal. The raw plan of this frame decides whether a red/green after a restore is current.
     raw_model_go = v[-1] > 5.0 or v[-1] > v[0] + 2.0
+    raw_model_stop = v[-1] < max(3.0, v[0] * 0.7)
     # Red-light slow-roll hold: while a red stop rolls to the line below 3 m/s, a green/off frame does not end it.
     # In a night drive log the model planned "go" 2 m before a red stop line and the car accelerated 1.4 -> 10 km/h.
     # Once stopped (e2eStopped) a green starts the car as before.
@@ -669,7 +670,7 @@ class CarrotPlanner:
     # planned "go" (green) while the car crept under the pedal at a red in the route 9 log. At speed it holds only
     # while the raw model plans a stop, so a stale filtered green cannot cancel it but a real green still does.
     stop_hold = ((self.xState == XState.e2eStop and v_ego < 3.0) or self._gas_restore_await_red
-                 or (self._gas_restored and not raw_model_go))
+                 or (self._gas_restored and raw_model_stop))
     # A restored stop hands over to a lead only near its latched point: the live model distance is the go plan
     # seen under the pedal and can reach past a lead that is beyond the stop.
     if self._gas_restored:
