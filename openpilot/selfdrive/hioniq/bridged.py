@@ -40,7 +40,10 @@ IFACE = "wlan0"
 CHECK_S = 5.0  # wlan0 address and CPU sample
 TICK_S = 1.0  # client count and status
 CPU_WINDOW_S = 30.0
-CPU_LIMIT = 0.15  # of one core
+CPU_LIMIT = 0.30  # of one core; the device has 8 and its own load average is ~12, openpilot's processes run above this daemon (nice 10)
+# Measured 2026-12-07: 5 of 5 trips in the device log came in the first full window after a boot, with no client connected
+# (startup: imports, msgq subscriptions, first bind, a device at load ~12 on 8 cores). Those seconds are not judged.
+CPU_STARTUP_GRACE_S = 60.0
 SHUTDOWN_TIMEOUT_S = 0.5  # open WebSocket handlers when a session stops
 # Launches per drive that opened the msgq subscriptions (HioniqBridgeStarts). Opening them claims a reader slot on each
 # of the queues the bridge reads; msgq never frees a slot, even after a clean exit, and once a queue's 40 are used the
@@ -118,15 +121,22 @@ def ensure_token(params: Any) -> str:
 
 
 class CpuGuard:
-  """This process's CPU time (all threads) over a sliding window of wall time, judged only once the window is full."""
+  """This process's CPU time (all threads) over a sliding window of wall time, judged only once the window is full and
+  the startup grace has passed (samples inside the grace are dropped, so the window starts clean after it)."""
 
-  def __init__(self, limit: float = CPU_LIMIT, window_s: float = CPU_WINDOW_S) -> None:
+  def __init__(self, limit: float = CPU_LIMIT, window_s: float = CPU_WINDOW_S, grace_s: float = CPU_STARTUP_GRACE_S) -> None:
     self.limit = limit
     self.window_s = window_s
+    self.grace_s = grace_s
+    self._first_wall: float | None = None
     self._samples: deque[tuple[float, float]] = deque()
 
   def usage(self, wall: float, cpu: float) -> float | None:
     """Records a sample; the share of one core used over the last window, or None before a full window."""
+    if self._first_wall is None:
+      self._first_wall = wall
+    if wall - self._first_wall < self.grace_s:
+      return None
     self._samples.append((wall, cpu))
     while len(self._samples) > 1 and self._samples[1][0] <= wall - self.window_s:
       self._samples.popleft()
@@ -381,7 +391,8 @@ def _exit_on_signal(params: Any, keep_status: Callable[[], bool]) -> None:
 
 
 def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, port: int = PORT,
-         cpu_limit: float = CPU_LIMIT, cpu_window_s: float = CPU_WINDOW_S, check_s: float = CHECK_S) -> None:
+         cpu_limit: float = CPU_LIMIT, cpu_window_s: float = CPU_WINDOW_S, check_s: float = CHECK_S,
+         cpu_grace_s: float = CPU_STARTUP_GRACE_S) -> None:
   params = Params()
   count_launch(params)  # first, so a crash anywhere after it is counted
   os.nice(10)
@@ -392,7 +403,7 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
     import aiohttp  # noqa: F401  fail here, inside the guard, not at the first bind
     from openpilot.selfdrive.hioniq.hioniq_bridge import live, server  # noqa: F401
     token = ensure_token(params)
-    bridge = Bridge(params, token, lookup=lookup, iface=iface, port=port, guard=CpuGuard(cpu_limit, cpu_window_s), check_s=check_s)
+    bridge = Bridge(params, token, lookup=lookup, iface=iface, port=port, guard=CpuGuard(cpu_limit, cpu_window_s, cpu_grace_s), check_s=check_s)
   except Exception:
     cloudlog.exception("hioniq bridge could not start; stopped until the next drive")
     failed = True
