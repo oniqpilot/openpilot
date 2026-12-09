@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -14,8 +15,34 @@ from openpilot.selfdrive.hioniq.hioniq_bridge.server import Broadcaster, token_o
 
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
-CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1"
-SERVICES = ("longitudinalPlan", "carControl", "liveCalibration")
+INTENT_TTL_MS = 1000
+CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1"
+SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan")
+
+# carrot XState values (selfdrive/carrot/carrot_functions.py). Copied, not imported: the planner module pulls in the
+# whole control stack, and this process only reads.
+X_LEAD, X_E2E_STOP, X_E2E_STOPPED, X_E2E_STOP_PREPARE = 0, 3, 5, 6
+STOP_GAP_KEY = "StopDistanceCarrot"  # cm; the planner's stopping gap behind its stop point
+STOP_ADJUST_KEY = "TrafficStopDistanceAdjust"  # cm, signed; the signal-stop obstacle offset
+STOP_GAP_DEFAULT_M = 5.5
+STOP_GAP_RANGE_M = (2.0, 12.0)
+STOP_ADJUST_RANGE_M = (-6.0, 6.0)
+STOP_PARAMS_REFRESH_NS = 5_000_000_000
+# A radar lead at or below this speed is one the car is queueing behind, not following.
+LEAD_STOPPED_MS = 1.5
+LEAD_SERVICE = "radarState"  # already a scene subscription: sampled here, never a new socket
+
+# carrotMan.desiredSource (selfdrive/carrot/deceleration_source.py) grouped by what the driver is told.
+SLOWDOWN_REASONS = {
+  "vturn": "curve", "curve": "curve", "hda_curve": "curve", "hda_ramp": "curve", "ramp": "curve", "route": "curve",
+  "section": "section", "hda_section": "section",
+  "cam": "camera", "hda": "camera", "police": "camera", "waze": "camera",
+  "bump": "bump", "hda_bump": "bump",
+  "school": "school",
+  "atc": "turn", "atc2": "turn", "turn": "turn",
+  "road": "road",
+}
+NO_LIMIT_KMH = 250
 
 
 def age_ms(now_ns: int, stamp_ns: int) -> int | None:
@@ -56,6 +83,59 @@ class CameraCalibration:
     return {"schemaVersion": 1, "ageMs": age, "status": self.status, "percent": self.percent}
 
 
+@dataclass(frozen=True)
+class Slowdown:
+  stamp_ns: int
+  reason: str
+  target_kmh: int
+
+
+@dataclass(frozen=True)
+class Intent:
+  """What the planner is about to do, for display only: a stop and its cause, or a speed cap and its cause."""
+  stamp_ns: int
+  stop: str
+  stop_reason: str
+  control: tuple[int, bool] | None
+  stop_gap_m: float
+  stop_adjust_m: float | None = None
+  slowdown: Slowdown | None = None
+
+  def to_wire(self, now_ns: int) -> dict[str, Any] | None:
+    age = age_ms(now_ns, self.stamp_ns)
+    if age is None or age >= INTENT_TTL_MS:
+      return None
+    control_age = age_ms(now_ns, self.control[0]) if self.control is not None else None
+    control = "unknown"
+    if control_age is not None and control_age < INTENT_TTL_MS:
+      control = "controlled" if self.control[1] else "uncontrolled"
+    body: dict[str, Any] = {"schemaVersion": 1, "ageMs": age, "stop": self.stop, "stopReason": self.stop_reason,
+                            "control": control, "stopGapM": round(self.stop_gap_m, 2)}
+    if self.stop_adjust_m is not None:
+      body["stopAdjustM"] = round(self.stop_adjust_m, 2)
+    if self.slowdown is not None:
+      slow_age = age_ms(now_ns, self.slowdown.stamp_ns)
+      if slow_age is not None and slow_age < INTENT_TTL_MS:
+        body["slowdown"] = {"reason": self.slowdown.reason, "targetKmh": self.slowdown.target_kmh, "ageMs": slow_age}
+    return body
+
+
+def slowdown_reason(source: str) -> str | None:
+  base = source.strip().lower()
+  for suffix in (":v", ":n", ":c"):
+    base = base.removesuffix(suffix)
+  return SLOWDOWN_REASONS.get(base)
+
+
+def read_param_m(params_dir: Path, key: str, bounds: tuple[float, float]) -> float | None:
+  """A centimetre setting in metres, read-only from its Params file; None when missing or out of [bounds]."""
+  try:
+    value = float((params_dir / key).read_text().strip()) / 100.0
+  except (OSError, ValueError):
+    return None
+  return value if bounds[0] <= value <= bounds[1] else None
+
+
 class DiagnosticBus(CerealBus):
   """Own the extra conflated sockets alongside the other shared bus subscriptions."""
 
@@ -72,9 +152,12 @@ class DiagnosticBus(CerealBus):
 
 
 class Diagnostics:
-  def __init__(self, bus):
+  def __init__(self, bus, params_dir: Path | None = None):
     self.bus = bus
     self.samples: dict[str, Any] = {}
+    self.params_dir = params_dir
+    self._stop_params: tuple[float, float | None] = (STOP_GAP_DEFAULT_M, None)
+    self._stop_params_read_at: int | None = None
 
   def receive(self) -> list[Any]:
     scene_events = []
@@ -82,6 +165,8 @@ class Diagnostics:
     now_ns = time.monotonic_ns()
     for event in events:
       service = event.which()
+      if service == LEAD_SERVICE and 0 < event.logMonoTime <= now_ns:
+        self.samples[service] = event
       if service not in SERVICES:
         scene_events.append(event)
         continue
@@ -102,11 +187,54 @@ class Diagnostics:
     # The published observation is group-level evidence. The stop flag is the planner's
     # red stop intent, which can outlive a confirmed observation.
     color = {1: "red", 2: "green", 3: "mixed"}.get(plan.signalObservationColor, "unknown")
+    return PlannerSignal(event.logMonoTime, color, plan.trafficState == 1, self._control(tick_ns))
+
+  def _control(self, tick_ns: int) -> tuple[int, bool] | None:
     control = self.samples.get("carControl")
-    authority = None
     if control is not None and control.valid and age_ms(tick_ns, control.logMonoTime) is not None:
-      authority = (control.logMonoTime, bool(control.carControl.longActive))
-    return PlannerSignal(event.logMonoTime, color, plan.trafficState == 1, authority)
+      return control.logMonoTime, bool(control.carControl.longActive)
+    return None
+
+  def stop_params(self, tick_ns: int) -> tuple[float, float | None]:
+    """(stopping gap, signal-stop adjust) in metres, re-read from Params at most every few seconds."""
+    read_at = self._stop_params_read_at
+    if self.params_dir is not None and (read_at is None or tick_ns - read_at >= STOP_PARAMS_REFRESH_NS):
+      gap = read_param_m(self.params_dir, STOP_GAP_KEY, STOP_GAP_RANGE_M)
+      self._stop_params = (STOP_GAP_DEFAULT_M if gap is None else gap,
+                           read_param_m(self.params_dir, STOP_ADJUST_KEY, STOP_ADJUST_RANGE_M))
+      self._stop_params_read_at = tick_ns
+    return self._stop_params
+
+  def _lead_stopped(self, tick_ns: int) -> bool:
+    radar = self.samples.get(LEAD_SERVICE)
+    if radar is None or not radar.valid or age_ms(tick_ns, radar.logMonoTime) is None:
+      return False
+    if age_ms(tick_ns, radar.logMonoTime) >= INTENT_TTL_MS:
+      return False
+    lead = radar.radarState.leadOne
+    return bool(lead.status) and lead.vLead <= LEAD_STOPPED_MS
+
+  def intent(self, tick_ns: int) -> Intent | None:
+    event = self.samples.get("longitudinalPlan")
+    if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
+      return None
+    plan = event.longitudinalPlan
+    stop, reason = "none", "none"
+    if plan.xState == X_E2E_STOPPED:
+      stop, reason = "stopped", "model"
+    elif plan.xState in (X_E2E_STOP, X_E2E_STOP_PREPARE):
+      stop, reason = "stopping", "model"
+    elif plan.xState == X_LEAD and plan.hasLead and self._lead_stopped(tick_ns):
+      stop, reason = "stopping", "lead"
+    slowdown = None
+    carrot = self.samples.get("carrotMan")
+    if carrot is not None and carrot.valid and age_ms(tick_ns, carrot.logMonoTime) is not None:
+      target = int(carrot.carrotMan.desiredSpeed)
+      category = slowdown_reason(str(carrot.carrotMan.desiredSource))
+      if category is not None and 0 < target < NO_LIMIT_KMH:
+        slowdown = Slowdown(carrot.logMonoTime, category, target)
+    gap, adjust = self.stop_params(tick_ns)
+    return Intent(event.logMonoTime, stop, reason, self._control(tick_ns), gap, adjust, slowdown)
 
   def calibration(self, tick_ns: int) -> CameraCalibration | None:
     event = self.samples.get("liveCalibration")
@@ -123,6 +251,7 @@ class Diagnostics:
 class DiagnosticFrame(SceneFrame):
   planner_signal: PlannerSignal | None = None
   camera_calibration: CameraCalibration | None = None
+  intent: Intent | None = None
   protocol: int = 1
 
   def to_json(self) -> str:
@@ -132,7 +261,8 @@ class DiagnosticFrame(SceneFrame):
     body = json.loads(base)
     body["version"] = 2
     now = time.monotonic_ns()
-    for key, diagnostic in (("plannerSignal", self.planner_signal), ("cameraCalibration", self.camera_calibration)):
+    for key, diagnostic in (("plannerSignal", self.planner_signal), ("cameraCalibration", self.camera_calibration),
+                            ("intent", self.intent)):
       if diagnostic is not None and (value := diagnostic.to_wire(now)) is not None:
         body[key] = value
     return json.dumps(body, allow_nan=False, separators=(",", ":"))
@@ -143,7 +273,7 @@ class DiagnosticSource(LiveSource):
     self.diagnostics: Diagnostics
 
     def make_bus(addr):
-      self.diagnostics = Diagnostics(bus(addr))
+      self.diagnostics = Diagnostics(bus(addr), params_dir)
       return self.diagnostics
 
     super().__init__(bus=make_bus, params_dir=params_dir)
@@ -154,6 +284,7 @@ class DiagnosticSource(LiveSource):
         **{field.name: getattr(frame, field.name) for field in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
+        intent=self.diagnostics.intent(tick_ns),
       ), tick_ns
 
 
