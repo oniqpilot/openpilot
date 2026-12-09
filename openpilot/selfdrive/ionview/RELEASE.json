@@ -1,21 +1,19 @@
 {
-  "version": "2026.12.7",
+  "version": "2026.12.8",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "왼쪽으로 차선을 바꿀 때 「우측」 경고가 뜨던 문제를 고쳤어요. 이제 깜빡이 방향대로 경고해요.",
-    "끼어들기 소리는 끼어든 차가 빠르게 가까워질 때만 울려요. 화면 표시는 그대로예요.",
-    "오토홀드 때문에 크루즈가 안 켜지면 한국어로 알려 주고, 가속 페달을 살짝 밟은 뒤 켜라고 안내해요.",
-    "내리막에서 갑자기 빨라지지 않게 가속을 줄이고, 40 km/h 아래에서는 앞길에 맞는 속도로 달려요. 「가속도설정 1」 기본값을 160으로 낮췄어요. 이미 200으로 저장돼 있으면 직접 바꿔 주세요.",
-    "주행 중 기기 연결 화면을 열 때 「즉시 차량을 직접 제어하세요」 경고가 잠깐 뜨던 문제를 고쳤어요. 아직 실제 주행에서는 확인하지 못했어요.",
-    "홈 화면 로고를 오른쪽 아래로 옮기고 화면 순서를 알림-홈-시계로 바꿨어요. 하이오닉 연결은 기능 설정 맨 위에 있어요."
+    "고속도로 추월 보조를 새로 넣었어요. 기본은 꺼져 있고, 설정에서 「깜빡이 시험」을 통과하기 전에는 켤 수 없어요. 켜기 전까지 주행은 달라지지 않아요.",
+    "뒤에서 다가오는 차를 화면에 표시하고, 추월 알림음을 넣었어요.",
+    "30 km/h 아래 저속에서 RES/+를 짧게 누르면 저장해 둔 속도로 다시 켜지도록 고쳤어요. 정차 중 재개도 유지돼요.",
+    "정지선 앞에서 가속 페달을 살짝 밟았다 떼도 다시 그 자리에 서요. 시속 11 km(초속 3 m) 아래에서만 해당하고, 그보다 빠를 때는 전과 같아요.",
+    "시동을 건 지 31초쯤 지나면 하이오닉 연결이 멈추던 문제를 고쳤어요. 시작 후 60초는 CPU 감시를 쉬어요. 실제 주행에서는 아직 확인하지 못했어요."
   ],
   "notes_en": [
-    "Fixed a \"right\" warning appearing when changing lanes to the left. The warning now follows the turn-signal side.",
-    "The cut-in sound now plays only when the car cutting in is closing in fast. The on-screen marker is unchanged.",
-    "When Auto Hold blocks engaging, the alert explains it and tells you to press the gas pedal lightly, then engage.",
-    "Acceleration is limited downhill, and below 40 km/h speed follows the road ahead. The AccelSet1 default is now 160. If 200 is already saved, change it yourself.",
-    "Fixed a brief \"take control immediately\" warning when opening the device-connection screen while driving. Not yet confirmed on a real drive.",
-    "The home-screen logo moved to the bottom right and pages now go alerts, home, clock. Hioniq connection is the first item in feature settings."
+    "Added highway overtake assist. It is OFF by default and cannot be turned on until you pass the \"turn-signal test\" in settings. Driving is unchanged until you turn it on.",
+    "Cars approaching from behind are now shown on screen, and there is an overtake alert sound.",
+    "Below 30 km/h, a short press of RES/+ now resumes the saved speed. Resuming from a stop is kept.",
+    "Tapping the gas pedal briefly at a stop line now lets the car stop at the line again. Only below about 11 km/h (3 m/s); above that it behaves as before.",
+    "Fixed Hioniq connection stopping about 31 seconds after start. CPU monitoring now waits 60 seconds after start. Not yet confirmed on a real drive."
   ]
 }
