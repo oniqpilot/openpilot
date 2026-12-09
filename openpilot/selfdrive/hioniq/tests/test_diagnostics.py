@@ -218,6 +218,9 @@ def radar(stamp, status=True, v_lead=0.0, valid=True):
   ({"xState": 0, "hasLead": True}, {"v_lead": 0.0, "status": False}, "none", "none"),
   ({"xState": 0, "hasLead": True}, {"v_lead": 0.0, "valid": False}, "none", "none"),
   ({"xState": 0, "hasLead": True}, {"v_lead": 0.0, "age_ms": 1000}, "none", "none"),
+  # the scene drops radar older than live.LIMITS_NS (0.5 s); so does the lead stop
+  ({"xState": 0, "hasLead": True}, {"v_lead": 0.0, "age_ms": 480}, "stopping", "lead"),
+  ({"xState": 0, "hasLead": True}, {"v_lead": 0.0, "age_ms": 750}, "none", "none"),
   ({"xState": 0, "hasLead": True}, None, "none", "none"),
   ({"xState": 0}, {"v_lead": 0.0}, "none", "none"),
   ({"xState": 2, "hasLead": True}, {"v_lead": 0.0}, "none", "none"),
@@ -242,6 +245,12 @@ def test_intent_stop_state_and_reason(tmp_path, plan, lead, stop, reason):
   ("section", 100, {"reason": "section", "targetKmh": 100}),
   ("cam", 50, {"reason": "camera", "targetKmh": 50}),
   ("road", 60, {"reason": "road", "targetKmh": 60}),
+  ("bump", 30, {"reason": "bump", "targetKmh": 30}),
+  ("hda_bump:n", 30, {"reason": "bump", "targetKmh": 30}),
+  ("school", 30, {"reason": "school", "targetKmh": 30}),
+  ("atc", 40, {"reason": "turn", "targetKmh": 40}),
+  ("atc2", 35, {"reason": "turn", "targetKmh": 35}),
+  ("turn:c", 25, {"reason": "turn", "targetKmh": 25}),
   ("atc", 250, None),
   ("road", 0, None),
   ("gas", 70, None),
@@ -295,6 +304,35 @@ def test_intent_stop_params_are_reread_at_most_every_five_seconds(tmp_path):
   (tmp_path / "TrafficStopDistanceAdjust").write_text("-150")
   assert state.stop_params(now + 4_000_000_000) == (6.0, None)
   assert state.stop_params(now + 5_000_000_000) == (7.0, -1.5)
+
+
+@pytest.mark.parametrize("plan, hold, age_ms, stop, reason", [
+  ({"xState": 5}, 1, 30, "stopped", "hold"),
+  ({"xState": 5}, 2, 30, "stopped", "hold"),
+  ({"xState": 5}, 0, 30, "stopped", "model"),
+  # a carState the scene no longer uses (over 1 s) says nothing about the hold
+  ({"xState": 5}, 1, 1100, "stopped", "model"),
+  # soft hold only renames a standstill; a planned approach stays the model's
+  ({"xState": 3}, 1, 30, "stopping", "model"),
+])
+def test_intent_soft_hold_is_not_a_model_stop(tmp_path, plan, hold, age_ms, stop, reason):
+  now = time.monotonic_ns()
+  state = intent_state(tmp_path, event("longitudinalPlan", now - 50_000_000, **plan),
+                       event("carState", now - age_ms * 1_000_000, softHoldActive=hold))
+  wire = state.intent(now).to_wire(now)
+  assert (wire["stop"], wire["stopReason"]) == (stop, reason)
+
+
+def test_live_source_reads_stop_params_from_its_params_dir(tmp_path, monkeypatch):
+  monkeypatch.setattr(live, "read_car_params", lambda _: None)
+  (tmp_path / "StopDistanceCarrot").write_text("700")
+  (tmp_path / "TrafficStopDistanceAdjust").write_text("-200")
+  now = time.monotonic_ns()
+  plan = event("longitudinalPlan", now, xState=3)
+  source = DiagnosticSource(bus=lambda _: SimpleNamespace(receive=lambda: [plan]), params_dir=tmp_path)
+  source._bus(source.addr).receive()
+  wire = source.diagnostics.intent(now).to_wire(now)
+  assert (wire["stopGapM"], wire["stopAdjustM"]) == (7.0, -2.0)
 
 
 def test_radar_samples_still_reach_the_scene(tmp_path):

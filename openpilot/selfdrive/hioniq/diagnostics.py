@@ -10,7 +10,7 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
-from openpilot.selfdrive.hioniq.hioniq_bridge.live import CerealBus, LiveSource
+from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, CerealBus, LiveSource
 from openpilot.selfdrive.hioniq.hioniq_bridge.server import Broadcaster, token_ok
 
 SIGNAL_TTL_MS = 1000
@@ -31,6 +31,8 @@ STOP_PARAMS_REFRESH_NS = 5_000_000_000
 # A radar lead at or below this speed is one the car is queueing behind, not following.
 LEAD_STOPPED_MS = 1.5
 LEAD_SERVICE = "radarState"  # already a scene subscription: sampled here, never a new socket
+CAR_SERVICE = "carState"  # likewise; its softHoldActive is the driver's hold, which the planner also shows as e2eStopped
+SAMPLED = (LEAD_SERVICE, CAR_SERVICE)
 
 # carrotMan.desiredSource (selfdrive/carrot/deceleration_source.py) grouped by what the driver is told.
 SLOWDOWN_REASONS = {
@@ -165,7 +167,7 @@ class Diagnostics:
     now_ns = time.monotonic_ns()
     for event in events:
       service = event.which()
-      if service == LEAD_SERVICE and 0 < event.logMonoTime <= now_ns:
+      if service in SAMPLED and 0 < event.logMonoTime <= now_ns:
         self.samples[service] = event
       if service not in SERVICES:
         scene_events.append(event)
@@ -205,14 +207,23 @@ class Diagnostics:
       self._stop_params_read_at = tick_ns
     return self._stop_params
 
+  def _scene_sample(self, service: str, tick_ns: int) -> Any | None:
+    """A sampled scene service's latest message while the scene itself would still use it (live.LIMITS_NS)."""
+    event = self.samples.get(service)
+    if event is None or not event.valid or not 0 < event.logMonoTime <= tick_ns:
+      return None
+    return event if tick_ns - event.logMonoTime <= LIMITS_NS[service] else None
+
   def _lead_stopped(self, tick_ns: int) -> bool:
-    radar = self.samples.get(LEAD_SERVICE)
-    if radar is None or not radar.valid or age_ms(tick_ns, radar.logMonoTime) is None:
-      return False
-    if age_ms(tick_ns, radar.logMonoTime) >= INTENT_TTL_MS:
+    radar = self._scene_sample(LEAD_SERVICE, tick_ns)
+    if radar is None:
       return False
     lead = radar.radarState.leadOne
     return bool(lead.status) and lead.vLead <= LEAD_STOPPED_MS
+
+  def _soft_hold(self, tick_ns: int) -> bool:
+    car = self._scene_sample(CAR_SERVICE, tick_ns)
+    return car is not None and car.carState.softHoldActive > 0
 
   def intent(self, tick_ns: int) -> Intent | None:
     event = self.samples.get("longitudinalPlan")
@@ -220,8 +231,10 @@ class Diagnostics:
       return None
     plan = event.longitudinalPlan
     stop, reason = "none", "none"
+    # The planner's explicit user stop (user_stop_distance) also drives e2eStop/e2eStopped, but nothing sets it on the
+    # device today, so it cannot be told apart here and would read as "model".
     if plan.xState == X_E2E_STOPPED:
-      stop, reason = "stopped", "model"
+      stop, reason = "stopped", "hold" if self._soft_hold(tick_ns) else "model"
     elif plan.xState in (X_E2E_STOP, X_E2E_STOP_PREPARE):
       stop, reason = "stopping", "model"
     elif plan.xState == X_LEAD and plan.hasLead and self._lead_stopped(tick_ns):
