@@ -305,3 +305,30 @@ def test_after_a_creep_a_lead_beyond_the_line_does_not_take_over_at_standstill()
   sm['radarState'].leadOne = NS(status=True, dRel=1.5, vLead=0.)  # a lead at the latched point still hands over
   run(p, sm, n=3)
   assert p.xState.name == 'lead'
+
+
+# Review r3 (signal-stop-fix-r3.md)
+
+def test_a_current_go_plan_releases_a_stop_restored_at_speed_even_if_it_also_slows():
+  # r3 :673 — a path tapering 10 -> 6 m/s is both "go" (> 5 m/s) and "slower than 0.7 x now"; go must win
+  p, sm = planner(), red_scene()
+  run(p, sm)
+  run(p, sm, n=5, gas=True)
+  set_distance(sm, 70.)
+  sm['modelV2'].position.y = [6.*i/32 for i in range(33)]
+  sm['modelV2'].velocity.x = [10.] + [10. - 4.*i/31 for i in range(32)]
+  run(p, sm, n=25, gas=False)
+  assert p.xState.name == 'e2eCruise' and p.stop_dist >= 300.
+
+
+def test_a_lead_past_a_nearer_current_red_does_not_take_over_a_restored_stop():
+  # r3 :678 — the latched point (~37 m) is beyond a newly confirmed red (20 m); a lead at 28 m is past that red
+  p, sm = planner(), red_scene(speed=2.)
+  run(p, sm)
+  assert p.xState.name == 'e2eStop'
+  set_distance(sm, 20.)
+  run(p, sm, n=30, gas=True)
+  sm['radarState'].leadOne = NS(status=True, dRel=28., vLead=2.)
+  states = run(p, sm, n=40, gas=False)
+  assert 'lead' not in states and p.xState.name == 'e2eStop'
+  assert p.stop_dist < 25.

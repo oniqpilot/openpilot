@@ -662,7 +662,8 @@ class CarrotPlanner:
     # The filtered state lags the model by ~0.5 s, so right after a gas override it still shows the plan seen under
     # the pedal. The raw plan of this frame decides whether a red/green after a restore is current.
     raw_model_go = v[-1] > 5.0 or v[-1] > v[0] + 2.0
-    raw_model_stop = v[-1] < max(3.0, v[0] * 0.7)
+    # One path can meet both speed tests (10 -> 6 m/s); a go plan wins so a restored stop never outlasts a green.
+    raw_model_stop = not raw_model_go and v[-1] < max(3.0, v[0] * 0.7)
     # Red-light slow-roll hold: while a red stop rolls to the line below 3 m/s, a green/off frame does not end it.
     # In a night drive log the model planned "go" 2 m before a red stop line and the car accelerated 1.4 -> 10 km/h.
     # Once stopped (e2eStopped) a green starts the car as before.
@@ -671,11 +672,14 @@ class CarrotPlanner:
     # while the raw model plans a stop, so a stale filtered green cannot cancel it but a real green still does.
     stop_hold = ((self.xState == XState.e2eStop and v_ego < 3.0) or self._gas_restore_await_red
                  or (self._gas_restored and raw_model_stop))
-    # A restored stop hands over to a lead only near its latched point: the live model distance is the go plan
-    # seen under the pedal and can reach past a lead that is beyond the stop.
+    # A restored stop hands over to a lead only near its stop point: the latched point, or a nearer red the model
+    # confirms now. The live model distance alone can be the go plan seen under the pedal, past a lead beyond the stop.
     if self._gas_restored:
+      stop_ref = self.actual_stop_distance
+      if self.trafficState == TrafficState.red and raw_model_stop and np.isfinite(stop_model_x_raw):
+        stop_ref = min(stop_ref, stop_model_x_raw)
       stop_lead = (lead_detected and np.isfinite(radarstate.leadOne.dRel) and radarstate.leadOne.dRel > 0
-                   and (radarstate.leadOne.dRel - self.actual_stop_distance) < 2.0)
+                   and (radarstate.leadOne.dRel - stop_ref) < 2.0)
     else:
       stop_lead = lead_in_stop_range
 
