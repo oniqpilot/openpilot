@@ -2525,6 +2525,12 @@ msgstr "날짜 표시"
 msgid "Show the date and weekday on the flip clock"
 msgstr "플립 시계에 날짜와 요일을 표시합니다"
 
+msgid "Blinker turn assist"
+msgstr "깜빡이 회전 보조"
+
+msgid "Steers intersection turns when you signal at low speed"
+msgstr "저속에서 깜빡이를 켜면 교차로 회전을 함께 꺾습니다"
+
 msgid "Sun"
 msgstr "일요일"
 

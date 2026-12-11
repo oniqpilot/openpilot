@@ -1586,6 +1586,12 @@ msgstr ""
 msgid "Show the date and weekday on the flip clock"
 msgstr ""
 
+msgid "Blinker turn assist"
+msgstr ""
+
+msgid "Steers intersection turns when you signal at low speed"
+msgstr ""
+
 msgid "Sun"
 msgstr ""
 
