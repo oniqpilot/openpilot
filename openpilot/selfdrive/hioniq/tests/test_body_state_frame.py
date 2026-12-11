@@ -45,7 +45,7 @@ def test_locked_closed_car_with_low_beams():
 def test_unlocked_with_a_rear_door_and_the_tailgate_open():
   wire = _wire((0x411, REAR_RIGHT_DOOR_411), (0x3A6, TAILGATE_OPEN_3A6))
   assert wire["car"]["locked"] is False
-  assert wire["car"]["doorOpen"] is True
+  assert wire["car"]["doorOpen"] is False  # the driver's door only (carState.doorOpen); the app's P scene swings it
   assert wire["carDoors"]["rearRight"] is True and wire["carDoors"]["tailgate"] is True
   assert "headlights" not in wire["car"]
 

@@ -471,20 +471,17 @@ def body_status(car_state: Any) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v is not None}
 
 
-def body_doors(car_state: Any) -> tuple[CarDoors | None, bool | None]:
-    """The panels from carState.bodyState and whether any of the four doors is open; (None, None) while the car says
-    nothing about them."""
+def body_doors(car_state: Any) -> CarDoors | None:
+    """The panels from carState.bodyState; None while the car says nothing about them."""
     body = getattr(car_state, "bodyState", None)
     if body is None:
-        return None, None
+        return None
     doors = CarDoors(
         frontLeft=_flag(body, "frontLeftDoorOpen"), frontRight=_flag(body, "frontRightDoorOpen"),
         rearLeft=_flag(body, "rearLeftDoorOpen"), rearRight=_flag(body, "rearRightDoorOpen"),
         tailgate=_flag(body, "trunkOpen"),
     )
-    side = (doors.frontLeft, doors.frontRight, doors.rearLeft, doors.rearRight)
-    any_open = None if all(v is None for v in side) else any(v is True for v in side)
-    return (doors if doors.to_wire() else None), any_open
+    return doors if doors.to_wire() else None
 
 
 def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> CarStatus:
@@ -512,8 +509,8 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
         reverseLights=None if gear == "unknown" else gear == "reverse",
         leftBlindspot=bool(car_state.leftBlindspot) if reads_blindspot else None,
         rightBlindspot=bool(car_state.rightBlindspot) if reads_blindspot else None,
-        # carState.doorOpen is the driver's door; the body state's panels make it any of the four doors (not the tailgate).
-        doorOpen=bool(car_state.doorOpen) or body_doors(car_state)[1] is True if reads_door_belt else None,
+        # The driver's door only (the app's P scene swings the driver door on it); the other doors go in carDoors.
+        doorOpen=bool(car_state.doorOpen) if reads_door_belt else None,
         seatbeltUnlatched=bool(car_state.seatbeltUnlatched) if reads_door_belt else None,
         fuelGauge=round(gauge, 3) if gauge is not None and 0.0 <= gauge <= 1.0 else None,
         steeringAngleDeg=_steering_angle(car_state),
@@ -609,7 +606,7 @@ def build_frame(
         leads=leads,
         cars=tuple(tag_classes(lead_cars + track_cars, ccnc_reading(latest.can.get(CCNC_ADDRESS)), can_ns, _same_track)),
         car=_car_status(latest.carState, latest.carParams, now_ns),
-        carDoors=body_doors(latest.carState)[0],
+        carDoors=body_doors(latest.carState),
         nav=build_nav(latest.carrotNavi, latest.navInstruction, _finite(latest.carState.speedLimit)),
         laneChange=_lane_change(model),
         overtake=_overtake(model),
