@@ -45,7 +45,7 @@ def frames(rows=None, *, right_std=None, mirror=False, gas=None):
 
 def run(cap=None, **kw):
   cap = cap or TurnSpeedCap(DT)
-  return [(t, car.vEgo, cap.update(model, car, DECEL)) for t, model, car in frames(**kw)]
+  return [(t, car.vEgo, cap.update(model, car, DECEL, float(t))) for t, model, car in frames(**kw)]
 
 
 def test_2059_right_turn_is_held_to_11_kph_for_the_episode():
@@ -65,9 +65,11 @@ def test_2059_right_turn_is_held_to_11_kph_for_the_episode():
 
 
 def test_limit_comes_down_at_the_decel_rate_and_never_rises():
-  limits = [lim for _, _, lim in run() if lim is not None]
-  assert all(b <= a + 1e-9 for a, b in zip(limits, limits[1:], strict=False))
-  assert all(a - b <= DECEL * DT + 1e-9 for a, b in zip(limits, limits[1:], strict=False))
+  # The fixture keeps the logged frame times (30-70 ms apart); each step drops by the rate times the real gap.
+  capped = [(float(t), lim) for t, _, lim in run() if lim is not None]
+  pairs = list(zip(capped, capped[1:], strict=False))
+  assert all(b <= a + 1e-9 for (_, a), (_, b) in pairs)
+  assert all(a - b <= DECEL * (tb - ta) + 1e-9 for (ta, a), (tb, b) in pairs)
 
 
 def test_starting_fast_comes_down_gently():
@@ -87,7 +89,7 @@ def test_unknown_latches_for_the_rest_of_the_episode():
   # 20:59 dips back under 1.0 m several times (02.74-03.25, 12.0-12.5); the cap holds.
   cap = TurnSpeedCap(DT)
   for t, model, car in frames():
-    lim = cap.update(model, car, DECEL)
+    lim = cap.update(model, car, DECEL, float(t))
     if "02.55" <= t <= "12.65":
       assert lim is not None, t
 
@@ -97,7 +99,7 @@ def test_missing_edge_output_counts_as_unknown():
   cap, limits = TurnSpeedCap(DT), {}
   for t, model, car in frames():
     model.roadEdgeStds = []
-    limits[t] = cap.update(model, car, DECEL)
+    limits[t] = cap.update(model, car, DECEL, float(t))
   assert limits["02.50"] is not None and limits["12.65"] is not None and limits["12.70"] is None
 
 
@@ -168,10 +170,11 @@ def groups(node):
 
 
 # Planner: the production update() up to the MPC (test_low_speed_limits harness), 20:59 at 17 km/h mid-turn.
-def planner_turn(n, **kw):
+def planner_turn(n, start=0., **kw):
+  """n planner updates 50 ms apart from start (s)."""
   cap = kw.pop("turn_speed_cap", None) or TurnSpeedCap(DT)
   args = {"v_ego": 17 * KPH, "desire": log.Desire.turnRight, "right_edge_std": 2.3, "steering_angle": -80.} | kw
-  return [run_planner_until_mpc([], 0., turn_speed_cap=cap, **args) for _ in range(n)]
+  return [run_planner_until_mpc([], 0., turn_speed_cap=cap, now=start + i * DT, **args) for i in range(n)]
 
 
 @pytest.mark.parametrize("mode", ["acc", "blended"])
@@ -203,3 +206,37 @@ def test_planner_never_raises_a_lower_target():
 
 def test_planner_without_a_valid_model_is_not_capped():
   assert planner_turn(40, invalid={"modelV2"})[-1].v_cruise_kph == 62.
+
+
+@pytest.mark.parametrize("invalid", [{"invalid": {"modelV2"}}, {"stale": {"modelV2"}}], ids=["invalid", "stale"])
+def test_planner_lost_model_resets_the_turn(invalid):
+  # Latched mid-turn, then the model drops out: the next turn (same side, edge known now) must not inherit the latch.
+  cap = TurnSpeedCap(DT)
+  assert planner_turn(10, turn_speed_cap=cap)[-1].v_cruise_kph < 17
+  planner_turn(1, start=0.5, turn_speed_cap=cap, **invalid)
+  assert (cap.limit, cap.edge_unknown, cap.episode.side) == (None, False, 0)
+  assert planner_turn(10, start=0.55, turn_speed_cap=cap, right_edge_std=0.6)[-1].v_cruise_kph == pytest.approx(30.)
+
+
+def ramp(hz, seconds, v=30 * KPH, start=0.):
+  """The limit after `seconds` of updates at `hz` (right turn, edge unknown, constant speed)."""
+  cap = TurnSpeedCap(DT)
+  model = SimpleNamespace(meta=SimpleNamespace(desire=log.Desire.turnRight), roadEdgeStds=[0.5, 2.3])
+  car = SimpleNamespace(steeringAngleDeg=-80., steeringTorque=0., vEgo=v, gasPressed=False)
+  n = round(seconds * hz)
+  return [cap.update(model, car, DECEL, start + k / hz) for k in range(n + 1)][-1]
+
+
+@pytest.mark.parametrize("hz", [15, 20])
+def test_ramp_decelerates_at_the_rate_whatever_the_update_rate(hz):
+  # 1 s of updates (the first one steps the nominal 50 ms): the same drop at 15 Hz as at 20 Hz.
+  assert ramp(hz, 1.) == pytest.approx(30 * KPH - DECEL * (DT + 1.))
+
+
+def test_ramp_step_is_clamped_after_a_stall():
+  cap = TurnSpeedCap(DT)
+  model = SimpleNamespace(meta=SimpleNamespace(desire=log.Desire.turnRight), roadEdgeStds=[0.5, 2.3])
+  car = SimpleNamespace(steeringAngleDeg=-80., steeringTorque=0., vEgo=30 * KPH, gasPressed=False)
+  first = cap.update(model, car, DECEL, 100.)
+  assert cap.update(model, car, DECEL, 102.) == pytest.approx(first - DECEL * tsc.MAX_STEP_S)
+  assert cap.update(model, car, DECEL, 101.) == pytest.approx(first - DECEL * tsc.MAX_STEP_S)  # clock going back: no step

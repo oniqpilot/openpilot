@@ -53,8 +53,9 @@ def test_invalid_pitch_keeps_the_ceiling(pitch):
 class Messages(dict):
   # SubMaster stand-in: every service valid and alive unless listed in invalid or stale. Its frequency check fails
   # (a 15 Hz model) when low_freq is set; the planner must not depend on it.
-  def __init__(self, data, invalid=(), stale=(), low_freq=False):
+  def __init__(self, data, invalid=(), stale=(), low_freq=False, now=0.):
     super().__init__(data)
+    self.logMonoTime = dict.fromkeys(data, int(now * 1e9))
     self.valid = {service: service not in invalid for service in data}
     self.alive = {service: service not in stale for service in data}
     self.low_freq = low_freq
@@ -66,7 +67,7 @@ class Messages(dict):
 def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None,
                           mode='acc', carrot_v_cruise=None, invalid=(), stale=(), low_freq=False,
                           desire=log.Desire.none, right_edge_std=0.5, steering_angle=0., gas_pressed=False,
-                          turn_speed_cap=None):
+                          turn_speed_cap=None, now=0.):
   # Execute the production update() up to the MPC limits, as test_turn_accel does.
   path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -90,7 +91,7 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
                                     steeringAngleDeg=steering_angle, steeringTorque=0.),
         'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
         'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)},
-                invalid, stale, low_freq)
+                invalid, stale, low_freq, now)
   carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
                            v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
                            get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,

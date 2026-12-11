@@ -207,11 +207,14 @@ class LongitudinalPlanner:
     # Right blinker turn with the right road edge unknown (BlinkerTurnSpeedCap): both modes. The acc MPC reads
     # carrot.v_cruise, blended reads v_cruise.
     if model_ok:
-      v_cruise_turn = self.turn_speed_cap.update(sm['modelV2'], sm['carState'], carrot.autoNaviSpeedDecelRate)
+      v_cruise_turn = self.turn_speed_cap.update(sm['modelV2'], sm['carState'], carrot.autoNaviSpeedDecelRate,
+                                                 sm.logMonoTime['carState'] * 1e-9)
       if v_cruise_turn is not None and v_cruise_turn < v_cruise:
         self.v_cruise_kph *= v_cruise_turn / v_cruise
         v_cruise = v_cruise_turn
         carrot.v_cruise = min(carrot.v_cruise, v_cruise)
+    else:
+      self.turn_speed_cap.reset()  # a turn seen after the model comes back starts fresh, without the old latch or limit
 
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
 

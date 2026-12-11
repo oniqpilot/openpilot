@@ -19,6 +19,9 @@ TURN_SPEED_CAP_KPH = 11.
 # alpha = 1 - std). A marked road reads 0.7-1.0; unmarked intersection right turns 1.6-3.8 (p10-median).
 ROAD_EDGE_UNKNOWN_STD = 1.0
 RIGHT = -1  # turn_side(turnRight)
+# The ramp steps by the real time between updates (the planner runs on radar/liveTracks at about 20 Hz, the model can
+# be 15 Hz), clamped so a stall does not drop the limit in one step.
+MAX_STEP_S = 0.2
 
 
 def blinker_turn_speed_cap_enabled(params) -> bool:
@@ -32,18 +35,27 @@ class TurnSpeedCap:
   "Unknown" latches for the rest of the episode, so a short dip of the std mid-turn does not speed the car back up.
   The limit starts at the current speed when it engages (also again after the driver lets go of the accelerator) and
   comes down to TURN_SPEED_CAP_KPH at decel_rate (carrot's AutoNaviSpeedDecelRate, the existing rate for slowing to a
-  lower speed target). It only ever lowers the cruise target, and is off while the accelerator is pressed.
+  lower speed target) over the real time between updates. It only ever lowers the cruise target, and is off while the
+  accelerator is pressed.
   """
 
   def __init__(self, dt: float):
     self.dt = dt
     self.enabled = BLINKER_TURN_SPEED_CAP_DEFAULT
     self.episode = TurnEpisode(dt)
+    self.reset()
+
+  def reset(self):
+    """Forget the episode, the latch and the limit (the model went invalid or stale): the next turn starts fresh."""
+    self.episode.reset()
     self.edge_unknown = False
     self.limit = None  # m/s while capping, else None
+    self.last_t = None
 
-  def update(self, model, car_state, decel_rate: float):
-    """Returns the speed limit in m/s, or None. One call per modelV2 frame."""
+  def update(self, model, car_state, decel_rate: float, now: float):
+    """Returns the speed limit in m/s, or None. now: monotonic time in s (the planner passes carState logMonoTime)."""
+    step = self.dt if self.last_t is None else min(max(now - self.last_t, 0.), MAX_STEP_S)
+    self.last_t = now
     self.episode.update(turn_side(model.meta.desire), car_state.steeringAngleDeg, car_state.steeringTorque)
     if self.episode.side != RIGHT:
       self.edge_unknown = False
@@ -55,5 +67,5 @@ class TurnSpeedCap:
       return None
     cap = TURN_SPEED_CAP_KPH * CV.KPH_TO_MS
     start = car_state.vEgo if self.limit is None else self.limit
-    self.limit = max(cap, start - max(decel_rate, 0.) * self.dt)
+    self.limit = max(cap, start - max(decel_rate, 0.) * step)
     return self.limit
