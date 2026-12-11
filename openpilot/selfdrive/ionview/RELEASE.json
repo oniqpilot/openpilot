@@ -6,6 +6,7 @@
     "신호등 감지기가 꺼져 있을 때 카드가 「미확인」 회색으로 남던 것을 「꺼짐」으로 구분해 보여줘요.",
     "신호 보조 설정에 「3: 표시만」을 넣었어요. 인식과 표시만 하고 알림 · 출발 제한 · 감속은 하지 않아요. 기본은 그대로 꺼짐이에요.",
     "「깜빡이 회전 보조」 설정을 넣었어요(기본 켜짐). 끄면 깜빡이로 회전을 시작하지 않아요. 회전 중 반대로 핸들을 세게 잡으면 바로 조향을 넘겨요.",
+    "「회전 중 속도 제한」 설정을 넣었어요(기본 켜짐). 깜빡이 우회전 중 오른쪽 가장자리를 모르면 시속 11 km 안팎으로 제한해요. 실제 주행에서는 아직 확인하지 못했어요.",
     "하이오닉 앱: 뒤쪽 구역 센서가 쉬는 신호를 차로 읽어 옆 차가 내 옆에 붙어 있던 문제를 고쳤고, 주차 브레이크 · 오토홀드 상태를 받아요.",
     "정차 이유를 기록하는 주행 진단을 넣었어요(주행 동작은 달라지지 않아요). 실제 주행에서는 아직 확인하지 못했어요."
   ],
@@ -13,6 +14,7 @@
     "When the traffic-light detector is off, the signal card now shows \"off\" instead of a gray \"unknown\".",
     "Added mode 3 \"display only\" to Signal Assist: it recognizes and shows lights but gives no alerts, departure limit or slowdown. The default stays off.",
     "Added a \"Blinker turn assist\" setting (default on). Off: the blinker never starts a turn. Firm opposite steering during a turn hands steering back at once.",
+    "Added a \"Turn speed limit\" setting (default on). During a right-blinker turn, if the right road edge is unknown, speed is limited to about 11 km/h. Not yet confirmed on a real drive.",
     "Hioniq app: fixed the car beside you staying pinned next to you when the rear zone sensors report idle, and it now receives parking brake and auto hold state.",
     "Added a driving diagnostic that records why the car stopped (driving behavior is unchanged). Not yet confirmed on a real drive."
   ]
