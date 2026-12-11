@@ -55,6 +55,9 @@ BRANDS_WITHOUT_DOOR_SEATBELT = frozenset({"body", "mock"})
 BRANDS_WITH_FUEL_GAUGE = frozenset({"body"})
 BRANDS_WITHOUT_BLINKERS = frozenset({"body", "mock"})
 BRANDS_WITH_BRAKE_LIGHTS = frozenset({"hyundai", "tesla"})
+# The electric parking brake and auto hold: only brands whose opendbc carstate sets them (an unset field reads False).
+BRANDS_WITH_PARKING_BRAKE = frozenset({"ford", "gm", "honda", "hyundai", "psa", "tesla", "toyota", "volkswagen"})
+BRANDS_WITH_BRAKE_HOLD = frozenset({"honda", "hyundai", "tesla", "toyota"})
 BRANDS_WITHOUT_BLINDSPOT = frozenset({"body", "mock", "nissan", "psa"})  # also needs carParams.enableBsm
 
 LANE_LINE_MAX_AGE_NS = 1_000_000_000  # a camera lane-line report older than this is not the road we are on
@@ -101,6 +104,8 @@ class CarStatus:
     fuelGauge: float | None = None
     setSpeedKmh: int | None = None
     brakeLights: bool | None = None
+    parkingBrake: bool | None = None  # the electric parking brake is applied
+    brakeHoldActive: bool | None = None  # auto hold is holding the car
     leftBlinker: bool | None = None
     rightBlinker: bool | None = None
     reverseLights: bool | None = None  # derived: gear is reverse
@@ -435,6 +440,8 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
         setSpeedKmh=round(set_speed) if 1 <= set_speed <= 250 else None,
         gear=None if gear == "unknown" else gear,
         brakeLights=bool(car_state.brakeLights) if brand in BRANDS_WITH_BRAKE_LIGHTS else None,
+        parkingBrake=bool(getattr(car_state, "parkingBrake", False)) if brand in BRANDS_WITH_PARKING_BRAKE else None,
+        brakeHoldActive=bool(getattr(car_state, "brakeHoldActive", False)) if brand in BRANDS_WITH_BRAKE_HOLD else None,
         leftBlinker=bool(car_state.leftBlinker) if reads_blinkers else None,
         rightBlinker=bool(car_state.rightBlinker) if reads_blinkers else None,
         reverseLights=None if gear == "unknown" else gear == "reverse",
