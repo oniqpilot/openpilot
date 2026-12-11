@@ -13,6 +13,7 @@ from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.section_average import DISTANCE_SCALE as SECTION_DISTANCE_SCALE, SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
 from opendbc.car.hyundai.rear_gap import adrv_hda_inputs, rear_zone_inputs, tbt_bsd_inputs
+from opendbc.car.hyundai.body_state import body_state_supported, decode_body_state, register_body_messages
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
@@ -314,6 +315,7 @@ class CarState(CarStateBase):
     self.left_stalk_prev = self.right_stalk_prev = False
     self.left_blinker_stalk_count = self.right_blinker_stalk_count = 0
     self.doors_seatbelts = None
+    self.body_state_supported = body_state_supported(CP)
     self.cruise_buttons_alt2 = None
     self.blindspots_front_corner_1 = None
     self.brake_light_412 = None
@@ -2297,6 +2299,8 @@ class CarState(CarStateBase):
 
     if self.CP.extFlags & HyundaiExtFlags.EV_MODE_STATUS_230:
       ret.evModeActive, ret.evModeValid = _get_ev_mode_state(cp)
+    if self.body_state_supported:
+      decode_body_state(cp, ret.bodyState)
 
     self.is_metric = cp.vl["CRUISE_BUTTONS_ALT"]["DISTANCE_UNIT"] != 1
     speed_factor = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
@@ -2683,6 +2687,9 @@ class CarState(CarStateBase):
       # Display-only while the signal is fleet-validated: checksum and freshness
       # gate the value without making a counter/alive fault disable controls.
       pt_parser._add_message(EV_MODE_STATUS_MSG, math.nan, ignore_counter=True)
+    if body_state_supported(CP):
+      # Display-only (carState.bodyState): never part of canValid, see body_state.py.
+      register_body_messages(pt_parser)
 
     return {
       Bus.pt: pt_parser,
