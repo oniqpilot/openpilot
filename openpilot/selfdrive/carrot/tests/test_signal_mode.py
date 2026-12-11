@@ -118,8 +118,10 @@ def test_mode_two_uses_measured_housing_backend_with_egpu():
   assert automatic_backend(params)=='tracking_cpu'
 
 
-def test_catalog_menu_default_and_registration():
-  catalog=json.loads((REPO/'openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf-8'))
+@pytest.mark.parametrize('catalog_path', ['openpilot/selfdrive/carrot_settings.json', 'tools/carrot_assistant/catalog.json'])
+def test_catalog_menu_default_and_registration(catalog_path):
+  # Both settings catalogs (device menu and assistant) must offer display-only mode 3.
+  catalog=json.loads((REPO/catalog_path).read_text(encoding='utf-8'))
   def find(obj):
     if isinstance(obj,dict):
       if obj.get('name')==policy.PARAM:return obj
@@ -132,7 +134,7 @@ def test_catalog_menu_default_and_registration():
         if result:return result
   item=find(catalog)
   assert (item['min'],item['max'],item['default'])==(0,3,0)
-  assert (REPO/'openpilot/selfdrive/carrot_settings.json').read_text(encoding='utf-8').count('"SignalAssistMode"')==2
+  assert (REPO/catalog_path).read_text(encoding='utf-8').count('"SignalAssistMode"')==2
   assert '{"SignalAssistMode", {PERSISTENT, INT, "0"}}' in (REPO/'openpilot/common/params_keys.h').read_text()
 
 

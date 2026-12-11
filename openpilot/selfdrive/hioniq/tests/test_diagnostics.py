@@ -462,6 +462,22 @@ def test_display_only_mode_reports_the_detector_colour(tmp_path, display, expect
   assert (wire["observation"], wire["stopRequest"]) == (expected, "controlled")
 
 
+def test_detector_colour_carries_its_own_age_and_expires(tmp_path):
+  """A display colour is as old as its camera frame, not the 40 ms-old plan, and expires on the wire."""
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, "3", now, display=(600_000_000, "red"), trafficState=1)
+  signal = state.signal(now)
+  fresh = signal.to_wire(now)
+  assert (fresh["observation"], fresh["ageMs"]) == ("red", 600)
+  assert fresh["controlAgeMs"] >= 600
+  stale = signal.to_wire(now + 100_000_000)  # the same frame serialized later: the packet is now 700 ms old
+  assert (stale["observation"], stale["ageMs"], stale["stopRequest"]) == ("unknown", 140, "controlled")
+  # The planner's own colour keeps the plan's age.
+  planned = signal_state(tmp_path, "1", now, display=(600_000_000, "red"), signalObservationColor=2).signal(now)
+  assert (planned.to_wire(now)["observation"], planned.to_wire(now)["ageMs"]) == ("green", 40)
+  assert planned.to_wire(now + 100_000_000)["observation"] == "green"
+
+
 def test_display_colour_counts_only_lamps_ahead(tmp_path):
   now = time.monotonic_ns()
   state = signal_state(tmp_path, "3", now)

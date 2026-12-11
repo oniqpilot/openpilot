@@ -39,7 +39,7 @@ SIGNAL_MODE_REFRESH_NS = 1_000_000_000
 # fresh as the planner's own observation (signal_start_guard.SignalStartGuard.MAX_AGE); the display's longer UI hold
 # is never sent as a current colour.
 DISPLAY_PATH = Path("/dev/shm/carrot_signal_display.json")
-DISPLAY_MAX_AGE_S = 0.65
+DISPLAY_MAX_AGE_NS = 650_000_000
 # A radar lead at or below this speed is one the car is queueing behind, not following.
 LEAD_STOPPED_MS = 1.5
 LEAD_SERVICE = "radarState"  # already a scene subscription: sampled here, never a new socket
@@ -69,12 +69,20 @@ class PlannerSignal:
   observation: str
   stop_requested: bool
   control: tuple[int, bool] | None
+  seen_ns: int | None = None  # capture time of a colour taken from the detector's display endpoint
 
   def to_wire(self, now_ns: int) -> dict[str, Any] | None:
     age = age_ms(now_ns, self.stamp_ns)
     if age is None or age >= SIGNAL_TTL_MS:
       return None
-    body = {"schemaVersion": 1, "ageMs": age, "observation": self.observation, "stopRequest": "none"}
+    observation = self.observation
+    if self.seen_ns is not None:
+      # A detector colour is as old as its camera frame, and is no current colour past the freshness limit.
+      if 0 <= now_ns - self.seen_ns <= DISPLAY_MAX_AGE_NS:
+        age = max(age, age_ms(now_ns, self.seen_ns) or 0)
+      else:
+        observation = "unknown"
+    body = {"schemaVersion": 1, "ageMs": age, "observation": observation, "stopRequest": "none"}
     if self.stop_requested:
       control_age = age_ms(now_ns, self.control[0]) if self.control is not None else None
       body["stopRequest"] = "unknown"
@@ -174,33 +182,37 @@ def read_signal_mode(params_dir: Path) -> int:
 
 
 class DisplayColour:
-  """Current colour of the forward signal on the detector's display endpoint: 0 none, 1 red, 2 green, 3 mixed."""
+  """Forward signal colour on the detector's display endpoint and its capture time: (0 none, 1 red, 2 green,
+  3 mixed; ns or None)."""
 
   def __init__(self, path: Path = DISPLAY_PATH):
     self.path = path
     self._raw: bytes | None = None
     self._record: Any = None
 
-  def read(self, now_s: float) -> int:
+  def read(self, now_ns: int) -> tuple[int, int | None]:
     from openpilot.selfdrive.carrot.signal_display import MAX_BYTES, SIZE, visible_tracks
     from openpilot.selfdrive.carrot.signal_start_guard import SignalStartGuard
     try:
       with self.path.open("rb") as f:
         raw = f.read(MAX_BYTES + 1)
       if len(raw) > MAX_BYTES:
-        return 0
+        return 0, None
       if raw != self._raw:
         self._raw, self._record = raw, json.loads(raw)
       record = self._record
-      if not 0 <= now_s - record["timestamp"] <= DISPLAY_MAX_AGE_S:
-        return 0
+      seen_ns = round(record["timestamp"] * 1e9)
+      if not 0 <= now_ns - seen_ns <= DISPLAY_MAX_AGE_NS:
+        return 0, None
+      now_s = now_ns / 1e9
       # Same front-of-car region the planner's observation colour uses; colours from this packet only.
       tracks = visible_tracks(record, now_s, (record["frame_id"], now_s, *SIZE, False), hold=True)
       colours = {t["state"] for t in tracks if SignalStartGuard.front(t["box"])}
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
       self._raw = self._record = None
-      return 0
-    return int("red" in colours) + 2 * int("green" in colours)
+      return 0, None
+    colour = int("red" in colours) + 2 * int("green" in colours)
+    return colour, seen_ns if colour else None
 
 
 class Diagnostics:
@@ -245,11 +257,11 @@ class Diagnostics:
       return PlannerSignal(event.logMonoTime, "paused", False, None)
     # The published observation is group-level evidence. The stop flag is the planner's
     # red stop intent, which can outlive a confirmed observation.
-    colour = plan.signalObservationColor
+    colour, seen_ns = plan.signalObservationColor, None
     if colour not in (1, 2, 3) and mode is not None:
-      colour = self.display.read(tick_ns / 1e9)
+      colour, seen_ns = self.display.read(tick_ns)
     color = {1: "red", 2: "green", 3: "mixed"}.get(colour, "unknown")
-    return PlannerSignal(event.logMonoTime, color, plan.trafficState == 1, self._control(tick_ns))
+    return PlannerSignal(event.logMonoTime, color, plan.trafficState == 1, self._control(tick_ns), seen_ns)
 
   def signal_mode(self, tick_ns: int) -> int | None:
     """SignalAssistMode from its Params file, re-read at most every second; None without a Params dir (tests)."""
