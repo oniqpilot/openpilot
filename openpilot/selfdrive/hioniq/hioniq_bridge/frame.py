@@ -114,10 +114,14 @@ class CarStatus:
     leftLaneLine: int | None = None  # carrotpilot code colour*10 + type, only while the camera report is fresh
     rightLaneLine: int | None = None
     laneLineAgeMs: int | None = None  # age of that camera report at this frame
-    # carState has no source for the lamps yet: _car_status leaves them None, only fixtures set them.
+    # The lamps come from carState.bodyState (body_status) on the cars openpilot decodes them for; None elsewhere.
     headlights: bool | None = None
     automaticHeadlights: bool | None = None
     highBeam: bool | None = None
+    locked: bool | None = None  # every door locked (carState.bodyState); None while the car does not say
+    # One bit per window that is not fully closed (0x01 the driver's; the others unmapped), 0 all closed.
+    windowOpenFlags: int | None = None
+    seatPosition: float | None = None  # driver seat fore/aft, 0 rearmost .. 1 foremost
     # Steering-wheel angle, degrees, positive to the left (openpilot's convention); the app turns the park model's front wheels.
     steeringAngleDeg: float | None = None
     # The wiper switch: off, low, high, mist, auto or int0..int7 (older Hyundai CAN CGW1); no source yet, so None.
@@ -128,6 +132,20 @@ class CarStatus:
     tpmsFr: float | None = None
     tpmsRl: float | None = None
     tpmsRr: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {k: v for k, v in asdict(self).items() if v is not None}
+
+
+@dataclass(frozen=True)
+class CarDoors:
+    """Each panel's open state from carState.bodyState (True open); None while the car does not say. The app opens the
+    P studio's panels from it. Absent from the wire when no panel is known."""
+    frontLeft: bool | None = None
+    frontRight: bool | None = None
+    rearLeft: bool | None = None
+    rearRight: bool | None = None
+    tailgate: bool | None = None
 
     def to_wire(self) -> dict[str, object]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -184,6 +202,7 @@ class SceneFrame:
     leads: tuple[Lead, ...]
     cars: tuple[Car, ...] = ()
     car: CarStatus = CarStatus()
+    carDoors: CarDoors | None = None
     nav: Nav | None = None
     laneChange: LaneChange | None = None
     overtake: Overtake | None = None
@@ -209,6 +228,10 @@ class SceneFrame:
             del body["carStateAgeMs"]
         if self.stream is None:
             del body["stream"]
+        if self.carDoors is None:
+            del body["carDoors"]
+        else:
+            body["carDoors"] = self.carDoors.to_wire()
         if self.nav is None:
             del body["nav"]
         else:
@@ -422,6 +445,48 @@ def _lane_line_codes(car_state: Any, now_ns: int | None) -> tuple[int | None, in
     return int(car_state.leftLaneLine), int(car_state.rightLaneLine), (now_ns - info_ns) // 1_000_000
 
 
+def _flag(body: Any, name: str) -> bool | None:
+    """A carState.bodyState Flag (unknown / no / yes) as None / False / True."""
+    value = str(getattr(body, name, "unknown"))
+    return True if value == "yes" else False if value == "no" else None
+
+
+def body_status(car_state: Any) -> dict[str, Any]:
+    """CarStatus fields from carState.bodyState, only those the car reports. A cereal without bodyState (older openpilot)
+    or a car openpilot does not decode it for reads all unknown, so nothing is added."""
+    body = getattr(car_state, "bodyState", None)
+    if body is None:
+        return {}
+    low, high = _flag(body, "lowBeam"), _flag(body, "highBeam")
+    out: dict[str, Any] = {
+        "locked": _flag(body, "locked"),
+        "headlights": None if low is None and high is None else bool(low or high),
+        "highBeam": high,
+    }
+    if bool(getattr(body, "windowsKnown", False)):
+        out["windowOpenFlags"] = int(body.windowOpenFlags)
+    seat = float(getattr(body, "seatPosition", -1.0))
+    if math.isfinite(seat) and 0.0 <= seat <= 1.0:
+        out["seatPosition"] = round(seat, 3)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def body_doors(car_state: Any) -> tuple[CarDoors | None, bool | None]:
+    """The panels from carState.bodyState and whether any door is open by its fast any-door flag or a panel; (None, None)
+    while the car says nothing about them."""
+    body = getattr(car_state, "bodyState", None)
+    if body is None:
+        return None, None
+    doors = CarDoors(
+        frontLeft=_flag(body, "frontLeftDoorOpen"), frontRight=_flag(body, "frontRightDoorOpen"),
+        rearLeft=_flag(body, "rearLeftDoorOpen"), rearRight=_flag(body, "rearRightDoorOpen"),
+        tailgate=_flag(body, "trunkOpen"),
+    )
+    side = (_flag(body, "anyDoorOpen"), doors.frontLeft, doors.frontRight, doors.rearLeft, doors.rearRight)
+    any_open = None if all(v is None for v in side) else any(v is True for v in side)
+    return (doors if doors.to_wire() else None), any_open
+
+
 def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> CarStatus:
     gear = str(car_state.gearShifter)
     brand = str(car_params.brand) if car_params is not None else None
@@ -447,7 +512,8 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
         reverseLights=None if gear == "unknown" else gear == "reverse",
         leftBlindspot=bool(car_state.leftBlindspot) if reads_blindspot else None,
         rightBlindspot=bool(car_state.rightBlindspot) if reads_blindspot else None,
-        doorOpen=bool(car_state.doorOpen) if reads_door_belt else None,
+        # carState.doorOpen is the driver's door; the body state's fast any-door flag and panels make it any door, sooner.
+        doorOpen=bool(car_state.doorOpen) or body_doors(car_state)[1] is True if reads_door_belt else None,
         seatbeltUnlatched=bool(car_state.seatbeltUnlatched) if reads_door_belt else None,
         fuelGauge=round(gauge, 3) if gauge is not None and 0.0 <= gauge <= 1.0 else None,
         steeringAngleDeg=_steering_angle(car_state),
@@ -455,6 +521,7 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
         tpmsFr=_tpms(car_state, "fr"),
         tpmsRl=_tpms(car_state, "rl"),
         tpmsRr=_tpms(car_state, "rr"),
+        **body_status(car_state),
     )
 
 
@@ -542,6 +609,7 @@ def build_frame(
         leads=leads,
         cars=tuple(tag_classes(lead_cars + track_cars, ccnc_reading(latest.can.get(CCNC_ADDRESS)), can_ns, _same_track)),
         car=_car_status(latest.carState, latest.carParams, now_ns),
+        carDoors=body_doors(latest.carState)[0],
         nav=build_nav(latest.carrotNavi, latest.navInstruction, _finite(latest.carState.speedLimit)),
         laneChange=_lane_change(model),
         overtake=_overtake(model),
