@@ -47,7 +47,7 @@ class TurnSpeedCap:
     self.episode.update(turn_side(model.meta.desire), car_state.steeringAngleDeg, car_state.steeringTorque)
     if self.episode.side != RIGHT:
       self.edge_unknown = False
-    elif model.roadEdgeStds[1] > ROAD_EDGE_UNKNOWN_STD:
+    elif len(model.roadEdgeStds) < 2 or model.roadEdgeStds[1] > ROAD_EDGE_UNKNOWN_STD:  # no edge output = unknown
       self.edge_unknown = True
 
     if not (self.enabled and self.edge_unknown) or car_state.gasPressed:

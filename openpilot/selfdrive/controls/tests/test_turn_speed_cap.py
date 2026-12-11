@@ -24,7 +24,7 @@ FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "turn_2059_right_20hz
 COL = {name: i for i, name in enumerate(FIXTURE["columns"])}
 DESIRES = {"none": log.Desire.none, "turnRight": log.Desire.turnRight, "turnLeft": log.Desire.turnLeft}
 DT = 0.05
-DECEL = 1.5  # carrot AutoNaviSpeedDecelRate default
+DECEL = 1.2  # AutoNaviSpeedDecelRate default 120 (x0.01 m/s^2)
 KPH = CV.KPH_TO_MS
 
 
@@ -58,7 +58,7 @@ def test_2059_right_turn_is_held_to_11_kph_for_the_episode():
   first_t, first_v, first_lim = capped[0]
   assert first_lim <= first_v  # starts at the current speed, never above
   at_cap = [t for t, _, lim in capped if lim == pytest.approx(TURN_SPEED_CAP_KPH * KPH)]
-  assert at_cap[0] <= "03.75"  # 12.7 -> 11 km/h at 1.5 m/s^2 takes ~0.3 s; ramp then holds
+  assert at_cap[0] <= "03.75"  # 12.7 -> 11 km/h at 1.2 m/s^2 takes ~0.4 s; ramp then holds
   assert all(lim == pytest.approx(TURN_SPEED_CAP_KPH * KPH) for t, _, lim in capped if t >= at_cap[0])
   # What it would have changed: the log went up to 25.7 km/h inside the episode.
   assert max(v for _, v, _ in capped) / KPH == pytest.approx(25.7, abs=0.1)
@@ -71,12 +71,12 @@ def test_limit_comes_down_at_the_decel_rate_and_never_rises():
 
 
 def test_starting_fast_comes_down_gently():
-  # 35 km/h when the turn starts (turn desire can fire up to 30-40 km/h): 1.5 m/s^2 down to 11 km/h, no step.
+  # 35 km/h when the turn starts (turn desire can fire up to 30-40 km/h): 1.2 m/s^2 down to 11 km/h, no step.
   rows = [[r[0], r[1], r[2], r[3], 35.0, 0, 2.3, 2.3] for r in FIXTURE["rows"] if "02.50" <= r[0] < "12.00"]
   limits = [lim for _, _, lim in run(rows=rows)]
   assert limits[0] == pytest.approx(35 * KPH - DECEL * DT)
   first_at_cap = next(i for i, lim in enumerate(limits) if lim <= TURN_SPEED_CAP_KPH * KPH + 1e-9)
-  assert first_at_cap == pytest.approx((35 - 11) * KPH / DECEL / DT, abs=1)  # ~4.4 s
+  assert first_at_cap == pytest.approx((35 - 11) * KPH / DECEL / DT, abs=1)  # ~5.6 s
 
 
 def test_known_right_edge_is_not_capped():
@@ -90,6 +90,15 @@ def test_unknown_latches_for_the_rest_of_the_episode():
     lim = cap.update(model, car, DECEL)
     if "02.55" <= t <= "12.65":
       assert lim is not None, t
+
+
+def test_missing_edge_output_counts_as_unknown():
+  # A modelV2 without roadEdgeStds (an empty list) must not crash plannerd mid-turn.
+  cap, limits = TurnSpeedCap(DT), {}
+  for t, model, car in frames():
+    model.roadEdgeStds = []
+    limits[t] = cap.update(model, car, DECEL)
+  assert limits["02.50"] is not None and limits["12.65"] is not None and limits["12.70"] is None
 
 
 def test_setting_off_is_not_capped():
@@ -161,7 +170,7 @@ def groups(node):
 # Planner: the production update() up to the MPC (test_low_speed_limits harness), 20:59 at 17 km/h mid-turn.
 def planner_turn(n, **kw):
   cap = kw.pop("turn_speed_cap", None) or TurnSpeedCap(DT)
-  args = dict(v_ego=17 * KPH, desire=log.Desire.turnRight, right_edge_std=2.3, steering_angle=-80.) | kw
+  args = {"v_ego": 17 * KPH, "desire": log.Desire.turnRight, "right_edge_std": 2.3, "steering_angle": -80.} | kw
   return [run_planner_until_mpc([], 0., turn_speed_cap=cap, **args) for _ in range(n)]
 
 
@@ -173,8 +182,8 @@ def test_planner_lowers_every_cruise_target_to_11_kph(mode):
   assert results[-1].carrot_v_cruise == pytest.approx(TURN_SPEED_CAP_KPH * KPH)  # what the acc MPC reads
 
 
-@pytest.mark.parametrize("kw", [dict(right_edge_std=0.6), dict(gas_pressed=True), dict(desire=log.Desire.turnLeft),
-                                dict(desire=log.Desire.none, steering_angle=0.)], ids=["edge known", "gas", "left", "no turn"])
+@pytest.mark.parametrize("kw", [{"right_edge_std": 0.6}, {"gas_pressed": True}, {"desire": log.Desire.turnLeft},
+                                {"desire": log.Desire.none, "steering_angle": 0.}], ids=["edge known", "gas", "left", "no turn"])
 def test_planner_keeps_the_target_without_the_cap(kw):
   result = planner_turn(40, **kw)[-1]
   assert result.v_cruise_kph == pytest.approx(30.)  # the low-speed model cap floor, as without this feature

@@ -125,9 +125,10 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
         'controlsState': NS(longControlState=LongCtrlState.off if inactive else LongCtrlState.pid,
                             forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = NS(update=lambda *args: consume_cap(cap), mode='acc', soft_hold_active=False,
-              get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
+              get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False, autoNaviSpeedDecelRate=1.2)
   planner = NS(CP=NS(brand=brand, openpilotLongitudinalControl=True),
                mpc=NS(set_accel_limits=capture, set_cur_state=stop), coasting_param_time=0., dt=DT_MDL,
+               turn_speed_cap=NS(update=lambda *args: None),
                a_desired=0., reset_decel_timer=0, output_should_stop=False,
                v_desired_filter=NS(update=lambda value: value), parse_model=lambda _: (0., 0., 0., 0., 1.),
                update_lead_tracks=lambda _: (0, 0), vCluRatio=1.)

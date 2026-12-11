@@ -94,7 +94,7 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
   carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
                            v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
                            get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
-                           lane_change_active=False, autoNaviSpeedDecelRate=1.5)
+                           lane_change_active=False, autoNaviSpeedDecelRate=1.2)
   captured = []
 
   class StopBeforeSolver(Exception):
