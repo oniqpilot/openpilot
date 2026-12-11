@@ -164,7 +164,8 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
   method = next(node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
                 if isinstance(node, ast.FunctionDef) and node.name == '_update_params_periodic')
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
-           'lane_request':kick.lane_request, 'overtake_request':kick.overtake_request}
+           'lane_request':kick.lane_request, 'overtake_request':kick.overtake_request,
+           'blinker_turn_desire_enabled':lambda params:True}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
