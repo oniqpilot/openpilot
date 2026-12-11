@@ -158,6 +158,7 @@ class Messages(dict):
   def __init__(self, data):
     super().__init__(data)
     self.valid = self.alive = dict.fromkeys(data, True)
+    self.logMonoTime = dict.fromkeys(data, 0)
 
 
 @pytest.mark.parametrize('previous_accel', [0., 1.5])
@@ -183,7 +184,8 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
         'carControl': SimpleNamespace(orientationNED=[]), 'radarState': None,
         'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)})
   carrot = SimpleNamespace(update=lambda *args: 72., mode='acc', soft_hold_active=False,
-                           get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False)
+                           get_carrot_accel=lambda _: 1.6, leadAccelResponse=5, lane_change_active=False,
+                           autoNaviSpeedDecelRate=1.5)
   captured = []
 
   class StopBeforeSolver(Exception):
@@ -193,6 +195,7 @@ def test_planner_passes_preview_ceiling_to_mpc_with_existing_slew_limit(previous
     raise StopBeforeSolver
 
   planner = SimpleNamespace(CP=SimpleNamespace(openpilotLongitudinalControl=True), dt=.05, coasting_param_time=0.,
+                            turn_speed_cap=SimpleNamespace(update=lambda *args: None, reset=lambda: None),
                             mpc=SimpleNamespace(set_accel_limits=lambda *args: captured.extend(args), set_cur_state=stop),
                             a_desired=previous_accel, reset_decel_timer=0, output_should_stop=False,
                             v_desired_filter=SimpleNamespace(update=lambda value: value),

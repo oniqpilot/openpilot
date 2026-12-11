@@ -1592,6 +1592,12 @@ msgstr ""
 msgid "Steers intersection turns when you signal at low speed"
 msgstr ""
 
+msgid "Turn speed limit"
+msgstr ""
+
+msgid "Slows right turns to 11 km/h when the curb is not seen"
+msgstr ""
+
 msgid "Sun"
 msgstr ""
 

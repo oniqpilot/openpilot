@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from openpilot.cereal import log
 from openpilot.selfdrive.carrot.carrot_functions import A_CRUISE_MAX_BP_CARROT
+from openpilot.selfdrive.controls.lib.desire_lib.turn_speed_cap import TurnSpeedCap
 from openpilot.selfdrive.controls.lib import low_speed_limits
 from openpilot.selfdrive.controls.lib.cutin_predecel import apply_cutin_predecel_accel_limit
 from openpilot.selfdrive.controls.lib.low_speed_limits import DOWNHILL_MIN_ACCEL, limit_accel_downhill, limit_cruise_to_model_speed
@@ -51,8 +53,9 @@ def test_invalid_pitch_keeps_the_ceiling(pitch):
 class Messages(dict):
   # SubMaster stand-in: every service valid and alive unless listed in invalid or stale. Its frequency check fails
   # (a 15 Hz model) when low_freq is set; the planner must not depend on it.
-  def __init__(self, data, invalid=(), stale=(), low_freq=False):
+  def __init__(self, data, invalid=(), stale=(), low_freq=False, now=0.):
     super().__init__(data)
+    self.logMonoTime = dict.fromkeys(data, int(now * 1e9))
     self.valid = {service: service not in invalid for service in data}
     self.alive = {service: service not in stale for service in data}
     self.low_freq = low_freq
@@ -62,7 +65,9 @@ class Messages(dict):
 
 
 def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v_cruise_kph=62., model_v=None,
-                          mode='acc', carrot_v_cruise=None, invalid=(), stale=(), low_freq=False):
+                          mode='acc', carrot_v_cruise=None, invalid=(), stale=(), low_freq=False,
+                          desire=log.Desire.none, right_edge_std=0.5, steering_angle=0., gas_pressed=False,
+                          turn_speed_cap=None, now=0.):
   # Execute the production update() up to the MPC limits, as test_turn_accel does.
   path = Path(__file__).resolve().parents[1] / 'lib' / 'longitudinal_planner.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -80,16 +85,17 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
   model = SimpleNamespace(
     position=SimpleNamespace(x=TIMES * speed, y=np.zeros_like(TIMES), z=np.zeros_like(TIMES)),
     velocity=SimpleNamespace(x=np.full_like(TIMES, speed)), orientationRate=SimpleNamespace(z=np.zeros_like(TIMES)),
-    action=SimpleNamespace(desiredVelocity=speed))
+    action=SimpleNamespace(desiredVelocity=speed), meta=SimpleNamespace(desire=desire), roadEdgeStds=[0.5, right_edge_std])
   sm = Messages({'modelV2': model, 'selfdriveState': SimpleNamespace(experimentalMode=False),
-        'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=False),
+        'carState': SimpleNamespace(vEgo=v_ego, vCruise=v_cruise_kph, vCluRatio=1., standstill=False, gasPressed=gas_pressed,
+                                    steeringAngleDeg=steering_angle, steeringTorque=0.),
         'carControl': SimpleNamespace(orientationNED=orientation), 'radarState': None,
         'controlsState': SimpleNamespace(longControlState='pid', forceDecel=False, desiredCurvature=0., curvature=0.)},
-                invalid, stale, low_freq)
+                invalid, stale, low_freq, now)
   carrot = SimpleNamespace(update=lambda *args: v_cruise_kph, mode=mode, soft_hold_active=False,
                            v_cruise=v_cruise_kph / 3.6 if carrot_v_cruise is None else carrot_v_cruise,
                            get_carrot_accel=lambda _: accel_max, leadAccelResponse=5,
-                           lane_change_active=False)
+                           lane_change_active=False, autoNaviSpeedDecelRate=1.2)
   captured = []
 
   class StopBeforeSolver(Exception):
@@ -102,6 +108,7 @@ def run_planner_until_mpc(orientation, a_desired, *, accel_max=1.9, v_ego=4.0, v
                             mpc=SimpleNamespace(set_accel_limits=lambda *args: captured.extend(args), set_cur_state=stop),
                             a_desired=a_desired, reset_decel_timer=0, output_should_stop=False,
                             coasting_param_time=0., dt=0.05, vCluRatio=1., v_cruise_kph=0.,
+                            turn_speed_cap=TurnSpeedCap(0.05) if turn_speed_cap is None else turn_speed_cap,
                             v_desired_filter=SimpleNamespace(update=lambda value: value),
                             parse_model=lambda _: (0., 0., 0., 0., 1.), update_lead_tracks=lambda _: (0, 0))
   with pytest.raises(StopBeforeSolver):
