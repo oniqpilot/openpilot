@@ -53,7 +53,8 @@ class Bus:
 def test_live_wire_states(tmp_path, monkeypatch):
   monkeypatch.setattr(live, "read_car_params", lambda _: None)
   bus = Bus()
-  source = DiagnosticSource(bus=lambda _: bus, params_dir=tmp_path)
+  (tmp_path / "SignalAssistMode").write_text("1")  # detector on: "unknown" means not seen (mode 0 is "off", below)
+  source = DiagnosticSource(bus=lambda _: bus, params_dir=tmp_path, display_path=tmp_path / "display.json")
   broadcaster = DiagnosticBroadcaster("test-token")
   app = web.Application()
   app.router.add_get("/", broadcaster.handle)
@@ -357,9 +358,15 @@ INTENT_PHASES = {
   "intent-section": ({"xState": 2}, True, None, ("hda_section", 80)),
   "intent-cruise": ({"xState": 2}, True, None, ("road", 250)),
   "intent-soft-hold": ({"xState": 5}, True, None, None),
+  # The 2026-12-10 20:55 stop: no detector (SignalAssistMode 0), carrot's model stop at standstill.
+  "intent-off-model-stopped": ({"xState": 5, "trafficState": 1}, True, None, None),
+  # Display-only detector (SignalAssistMode 3) sees red; the planner has no colour of its own in this mode.
+  "intent-display-red-stopped": ({"xState": 5, "trafficState": 1}, True, None, None),
 }
 # phases where the driver's soft hold is on (carState.softHoldActive)
 SOFT_HOLD_PHASES = {"intent-soft-hold"}
+# SignalAssistMode per phase; the rest run with the detector on (1).
+SIGNAL_MODE_PHASES = {"intent-off-model-stopped": "0", "intent-display-red-stopped": "3"}
 
 
 @pytest.mark.parametrize("name", INTENT_PHASES)
@@ -378,11 +385,16 @@ def test_intent_wire_captures(tmp_path, name):
     events.append(event("carState", now - 25_000_000, softHoldActive=1))
   (tmp_path / "StopDistanceCarrot").write_text("550")
   (tmp_path / "TrafficStopDistanceAdjust").write_text("-150")
-  state = diagnostics.Diagnostics(SimpleNamespace(receive=lambda: events), tmp_path)
+  (tmp_path / "SignalAssistMode").write_text(SIGNAL_MODE_PHASES.get(name, "1"))
+  if name == "intent-display-red-stopped":
+    write_display(tmp_path / "display.json", now - 300_000_000, "red")
+  state = diagnostics.Diagnostics(SimpleNamespace(receive=lambda: events), tmp_path, tmp_path / "display.json")
   state.receive()
   frame = DiagnosticFrame(0, 0, (), (), (), (), (), planner_signal=state.signal(now), intent=state.intent(now), protocol=2)
   scene = json.loads(frame.to_json())
   intent = scene["intent"]
+  expected = {"intent-off-model-stopped": "off", "intent-red-stopping": "red", "intent-display-red-stopped": "red"}
+  assert scene["plannerSignal"]["observation"] == expected.get(name, "unknown")
   assert scene["version"] == 2 and intent["schemaVersion"] == 1
   assert intent["stopGapM"] == 5.5 and intent["stopAdjustM"] == -1.5
   assert ("slowdown" in intent) == (name in ("intent-curve", "intent-section"))
@@ -391,3 +403,133 @@ def test_intent_wire_captures(tmp_path, name):
     path = Path(CAPTURES)
     path.mkdir(parents=True, exist_ok=True)
     (path / f"{name}.json").write_text(json.dumps(scene, indent=2, ensure_ascii=False) + "\n")
+
+
+FRONT_BOX = [640, 250, 680, 270]  # inside signal_start_guard.SignalStartGuard.front
+SIDE_BOX = [20, 250, 60, 270]  # a lamp at the image edge, not ahead
+
+
+def write_display(path, stamp_ns, *states, box=FRONT_BOX, session="observer"):
+  """A packet as signal_display.publish_display writes it."""
+  tracks = [{"id": i + 1, "box": [box[0] + 60 * i, box[1], box[2] + 60 * i, box[3]], "state": s, "age": 0, "raw": s}
+            for i, s in enumerate(states)]
+  path.write_text(json.dumps({"version": 1, "stream": "road", "size": [1344, 760], "frame_id": 100,
+                              "timestamp": stamp_ns / 1e9, "session": session, "engine": "legacy", "tracks": tracks}))
+
+
+def signal_state(tmp_path, mode, now, display=None, **plan):
+  if mode is not None:
+    (tmp_path / "SignalAssistMode").write_text(mode)
+  if display is not None:
+    write_display(tmp_path / "display.json", now - display[0], *display[1:])
+  events = [event("longitudinalPlan", now - 40_000_000, **plan), event("carControl", now - 20_000_000, longActive=True)]
+  state = diagnostics.Diagnostics(SimpleNamespace(receive=lambda: events), tmp_path, tmp_path / "display.json")
+  state.receive()
+  return state
+
+
+@pytest.mark.parametrize("mode", [None, "0", "4", "-1", "x", ""])
+def test_no_detector_sends_off_with_the_model_stop(tmp_path, mode):
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, mode, now, display=(100_000_000, "red"), trafficState=1, signalObservationColor=1,
+                       signalDetectionSuspended=True)
+  wire = state.signal(now).to_wire(now)
+  # off wins over paused and over any colour: nothing looked at the signal. The stop request stays the planner's.
+  assert (wire["observation"], wire["stopRequest"]) == ("off", "controlled")
+
+
+def test_no_detector_never_opens_the_display_file(tmp_path, monkeypatch):
+  def fail(*_):
+    raise AssertionError("display endpoint read with the detector off")
+  monkeypatch.setattr(diagnostics.DisplayColour, "read", fail)
+  now = time.monotonic_ns()
+  assert signal_state(tmp_path, "0", now, trafficState=1).signal(now).observation == "off"
+
+
+@pytest.mark.parametrize("display,expected", [
+  (None, "unknown"),  # detector on, no packet: not seen
+  ((100_000_000, "red"), "red"),
+  ((600_000_000, "green"), "green"),
+  ((100_000_000, "red", "green"), "mixed"),
+  ((100_000_000, "unknown"), "unknown"),
+  ((700_000_000, "red"), "unknown"),  # older than the planner's own observation limit: no current colour
+  ((-100_000_000, "red"), "unknown"),  # from the future
+])
+def test_display_only_mode_reports_the_detector_colour(tmp_path, display, expected):
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, "3", now, display=display, trafficState=1)
+  wire = state.signal(now).to_wire(now)
+  assert (wire["observation"], wire["stopRequest"]) == (expected, "controlled")
+
+
+def test_detector_colour_carries_its_own_age_and_expires(tmp_path):
+  """A display colour is as old as its camera frame, not the 40 ms-old plan, and expires on the wire."""
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, "3", now, display=(600_000_000, "red"), trafficState=1)
+  signal = state.signal(now)
+  fresh = signal.to_wire(now)
+  assert (fresh["observation"], fresh["ageMs"]) == ("red", 600)
+  assert fresh["controlAgeMs"] >= 600
+  stale = signal.to_wire(now + 100_000_000)  # the same frame serialized later: the packet is now 700 ms old
+  assert (stale["observation"], stale["ageMs"], stale["stopRequest"]) == ("unknown", 140, "controlled")
+  # The planner's own colour keeps the plan's age.
+  planned = signal_state(tmp_path, "1", now, display=(600_000_000, "red"), signalObservationColor=2).signal(now)
+  assert (planned.to_wire(now)["observation"], planned.to_wire(now)["ageMs"]) == ("green", 40)
+  assert planned.to_wire(now + 100_000_000)["observation"] == "green"
+
+
+def test_display_colour_counts_only_lamps_ahead(tmp_path):
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, "3", now)
+  write_display(tmp_path / "display.json", now - 100_000_000, "red", box=SIDE_BOX)
+  assert state.signal(now).observation == "unknown"
+
+
+def test_planner_colour_wins_and_paused_still_shows_with_a_detector(tmp_path):
+  now = time.monotonic_ns()
+  green = signal_state(tmp_path, "1", now, display=(100_000_000, "red"), signalObservationColor=2)
+  assert green.signal(now).observation == "green"
+  # Modes 1/2 publish no colour while not engaged; the display endpoint fills that gap as in mode 3.
+  disengaged = signal_state(tmp_path, "1", now, display=(100_000_000, "red"))
+  assert disengaged.signal(now).observation == "red"
+  paused = signal_state(tmp_path, "3", now, display=(100_000_000, "red"), signalDetectionSuspended=True)
+  assert paused.signal(now).observation == "paused"
+
+
+def test_signal_mode_is_reread_at_most_every_second(tmp_path):
+  now = time.monotonic_ns()
+  state = signal_state(tmp_path, "0", now, trafficState=1)
+  assert state.signal(now).observation == "off"
+  (tmp_path / "SignalAssistMode").write_text("3")
+  assert state.signal(now + 900_000_000).observation == "off"
+  assert state.signal(now + 1_000_000_000).observation == "unknown"
+
+
+def test_bridge_frame_carries_off_signal_and_intent_together(tmp_path, monkeypatch):
+  """The 20:55 case through the bridge's own source: the model stop travels as intent, the signal as off."""
+  from openpilot.selfdrive.hioniq import bridged
+
+  monkeypatch.setattr(live, "read_car_params", lambda _: None)
+  (tmp_path / "SignalAssistMode").write_text("0")
+
+  class StoppedBus:
+    def receive(self):
+      now = time.monotonic_ns()
+      return [event("modelV2", now), event("carState", now),
+              event("longitudinalPlan", now - 40_000_000, xState=5, trafficState=1),
+              event("carControl", now - 20_000_000, longActive=True)]
+
+  source = DiagnosticSource(bus=lambda _: StoppedBus(), params_dir=tmp_path, display_path=tmp_path / "display.json")
+  assert "DiagnosticSource(params_dir=params_dir" in Path(bridged.__file__).read_text()  # what the device runs
+  frames = source.ticks()
+  try:
+    frame, _ = next(frames)
+    frame, _ = next(frames)
+  finally:
+    source.stop()
+  v2 = json.loads(replace(frame, protocol=2).to_json())
+  assert v2["version"] == 2
+  assert (v2["plannerSignal"]["observation"], v2["plannerSignal"]["stopRequest"]) == ("off", "controlled")
+  assert (v2["intent"]["stop"], v2["intent"]["stopReason"], v2["intent"]["control"]) == ("stopped", "model", "controlled")
+  v1 = json.loads(frame.to_json())
+  assert v1["version"] == 1 and {"plannerSignal", "cameraCalibration", "intent"}.isdisjoint(v1)
