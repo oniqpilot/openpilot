@@ -2531,6 +2531,12 @@ msgstr "깜빡이 회전 보조"
 msgid "Steers intersection turns when you signal at low speed"
 msgstr "저속에서 깜빡이를 켜면 교차로 회전을 함께 꺾습니다"
 
+msgid "Turn speed limit"
+msgstr "회전 중 속도 제한"
+
+msgid "Slows right turns to 11 km/h when the curb is not seen"
+msgstr "연석이 안 보이는 우회전은 11 km/h 로 줄입니다"
+
 msgid "Sun"
 msgstr "일요일"
 

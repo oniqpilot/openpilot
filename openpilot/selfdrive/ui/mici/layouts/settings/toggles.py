@@ -5,6 +5,7 @@ from openpilot.cereal import log
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE, SHOW_SECONDS
 from openpilot.selfdrive.controls.lib.desire_lib.turn_yield import BLINKER_TURN_DESIRE_PARAM, blinker_turn_desire_enabled
+from openpilot.selfdrive.controls.lib.desire_lib.turn_speed_cap import BLINKER_TURN_SPEED_CAP_PARAM, blinker_turn_speed_cap_enabled
 from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl, HioniqBridgeToggle, HioniqConnectLayout
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
@@ -45,6 +46,9 @@ class TogglesLayoutMici(NavScroller):
     self._blinker_turn = HangulParamControl(tr("Blinker turn assist"), BLINKER_TURN_DESIRE_PARAM)
     self._blinker_turn.set_value(tr("Steers intersection turns when you signal at low speed"))
     self._blinker_turn.set_checked(blinker_turn_desire_enabled(ui_state.params))
+    self._turn_speed_cap = HangulParamControl(tr("Turn speed limit"), BLINKER_TURN_SPEED_CAP_PARAM)
+    self._turn_speed_cap.set_value(tr("Slows right turns to 11 km/h when the curb is not seen"))
+    self._turn_speed_cap.set_checked(blinker_turn_speed_cap_enabled(ui_state.params))
 
     self._scroller.add_widgets([
       self._hioniq_connect_btn,
@@ -52,6 +56,7 @@ class TogglesLayoutMici(NavScroller):
       clock_seconds,
       self._clock_date,
       self._blinker_turn,
+      self._turn_speed_cap,
       self._personality_toggle,
       self._experimental_btn,
       is_metric_toggle,
@@ -122,6 +127,7 @@ class TogglesLayoutMici(NavScroller):
     self._refresh_bridge()
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
     self._blinker_turn.set_checked(blinker_turn_desire_enabled(ui_state.params))
+    self._turn_speed_cap.set_checked(blinker_turn_speed_cap_enabled(ui_state.params))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
 
