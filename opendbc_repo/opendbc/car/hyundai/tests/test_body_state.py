@@ -85,6 +85,17 @@ def test_carstate_decodes_only_for_the_ioniq9():
   assert not CarState(ioniq9_params(CAR.HYUNDAI_IONIQ_5)).body_state_supported
 
 
+def test_before_carstate_registers_0x411_the_lock_and_doors_read_unknown():
+  # card registers DOORS_SEATBELTS only after controls_ready_count reaches 125; until then (or if it never does) the
+  # decode must not raise on the missing name, and the other body messages still read.
+  cp = CarState.get_can_parsers_canfd(None, ioniq9_params())[Bus.pt]
+  assert 0x411 not in cp.addresses
+  feed(cp, T0, (0x411, UNLOCKED_411), (0x3A6, TAILGATE_OPENED), (0x41A, LAMP_LOW))
+  body = decode(cp)
+  assert body.locked == "unknown" and body.frontLeftDoorOpen == "unknown" and body.rearRightDoorOpen == "unknown"
+  assert body.trunkOpen == "yes" and body.lowBeam == "yes"
+
+
 def test_a_parser_without_frames_leaves_everything_unknown(parser):
   feed(parser, T0)
   body = decode(parser)
