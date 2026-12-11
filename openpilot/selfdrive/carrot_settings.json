@@ -172,6 +172,7 @@
                 "LaneChangeDelay",
                 "LaneChangeBsd",
                 "LaneLineCheck",
+                "BlinkerTurnDesire",
                 "AutoTurnControl",
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
@@ -2981,6 +2982,24 @@
       "default": 0,
       "unit": 5,
       "display_unit": "speedKph",
+      "risk": "high"
+    },
+    {
+      "group": "조향일반",
+      "name": "BlinkerTurnDesire",
+      "title": "깜빡이 회전 보조",
+      "descr": "저속(30km/h 미만 등)에서 깜빡이를 켜고 차선이 없으면 교차로 회전으로 보고 핸들을 함께 꺾습니다. 끄면 깜빡이로 회전을 시작하지 않고 운전자가 직접 회전합니다(차선변경으로 바뀌지도 않습니다). 회전 중 반대쪽으로 세게(토크 300 이상, 0.1초) 핸들을 잡으면 그 회전은 바로 조향을 쉬고 이번 깜빡이 동안 회전 보조를 다시 켜지 않습니다. 내비 자동 회전(ATC)과 레버 회전도 이 설정을 따릅니다.",
+      "egroup": "LATSET",
+      "etitle": "Blinker turn assist",
+      "edescr": "At low speed (below 30 km/h and similar) with the blinker on and no lane lines, the maneuver is taken as an intersection turn and openpilot steers it. Off: the blinker never starts a turn and the driver turns (it does not become a lane change either). During a turn, firm opposite steering (torque 300 or more for 0.1 s) pauses steering at once, and turn assist stays off for the rest of that blinker. Navigation auto-turn (ATC) and lever turns follow this setting too.",
+      "cgroup": "转向设置",
+      "ctitle": "转向灯转弯辅助",
+      "cdescr": "低速（低于30km/h等）打转向灯且无车道线时视为路口转弯并辅助转向。关闭时转向灯不会启动转弯，由驾驶员自行转弯（也不会变成变道）。转弯中反向用力（扭矩300以上持续0.1秒）立即暂停转向，本次转向灯期间不再启用转弯辅助。导航自动转弯（ATC）和拨杆转弯也遵循此设置。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
       "risk": "high"
     },
     {

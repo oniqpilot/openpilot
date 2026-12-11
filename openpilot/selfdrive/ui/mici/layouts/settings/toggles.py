@@ -4,6 +4,7 @@ from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.layouts.flip_clock import SHOW_DATE, SHOW_SECONDS
+from openpilot.selfdrive.controls.lib.desire_lib.turn_yield import BLINKER_TURN_DESIRE_PARAM, blinker_turn_desire_enabled
 from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HangulParamControl, HioniqBridgeToggle, HioniqConnectLayout
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
@@ -40,11 +41,17 @@ class TogglesLayoutMici(NavScroller):
     self._clock_date.set_value(tr("Show the date and weekday on the flip clock"))
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
 
+    # A missing value means the constant default (on), which get_bool would read as off.
+    self._blinker_turn = HangulParamControl(tr("Blinker turn assist"), BLINKER_TURN_DESIRE_PARAM)
+    self._blinker_turn.set_value(tr("Steers intersection turns when you signal at low speed"))
+    self._blinker_turn.set_checked(blinker_turn_desire_enabled(ui_state.params))
+
     self._scroller.add_widgets([
       self._hioniq_connect_btn,
       self._hioniq_toggle,
       clock_seconds,
       self._clock_date,
+      self._blinker_turn,
       self._personality_toggle,
       self._experimental_btn,
       is_metric_toggle,
@@ -114,6 +121,7 @@ class TogglesLayoutMici(NavScroller):
     # Refresh toggles from params to mirror external changes
     self._refresh_bridge()
     self._clock_date.set_checked(bool(ui_state.params.get(SHOW_DATE, return_default=True)))
+    self._blinker_turn.set_checked(blinker_turn_desire_enabled(ui_state.params))
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
 

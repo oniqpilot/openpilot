@@ -15,6 +15,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.boundary_lane import MANUAL_IND
 from openpilot.selfdrive.controls.lib.desire_lib.indicator_observer import ModelIndicator
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import TeslaTurnJourney
+from openpilot.selfdrive.controls.lib.desire_lib.turn_yield import TurnEpisode, blinker_turn_desire_enabled
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
@@ -76,7 +77,10 @@ class DesireHelper:
 
     self.desire = log.Desire.none
     self.turn_direction = TurnDirection.none
-    self.enable_turn_desires = True
+    # BlinkerTurnDesire (settings: 깜빡이 회전 보조). Read here too: the periodic read first runs at frame 100.
+    self.enable_turn_desires = blinker_turn_desire_enabled(self.params)
+    self.turn_episode = TurnEpisode(DT_MDL)
+    self.turn_cancelled = False  # the driver steered against this blinker's turn: no turn until the blinker ends
     self.turn_desire_state = False
     self.desire_disable_count = 0
     self.turn_disable_count = 0
@@ -177,6 +181,7 @@ class DesireHelper:
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
+      self.enable_turn_desires = blinker_turn_desire_enabled(self.params)
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -567,6 +572,17 @@ class DesireHelper:
     desire_enabled = driver_enabled or atc_enabled
     blinker_state = driver_st if driver_enabled else atc_st
 
+    # Counter-steer against a turn (turn_yield.TurnEpisode; controlsd pauses lateral on the same rule) ends the turn
+    # for this blinker.
+    turn_side = {TurnDirection.turnLeft: 1, TurnDirection.turnRight: -1}.get(self.turn_direction, 0)
+    if self.turn_episode.update(turn_side, getattr(carstate, 'steeringAngleDeg', 0.), carstate.steeringTorque) and \
+       blinker_state != BLINKER_NONE:
+      self.turn_cancelled = True
+    if blinker_state == BLINKER_NONE:
+      # A takeover belongs to its blinker: the next blinker starts a fresh episode even with the wheel still turned.
+      self.turn_cancelled = False
+      self.turn_episode.reset()
+
     # 선택된 side (FSM은 이 side만 참고)
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None
     atc_lane_change_requested = (
@@ -680,9 +696,11 @@ class DesireHelper:
         self.maneuver_type = new_type
 
       # ─ TURN mode ─
-      if desire_enabled and self.maneuver_type == "turn" and self.enable_turn_desires:
+      # A turn never falls through to the lane-change FSM: with the setting off it is suppressed, not re-read as a
+      # lane change (the classifier also calls 30-40 km/h maneuvers turns, where the FSM could start one).
+      if desire_enabled and self.maneuver_type == "turn":
         self.lane_change_state = LaneChangeState.off
-        if self.turn_disable_count > 0:
+        if self.turn_disable_count > 0 or not self.enable_turn_desires or self.turn_cancelled:
           self.turn_direction = TurnDirection.none
           self.lane_change_direction = LaneChangeDirection.none
         else:

@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_l
 from openpilot.selfdrive.controls.lib.latcontrol import MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
+from openpilot.selfdrive.controls.lib.desire_lib.turn_yield import TurnYield
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.tests.test_lateral_readiness import Messages
 
@@ -68,7 +69,7 @@ def control_fixture():
                LoC=NS(reset=lambda: None, update=lambda *args: (0.0, 0.0, 0.0), long_control_state='off'),
                carrot_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False,
                desired_curvature=0.0, lateral_startup=LateralStartupGate(), lateral_started=False,
-               steer_limited_by_safety=False)
+               steer_limited_by_safety=False, turn_yield=TurnYield(DT_CTRL))
   return control, lambda: ns['state_control'](control)
 
 
@@ -159,3 +160,19 @@ def test_lane_tuning_reads_only_when_used_and_remains_live(active, lane, points,
     for key in ('LatSmoothSec', 'SteerActuatorDelay'):
       assert reads.count(key) == int(active and lane and points)
     assert 'SteerRatioRate' in reads and 'CustomSR' in reads
+
+
+def test_counter_steer_in_a_turn_drops_lateral_in_the_full_control_loop():
+  control, step = control_fixture()
+  sm = control.sm
+  sm['selfdriveState'].enabled = sm['selfdriveState'].active = True
+  cc, _ = step()
+  assert cc.latActive
+  sm['modelV2'].meta.desire = log.Desire.turnRight
+  sm['carState'].steeringAngleDeg = -170.
+  cc, _ = step()
+  assert cc.latActive
+  sm['modelV2'].meta.desire = log.Desire.none  # 20:59: the desire had already ended when the driver pulled
+  sm['carState'].steeringTorque = 900.
+  states = [step()[0].latActive for _ in range(10)]
+  assert states[:9] == [True] * 9 and not states[9]
