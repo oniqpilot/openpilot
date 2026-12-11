@@ -579,7 +579,9 @@ class DesireHelper:
        blinker_state != BLINKER_NONE:
       self.turn_cancelled = True
     if blinker_state == BLINKER_NONE:
+      # A takeover belongs to its blinker: the next blinker starts a fresh episode even with the wheel still turned.
       self.turn_cancelled = False
+      self.turn_episode.reset()
 
     # 선택된 side (FSM은 이 side만 참고)
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None

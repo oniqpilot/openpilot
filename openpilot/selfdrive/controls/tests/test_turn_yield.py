@@ -141,3 +141,33 @@ def test_short_counter_touch_keeps_the_turn(helper):
   step(helper, car_state(torque=800., angle=-60.))
   for _ in range(20):
     assert step(helper, car_state(angle=-60.)) == log.Desire.turnRight
+
+
+def test_takeover_does_not_cancel_the_next_blinker(helper):
+  # Review r1: cancel at -60 deg, release, blinker off for one model tick, on again with the wheel still at -60 deg.
+  step(helper, car_state(angle=-60.))
+  for _ in range(int(round(0.1 / DT_MDL)) + 1):
+    step(helper, car_state(torque=800., angle=-60.))
+  assert helper.turn_cancelled
+  step(helper, car_state(angle=-60.))  # released
+  step(helper, car_state(right=False, angle=-60.))  # blinker off for one tick
+  assert step(helper, car_state(angle=-60.)) == log.Desire.turnRight
+  assert not helper.turn_cancelled
+
+
+@pytest.mark.parametrize("phase", range(round(DT_MDL / DT_CTRL)))
+def test_counter_steer_yields_whatever_the_model_tick_phase(helper, phase):
+  # Review r1: assisted right turn at -20 deg, +900 torque held 150 ms. DesireHelper (20 Hz) drops the desire after two
+  # samples; controlsd (100 Hz) must still hand the wheel back although the wheel is already under 30 deg.
+  turn_yield = TurnYield(DT_CTRL)
+  ratio = round(DT_MDL / DT_CTRL)
+  desire = log.Desire.none
+  lat_states = []
+  for i in range(100):
+    torque = 900. if 50 <= i < 65 else 0.
+    if (i + phase) % ratio == 0:
+      desire = step(helper, car_state(torque=torque, angle=-20.))
+    cs = SimpleNamespace(steeringAngleDeg=-20., steeringTorque=torque, steeringPressed=torque > 300)
+    lat_states.append(turn_yield.update(desire, cs, True))
+  assert all(lat_states[:50])
+  assert not all(lat_states[50:65])

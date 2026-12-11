@@ -33,6 +33,9 @@ def turn_side(desire) -> int:
 class TurnEpisode:
   """From a turn desire until the wheel is back under TURN_EPISODE_END_DEG with the desire gone.
 
+  A counter-steer that started inside the episode keeps it open while it is held: DesireHelper (20 Hz) cancels the desire
+  on the same pull, and that must not end controlsd's (100 Hz) episode before its own count is done.
+
   update() is True from the moment the driver has held counter-torque of TURN_YIELD_TORQUE or more for TURN_YIELD_S
   inside the episode, until the episode ends.
   """
@@ -51,15 +54,19 @@ class TurnEpisode:
     if desire_side and desire_side != self.side:
       self.reset()
       self.side = desire_side
-    elif not desire_side and self.side and steering_angle_deg * self.side < TURN_EPISODE_END_DEG:
+    elif not desire_side and self.side and steering_angle_deg * self.side < TURN_EPISODE_END_DEG and \
+         not (self.counter_frames and self._counter(steering_torque)):
       self.reset()
     if not self.side:
       return False
-    counter = steering_torque * self.side <= -TURN_YIELD_TORQUE
+    counter = self._counter(steering_torque)
     self.counter_frames = self.counter_frames + 1 if counter else 0
     if self.counter_frames >= self.frames_needed:
       self.driver_took_over = True
     return self.driver_took_over
+
+  def _counter(self, steering_torque: float) -> bool:
+    return steering_torque * self.side <= -TURN_YIELD_TORQUE
 
 
 class TurnYield:
