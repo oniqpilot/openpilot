@@ -19,14 +19,15 @@ BODY_STATE_CARS = frozenset({CAR.HYUNDAI_IONIQ_9})
 BODY_FRAME_TIMEOUT_NS = 1_000_000_000
 
 DOORS_MSG = "DOORS_SEATBELTS"  # 0x411, already registered by carstate once seen (add_and_cache); read here when it is
-ANY_DOOR_MSG = "BODY_DOORS_170"
+# 0x170 (BODY_OPENINGS_170 in the DBC) is not read: its flag is any door OR the tailgate, and on the Ioniq 9 it changed
+# 30-90 ms after 0x411 / 0x3A6 every time (rlog 2026-12-12), so it adds nothing but 50 parses a second.
 SEAT_MSG = "SEAT_POSITION_388"
 TAILGATE_MSG = "TAILGATE_3A6"
 HEADLAMP_MSG = "HEADLAMP_41A"
 WINDOWS_MSG = "WINDOWS_442"
 # name -> payload length on the ECAN bus (0x3A6 is a 24-byte frame on another bus, 0x442 a 32-byte corner-radar frame
 # in another DBC: the length check keeps them apart)
-REGISTERED = {ANY_DOOR_MSG: 16, SEAT_MSG: 8, TAILGATE_MSG: 8, HEADLAMP_MSG: 8, WINDOWS_MSG: 8}
+REGISTERED = {SEAT_MSG: 8, TAILGATE_MSG: 8, HEADLAMP_MSG: 8, WINDOWS_MSG: 8}
 DOORS_LEN = 8
 
 # 0x3A6 byte 5's upper nibble: 3 closed, 5 open (the low nibble flips on its own, e.g. 0x31 while locking; byte 4 moves
@@ -60,7 +61,7 @@ def _fresh(cp: CANParser, name: str, length: int) -> dict | None:
     return None
   timestamp = max(timestamps.values())
   # _last_update_nanos advances even while the bus is silent, so a stopped message goes stale here.
-  if timestamp <= 0 or cp.bus_timeout or not 0 <= cp._last_update_nanos - timestamp <= BODY_FRAME_TIMEOUT_NS:
+  if timestamp <= 0 or not 0 <= cp._last_update_nanos - timestamp <= BODY_FRAME_TIMEOUT_NS:
     return None
   return cp.vl[name]
 
@@ -71,6 +72,8 @@ def _flag(value: bool | None):
 
 def decode_body_state(cp: CANParser, out) -> None:
   """Fill carState.bodyState ([out]) from the ECAN parser [cp]; fields without a fresh frame stay unknown."""
+  if cp.bus_timeout:  # read once: it walks every message state of the parser
+    return
   doors = _fresh(cp, DOORS_MSG, DOORS_LEN)
   if doors is not None:
     # Locked only while all three read 0. Unlocking sets b3.4 about 30 ms before the other two, and a driver-only unlock
@@ -80,10 +83,6 @@ def decode_body_state(cp: CANParser, out) -> None:
     out.frontRightDoorOpen = _flag(bool(doors["PASSENGER_DOOR"]))
     out.rearLeftDoorOpen = _flag(bool(doors["DRIVER_REAR_DOOR"]))
     out.rearRightDoorOpen = _flag(bool(doors["PASSENGER_REAR_DOOR"]))
-
-  any_door = _fresh(cp, ANY_DOOR_MSG, REGISTERED[ANY_DOOR_MSG])
-  if any_door is not None:
-    out.anyDoorOpen = _flag(bool(any_door["ANY_DOOR_OPEN"]))
 
   tailgate = _fresh(cp, TAILGATE_MSG, REGISTERED[TAILGATE_MSG])
   if tailgate is not None:

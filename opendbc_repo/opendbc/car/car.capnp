@@ -333,17 +333,16 @@ struct CarState {
       yes @2;
     }
     locked @0 :Flag;
-    anyDoorOpen @1 :Flag;         # fast any-door flag (Hyundai CAN-FD 0x170, 20 ms)
-    frontLeftDoorOpen @2 :Flag;
-    frontRightDoorOpen @3 :Flag;
-    rearLeftDoorOpen @4 :Flag;
-    rearRightDoorOpen @5 :Flag;
-    trunkOpen @6 :Flag;
-    lowBeam @7 :Flag;
-    highBeam @8 :Flag;
-    windowsKnown @9 :Bool;        # windowOpenFlags below is decoded from a fresh frame
-    windowOpenFlags @10 :UInt8;   # one bit per window that is not fully closed; 0x01 is the driver's, the others unmapped
-    seatPosition @11 :Float32 = -1; # driver seat fore/aft, 0 rearmost .. 1 foremost; -1 unknown
+    frontLeftDoorOpen @1 :Flag;
+    frontRightDoorOpen @2 :Flag;
+    rearLeftDoorOpen @3 :Flag;
+    rearRightDoorOpen @4 :Flag;
+    trunkOpen @5 :Flag;
+    lowBeam @6 :Flag;
+    highBeam @7 :Flag;
+    windowsKnown @8 :Bool;        # windowOpenFlags below is decoded from a fresh frame
+    windowOpenFlags @9 :UInt8;    # one bit per window that is not fully closed; 0x01 is the driver's, the others unmapped
+    seatPosition @10 :Float32 = -1; # driver seat fore/aft, 0 rearmost .. 1 foremost; -1 unknown
   }
 
   struct TeslaTrafficControl {

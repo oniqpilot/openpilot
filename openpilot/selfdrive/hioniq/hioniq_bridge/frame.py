@@ -472,8 +472,8 @@ def body_status(car_state: Any) -> dict[str, Any]:
 
 
 def body_doors(car_state: Any) -> tuple[CarDoors | None, bool | None]:
-    """The panels from carState.bodyState and whether any door is open by its fast any-door flag or a panel; (None, None)
-    while the car says nothing about them."""
+    """The panels from carState.bodyState and whether any of the four doors is open; (None, None) while the car says
+    nothing about them."""
     body = getattr(car_state, "bodyState", None)
     if body is None:
         return None, None
@@ -482,7 +482,7 @@ def body_doors(car_state: Any) -> tuple[CarDoors | None, bool | None]:
         rearLeft=_flag(body, "rearLeftDoorOpen"), rearRight=_flag(body, "rearRightDoorOpen"),
         tailgate=_flag(body, "trunkOpen"),
     )
-    side = (_flag(body, "anyDoorOpen"), doors.frontLeft, doors.frontRight, doors.rearLeft, doors.rearRight)
+    side = (doors.frontLeft, doors.frontRight, doors.rearLeft, doors.rearRight)
     any_open = None if all(v is None for v in side) else any(v is True for v in side)
     return (doors if doors.to_wire() else None), any_open
 
@@ -512,7 +512,7 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
         reverseLights=None if gear == "unknown" else gear == "reverse",
         leftBlindspot=bool(car_state.leftBlindspot) if reads_blindspot else None,
         rightBlindspot=bool(car_state.rightBlindspot) if reads_blindspot else None,
-        # carState.doorOpen is the driver's door; the body state's fast any-door flag and panels make it any door, sooner.
+        # carState.doorOpen is the driver's door; the body state's panels make it any of the four doors (not the tailgate).
         doorOpen=bool(car_state.doorOpen) or body_doors(car_state)[1] is True if reads_door_belt else None,
         seatbeltUnlatched=bool(car_state.seatbeltUnlatched) if reads_door_belt else None,
         fuelGauge=round(gauge, 3) if gauge is not None and 0.0 <= gauge <= 1.0 else None,

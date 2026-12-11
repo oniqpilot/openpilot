@@ -24,8 +24,7 @@ UNLOCKED_411 = "6d82505000200000"        # seg 2 t=232.48
 DRIVER_DOOR_411 = "68a2505100200000"     # seg 13 t=858.05: b3 0x51
 REAR_LEFT_DOOR_411 = "6092505000201000"  # seg 17 t=1098.81: b6 0x10
 REAR_RIGHT_DOOR_411 = "7082505000200001"  # seg 11 t=728.39: b7 0x01
-ANY_DOOR_170 = "9b553300000004004d0a000000000004"    # seg 10 t=712.70: b15 0x04 (b6 is a constant 0x04)
-NO_DOOR_170 = "af90bb00000004004d0a000000000000"     # seg 11 t=715.41
+OPENING_170 = "9b553300000004004d0a000000000004"     # seg 10 t=712.70: b15 0x04 = a door or the tailgate open; not decoded
 TAILGATE_CLOSED = "725142000e300006"     # seg 20 t=1289.97
 TAILGATE_OPENED = "e50141010e500006"     # seg 19 t=1218.49
 TAILGATE_MOVING = "3f7140014e500006"     # seg 19 t=1218.88: b4 0x4E while it travels, b5 already 0x50
@@ -65,7 +64,7 @@ def feed(cp, t, *frames):
 
 def test_body_state_defaults_to_unknown():
   body = structs.CarState().bodyState
-  assert body.locked == "unknown" and body.trunkOpen == "unknown" and body.anyDoorOpen == "unknown"
+  assert body.locked == "unknown" and body.trunkOpen == "unknown" and body.frontLeftDoorOpen == "unknown"
   assert not body.windowsKnown and body.seatPosition == -1
 
 
@@ -75,6 +74,7 @@ def test_registration_is_ioniq9_only_and_never_part_of_can_validity():
   for name in REGISTERED:
     state = cp.message_states[cp.dbc.name_to_msg[name].address]
     assert state.ignore_alive and state.ignore_counter, name
+  assert 0x170 not in cp.addresses  # any door OR tailgate, and later than 0x411 / 0x3A6: not read
   other = CarState.get_can_parsers_canfd(None, ioniq9_params(CAR.HYUNDAI_IONIQ_5))[Bus.pt]
   assert not any(other.dbc.name_to_msg[name].address in other.addresses for name in REGISTERED)
 
@@ -88,7 +88,7 @@ def test_carstate_decodes_only_for_the_ioniq9():
 def test_a_parser_without_frames_leaves_everything_unknown(parser):
   feed(parser, T0)
   body = decode(parser)
-  assert (body.locked, body.anyDoorOpen, body.trunkOpen, body.lowBeam) == ("unknown",) * 4
+  assert (body.locked, body.frontLeftDoorOpen, body.trunkOpen, body.lowBeam) == ("unknown",) * 4
   assert not body.windowsKnown and body.seatPosition == -1
 
 
@@ -108,12 +108,6 @@ def test_per_door_state(parser, payload, doors):
   feed(parser, T0, (0x411, payload))
   body = decode(parser)
   assert (body.frontLeftDoorOpen, body.frontRightDoorOpen, body.rearLeftDoorOpen, body.rearRightDoorOpen) == doors
-
-
-@pytest.mark.parametrize(("payload", "open_"), [(ANY_DOOR_170, "yes"), (NO_DOOR_170, "no")])
-def test_fast_any_door(parser, payload, open_):
-  feed(parser, T0, (0x170, payload))
-  assert decode(parser).anyDoorOpen == open_
 
 
 @pytest.mark.parametrize(("payload", "open_"), [
@@ -149,15 +143,22 @@ def test_seat(parser, payload, position):
 
 
 def test_a_stale_frame_reads_unknown(parser):
-  feed(parser, T0, (0x411, LOCKED_411), (0x3A6, TAILGATE_OPENED), (0x170, ANY_DOOR_170), (0x41A, LAMP_LOW))
-  # other traffic keeps the bus alive while the body frames stop
-  feed(parser, T0 + BODY_FRAME_TIMEOUT_NS, (0x170, ANY_DOOR_170))
+  feed(parser, T0, (0x411, LOCKED_411), (0x3A6, TAILGATE_OPENED), (0x41A, LAMP_LOW))
+  # other traffic (0x170, not read) keeps the bus alive while the body frames stop
+  feed(parser, T0 + BODY_FRAME_TIMEOUT_NS, (0x170, OPENING_170))
   body = decode(parser)
   assert (body.locked, body.trunkOpen, body.lowBeam) == ("yes", "yes", "yes")
-  feed(parser, T0 + BODY_FRAME_TIMEOUT_NS + 1, (0x170, ANY_DOOR_170))
+  feed(parser, T0 + BODY_FRAME_TIMEOUT_NS + 1, (0x170, OPENING_170))
   body = decode(parser)
   assert (body.locked, body.trunkOpen, body.lowBeam) == ("unknown",) * 3
-  assert body.anyDoorOpen == "yes"
+
+
+def test_a_silent_bus_reads_unknown(parser):
+  feed(parser, T0, (0x411, LOCKED_411), (0x3A6, TAILGATE_OPENED))
+  feed(parser, T0 + 600_000_000)  # nothing on the bus for longer than its timeout
+  assert parser.bus_timeout
+  body = decode(parser)
+  assert (body.locked, body.trunkOpen) == ("unknown", "unknown")
 
 
 def test_a_frame_of_another_length_is_not_read(parser):
