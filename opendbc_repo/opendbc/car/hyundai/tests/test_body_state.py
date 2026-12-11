@@ -36,7 +36,7 @@ LAMP_HIGH = "c330120050450000"           # synthesized: LAMP_LOW with b5 0x45 (u
 WINDOWS_CLOSED = "3170000100303000"      # live frame read 2026-12-12 ~03:50 UTC
 WINDOW_DRIVER_OPEN = "3170000101303000"  # synthesized: b4 0x01
 SEAT_REAR = "1d01313230010000"           # seg 10 t=652.88: b7 0x00
-SEAT_MID = "1d01313230010028"            # synthesized: b7 0x28 (the value before that frame)
+SEAT_MID = "1a01313230010020"            # seg 3 t=279.76: b7 0x20 while the seat slid back from 0x28 to 0x0D
 
 
 def ioniq9_params(candidate=CAR.HYUNDAI_IONIQ_9):
@@ -142,7 +142,7 @@ def test_windows(parser, payload, flags):
   assert body.windowsKnown and body.windowOpenFlags == flags
 
 
-@pytest.mark.parametrize(("payload", "position"), [(SEAT_REAR, 0.0), (SEAT_MID, 0x28 / 127)])
+@pytest.mark.parametrize(("payload", "position"), [(SEAT_REAR, 0.0), (SEAT_MID, 0x20 / 127)])
 def test_seat(parser, payload, position):
   feed(parser, T0, (0x388, payload))
   assert math.isclose(decode(parser).seatPosition, position, rel_tol=1e-6)
