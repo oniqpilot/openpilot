@@ -207,8 +207,9 @@ def display_only_planner_inputs():
 
 @pytest.mark.parametrize('mode', [1, policy.DISPLAY_ONLY])
 def test_display_only_planner_never_acts_on_red(monkeypatch,tmp_path,mode):
-  """Red on every transport the planner could read (and on the display endpoint): mode 3 changes nothing."""
-  from openpilot.selfdrive.carrot.signal_start_guard import SignalStartGuard
+  """Red on the start and prepare transports the planner reads: mode 1 acts on it, mode 3 changes nothing.
+
+  The display endpoint is outside the planner entirely (see the static test below)."""
   from openpilot.selfdrive.carrot.signal_stop_prepare_runtime import SignalPrepareRuntime
   from openpilot.selfdrive.carrot.signal_display import DISPLAY_PATH
   monkeypatch.setattr(policy,'signal_mode',lambda:mode)
