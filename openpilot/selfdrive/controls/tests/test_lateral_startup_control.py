@@ -160,3 +160,19 @@ def test_lane_tuning_reads_only_when_used_and_remains_live(active, lane, points,
     for key in ('LatSmoothSec', 'SteerActuatorDelay'):
       assert reads.count(key) == int(active and lane and points)
     assert 'SteerRatioRate' in reads and 'CustomSR' in reads
+
+
+def test_counter_steer_in_a_turn_drops_lateral_in_the_full_control_loop():
+  control, step = control_fixture()
+  sm = control.sm
+  sm['selfdriveState'].enabled = sm['selfdriveState'].active = True
+  cc, _ = step()
+  assert cc.latActive
+  sm['modelV2'].meta.desire = log.Desire.turnRight
+  sm['carState'].steeringAngleDeg = -170.
+  cc, _ = step()
+  assert cc.latActive
+  sm['modelV2'].meta.desire = log.Desire.none  # 20:59: the desire had already ended when the driver pulled
+  sm['carState'].steeringTorque = 900.
+  states = [step()[0].latActive for _ in range(10)]
+  assert states[:9] == [True] * 9 and not states[9]
