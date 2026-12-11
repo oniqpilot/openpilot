@@ -25,6 +25,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_preview import (
 )
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
 from openpilot.selfdrive.controls.lib.low_speed_limits import limit_accel_downhill, limit_cruise_to_model_speed
+from openpilot.selfdrive.controls.lib.desire_lib.turn_speed_cap import TurnSpeedCap, blinker_turn_speed_cap_enabled
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
@@ -95,6 +96,7 @@ class LongitudinalPlanner:
     self.coasting_percent = 0
     self.coasting_param_time = 1.0
     self.coasting_target = 0.0
+    self.turn_speed_cap = TurnSpeedCap(dt)
     self.tesla_traffic_stop = create_tesla_traffic_stop(CP)
     self.tesla_traffic_decision = None
     self.tesla_traffic_blended = False
@@ -170,6 +172,7 @@ class LongitudinalPlanner:
     if self.coasting_param_time >= 1.0:
       self.coasting_param_time = 0.0
       self.coasting_percent = coasting_percent(self.params.get_int('CruiseCoastingPercent'))
+      self.turn_speed_cap.enabled = blinker_turn_speed_cap_enabled(self.params)
     self.mpc.mode = 'blended' if sm['selfdriveState'].experimentalMode else 'acc'
 
     if len(sm['carControl'].orientationNED) == 3:
@@ -199,6 +202,15 @@ class LongitudinalPlanner:
         # The acc MPC reads carrot.v_cruise; cruiseTarget shows the capped target.
         self.v_cruise_kph *= v_cruise_model / v_cruise
         v_cruise = v_cruise_model
+        carrot.v_cruise = min(carrot.v_cruise, v_cruise)
+
+    # Right blinker turn with the right road edge unknown (BlinkerTurnSpeedCap): both modes. The acc MPC reads
+    # carrot.v_cruise, blended reads v_cruise.
+    if model_ok:
+      v_cruise_turn = self.turn_speed_cap.update(sm['modelV2'], sm['carState'], carrot.autoNaviSpeedDecelRate)
+      if v_cruise_turn is not None and v_cruise_turn < v_cruise:
+        self.v_cruise_kph *= v_cruise_turn / v_cruise
+        v_cruise = v_cruise_turn
         carrot.v_cruise = min(carrot.v_cruise, v_cruise)
 
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET

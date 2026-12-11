@@ -387,6 +387,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},
     {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},
     {"BlinkerTurnDesire", {PERSISTENT, BOOL, "1"}},
+    {"BlinkerTurnSpeedCap", {PERSISTENT, BOOL, "1"}},
     {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},
     {"MaxAngleFrames", {PERSISTENT, INT, "89"}},
 
