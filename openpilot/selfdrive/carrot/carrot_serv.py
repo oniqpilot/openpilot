@@ -188,6 +188,7 @@ class CarrotServ:
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
     self.vehicle_navi_tbt_hold = None
+    self.vehicle_navi_tbt_turn = -1
     self.xTurnInfoNext = -1
     self.xDistToTurnNext = 0
 
@@ -1418,14 +1419,19 @@ class CarrotServ:
     turn/route source owns xTurnInfo. Ported from upstream commits 1cf494712 and 34c677ef6.
     """
     self.vehicle_navi_guidance = None
+    if self.vehicle_navi_tbt_active:
+      # Withdraw last cycle's stock turn before ownership is checked. active_carrot 2 (Waze/SDI) skips the
+      # per-cycle xTurnInfo reset, so a stale stock turn would otherwise look like another source's turn.
+      if self.xTurnInfo == self.vehicle_navi_tbt_turn:
+        self.xTurnInfo = -1
+      if not self.external_navigation_active and self.xTurnInfo < 0:
+        self.szTBTMainText = ""
+      self.vehicle_navi_tbt_active = False
+      self.vehicle_navi_tbt_turn = -1
     if (not self.vehicleNaviRouteDrive or self.external_navigation_active or self.mapbox_nav_active
         or self.xTurnInfo >= 0 or self.nGoPosDist > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
       self.vehicle_navi_tbt_display_type = 0
-      if self.vehicle_navi_tbt_active:
-        if not self.external_navigation_active and self.xTurnInfo < 0:
-          self.szTBTMainText = ""
-        self.vehicle_navi_tbt_active = False
       return
     turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
@@ -1441,51 +1447,53 @@ class CarrotServ:
     cancel_display_types = (0x00, 0x02, 0x03, 0x08, 0x09)
     hold = self.vehicle_navi_tbt_hold
     if hold is not None:
-      stock_roundabout_near = turn_info == 10 and display_type in STOCK_ROUNDABOUT_GUIDANCE and turn_dist <= 60.0
+      hold["dist_m"] -= max(0.0, float(delta_dist))
+      hold_live = hold["dist_m"] > -35.0 and now < hold["expires"]
+      roundabout_near = turn_info == 10 and display_type in ROUNDABOUT_GUIDANCE and turn_dist <= 60.0
+      # Only a decoded next maneuver continues the hold; unknown/invalid/pending TBT (turn -1) releases it.
       advanced_same_route = (
-        display_type not in cancel_display_types and
+        turn_info >= 1 and display_type not in cancel_display_types and
         (turn_info != hold["turn_info"] or turn_dist > max(45.0, hold["dist_m"] + 40.0))
       )
-      if advanced_same_route and not stock_roundabout_near:
-        hold["dist_m"] -= max(0.0, float(delta_dist))
-        if hold["dist_m"] > -35.0 and now < hold["expires"]:
-          self.xTurnInfo = hold["turn_info"]
-          self.xDistToTurn = hold["dist_m"]
-          self.vehicle_navi_tbt_display_type = hold["display_type"]
-          self.szTBTMainText = self._vehicle_navi_tbt_label(hold["display_type"], hold["turn_info"])
-          self.vehicle_navi_tbt_active = True
-          return
+      if advanced_same_route and not roundabout_near and hold_live:
+        self._set_vehicle_navi_turn(hold["turn_info"], hold["dist_m"], hold["display_type"])
+        return
+      stuck_at_apex = (turn_info == hold["turn_info"] and display_type == hold["display_type"] and turn_dist <= 0.0)
+      if stuck_at_apex:
+        # CAN can stay at 0 m past the apex: count the hold down and drop the turn at -35 m / 8 s
+        # without re-arming until a new maneuver arrives.
+        if hold_live:
+          self._set_vehicle_navi_turn(turn_info, hold["dist_m"], display_type)
+        return
       self.vehicle_navi_tbt_hold = None
 
-    if 1 <= turn_info <= 8 and (turn_dist >= 0.0 or (horizon_turn and turn_info in (1, 2) and -35.0 < turn_dist < 0.0)):
-      self.xTurnInfo = turn_info
-      self.xDistToTurn = turn_dist
-      self.vehicle_navi_tbt_display_type = display_type
-      self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
-      self.vehicle_navi_tbt_active = True
+    atc_turn = 1 <= turn_info <= 8 and turn_info != 7  # U-turns are shown only, never fed to ATC.
+    if atc_turn and (turn_dist >= 0.0 or (horizon_turn and turn_info in (1, 2) and -35.0 < turn_dist < 0.0)):
+      self._set_vehicle_navi_turn(turn_info, turn_dist, display_type)
       if not horizon_turn and turn_info in (1, 2) and turn_dist <= 35.0:
-        if (turn_dist <= 0.0 and hold is not None
-            and hold["turn_info"] == turn_info and hold["display_type"] == display_type):
-          # Do not re-arm while CAN stays stuck at 0 m; keep counting down so a new maneuver releases it.
-          hold["dist_m"] = min(0.0, hold["dist_m"]) - max(0.0, float(delta_dist))
-          self.vehicle_navi_tbt_hold = hold
-        else:
-          self.vehicle_navi_tbt_hold = {
-            "turn_info": turn_info,
-            "display_type": display_type,
-            "dist_m": turn_dist,
-            "expires": now + 8.0,
-          }
+        self.vehicle_navi_tbt_hold = {
+          "turn_info": turn_info,
+          "display_type": display_type,
+          "dist_m": turn_dist,
+          "expires": now + 8.0,
+        }
     else:
-      if self.vehicle_navi_tbt_active:
-        self.szTBTMainText = ""
-        self.vehicle_navi_tbt_active = False
       self.vehicle_navi_tbt_display_type = 0
-      if turn_info == 9 and turn_dist >= 0.0:
+      if turn_info == 7 and turn_dist >= 0.0:
+        self.vehicle_navi_guidance = ("turn", "uturn", turn_dist, self._vehicle_navi_tbt_label(display_type, 7))
+      elif turn_info == 9 and turn_dist >= 0.0:
         self.vehicle_navi_guidance = ("continue", "straight", turn_dist, "")
       elif turn_info == 10 and turn_dist >= 0.0 and display_type in ROUNDABOUT_GUIDANCE:
         modifier, labels = ROUNDABOUT_GUIDANCE[display_type]
         self.vehicle_navi_guidance = ("roundabout", modifier, turn_dist, labels.get(self.lang, labels["en"]))
+
+  def _set_vehicle_navi_turn(self, turn_info, dist_m, display_type):
+    self.xTurnInfo = turn_info
+    self.xDistToTurn = dist_m
+    self.vehicle_navi_tbt_display_type = display_type
+    self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
+    self.vehicle_navi_tbt_active = True
+    self.vehicle_navi_tbt_turn = turn_info
 
   def update_kisa(self, data):
     self.active_kisa_count = 100

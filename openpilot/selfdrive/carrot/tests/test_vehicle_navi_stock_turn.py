@@ -10,7 +10,9 @@ import pytest
 from opendbc.car import Bus, structs
 from opendbc.can import CANPacker
 from opendbc.car.hyundai.carstate import CANFD_NAVI_TBT_DBC, CANFD_NAVI_TBT_MSG, CarState
+from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.car.hyundai.values import CAR
+from openpilot.selfdrive.carrot import carrot_serv
 from openpilot.selfdrive.carrot.tests.test_vehicle_navi_curve_junction import _make_hyundai_state, _segment_values, _step
 from openpilot.selfdrive.carrot.tests.test_vehicle_speed_camera_control import _serv
 
@@ -242,7 +244,30 @@ def test_shared_32_byte_camera_0x2a3_is_not_tbt_and_keeps_can_valid(navi):
   _, dat, bus = n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=100)[1]
   bad = bytearray(dat)
   bad[4] = 1
-  assert n.tick(2., (Bus.navi, (0x2A3, bytes(bad), bus))).vehicleNaviTurnSource != 1
+  crc = hkg_can_fd_checksum(0x2A3, None, bad)
+  bad[0], bad[1] = crc & 0xFF, crc >> 8  # valid CRC, so only the reserved-byte shape gate can reject it
+  ret = n.tick(2., (Bus.navi, (0x2A3, bytes(bad), bus)))
+  assert cp.vl[CANFD_NAVI_TBT_MSG]['TBT_DISPLAY_TYPE'] == 0x46  # the parser accepted the frame
+  assert ret.vehicleNaviTurnSource != 1 and ret.vehicleNaviTurnInfo == -1
+
+
+def test_carplay_icon_with_reused_short_distance_waits_for_confirmation(navi):
+  n = navi
+  carplay = {'TBT_SIDE_STREET': 0xFFFF, 'TBT_SCALE': 0, 'TBT_NEXT_DISTANCE': 0xFFFF}
+  assert n.tick(1.0, n.tbt(TBT_DISPLAY_TYPE=0x43, TBT_DISTANCE_TURN_POINT=50, **carplay)).vehicleNaviTurnInfo == 2
+  # The next icon arrives before its own distance: 50 m still belongs to the previous right turn.
+  ret = n.tick(1.05, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=50, **carplay))
+  assert (ret.vehicleNaviTurnSource, ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDisplayType) == (1, -1, 0x46)
+  # A later frame confirms it.
+  assert n.tick(1.25, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=50, **carplay)).vehicleNaviTurnInfo == 1
+
+
+def test_carplay_icon_with_changed_distance_is_taken_at_once(navi):
+  n = navi
+  carplay = {'TBT_SIDE_STREET': 0xFFFF, 'TBT_SCALE': 0, 'TBT_NEXT_DISTANCE': 0xFFFF}
+  assert n.tick(1.0, n.tbt(TBT_DISPLAY_TYPE=0x43, TBT_DISTANCE_TURN_POINT=50, **carplay)).vehicleNaviTurnInfo == 2
+  ret = n.tick(1.05, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=80, **carplay))
+  assert (ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance) == (1, 80)
 
 
 def test_missing_tbt_parser_never_invalidates_can():
@@ -312,6 +337,96 @@ def test_explicit_close_city_turn_holds_through_the_intersection():
   serv.xTurnInfo = -1
   serv._apply_vehicle_navi_tbt(cs, delta_dist=45.)
   assert (serv.xTurnInfo, serv.xDistToTurn) == (1, 600.)
+
+
+def _stock_serv(monkeypatch, clock=None):
+  serv = _serv(1)
+  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
+  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_hold, serv.vehicle_navi_tbt_turn = False, None, -1
+  serv.vehicleNaviRouteDrive, serv.mapbox_nav_active, serv.external_navigation_active = True, False, False
+  if clock is not None:
+    monkeypatch.setattr(carrot_serv.time, 'monotonic', lambda: clock[0])
+  return serv
+
+
+def _tbt_cs(turn, dist, display, source=1):
+  return SimpleNamespace(vehicleNaviTurnInfo=turn, vehicleNaviTurnDistance=float(dist),
+                         vehicleNaviTurnSource=source, vehicleNaviTurnDisplayType=display)
+
+
+def test_waze_takeover_withdraws_the_stock_turn(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  assert serv.xTurnInfo == 2
+  # Waze connects: active_carrot 2 skips the per-cycle xTurnInfo reset and Waze supplies no turn.
+  serv.external_navigation_active = True
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
+  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active and serv.vehicle_navi_tbt_hold is None
+
+
+def test_another_source_turn_is_never_withdrawn(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  serv.xTurnInfo = 3  # another source wrote its own turn since the last cycle
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43))
+  assert serv.xTurnInfo == 3 and not serv.vehicle_navi_tbt_active
+
+
+@pytest.mark.parametrize('turn,display,dist', [(-1, 0xFF, 600.), (-1, 0x46, 0.)])
+def test_unknown_or_invalid_tbt_releases_the_hold(monkeypatch, turn, display, dist):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  serv.xTurnInfo = -1
+  serv._apply_vehicle_navi_tbt(_tbt_cs(turn, dist, display), delta_dist=5.)
+  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active and serv.vehicle_navi_tbt_hold is None
+
+
+def test_carplay_roundabout_releases_the_city_turn_hold(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  serv.xTurnInfo = -1
+  serv._apply_vehicle_navi_tbt(_tbt_cs(10, 25, 0x44), delta_dist=5.)
+  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
+  assert serv.vehicle_navi_guidance[:3] == ('roundabout', 'right', 25.)
+
+
+def test_tbt_stuck_at_zero_drops_the_turn_after_35_m(monkeypatch):
+  clock = [100.]
+  serv = _stock_serv(monkeypatch, clock)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43))
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 0.)
+  seen = []
+  for _ in range(4):
+    serv.xTurnInfo = -1
+    clock[0] += 0.5
+    serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=10.)
+    seen.append(serv.xTurnInfo)
+  assert seen == [2, 2, 2, -1]
+  assert serv.xDistToTurn == -30.  # counted down, not pinned at 0 m
+  # Still stuck at 0 m: no re-arm.
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=0.)
+  assert serv.xTurnInfo == -1
+
+
+def test_tbt_stuck_at_zero_drops_the_turn_after_8_s(monkeypatch):
+  clock = [100.]
+  serv = _stock_serv(monkeypatch, clock)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46))
+  serv.xTurnInfo = -1
+  clock[0] += 7.9
+  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46), delta_dist=0.)
+  assert serv.xTurnInfo == 1
+  serv.xTurnInfo = -1
+  clock[0] += 0.2
+  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46), delta_dist=0.)
+  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
+
+
+def test_stock_uturn_is_shown_but_never_fed_to_atc(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(7, 5, 0x48))
+  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
+  assert serv.vehicle_navi_guidance == ('turn', 'uturn', 5., '유턴')
 
 
 class _SM(dict):
