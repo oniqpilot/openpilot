@@ -3,19 +3,17 @@
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "순정 내비로 목적지를 안내받을 때 그 회전 · 분기 안내를 자동 회전(ATC)에 써요. 새 설정 「순정 내비 ATC」가 기본으로 켜져 있어요. 순정 내비 신호를 읽기만 하고 차로 보내는 신호는 없어요.",
-    "ATC 설정이 1 · 2면 이 안내로 차선 변경(왼쪽 포함)과 회전을 스스로 할 수 있어요. ATC가 0(기본값)이면 안내 표시만 해요.",
+    "순정 내비로 목적지를 안내받을 때 회전 · 분기 안내를 ATC에 써요. 새 설정 「순정 내비 ATC」가 기본으로 켜져 있어요. ATC가 1 · 2면 차선 변경(왼쪽 포함)과 회전을 스스로 하고, 0(기본값)이면 표시만 해요.",
+    "실제 차에서 순정 내비 안내 신호가 들어오는지 아직 확인하지 못했어요. 목적지 안내 중 회전 안내가 제대로 나오는지 먼저 확인하고, 그 전에 ATC를 켰다면 꼭 지켜봐 주세요.",
+    "차 정보 구조가 바뀌어 업데이트 뒤 첫 부팅 때 빌드가 평소보다 오래 걸려요.",
     "휴대폰 내비(외부 내비 · Waze)나 Mapbox 경로가 연결돼 있으면 순정 안내는 쓰지 않아요. 순정 내비의 유턴은 표시만 하고, 목적지 없는 예상 경로와 회전교차로는 ATC에 쓰지 않아요.",
-    "순정 단속 카메라 · 구간 감속 중에 휴대폰 내비가 없으면 빈 내비 안내를 더 보내지 않아요. 내비 없이 다니는 평소 주행은 달라지지 않아요.",
-    "실제 차에서 순정 내비 안내 신호가 들어오는지는 아직 확인하지 못했어요. 확인하기 전에는 ATC가 순정 안내로 움직일 때 꼭 지켜봐 주세요.",
-    "차 정보 구조가 바뀌어 업데이트 뒤 첫 부팅 때 빌드가 평소보다 오래 걸려요."
+    "순정 단속 카메라 · 구간 감속 중에 휴대폰 내비가 없으면 빈 내비 안내를 더 보내지 않아요. 내비 없이 다니는 평소 주행은 달라지지 않아요. 순정 내비 신호는 읽기만 하고 차로 보내는 신호는 없어요."
   ],
   "notes_en": [
-    "While the stock navigation guides you to a destination, its turn and fork guidance now feeds ATC. The new setting Stock Navigation ATC is on by default. It only reads stock-navigation signals.",
-    "With AutoTurnControl at 1 or 2, this guidance can change lanes (left included) and turn on its own. At 0 (the default) it only shows guidance.",
+    "Stock-navigation turn and fork guidance now feeds ATC during route guidance. New setting Stock Navigation ATC is on by default. ATC 1 or 2 can change lanes (left too) and turn; 0 only shows it.",
+    "Stock-navigation guidance has not been confirmed arriving on a real car yet. First check that turn guidance shows during route guidance; until then, watch closely if ATC is on.",
+    "The car data layout changed, so the first boot after the update takes longer to build than usual.",
     "Stock guidance is not used while a phone navigation app, Waze or a Mapbox route is connected. Stock U-turns are shown only; unguided predicted paths and roundabouts never feed ATC.",
-    "During stock speed-camera or section control without phone navigation, an empty navigation instruction is no longer sent. Normal driving without navigation is unchanged.",
-    "Stock-navigation guidance has not yet been confirmed arriving on a real car. Until it is, watch closely whenever ATC acts on stock guidance.",
-    "The car data layout changed, so the first boot after the update takes longer to build than usual."
+    "Without phone navigation, stock speed-camera or section control no longer sends an empty navigation instruction; normal driving without navigation is unchanged. Stock signals are only read."
   ]
 }
