@@ -603,3 +603,23 @@ def test_cycle_mapbox_takeover_with_the_same_maneuver_is_kept(navi_cycle, distan
   assert cycle(0.) == (2, 20.)
   assert cycle(2., 18., mapbox=('turn', 'right', distance)) == (2, int(distance))
   assert not serv.vehicle_navi_tbt_active
+
+
+def test_cycle_udp_guidance_arriving_during_stock_cleanup_keeps_its_text(navi_cycle):
+  serv, CS, cycle = navi_cycle
+  assert cycle(0.) == (2, 20.)
+  payload = {"nRoadLimitSpeed": 50, "nTBTTurnType": 12, "nTBTDist": 150, "szTBTMainText": "Left at Main St",
+             "nTBTTurnTypeNext": -1, "nGoPosDist": 3000}
+  udp = threading.Thread(target=serv.update, args=(payload,))
+  locked = serv._apply_vehicle_navi_tbt_locked
+
+  def cleanup_while_udp_arrives(*args):
+    # Reviewer interleaving: UDP guidance lands after the stock apply took the lock, before its cleanup.
+    udp.start()
+    udp.join(0.2)
+    assert udp.is_alive()  # guidance text and turn wait for the stock apply as one unit
+    return locked(*args)
+  serv._apply_vehicle_navi_tbt_locked = cleanup_while_udp_arrives
+  cycle(2., 18.)
+  udp.join(2.)
+  assert (serv.xTurnInfo, serv.szTBTMainText) == (1, "Left at Main St") and not serv.vehicle_navi_tbt_active

@@ -2022,36 +2022,38 @@ class CarrotServ:
       self.nSdiPlusBlockDist = _i(json.get("nSdiPlusBlockDist"), 0)
       self.roadcate = _i(json.get("roadcate"), 0)
 
-      ## GuidePoint
-      self.nTBTDist = int(json.get("nTBTDist", 0))
-      self.nTBTTurnType = int(json.get("nTBTTurnType", -1))
-      self.szTBTMainText = _s(json.get("szTBTMainText"))
-      self.szNearDirName = _s(json.get("szNearDirName"))
-      self.szFarDirName = _s(json.get("szFarDirName"))
+      # Guidance fields and the turn they produce change xTurnInfo ownership together (see _turn_owner_lock).
+      with self._turn_owner_lock:
+        ## GuidePoint
+        self.nTBTDist = int(json.get("nTBTDist", 0))
+        self.nTBTTurnType = int(json.get("nTBTTurnType", -1))
+        self.szTBTMainText = _s(json.get("szTBTMainText"))
+        self.szNearDirName = _s(json.get("szNearDirName"))
+        self.szFarDirName = _s(json.get("szFarDirName"))
 
-      self.nTBTNextRoadWidth = int(json.get("nTBTNextRoadWidth", 0))
-      self.nTBTDistNext = int(json.get("nTBTDistNext", 0))
-      self.nTBTTurnTypeNext = int(json.get("nTBTTurnTypeNext", -1))
-      self.szTBTMainTextNext = json.get("szTBTMainText", "")
+        self.nTBTNextRoadWidth = int(json.get("nTBTNextRoadWidth", 0))
+        self.nTBTDistNext = int(json.get("nTBTDistNext", 0))
+        self.nTBTTurnTypeNext = int(json.get("nTBTTurnTypeNext", -1))
+        self.szTBTMainTextNext = json.get("szTBTMainText", "")
 
-      self.nGoPosDist = int(json.get("nGoPosDist", 0))
-      self.nGoPosTime = int(json.get("nGoPosTime", 0))
-      self.szPosRoadName = _s(json.get("szPosRoadName"))
-      if self.szPosRoadName == "null":
-        self.szPosRoadName = ""
+        self.nGoPosDist = int(json.get("nGoPosDist", 0))
+        self.nGoPosTime = int(json.get("nGoPosTime", 0))
+        self.szPosRoadName = _s(json.get("szPosRoadName"))
+        if self.szPosRoadName == "null":
+          self.szPosRoadName = ""
 
-      self.vpPosPointLatNavi = float(json.get("vpPosPointLat", 0.0))
-      self.vpPosPointLonNavi = float(json.get("vpPosPointLon", 0.0))
-      if self.vpPosPointLatNavi != 0.0:
-        self.last_update_gps_time_navi = self.last_calculate_gps_time = now
-        self.nPosAngle = float(json.get("nPosAngle", self.nPosAngle))
-        self._gps_sources().put('external_navi', self.vpPosPointLatNavi, self.vpPosPointLonNavi,
-                                _f(json.get('nPosAngle'), math.nan), _f(json.get('nPosSpeed'), 0) / 3.6, now)
-      else:
-        self._gps_sources().remove('external_navi')
+        self.vpPosPointLatNavi = float(json.get("vpPosPointLat", 0.0))
+        self.vpPosPointLonNavi = float(json.get("vpPosPointLon", 0.0))
+        if self.vpPosPointLatNavi != 0.0:
+          self.last_update_gps_time_navi = self.last_calculate_gps_time = now
+          self.nPosAngle = float(json.get("nPosAngle", self.nPosAngle))
+          self._gps_sources().put('external_navi', self.vpPosPointLatNavi, self.vpPosPointLonNavi,
+                                  _f(json.get('nPosAngle'), math.nan), _f(json.get('nPosSpeed'), 0) / 3.6, now)
+        else:
+          self._gps_sources().remove('external_navi')
 
-      self.nPosSpeed = float(json.get("nPosSpeed", self.nPosSpeed))
-      self._update_tbt()
+        self.nPosSpeed = float(json.get("nPosSpeed", self.nPosSpeed))
+        self._update_tbt()
       self._update_sdi()
       print(
         f"sdi = {self.nSdiType}, {self.nSdiSpeedLimit}, {self.nSdiPlusType}, " +
