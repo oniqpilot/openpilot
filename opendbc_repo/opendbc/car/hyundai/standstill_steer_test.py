@@ -117,7 +117,8 @@ def _open_new(path: str):
       return open(candidate, "x", newline=""), candidate
     except FileExistsError:
       continue
-  fd, candidate = tempfile.mkstemp(prefix=os.path.basename(base) + "-", suffix=ext, dir=os.path.dirname(path))
+  # Short fixed prefix: the fallback name never gets longer than the names tried above.
+  fd, candidate = tempfile.mkstemp(prefix="steer_test_", suffix=".csv", dir=os.path.dirname(path))
   return os.fdopen(fd, "w", newline=""), candidate
 
 
@@ -164,7 +165,7 @@ class StandstillSteerTest:
     self._log = log or (lambda msg: None)
     self._log_dir = log_dir
     # default: write off-thread and log the path actually used (it differs from csv_path after a name clash)
-    self._save_rows = save_rows or (lambda path, rows: write_csv_in_background(path, rows, self._log))
+    self._save_rows = save_rows if save_rows is not None else (lambda path, rows: write_csv_in_background(path, rows, self._log))
 
     self.frame = 0
     self.param_armed = False

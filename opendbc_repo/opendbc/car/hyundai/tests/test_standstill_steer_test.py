@@ -706,7 +706,7 @@ def test_writer_never_gives_up_while_the_directory_accepts_files(tmp_path):
   for n in range(1, sst.NAMED_RETRIES):
     (tmp_path / f"steer_test_20261212-120000_5-{n}.csv").write_text("old")
   actual = sst.write_csv(str(path), [("row",)])
-  assert actual.startswith(str(tmp_path / "steer_test_20261212-120000_5-")) and actual.endswith(".csv")
+  assert actual.startswith(str(tmp_path / "steer_test_")) and actual.endswith(".csv")
   assert list(csv.reader(open(actual)))[1] == ["row"]
   assert path.read_text() == "old"
 
@@ -736,3 +736,37 @@ def test_default_saver_uses_the_tester_log(tmp_path):
   t._save_rows(str(tmp_path / "steer_test_y.csv"), [])
   join_writers()
   assert any(m.startswith("StandstillSteerTest: csv saved ") for m in logs)
+
+
+# --- review r4 ---
+
+def test_fallback_name_is_short_even_for_a_long_stem(tmp_path):
+  stem = "s" * 200
+  path = tmp_path / f"{stem}.csv"
+  path.write_text("old")
+  for n in range(1, sst.NAMED_RETRIES):
+    (tmp_path / f"{stem}-{n}.csv").write_text("old")
+  actual = sst.write_csv(str(path), [])
+  name = actual.rsplit("/", 1)[1]
+  assert name.startswith("steer_test_") and name.endswith(".csv") and len(name) < 40
+
+
+def test_falsy_saver_is_still_used():
+  class Saver:
+    def __init__(self):
+      self.calls = []
+
+    def __call__(self, path, rows):
+      self.calls.append((path, rows))
+
+    def __bool__(self):
+      return False
+
+  saver = Saver()
+  h = Harness()
+  h.test = sst.StandstillSteerTest(lambda: (True, 0, 0), lambda: None, THRESHOLD, save_rows=saver)
+  cs = make_cs()
+  trigger(h, cs)
+  cs.out.brakePressed = False
+  tick(h, cs)
+  assert len(saver.calls) == 1 and saver.calls[0][1][-1][-1] == "end:brake_released"
