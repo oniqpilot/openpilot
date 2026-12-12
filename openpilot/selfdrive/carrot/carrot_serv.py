@@ -98,6 +98,10 @@ SCHOOL_ZONE_GAS_OVERRIDE_TIMEOUT_S = 3.0
 
 
 class CarrotServ:
+  # Serializes xTurnInfo ownership changes between the update_navi loop and the external-navigation UDP thread
+  # (update(json) -> _update_tbt). One CarrotServ per process.
+  _turn_owner_lock = threading.RLock()
+
   def __init__(self):
     self.params = Params()
     self.params_memory = Params("/dev/shm/params")
@@ -670,6 +674,10 @@ class CarrotServ:
     return desired_speed, source
 
   def _update_tbt(self):
+    with self._turn_owner_lock:
+      self._update_tbt_locked()
+
+  def _update_tbt_locked(self):
     #xTurnInfo : 1: left turn, 2: right turn, 3: left lane change, 4: right lane change, 5: rotary, 6: tg, 7: arrive or uturn
     turn_type_mapping = {
       12: ("turn", "left", 1),
@@ -1419,6 +1427,10 @@ class CarrotServ:
     Only when VehicleNaviRouteDrive is on and no external navigation, Mapbox guidance or other
     turn/route source owns xTurnInfo. Ported from upstream commits 1cf494712 and 34c677ef6.
     """
+    with self._turn_owner_lock:
+      self._apply_vehicle_navi_tbt_locked(CS, delta_dist)
+
+  def _apply_vehicle_navi_tbt_locked(self, CS, delta_dist):
     self.vehicle_navi_guidance = None
     if self.vehicle_navi_tbt_active:
       # Still ours: every other turn writer (Carrot navi _update_tbt, Mapbox update_nav_instruction) drops

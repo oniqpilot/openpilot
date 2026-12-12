@@ -3,6 +3,7 @@
 Adapted from CarrotPilot carrot-wip openpilot/selfdrive/carrot/tests/test_vehicle_navi_adasis_turn.py (34c677ef6).
 EV4/PV5 (wrapped protocol) are left out: this fork does not register their 0x363 position message.
 """
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -399,6 +400,28 @@ def test_carrot_navi_turn_with_the_same_maneuver_is_kept(monkeypatch):
   serv.external_navigation_active = True
   serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
   assert serv.xTurnInfo == 2 and not serv.vehicle_navi_tbt_active
+
+
+def test_udp_turn_written_while_stock_publishes_is_kept(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv.nTBTTurnType, serv.nTBTTurnTypeNext, serv.nTBTDist, serv.nTBTDistNext = 12, -1, 150, 0  # external left turn
+  label = serv._vehicle_navi_tbt_label
+  udp = threading.Thread(target=serv._update_tbt)
+
+  def label_then_let_udp_try(*args):
+    # Reviewer interleaving: the UDP thread runs between the stock field writes and the owner flag.
+    udp.start()
+    udp.join(0.2)
+    assert udp.is_alive()  # blocked until the stock publication is complete
+    return label(*args)
+  monkeypatch.setattr(serv, '_vehicle_navi_tbt_label', label_then_let_udp_try)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  udp.join(2.)
+  assert serv.xTurnInfo == 1 and not serv.vehicle_navi_tbt_active
+  monkeypatch.setattr(serv, '_vehicle_navi_tbt_label', label)
+  serv.external_navigation_active = True
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
+  assert serv.xTurnInfo == 1
 
 
 def test_apex_hold_never_sends_a_positive_distance(monkeypatch):
