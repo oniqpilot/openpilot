@@ -459,7 +459,6 @@ class CarrotMan:
         carrot_navi_service_active = self.sm.alive['carrotNavi'] and self.sm.valid['carrotNavi']
         carrot_navi = parse_carrot_navi_control(self.sm['carrotNavi']) if carrot_navi_service_active else None
         self._select_navigation_route(carrot_navi)
-        self.carrot_serv.mapbox_route_selected = mapbox_route_selected(self.route_source)
         remote_addr = self.remote_addr
         remote_ip = remote_addr[0] if remote_addr is not None else ""
         vturn_speed = self.carrot_curve_speed(self.sm)
@@ -540,6 +539,7 @@ class CarrotMan:
 
   def _select_navigation_route(self, carrot_navi):
     selected = self.route_source.select(self.carrot_serv._external_navigation_connected(), carrot_navi)
+    self.carrot_serv.mapbox_route_selected = mapbox_route_selected(self.route_source)
     if selected is not None:
       self.navi_points = [(c['longitude'], c['latitude']) for c in selected]
       self.navi_points_start_index = 0

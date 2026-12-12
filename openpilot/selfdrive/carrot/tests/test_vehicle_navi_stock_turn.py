@@ -607,16 +607,18 @@ def test_cycle_stock_turn_drives_the_route_speed_window_and_turn_countdown(navi_
   assert 0 < cm.xTurnCountDown < 100  # countdown runs on the stock distance
 
 
-def test_mapbox_route_selection_flag_follows_the_route_source():
-  from openpilot.selfdrive.carrot.carrot_man import mapbox_route_selected
-  from openpilot.selfdrive.navigation.source import RouteSource
-  source = RouteSource()
-  assert not mapbox_route_selected(source)
-  source.mapbox = ((37.5, 127.0), (37.6, 127.1))
-  source.select(False)
-  assert mapbox_route_selected(source)
-  source.select(True)  # external navigation connected: its route is selected instead
-  assert not mapbox_route_selected(source)
-  source.mapbox = ()
-  source.select(False)
-  assert not mapbox_route_selected(source)
+def test_route_selection_hands_the_mapbox_route_flag_to_the_service(navi_cycle):
+  """carrot_man route selection -> CarrotServ: a selected Mapbox route blocks stock ATC without navInstruction."""
+  from openpilot.selfdrive.carrot.tests.test_carrot_navi_route_bridge import _man
+  serv, CS, cycle = navi_cycle()
+  man = _man()
+  man.carrot_serv = serv
+  assert cycle(0.)[0] == (2, 20.)
+  man.route_source.mapbox = ((37.5, 127.0), (37.6, 127.1))
+  man._select_navigation_route(None)  # Mapbox route selected; navInstruction stays dropped
+  assert serv.mapbox_route_selected
+  assert cycle(2., 18.)[0][0] == -1
+  man.route_source.mapbox = ()
+  man._select_navigation_route(None)
+  assert not serv.mapbox_route_selected
+  assert cycle(4., 16.)[0] == (2, 16.)
