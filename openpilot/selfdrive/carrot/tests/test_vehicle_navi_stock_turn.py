@@ -298,54 +298,11 @@ def test_tbt_display_type_mapping_fails_closed(values, link, expected):
   assert (None if decoded is None else (decoded["turn_info"], decoded["dist_m"])) == expected
 
 
-@pytest.mark.parametrize('owner', ['off', 'carrot', 'waze', 'mapbox', 'other_turn', 'destination', 'none'])
-def test_external_navigation_and_setting_own_atc(owner):
-  serv = _serv(1)
-  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
-  serv.vehicle_navi_tbt_active = False
-  serv.vehicle_navi_tbt_hold = None
-  serv.vehicleNaviRouteDrive = owner != 'off'
-  serv.external_navigation_active = owner in ('carrot', 'waze')
-  serv.mapbox_nav_active = owner == 'mapbox'
-  serv.xTurnInfo = 4 if owner == 'other_turn' else -1
-  serv.nGoPosDist = 1000 if owner == 'destination' else 0
-  cs = SimpleNamespace(vehicleNaviTurnInfo=1, vehicleNaviTurnDistance=-10., vehicleNaviTurnSource=2, vehicleNaviTurnDisplayType=0)
-  serv._apply_vehicle_navi_tbt(cs)
-  assert serv.vehicle_navi_tbt_active == (owner == 'none')
-  assert serv.vehicle_navi_tbt_hold is None
-  if owner == 'none':
-    assert (serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText) == (1, -10, '좌회전')
-    serv.xTurnInfo = -1  # per-cycle reset while no external navigation is active
-    cs.vehicleNaviTurnInfo = -1
-    serv._apply_vehicle_navi_tbt(cs)
-    assert not serv.vehicle_navi_tbt_active and serv.szTBTMainText == ''
-
-
-def test_explicit_close_city_turn_holds_through_the_intersection():
-  serv = _serv(1)
-  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
-  serv.vehicle_navi_tbt_active = False
-  serv.vehicle_navi_tbt_hold = None
-  serv.vehicleNaviRouteDrive = True
-  serv.mapbox_nav_active = False
-  cs = SimpleNamespace(vehicleNaviTurnInfo=2, vehicleNaviTurnDistance=20., vehicleNaviTurnSource=1, vehicleNaviTurnDisplayType=0x43)
-  serv._apply_vehicle_navi_tbt(cs)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 20.)
-  # The stock navi jumps to the next far maneuver before the apex: keep the right turn, counting down.
-  serv.xTurnInfo = -1
-  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDistance, cs.vehicleNaviTurnDisplayType = 1, 600., 0x46
-  serv._apply_vehicle_navi_tbt(cs, delta_dist=15.)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 5.)
-  serv.xTurnInfo = -1
-  serv._apply_vehicle_navi_tbt(cs, delta_dist=45.)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (1, 600.)
-
-
 def _stock_serv(monkeypatch, clock=None):
   serv = _serv(1)
-  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
-  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_hold = False, None
-  serv.vehicleNaviRouteDrive, serv.mapbox_nav_active, serv.external_navigation_active = True, False, False
+  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.xDistToTurn, serv.nGoPosDist = 'ko', '', -1, 0, 0
+  serv.vehicle_navi_stock_turn, serv.vehicle_navi_guidance, serv.vehicle_navi_tbt_hold = None, None, None
+  serv.vehicleNaviRouteDrive, serv.mapbox_nav_active = True, False
   if clock is not None:
     monkeypatch.setattr(carrot_serv.time, 'monotonic', lambda: clock[0])
   return serv
@@ -356,140 +313,87 @@ def _tbt_cs(turn, dist, display, source=1):
                          vehicleNaviTurnSource=source, vehicleNaviTurnDisplayType=display)
 
 
-def test_waze_takeover_withdraws_the_stock_turn(monkeypatch):
+def _track(serv, cs, delta_dist=0.):
+  serv._update_vehicle_navi_stock_turn(cs, delta_dist)
+  turn = serv._select_turn()
+  return turn.turn_info, turn.dist
+
+
+@pytest.mark.parametrize('owner', ['off', 'carrot', 'waze', 'mapbox', 'other_turn', 'destination', 'none'])
+def test_external_navigation_and_setting_own_atc(monkeypatch, owner):
   serv = _stock_serv(monkeypatch)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  assert serv.xTurnInfo == 2
-  # Waze connects: active_carrot 2 skips the per-cycle xTurnInfo reset and Waze supplies no turn.
-  serv.external_navigation_active = True
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
-  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active and serv.vehicle_navi_tbt_hold is None
+  serv.vehicleNaviRouteDrive = owner != 'off'
+  serv.carrot_navi_active = owner == 'carrot'
+  serv.active_kisa_count = 100 if owner == 'waze' else 0
+  serv.mapbox_nav_active = owner == 'mapbox'
+  serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText = (4, 300., 'other') if owner == 'other_turn' else (-1, 0, 'ext')
+  serv.nGoPosDist = 1000 if owner == 'destination' else 0
+  serv._update_vehicle_navi_stock_turn(_tbt_cs(1, -10., 0, source=2))
+  turn = serv._select_turn()
+  if owner == 'none':
+    assert turn == (1, -10., '좌회전', 0, None)
+  else:
+    assert (turn.turn_info, turn.dist, turn.text, turn.stock_display_type) == (serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText, None)
+  # The stock path never writes the external-navigation fields.
+  assert (serv.xTurnInfo, serv.szTBTMainText) == ((4, 'other') if owner == 'other_turn' else (-1, 'ext'))
 
 
-class _NavSM(dict):
-  def __init__(self, data):
-    super().__init__(data)
-    self.alive = {k: True for k in data}
-    self.valid = {k: True for k in data}
-
-
-def _mapbox_sm(maneuver_type, modifier, distance):
-  msg = messaging.new_message('navInstruction').navInstruction
-  msg.distanceRemaining, msg.timeRemaining, msg.speedLimit = 1000., 60., 0.
-  msg.maneuverDistance, msg.maneuverType, msg.maneuverModifier = distance, maneuver_type, modifier
-  return _NavSM({'navInstruction': msg})
-
-
-@pytest.mark.parametrize('distance', [18.9, 95.])  # 18.9 truncates to the stock countdown's 18 m
-def test_mapbox_replacement_with_the_same_maneuver_is_kept(monkeypatch, distance):
+def test_explicit_close_city_turn_holds_through_the_intersection(monkeypatch):
   serv = _stock_serv(monkeypatch)
-  serv.carrot_navi_active = serv.active_count = serv.active_kisa_count = 0
-  serv.is_metric, serv.nRoadLimitSpeed = True, 0
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  serv.xDistToTurn -= 2.  # update_navi counts down: stock right turn now at 18 m
-  serv.update_nav_instruction(_mapbox_sm('turn', 'right', distance))
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, int(distance)) and not serv.vehicle_navi_tbt_active
-
-
-def test_carrot_navi_turn_with_the_same_maneuver_is_kept(monkeypatch):
-  serv = _stock_serv(monkeypatch)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  serv.nTBTTurnType, serv.nTBTTurnTypeNext, serv.nTBTDist, serv.nTBTDistNext = 13, -1, 150, 0  # Carrot navi right turn
-  serv._update_tbt()
-  serv.external_navigation_active = True
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
-  assert serv.xTurnInfo == 2 and not serv.vehicle_navi_tbt_active
-
-
-def test_udp_turn_written_while_stock_publishes_is_kept(monkeypatch):
-  serv = _stock_serv(monkeypatch)
-  serv.nTBTTurnType, serv.nTBTTurnTypeNext, serv.nTBTDist, serv.nTBTDistNext = 12, -1, 150, 0  # external left turn
-  label = serv._vehicle_navi_tbt_label
-  udp = threading.Thread(target=serv._update_tbt)
-
-  def label_then_let_udp_try(*args):
-    # Reviewer interleaving: the UDP thread runs between the stock field writes and the owner flag.
-    udp.start()
-    udp.join(0.2)
-    assert udp.is_alive()  # blocked until the stock publication is complete
-    return label(*args)
-  monkeypatch.setattr(serv, '_vehicle_navi_tbt_label', label_then_let_udp_try)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  udp.join(2.)
-  assert serv.xTurnInfo == 1 and not serv.vehicle_navi_tbt_active
-  monkeypatch.setattr(serv, '_vehicle_navi_tbt_label', label)
-  serv.external_navigation_active = True
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
-  assert serv.xTurnInfo == 1
-
-
-def test_apex_hold_never_sends_a_positive_distance(monkeypatch):
-  serv = _stock_serv(monkeypatch, [100.])
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 5, 0x43))
-  serv.xTurnInfo = -1
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=1.)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 0.)
-  serv.xTurnInfo = -1
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=3.)
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, -3.)
+  assert _track(serv, _tbt_cs(2, 20, 0x43)) == (2, 20.)
+  # The stock navi jumps to the next far maneuver before the apex: keep the right turn, counting down.
+  assert _track(serv, _tbt_cs(1, 600, 0x46), 15.) == (2, 5.)
+  assert _track(serv, _tbt_cs(1, 600, 0x46), 45.) == (1, 600.)
 
 
 @pytest.mark.parametrize('turn,display,dist', [(-1, 0xFF, 600.), (-1, 0x46, 0.)])
 def test_unknown_or_invalid_tbt_releases_the_hold(monkeypatch, turn, display, dist):
   serv = _stock_serv(monkeypatch)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  serv.xTurnInfo = -1
-  serv._apply_vehicle_navi_tbt(_tbt_cs(turn, dist, display), delta_dist=5.)
-  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active and serv.vehicle_navi_tbt_hold is None
+  _track(serv, _tbt_cs(2, 20, 0x43))
+  assert _track(serv, _tbt_cs(turn, dist, display), 5.)[0] == -1
+  assert serv.vehicle_navi_tbt_hold is None
 
 
 def test_carplay_roundabout_releases_the_city_turn_hold(monkeypatch):
   serv = _stock_serv(monkeypatch)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
-  serv.xTurnInfo = -1
-  serv._apply_vehicle_navi_tbt(_tbt_cs(10, 25, 0x44), delta_dist=5.)
-  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
-  assert serv.vehicle_navi_guidance[:3] == ('roundabout', 'right', 25.)
+  _track(serv, _tbt_cs(2, 20, 0x43))
+  assert _track(serv, _tbt_cs(10, 25, 0x44), 5.)[0] == -1
+  assert serv._select_turn().stock_guidance[:3] == ('roundabout', 'right', 25.)
 
 
 def test_tbt_stuck_at_zero_drops_the_turn_after_35_m(monkeypatch):
   clock = [100.]
   serv = _stock_serv(monkeypatch, clock)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43))
-  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 0.)
+  assert _track(serv, _tbt_cs(2, 0, 0x43)) == (2, 0.)
   seen = []
   for _ in range(4):
-    serv.xTurnInfo = -1
     clock[0] += 0.5
-    serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=10.)
-    seen.append(serv.xTurnInfo)
-  assert seen == [2, 2, 2, -1]
-  assert serv.xDistToTurn == -30.  # counted down, not pinned at 0 m
-  # Still stuck at 0 m: no re-arm.
-  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=0.)
-  assert serv.xTurnInfo == -1
+    seen.append(_track(serv, _tbt_cs(2, 0, 0x43), 10.))
+  assert seen == [(2, -10.), (2, -20.), (2, -30.), (-1, 0)]
+  assert _track(serv, _tbt_cs(2, 0, 0x43))[0] == -1  # still stuck at 0 m: no re-arm
 
 
 def test_tbt_stuck_at_zero_drops_the_turn_after_8_s(monkeypatch):
   clock = [100.]
   serv = _stock_serv(monkeypatch, clock)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46))
-  serv.xTurnInfo = -1
+  _track(serv, _tbt_cs(1, 0, 0x46))
   clock[0] += 7.9
-  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46), delta_dist=0.)
-  assert serv.xTurnInfo == 1
-  serv.xTurnInfo = -1
+  assert _track(serv, _tbt_cs(1, 0, 0x46))[0] == 1
   clock[0] += 0.2
-  serv._apply_vehicle_navi_tbt(_tbt_cs(1, 0, 0x46), delta_dist=0.)
-  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
+  assert _track(serv, _tbt_cs(1, 0, 0x46))[0] == -1
+
+
+def test_apex_hold_never_sends_a_positive_distance(monkeypatch):
+  serv = _stock_serv(monkeypatch, [100.])
+  _track(serv, _tbt_cs(2, 5, 0x43))
+  assert _track(serv, _tbt_cs(2, 0, 0x43), 1.) == (2, 0.)
+  assert _track(serv, _tbt_cs(2, 0, 0x43), 3.) == (2, -3.)
 
 
 def test_stock_uturn_is_shown_but_never_fed_to_atc(monkeypatch):
   serv = _stock_serv(monkeypatch)
-  serv._apply_vehicle_navi_tbt(_tbt_cs(7, 5, 0x48))
-  assert serv.xTurnInfo == -1 and not serv.vehicle_navi_tbt_active
-  assert serv.vehicle_navi_guidance == ('turn', 'uturn', 5., '유턴')
+  assert _track(serv, _tbt_cs(7, 5, 0x48))[0] == -1
+  assert serv._select_turn().stock_guidance == ('turn', 'uturn', 5., '유턴')
 
 
 class _SM(dict):
@@ -502,10 +406,8 @@ class _SM(dict):
 @pytest.mark.parametrize('active_carrot', [0, 3, 4, 6])  # stock camera / section / school zone raise active_carrot
 def test_stock_turn_is_shown_while_stock_speed_control_is_active(active_carrot):
   serv = _serv(1)
-  serv.active_carrot, serv.active_kisa_count, serv.carrot_navi_active = active_carrot, 0, False
-  serv.nRoadLimitSpeed, serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText = 50, 2, 120., '우회전'
-  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_display_type, serv.vehicle_navi_guidance = True, 0x43, None
-  inst = serv._nav_instruction_message(_SM())
+  serv.active_carrot, serv.active_kisa_count, serv.carrot_navi_active, serv.nRoadLimitSpeed = active_carrot, 0, False, 50
+  inst = serv._nav_instruction_message(_SM(), carrot_serv.SelectedTurn(2, 120., '우회전', 0x43, None))
   assert inst.valid
   assert (inst.navInstructionCarrot.maneuverType, inst.navInstructionCarrot.maneuverModifier) == ('turn', 'right')
   assert inst.navInstructionCarrot.maneuverDistance == 120.
@@ -514,112 +416,159 @@ def test_stock_turn_is_shown_while_stock_speed_control_is_active(active_carrot):
 def test_no_guidance_sends_invalid_instruction():
   serv = _serv(1)
   serv.active_carrot, serv.active_kisa_count, serv.carrot_navi_active = 3, 0, False
-  serv.xTurnInfo, serv.vehicle_navi_tbt_active, serv.vehicle_navi_guidance = -1, False, None
-  assert not serv._nav_instruction_message(_SM()).valid
+  assert not serv._nav_instruction_message(_SM(), carrot_serv.SelectedTurn(-1, 0, '', None, None)).valid
+
+
+class _NavSM(dict):
+  def __init__(self, data):
+    super().__init__(data)
+    self.alive = {k: True for k in data}
+    self.valid = {k: True for k in data}
+
+
+def _mapbox_msg(maneuver_type, modifier, distance):
+  msg = messaging.new_message('navInstruction').navInstruction
+  msg.distanceRemaining, msg.timeRemaining, msg.speedLimit = 1000., 60., 0.
+  msg.maneuverDistance, msg.maneuverType, msg.maneuverModifier = distance, maneuver_type, modifier
+  return msg
+
+
+UDP_LEFT_TURN = {"nRoadLimitSpeed": 50, "nTBTTurnType": 12, "nTBTDist": 150, "szTBTMainText": "Left at Main St",
+                 "nTBTTurnTypeNext": -1, "nGoPosDist": 3000}
+SHARED_FIELDS = ('xTurnInfo', 'xDistToTurn', 'szTBTMainText', 'nGoPosDist', 'xTurnInfoNext', 'xDistToTurnNext',
+                 'nTBTTurnType', 'nTBTDist', 'navType', 'navModifier', 'mapbox_nav_active', 'active_count', 'active_kisa_count')
 
 
 @pytest.fixture
 def navi_cycle(monkeypatch):
-  """Drive the real CarrotServ.update_navi cycle and record what ATC (update_auto_turn) receives."""
-  values = {"VehicleNaviRouteDrive": 1, "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1, "AutoNaviSpeedCtrlMode": 2,
-            "AutoNaviSpeedSafetyFactor": 100, "VehicleNaviCanControl": 1}
+  """Drive the real CarrotServ.update_navi cycle; record what ATC (update_auto_turn) receives and the carrotMan publish."""
+  def make(setting=1):
+    values = {"VehicleNaviRouteDrive": setting, "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1, "AutoNaviSpeedCtrlMode": 2,
+              "AutoNaviSpeedSafetyFactor": 100, "VehicleNaviCanControl": 1}
 
-  class Params:
-    def __init__(self, *_args):
-      pass
+    class Params:
+      def __init__(self, *_args):
+        pass
 
-    def get(self, key):
-      return str(values.get(key, 0))
+      def get(self, key):
+        return str(values.get(key, 0))
 
-    def get_int(self, key):
-      return int(self.get(key))
+      def get_int(self, key):
+        return int(self.get(key))
 
-    def get_float(self, key):
-      return float(self.get(key))
+      def get_float(self, key):
+        return float(self.get(key))
 
-    def get_bool(self, key):
-      return bool(self.get_int(key))
+      def get_bool(self, key):
+        return bool(self.get_int(key))
 
-  monkeypatch.setattr(carrot_serv, "Params", Params)
-  serv = carrot_serv.CarrotServ()
-  monkeypatch.setattr(serv, "_update_carrot_navi", lambda _sm: False)
-  monkeypatch.setattr(serv, "_update_gps", lambda *_args: 0.)
-  atc = []
+    monkeypatch.setattr(carrot_serv, "Params", Params)
+    serv = carrot_serv.CarrotServ()
+    serv._update_carrot_navi = lambda _sm: False
+    serv._update_gps = lambda *_args: 0.
+    atc = []
 
-  def update_auto_turn(_v, _sm, x_turn_info, x_dist_to_turn, check_steer=False):
-    if check_steer:
-      atc.append((x_turn_info, x_dist_to_turn))
-    return 250., "none", 250., 0.
-  monkeypatch.setattr(serv, "update_auto_turn", update_auto_turn)
-  CS = _car_state(speed_limit=0, distance=0, v_ego=10.)
-  CS.vehicleNaviTurnInfo, CS.vehicleNaviTurnDistance, CS.vehicleNaviTurnSource, CS.vehicleNaviTurnDisplayType = 2, 20., 1, 0x43
+    def update_auto_turn(_v, _sm, x_turn_info, x_dist_to_turn, check_steer=False):
+      if check_steer:
+        atc.append((x_turn_info, x_dist_to_turn))
+      return 250., "none", 250., 0.
+    serv.update_auto_turn = update_auto_turn
+    CS = _car_state(speed_limit=0, distance=0, v_ego=10.)
+    CS.vehicleNaviTurnInfo, CS.vehicleNaviTurnDistance, CS.vehicleNaviTurnSource, CS.vehicleNaviTurnDisplayType = 2, 20., 1, 0x43
 
-  class SubMaster(dict):
-    def __init__(self, **kw):
-      super().__init__(**kw)
-      self.alive = {"carState": True, "selfdriveState": True, "navInstruction": False}
-      self.valid = {"navInstruction": False}
+    class SubMaster(dict):
+      def __init__(self, **kw):
+        super().__init__(**kw)
+        self.alive = {"carState": True, "selfdriveState": True, "navInstruction": False}
+        self.valid = {"navInstruction": False}
 
-  sm = SubMaster(carState=CS, selfdriveState=SimpleNamespace(distanceTraveled=0.))
-  pm = SimpleNamespace(send=lambda *_args: None)
+    sm = SubMaster(carState=CS, selfdriveState=SimpleNamespace(distanceTraveled=0.))
+    sent = {}
+    pm = SimpleNamespace(send=lambda name, message: sent.update({name: message}))
 
-  def cycle(traveled, turn_dist=None, mapbox=None):
-    sm['selfdriveState'].distanceTraveled = traveled
-    if turn_dist is not None:
-      CS.vehicleNaviTurnDistance = turn_dist
-    if mapbox is not None:
-      sm['navInstruction'] = _mapbox_sm(*mapbox)['navInstruction']
-      sm.alive['navInstruction'] = sm.valid['navInstruction'] = True
-    serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
-    return atc[-1]
+    def cycle(traveled, turn_dist=None, mapbox=None):
+      sm['selfdriveState'].distanceTraveled = traveled
+      if turn_dist is not None:
+        CS.vehicleNaviTurnDistance = turn_dist
+      if mapbox is not None:
+        sm['navInstruction'] = _mapbox_msg(*mapbox)
+        sm.alive['navInstruction'] = sm.valid['navInstruction'] = True
+      serv.update_navi("", sm, pm, 200., [], [], 200., "gpsLocationExternal")
+      cm = sent['carrotMan'].carrotMan
+      assert (cm.xTurnInfo, cm.xDistToTurn) == (atc[-1][0], int(atc[-1][1]))  # ATC and the published message agree
+      return atc[-1], cm
 
-  return serv, CS, cycle
-
-
-def test_cycle_stock_turn_reaches_atc_and_counts_down(navi_cycle):
-  serv, CS, cycle = navi_cycle
-  assert cycle(0.) == (2, 20.)
-  assert cycle(2., 18.) == (2, 18.)
+    return serv, CS, cycle
+  return make
 
 
-def test_cycle_waze_connection_withdraws_the_stock_turn(navi_cycle):
-  serv, CS, cycle = navi_cycle
-  assert cycle(0.) == (2, 20.)
+def test_cycle_stock_turn_reaches_atc_and_carrot_man(navi_cycle):
+  serv, CS, cycle = navi_cycle()
+  turn, cm = cycle(0.)
+  assert turn == (2, 20.) and cm.szTBTMainText == serv._vehicle_navi_tbt_label(0x43, 2) != ''
+  assert cycle(2., 18.)[0] == (2, 18.)
+  assert (serv.xTurnInfo, serv.szTBTMainText) == (-1, '')  # never written into the external fields
+
+
+def test_cycle_waze_connection_takes_over(navi_cycle):
+  serv, CS, cycle = navi_cycle()
+  assert cycle(0.)[0] == (2, 20.)
   serv.update_kisa({"kisawazecurrentspd": 50})  # Waze connects: active_carrot 2, no turn of its own
-  assert cycle(2., 18.)[0] == -1
-  assert not serv.vehicle_navi_tbt_active
+  assert cycle(2., 18.)[0][0] == -1
 
 
-def test_cycle_external_sdi_only_connection_withdraws_the_stock_turn(navi_cycle):
-  serv, CS, cycle = navi_cycle
-  assert cycle(0.) == (2, 20.)
+def test_cycle_external_sdi_only_connection_takes_over(navi_cycle):
+  serv, CS, cycle = navi_cycle()
+  assert cycle(0.)[0] == (2, 20.)
   serv.active_count, serv.active_sdi_count = 80, 80  # external app with SDI only: active_carrot 2, no turn
-  assert cycle(2., 18.)[0] == -1
+  assert cycle(2., 18.)[0][0] == -1
 
 
-@pytest.mark.parametrize('distance', [18.9, 95.])
+def test_cycle_external_udp_turn_takes_over_with_its_text(navi_cycle):
+  serv, CS, cycle = navi_cycle()
+  assert cycle(0.)[0] == (2, 20.)
+  serv.update(dict(UDP_LEFT_TURN))
+  turn, cm = cycle(2., 18.)
+  assert turn[0] == 1 and cm.szTBTMainText == "Left at Main St"
+
+
+@pytest.mark.parametrize('distance', [18.9, 95.])  # 18.9 truncates to the stock countdown's 18 m
 def test_cycle_mapbox_takeover_with_the_same_maneuver_is_kept(navi_cycle, distance):
-  serv, CS, cycle = navi_cycle
-  assert cycle(0.) == (2, 20.)
-  assert cycle(2., 18., mapbox=('turn', 'right', distance)) == (2, int(distance))
-  assert not serv.vehicle_navi_tbt_active
+  serv, CS, cycle = navi_cycle()
+  assert cycle(0.)[0] == (2, 20.)
+  assert cycle(2., 18., mapbox=('turn', 'right', distance))[0] == (2, int(distance))
 
 
-def test_cycle_udp_guidance_arriving_during_stock_cleanup_keeps_its_text(navi_cycle):
-  serv, CS, cycle = navi_cycle
-  assert cycle(0.) == (2, 20.)
-  payload = {"nRoadLimitSpeed": 50, "nTBTTurnType": 12, "nTBTDist": 150, "szTBTMainText": "Left at Main St",
-             "nTBTTurnTypeNext": -1, "nGoPosDist": 3000}
-  udp = threading.Thread(target=serv.update, args=(payload,))
-  locked = serv._apply_vehicle_navi_tbt_locked
+@pytest.mark.parametrize('seam', ['before_stock', 'before_select', 'after_select'])
+def test_cycle_stock_setting_never_changes_external_state(navi_cycle, seam):
+  """Same external inputs, setting on vs off, UDP guidance injected inside the cycle: identical shared state."""
+  def run(setting):
+    serv, CS, cycle = navi_cycle(setting)
+    stock, select = serv._update_vehicle_navi_stock_turn, serv._select_turn
+    inject = {'done': False}
 
-  def cleanup_while_udp_arrives(*args):
-    # Reviewer interleaving: UDP guidance lands after the stock apply took the lock, before its cleanup.
-    udp.start()
-    udp.join(0.2)
-    assert udp.is_alive()  # guidance text and turn wait for the stock apply as one unit
-    return locked(*args)
-  serv._apply_vehicle_navi_tbt_locked = cleanup_while_udp_arrives
-  cycle(2., 18.)
-  udp.join(2.)
-  assert (serv.xTurnInfo, serv.szTBTMainText) == (1, "Left at Main St") and not serv.vehicle_navi_tbt_active
+    def udp_once():
+      if not inject['done'] and serv.totalDistance >= 2.:
+        inject['done'] = True
+        serv.update(dict(UDP_LEFT_TURN))
+
+    def stock_hook(*args):
+      if seam == 'before_stock':
+        udp_once()
+      return stock(*args)
+
+    def select_hook():
+      if seam == 'before_select':
+        udp_once()
+      turn = select()
+      if seam == 'after_select':
+        udp_once()
+      return turn
+    serv._update_vehicle_navi_stock_turn, serv._select_turn = stock_hook, select_hook
+    snapshots = []
+    for traveled, dist in ((0., 20.), (2., 18.), (4., 16.), (6., 14.)):
+      cycle(traveled, dist)
+      snapshots.append({k: getattr(serv, k) for k in SHARED_FIELDS})
+    assert inject['done'] and serv.xTurnInfo == 1
+    return snapshots
+  assert run(1) == run(0)
