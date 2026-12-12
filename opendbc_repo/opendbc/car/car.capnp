@@ -323,6 +323,27 @@ struct CarState {
   adrvHdaMode @137 :UInt8; # raw ADRV 0x1EA HDA_MODE2 while fresh, else 0; rear zones are populated mainly at 2
   adrvLaneChangeMsg @138 :UInt8; # raw ADRV 0x1EA AUTOLANECHANGE_MSG (stock lane-change check/refusal) while fresh, else 0
   vehicleNaviJunctionAheadDistance @139 :Float32 = -1; # meters to the nearest junction/taper stock navigation announced (route guidance, <= 2500 m); -1 none known
+  bodyState @140 :BodyState; # display-only body state (locks, doors, trunk, lamps, windows, seat); every Flag unknown unless decoded from a fresh frame
+
+  # Display only: nothing in control reads it. capnp's default (unknown) is what an older log or an unsupported car reads.
+  struct BodyState {
+    enum Flag {
+      unknown @0;
+      no @1;
+      yes @2;
+    }
+    locked @0 :Flag;
+    frontLeftDoorOpen @1 :Flag;
+    frontRightDoorOpen @2 :Flag;
+    rearLeftDoorOpen @3 :Flag;
+    rearRightDoorOpen @4 :Flag;
+    trunkOpen @5 :Flag;
+    lowBeam @6 :Flag;
+    highBeam @7 :Flag;
+    windowsKnown @8 :Bool;        # windowOpenFlags below is decoded from a fresh frame
+    windowOpenFlags @9 :UInt8;    # one bit per window that is not fully closed; 0x01 is the driver's, the others unmapped
+    seatPosition @10 :Float32 = -1; # driver seat fore/aft, 0 rearmost .. 1 foremost; -1 unknown
+  }
 
   struct TeslaTrafficControl {
     available @0 :Bool;
