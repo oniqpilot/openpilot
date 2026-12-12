@@ -201,6 +201,9 @@ jobs:
           openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py
           openpilot/selfdrive/controls/tests/test_lever_forced_turn.py
           openpilot/selfdrive/ui/tests/test_radar_display.py
+          opendbc_repo/opendbc/car/hyundai/tests/test_standstill_steer_test.py
+          openpilot/selfdrive/controls/tests/test_allow_standstill_steer.py
+          openpilot/selfdrive/carrot/tests/test_vehicle_navi_stock_turn.py
       - name: Check coherent OS04C10 exposure updates
         run: openpilot/system/camerad/test/test_os04c10_exposure
       - name: Check UI geometry and rendering regressions
