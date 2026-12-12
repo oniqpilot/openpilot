@@ -3,6 +3,7 @@ so every abort path, the start conditions and the angle/rate/torque caps are tes
 machine and on the decoded LFA_ALT frames the car controller sends."""
 import csv
 import math
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
@@ -690,3 +691,48 @@ def test_unmarked_lat_active_is_never_touched(monkeypatch):
   for _ in range(3):
     _, lfa, _ = ctl_step(controller, cs, cc)
   assert lfa[0] == 2
+
+
+# --- review r3 ---
+
+def join_writers():
+  for t in threading.enumerate():
+    if t.name == "steer_test_csv":
+      t.join(5)
+
+def test_writer_never_gives_up_while_the_directory_accepts_files(tmp_path):
+  path = tmp_path / "steer_test_20261212-120000_5.csv"
+  path.write_text("old")
+  for n in range(1, sst.NAMED_RETRIES):
+    (tmp_path / f"steer_test_20261212-120000_5-{n}.csv").write_text("old")
+  actual = sst.write_csv(str(path), [("row",)])
+  assert actual.startswith(str(tmp_path / "steer_test_20261212-120000_5-")) and actual.endswith(".csv")
+  assert list(csv.reader(open(actual)))[1] == ["row"]
+  assert path.read_text() == "old"
+
+
+def test_background_writer_logs_the_path_actually_used(tmp_path):
+  logs = []
+  target = tmp_path / "steer_test_x.csv"
+  target.write_text("old")
+  sst.write_csv_in_background(str(target), [("row",)], logs.append)
+  join_writers()
+  assert logs == [f"StandstillSteerTest: csv saved {tmp_path / 'steer_test_x-1.csv'}"]
+  assert target.read_text() == "old"
+
+
+def test_background_writer_logs_failures(tmp_path):
+  logs = []
+  blocker = tmp_path / "file"
+  blocker.write_text("")
+  sst.write_csv_in_background(str(blocker / "sub" / "steer_test.csv"), [], logs.append)
+  join_writers()
+  assert len(logs) == 1 and "csv save failed" in logs[0]
+
+
+def test_default_saver_uses_the_tester_log(tmp_path):
+  logs = []
+  t = sst.StandstillSteerTest(lambda: (True, 0, 0), lambda: None, THRESHOLD, logs.append, log_dir=str(tmp_path))
+  t._save_rows(str(tmp_path / "steer_test_y.csv"), [])
+  join_writers()
+  assert any(m.startswith("StandstillSteerTest: csv saved ") for m in logs)

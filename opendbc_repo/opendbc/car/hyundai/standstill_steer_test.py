@@ -16,6 +16,7 @@ CSV off-thread when the run ends.
 """
 import csv
 import os
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -103,27 +104,43 @@ def ladder(direction: int, cap_deg: float) -> list[float]:
   return targets + [0.0]
 
 
-def write_csv(path: str, rows: list) -> str:
-  """Write a new file and return its path. Never truncates an earlier run: on a name clash (same second after a
-  restart, frozen clock) the next free name with a -N suffix is used."""
-  os.makedirs(os.path.dirname(path), exist_ok=True)
+NAMED_RETRIES = 100
+
+
+def _open_new(path: str):
+  """Open a file that did not exist before: [path], then [path]-1 .. -99, then a random unique name in the same
+  directory. Never truncates an earlier run and never gives up while the directory accepts new files."""
   base, ext = os.path.splitext(path)
-  for n in range(1000):
+  for n in range(NAMED_RETRIES):
     candidate = path if n == 0 else f"{base}-{n}{ext}"
     try:
-      f = open(candidate, "x", newline="")
+      return open(candidate, "x", newline=""), candidate
     except FileExistsError:
       continue
-    with f:
-      w = csv.writer(f)
-      w.writerow(CSV_FIELDS)
-      w.writerows(rows)
-    return candidate
-  raise FileExistsError(path)
+  fd, candidate = tempfile.mkstemp(prefix=os.path.basename(base) + "-", suffix=ext, dir=os.path.dirname(path))
+  return os.fdopen(fd, "w", newline=""), candidate
 
 
-def write_csv_in_background(path: str, rows: list) -> None:
-  threading.Thread(target=write_csv, args=(path, rows), name="steer_test_csv", daemon=True).start()
+def write_csv(path: str, rows: list) -> str:
+  """Write the run to a new file and return the path actually used."""
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  f, actual = _open_new(path)
+  with f:
+    w = csv.writer(f)
+    w.writerow(CSV_FIELDS)
+    w.writerows(rows)
+  return actual
+
+
+def write_csv_in_background(path: str, rows: list, log: Callable[[str], None] | None = None) -> None:
+  log = log or (lambda msg: None)
+
+  def run():
+    try:
+      log(f"StandstillSteerTest: csv saved {write_csv(path, rows)}")
+    except Exception as e:
+      log(f"StandstillSteerTest: csv save failed {path}: {type(e).__name__}: {e}")
+  threading.Thread(target=run, name="steer_test_csv", daemon=True).start()
 
 
 def _mdps(CS, name):
@@ -140,13 +157,14 @@ class StandstillSteerTest:
 
   def __init__(self, read_params: Callable[[], tuple[bool, object, object]],
                clear_arm: Callable[[], None], steer_threshold: float, log: Callable[[str], None] | None = None,
-               log_dir: str = LOG_DIR, save_rows: Callable[[str, list], None] = write_csv_in_background):
+               log_dir: str = LOG_DIR, save_rows: Callable[[str, list], None] | None = None):
     self._read_params = read_params
     self._clear_arm = clear_arm
     self.steer_threshold = float(steer_threshold)
     self._log = log or (lambda msg: None)
     self._log_dir = log_dir
-    self._save_rows = save_rows
+    # default: write off-thread and log the path actually used (it differs from csv_path after a name clash)
+    self._save_rows = save_rows or (lambda path, rows: write_csv_in_background(path, rows, self._log))
 
     self.frame = 0
     self.param_armed = False
@@ -396,7 +414,7 @@ class StandstillSteerTest:
       pass
     self._reset_run()
     self.latched = True
-    self._log(f"StandstillSteerTest: end reason={reason} rows={len(rows)} csv={path}")
+    self._log(f"StandstillSteerTest: end reason={reason} rows={len(rows)} csv_target={path}")
     try:
       self._clear_arm()
     except Exception as e:
