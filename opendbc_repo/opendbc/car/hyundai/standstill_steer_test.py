@@ -23,6 +23,7 @@ from collections.abc import Callable
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.hyundai.hyundaicanfd import is_stock_emergency_steering
 
 GearShifter = structs.CarState.GearShifter
 
@@ -51,6 +52,9 @@ ANGLE_ERROR_ABORT_DEG = 20.0  # instant abort
 TRACK_ERROR_DEG = 8.0  # abort when the EPS stays this far off the command ...
 TRACK_ERROR_S = 1.0  # ... for this long (EPS not following)
 PARAM_READ_FRAMES = 10
+# Card skips the controller when carControl is not alive; panda then falls back to the stock frame. A run never
+# resumes across such a gap, and the timeout is wall time, not controller calls.
+MAX_UPDATE_GAP_NS = 50_000_000
 MAX_ROWS = int((TIMEOUT_S + 5.0) / DT_CTRL)
 LOG_DIR = "/data/media/0/steer_test"
 
@@ -101,7 +105,7 @@ def ladder(direction: int, cap_deg: float) -> list[float]:
 
 def write_csv(path: str, rows: list) -> None:
   os.makedirs(os.path.dirname(path), exist_ok=True)
-  with open(path, "w", newline="") as f:
+  with open(path, "x", newline="") as f:  # never truncate an earlier run
     w = csv.writer(f)
     w.writerow(CSV_FIELDS)
     w.writerows(rows)
@@ -139,6 +143,7 @@ class StandstillSteerTest:
     self.max_torque = float(DEFAULT_TORQUE)
     self.latched = False  # a run ended; wait for the param to read 0 before arming again
     self.prev_left = self.prev_right = True  # a blinker already on at start is not an edge
+    self.now_nanos = 0
     self.last_end = ""
     self.csv_path = ""
     self._reset_run()
@@ -154,6 +159,8 @@ class StandstillSteerTest:
   def _reset_run(self):
     self.phase = self.IDLE
     self.start_frame = 0
+    self.start_nanos = 0
+    self.last_nanos = 0
     self.phase_frame = 0
     self.targets: list[float] = []
     self.target_idx = 0
@@ -172,9 +179,13 @@ class StandstillSteerTest:
       self.cap_deg = clamp_cap(cap)
       self.max_torque = clamp_torque(torque)
 
-  def start_problems(self, CS, enabled: bool, normal_lat_active: bool) -> list[str]:
+  def start_problems(self, CS, enabled: bool, normal_lat_active: bool, inhibited: bool) -> list[str]:
     out = CS.out
     problems = []
+    if inhibited:
+      problems.append("output_inhibited")
+    if is_stock_emergency_steering(CS):
+      problems.append("stock_emergency_steering")
     if out.gearShifter != GearShifter.drive:
       problems.append("gear")
     if not out.standstill or abs(out.vEgoRaw) > START_MAX_SPEED_MS:
@@ -201,8 +212,16 @@ class StandstillSteerTest:
       problems.append("no_lfa_alt_template")
     return problems
 
-  def abort_reason(self, CS, enabled: bool, normal_lat_active: bool) -> str:
+  def abort_reason(self, CS, enabled: bool, normal_lat_active: bool, inhibited: bool) -> str:
     out = CS.out
+    if not 0 <= self.now_nanos - self.last_nanos <= MAX_UPDATE_GAP_NS:
+      return "update_gap"
+    if self.now_nanos - self.start_nanos >= TIMEOUT_S * 1e9:
+      return "timeout"
+    if inhibited:
+      return "output_inhibited"
+    if is_stock_emergency_steering(CS):
+      return "stock_emergency_steering"
     if not self.param_armed:
       return "param_off"
     if out.steeringPressed or abs(out.steeringTorque) > self.steer_threshold:
@@ -233,20 +252,20 @@ class StandstillSteerTest:
       return "no_door_belt_signal"
     if getattr(CS, "lfa_alt", None) is None:
       return "no_lfa_alt_template"
-    if (self.frame - self.start_frame) * DT_CTRL >= TIMEOUT_S:
-      return "timeout"
     return ""
 
-  def update(self, CS, enabled: bool, normal_lat_active: bool) -> SteerCommand | None:
+  def update(self, CS, enabled: bool, normal_lat_active: bool, now_nanos: int, inhibited: bool = False) -> SteerCommand | None:
+    """[inhibited]: card blanked this frame's controls (ImpactDashcamReboot); the test must stop with them."""
     self.frame += 1
+    self.now_nanos = int(now_nanos)
     try:
-      return self._update(CS, enabled, normal_lat_active)
+      return self._update(CS, enabled, normal_lat_active, bool(inhibited))
     except Exception as e:  # any failure ends the run and hands the wheel back
       self._log(f"StandstillSteerTest: exception {type(e).__name__}: {e}")
       self.end(f"exception:{type(e).__name__}", CS)
       return None
 
-  def _update(self, CS, enabled: bool, normal_lat_active: bool) -> SteerCommand | None:
+  def _update(self, CS, enabled: bool, normal_lat_active: bool, inhibited: bool) -> SteerCommand | None:
     if self.frame % PARAM_READ_FRAMES == 1:
       self._poll_params()
 
@@ -255,16 +274,20 @@ class StandstillSteerTest:
     self.prev_left, self.prev_right = left, right
 
     if not self.active:
-      if not self.armed or left_edge == right_edge:
+      # Exactly one blinker output on, and it just came on (hazards or the other side already on: no trigger).
+      direction = 1 if left_edge and not right else -1 if right_edge and not left else 0
+      if not self.armed or direction == 0:
         return None
-      problems = self.start_problems(CS, enabled, normal_lat_active)
+      problems = self.start_problems(CS, enabled, normal_lat_active, inhibited)
       if problems:
         self._log(f"StandstillSteerTest: trigger ignored ({','.join(problems)})")
         return None
-      self._start(CS, 1 if left_edge else -1)
+      self._start(CS, direction)
+      self.last_nanos = self.now_nanos
       return self._emit(CS, "start")
 
-    reason = self.abort_reason(CS, enabled, normal_lat_active)
+    reason = self.abort_reason(CS, enabled, normal_lat_active, inhibited)
+    self.last_nanos = self.now_nanos
     if reason:
       self.end(reason, CS)
       return None
@@ -274,16 +297,19 @@ class StandstillSteerTest:
     self._reset_run()
     self.phase = self.TORQUE_RAMP
     self.start_frame = self.phase_frame = self.frame
+    self.start_nanos = self.now_nanos
     self.targets = ladder(direction, self.cap_deg)
     self.cmd = _clip(float(CS.out.steeringAngleDeg), -self.cap_deg, self.cap_deg)
     self.torque = 0.0
     self.last_end = ""
-    self.csv_path = os.path.join(self._log_dir, time.strftime("steer_test_%Y%m%d-%H%M%S.csv", time.localtime()))
+    # Frame suffix: two runs in the same second never share a file.
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    self.csv_path = os.path.join(self._log_dir, f"steer_test_{stamp}_{self.frame}.csv")
     self._log(f"StandstillSteerTest: start dir={direction} cap={self.cap_deg:.0f} torque={self.max_torque:.0f} " +
               f"targets={self.targets} csv={self.csv_path}")
 
   def _time_left(self) -> float:
-    return TIMEOUT_S - (self.frame - self.start_frame) * DT_CTRL
+    return TIMEOUT_S - (self.now_nanos - self.start_nanos) * 1e-9
 
   def _step(self, CS) -> SteerCommand | None:
     event = ""
@@ -336,7 +362,7 @@ class StandstillSteerTest:
     out = CS.out
     target = self.targets[self.target_idx] if self.targets else 0.0
     self.rows.append((
-      self.frame, f"{(self.frame - self.start_frame) * DT_CTRL:.2f}", self.phase, f"{target:.1f}", f"{self.cmd:.2f}",
+      self.frame, f"{(self.now_nanos - self.start_nanos) * 1e-9:.3f}", self.phase, f"{target:.1f}", f"{self.cmd:.2f}",
       f"{out.steeringAngleDeg:.2f}", f"{self.cmd - out.steeringAngleDeg:.2f}", f"{out.steeringRateDeg:.1f}",
       f"{self.torque:.0f}", f"{out.steeringTorque:.0f}", f"{out.steeringTorqueEps:.1f}", int(out.steeringPressed),
       _mdps(CS, "LKA_ACTIVE"), _mdps(CS, "LFA2_ACTIVE"), _mdps(CS, "LKA_FAULT"), _mdps(CS, "LFA2_FAULT"),

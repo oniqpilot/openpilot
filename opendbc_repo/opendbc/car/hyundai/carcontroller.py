@@ -42,6 +42,7 @@ PRE_OVERRIDE_CONFIRM_FRAMES = 2
 PRE_OVERRIDE_MAX_TORQUE_DELTA = -10.0
 # Hand-resting torque blips shorter than this must not stretch recovery_time.
 OVERRIDE_COUNT_MIN_FRAMES = int(0.3 / DT_CTRL)
+STANDSTILL_STEER_SPEED = 0.3  # m/s, controlsd MIN_LATERAL_CONTROL_SPEED: below it only AllowStandstillSteer steers
 LOW_SPEED_ANGLE_RATE_RAMP_SPEED = 15.0 * CV.KPH_TO_MS
 MID_SPEED_ANGLE_RATE_LIMIT_SPEED = 40.0 * CV.KPH_TO_MS
 LARGE_ANGLE_UNWIND_RATE = 1.5  # deg/tick: allow a quicker return from the EPS fault-angle region
@@ -270,6 +271,7 @@ class CarController(CarControllerBase):
     self.pre_override_frames = 0
 
     self.steer_handover = SteeringHandover()
+    self.controls_inhibited = False  # set by card each frame: ImpactDashcamReboot blanked this frame's controls
     # Experimental standstill steering ramp (StandstillSteerTest, default off). Only on the CAN-FD camera-SCC
     # angle path (LFA_ALT 0x0CB); no other platform constructs it.
     self.standstill_steer_test = None
@@ -372,6 +374,15 @@ class CarController(CarControllerBase):
         CC = CC.as_builder()
         CC.latActive = False
         CC = CC.as_reader()
+
+    # AllowStandstillSteer needs real door and belt data: until DOORS_SEATBELTS arrives CarState reports both as
+    # closed/latched by default, so steering below the release speed gate is withheld here. The param is read only
+    # in that rare case, so with the setting off this is never a change from release.
+    if (CC.latActive and getattr(CS, "doors_seatbelts", None) is None and
+        (CS.out.standstill or abs(CS.out.vEgo) <= STANDSTILL_STEER_SPEED) and Params().get_bool("AllowStandstillSteer")):
+      CC = CC.as_builder()
+      CC.latActive = False
+      CC = CC.as_reader()
 
     if self.frame % 50 == 0:
       params = Params()
@@ -610,16 +621,14 @@ class CarController(CarControllerBase):
 
     # StandstillSteerTest: only while a run is active, replace what goes into LFA_ALT (angle, max torque, active).
     # The normal path above already ran with its own inputs, so its state and apply_angle_last stay untouched.
-    steer_cc = CC
+    # LFA (0x12A) and every other frame keep the real CC.latActive.
+    lfa_alt_active = None
     if self.standstill_steer_test is not None:
-      test_cmd = self.standstill_steer_test.update(CS, CC.enabled, CC.latActive)
+      test_cmd = self.standstill_steer_test.update(CS, CC.enabled, CC.latActive, now_nanos, self.controls_inhibited)
       if test_cmd is not None:
         apply_angle = test_cmd.angle_deg
         steering_authority = test_cmd.max_torque
-        apply_steer_req = True
-        steer_cc = CC.as_builder()
-        steer_cc.latActive = True
-        steer_cc = steer_cc.as_reader()
+        lfa_alt_active = True
 
     # Hold torque with induced temporary fault when cutting the actuation bit
     torque_fault = CC.latActive and not apply_steer_req
@@ -684,7 +693,8 @@ class CarController(CarControllerBase):
       hda2_long = hda2 and self.CP.openpilotLongitudinalControl
       # steering control
       if camera_scc:
-        can_sends.extend(hyundaicanfd.create_steering_messages_camera_scc(self.frame, self.packer, self.CP, self.CAN, steer_cc, apply_steer_req, apply_torque, CS, apply_angle, steering_authority, angle_control))
+        can_sends.extend(hyundaicanfd.create_steering_messages_camera_scc(self.frame, self.packer, self.CP, self.CAN, CC, apply_steer_req, apply_torque, CS, apply_angle, steering_authority, angle_control,
+                                                                          lfa_alt_active=lfa_alt_active))
       else:
         can_sends.extend(hyundaicanfd.create_steering_messages(self.packer, self.CP, self.CAN, CC.enabled, apply_steer_req, apply_torque, apply_angle, steering_authority, angle_control))
 
