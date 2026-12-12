@@ -10,6 +10,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
+from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import DISTANCE_SCALE as SECTION_DISTANCE_SCALE, SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
 from opendbc.car.hyundai.rear_gap import adrv_hda_inputs, rear_zone_inputs, tbt_bsd_inputs
@@ -101,6 +102,16 @@ VEHICLE_NAVI_MAX_JUNCTIONS = 16
 EV4_SECTION_DISTANCE_SCALE = 20.0
 CANFD_NAVI_CAMERA_ACTIVE_BIT = 0x40
 CANFD_NAVI_STATUS_TIMEOUT_NS = 1_000_000_000
+# Stock-navigation turn guidance for ATC (ported from CarrotPilot carrot-wip 1cf494712 / 34c677ef6).
+# Receive-only: a dedicated optional parser on ECAN reads the 24-byte TBT variant of 0x2A3 (HU_CLU_PE_02).
+CANFD_NAVI_TBT_MSG = "CANFD_NAVI_TBT_2A3"
+CANFD_NAVI_TBT_DBC = "hyundai_canfd_navi_tbt_24"
+VEHICLE_NAVI_TBT_TIMEOUT_NS = 2_000_000_000  # 0x2A3 runs at ~5.1 Hz on EV4/ccNC Bus 0 (upstream)
+VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M = 60.0
+VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M = 100.0
+VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS = 150_000_000
+VEHICLE_NAVI_TBT_INACTIVE_TYPES = (0x00, 0x02, 0x03, 0x08, 0x09)
+VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES = (0x60, 0x69)
 STANDSTILL_THRESHOLD = 12 * 0.03125 * CV.KPH_TO_MS
 CANFD_AVH_RELEASE_GRACE_FRAMES = round(0.5 / DT_CTRL)
 CANFD_AVH_LAMP_ACTIVE = 2
@@ -388,6 +399,15 @@ class CarState(CarStateBase):
     self.vehicleNaviProfileTimestamp = 0
     self.vehicleNaviProfile4b8Timestamp = 0
     self.vehicleNaviAvailable = False
+    # Stock-navigation turn guidance (0x2A3 TBT and selected-route ADASIS turns) for ATC.
+    self.navi_turn = NaviTurn(CP.carFingerprint in (CAR.KIA_PV5, CAR.KIA_EV4))
+    self.vehicle_navi_tbt_parser = None
+    self.vehicleNaviTbtAnchorKey = None
+    self.vehicleNaviTbtAnchorDist = 0.0
+    self.vehicleNaviTbtAnchorOdom = 0.0
+    self.vehicleNaviCarPlayTbtKey = None
+    self.vehicleNaviCarPlayTbtTimestamp = 0
+    self.vehicleNaviCarPlayTbtConfirmAfter = 0
     self.vehicleNaviRouteResetTimestamp = 0
     self.vehicleNaviRouteState = 0
     self.vehicleNaviRoutePathIndex = None
@@ -1842,6 +1862,179 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
+    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt)
+    self._update_vehicle_navi_turn(cp, ret)
+    return camera_active
+
+  def _update_vehicle_navi_turn(self, cp, ret):
+    """Publish stock-navigation turn guidance for ATC: explicit 0x2A3 TBT first, else selected-route ADASIS turns."""
+    ret.vehicleNaviTurnInfo = -1
+    ret.vehicleNaviTurnDistance = 0.0
+    ret.vehicleNaviTurnNextDistance = 0.0
+    ret.vehicleNaviTurnDisplayType = 0
+    ret.vehicleNaviTurnSource = 0
+    link_class, _, hda_fresh = self._vehicle_navi_hda_state(cp)
+    self._update_vehicle_navi_tbt(ret, link_class)
+    # Geometry-derived turns are an ATC input only, never a replacement for an explicit TBT stream.
+    turn_receiver = getattr(self, "navi_turn", None)
+    if turn_receiver is not None:
+      turn = turn_receiver.update(cp, self.totalDistance, hda_fresh=hda_fresh, link_class=link_class,
+                                  tbt_present=ret.vehicleNaviTurnSource == 1)
+      if ret.vehicleNaviTurnSource == 0:
+        ret.vehicleNaviTurnSource = 2
+        if turn is not None:
+          ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
+
+  @staticmethod
+  def _decode_vehicle_navi_tbt(values, link_class=0):
+    """Decode Hyundai/Kia CAN-FD 0x2A3 (HU_CLU_PE_02) TBT into Carrot xTurnInfo (1..8, 9 straight, 10 roundabout)."""
+    display_type = int(values.get("TBT_DISPLAY_TYPE", 0))
+    side_street = int(values.get("TBT_SIDE_STREET", 0))
+    is_carplay_tbt = side_street == 0xFFFF
+    direction = int(values.get("TBT_DIRECTION", 0))
+    raw_dist = int(values.get("TBT_DISTANCE_TURN_POINT", 0xFFFF))
+    scale = int(values.get("TBT_SCALE", 0))
+    dec = int(values.get("TBT_DIST_DECIMAL", 0))
+    next_raw = int(values.get("TBT_NEXT_DISTANCE", 0xFFFF))
+    next_scale = int(values.get("TBT_NEXT_SCALE", 0xF))
+    next_dec = int(values.get("TBT_NEXT_DIST_DECIMAL", 0))
+
+    # 0x08=compass(no route), 0x09=recalculating, 0x03=arrived, 0x02=off-route/unmapped
+    if display_type in VEHICLE_NAVI_TBT_INACTIVE_TYPES or raw_dist == 0xFFFF or scale not in (0, 1):
+      return None
+
+    if scale == 1:
+      if dec > 9:
+        return None
+      dist_m = raw_dist * 1000.0 + dec * 100.0
+      step_m = 100.0
+    else:
+      dist_m = float(raw_dist)
+      if is_carplay_tbt:
+        step_m = 5.0
+      else:
+        step_m = 100.0 if raw_dist >= 300 else (10.0 if raw_dist >= 10 else 5.0)
+
+    if next_raw == 0xFFFF or next_scale not in (0, 1) or (next_scale == 1 and next_dec > 9):
+      next_dist_m = 0.0
+    elif next_scale == 1:
+      next_dist_m = next_raw * 1000.0 + next_dec * 100.0
+    else:
+      next_dist_m = float(next_raw)
+
+    # Upstream-verified (EV4/ccNC) TBT_DISPLAY_TYPE -> xTurnInfo mapping; unknown codes fail closed.
+    # Straight/underpass/overpass/waypoint/highway continuation -> 9 (guidance only, ATC stays off).
+    if display_type == 0x46:  # city turn left
+      turn_info = 1
+    elif display_type == 0x47:  # slight left / left branch
+      turn_info = 3 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 1
+    elif not is_carplay_tbt and display_type in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES:
+      turn_info = 10
+    elif is_carplay_tbt and display_type in (0x44, 0x45, 0x66):
+      turn_info = 10  # TMap roundabout guidance: publish for display without arming turn/fork control
+    elif display_type in (0x43, 0x63):  # city turn right (0x63: compound right-then-left)
+      turn_info = 2
+    elif display_type == 0x51 or (display_type == 0x2C and direction == 0x0C):
+      turn_info = 4 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 2
+    elif display_type == 0x41:  # CarPlay TMap straight continuation vs stock-navi highway fork left
+      turn_info = 9 if is_carplay_tbt else 3
+    elif display_type == 0x42:  # highway JC/IC fork right; CarPlay TMap uses 0x42 for slight right on surface roads
+      turn_info = 2 if (is_carplay_tbt and link_class not in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES) else 4
+    elif display_type in (0x93, 0x95, 0xA1, 0xA4, 0x11):  # highway JC/IC fork right, entry/exit/loop ramp right
+      turn_info = 4
+    elif display_type == 0x0D:  # close-range highway/ramp branch graphic (direction = 7.5 deg steps clockwise)
+      if direction == 0x00:
+        turn_info = 3
+      elif 0x20 <= direction <= 0x2F:
+        turn_info = 3 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 1
+      elif direction == 0x03:
+        turn_info = 4
+      else:
+        turn_info = 9
+    elif display_type in (0xB2, 0x30):  # tollgate (TG)
+      turn_info = 6
+    elif display_type == 0x48:  # U-turn; on controlled-access links a 0x48 is a loop connector, not a stop-and-turn
+      turn_info = 9 if link_class in VEHICLE_NAVI_CONTROLLED_ACCESS_LINK_CLASSES else 7
+    elif display_type in (0x70, 0x72):  # destination approach
+      turn_info = 8
+    elif display_type in (0x2C, 0x2E, 0x4C, 0x54, 0x58, 0x5B, 0x73, 0x77, 0xB7):
+      turn_info = 9
+    else:
+      return None
+
+    return {
+      "turn_info": turn_info,
+      "dist_m": dist_m,
+      "step_m": step_m,
+      "next_dist_m": next_dist_m,
+      "display_type": display_type,
+      "carplay": is_carplay_tbt,
+    }
+
+  def _vehicle_navi_carplay_tbt_pending(self, values, timestamp):
+    display_type = int(values.get("TBT_DISPLAY_TYPE", 0))
+    distance = int(values.get("TBT_DISTANCE_TURN_POINT", 0xFFFF))
+    key = (display_type, distance) if (
+      int(values.get("TBT_SIDE_STREET", 0)) == 0xFFFF and int(values.get("TBT_SCALE", 0)) == 0 and
+      display_type not in VEHICLE_NAVI_TBT_INACTIVE_TYPES and 0 <= distance <= VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M
+    ) else None
+
+    previous = self.vehicleNaviCarPlayTbtKey
+    if key != previous:
+      # The new icon can arrive 15-76 ms before its distance: a reused short distance belongs to the
+      # previous icon until the distance changes or another frame confirms it.
+      reused_distance = (key is not None and previous is not None and key[1] == previous[1] and
+                         0 < timestamp - self.vehicleNaviCarPlayTbtTimestamp <= VEHICLE_NAVI_TBT_TIMEOUT_NS)
+      self.vehicleNaviCarPlayTbtConfirmAfter = timestamp + VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS if reused_distance else 0
+      self.vehicleNaviCarPlayTbtKey = key
+    self.vehicleNaviCarPlayTbtTimestamp = timestamp
+    return key is not None and timestamp < self.vehicleNaviCarPlayTbtConfirmAfter
+
+  def _update_vehicle_navi_tbt(self, ret, link_class):
+    cp = getattr(self, "vehicle_navi_tbt_parser", None)
+    if cp is None or CANFD_NAVI_TBT_MSG not in cp.ts_nanos:
+      self.vehicleNaviTbtAnchorKey = None
+      self.vehicleNaviCarPlayTbtKey = None
+      return
+    navi_tbt = cp.vl[CANFD_NAVI_TBT_MSG]
+    dat = cp.dat.get(0x2A3, b"")
+    # Shape gate: the shared 32-byte camera 0x2A3 or any other variant never enters as TBT.
+    if len(dat) != 24 or dat[3:8] != b"\x00\x00\x00\x00\x00" or dat[22:24] != b"\x00\x00":
+      self.vehicleNaviTbtAnchorKey = None
+      self.vehicleNaviCarPlayTbtKey = None
+      return
+    ts = self._vehicle_navi_message_timestamp(cp, CANFD_NAVI_TBT_MSG)
+    now = getattr(cp, "_last_update_nanos", ts)
+    if ts <= 0 or not (0 <= now - ts <= VEHICLE_NAVI_TBT_TIMEOUT_NS):
+      self.vehicleNaviTbtAnchorKey = None
+      self.vehicleNaviCarPlayTbtKey = None
+      return
+    pending = self._vehicle_navi_carplay_tbt_pending(navi_tbt, ts)
+    ret.vehicleNaviTurnSource = 1  # Explicit TBT owns even unknown/cancel/pending icons.
+    decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+    if decoded is not None and decoded["display_type"] in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES:
+      decoded = None  # stock roundabout exit tracking is EV4-only upstream
+    if pending or decoded is None:
+      self.vehicleNaviTbtAnchorKey = None
+      ret.vehicleNaviTurnDisplayType = int(navi_tbt.get("TBT_DISPLAY_TYPE", 0))
+      return
+    raw_dist = decoded["dist_m"]
+    key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)), decoded["carplay"])
+    if key != self.vehicleNaviTbtAnchorKey:
+      self.vehicleNaviTbtAnchorKey = key
+      self.vehicleNaviTbtAnchorDist = raw_dist
+      self.vehicleNaviTbtAnchorOdom = self.totalDistance
+    # Dead-reckon between the rounded display steps, never below the next lower displayed value.
+    traveled = max(0.0, self.totalDistance - self.vehicleNaviTbtAnchorOdom)
+    floor_dist = max(0.0, raw_dist - decoded["step_m"])
+    if decoded["carplay"] and traveled > max(VEHICLE_NAVI_TBT_CARPLAY_STALE_MIN_M, 2.0 * decoded["step_m"]):
+      floor_dist = 0.0  # frozen CarPlay distance: the displayed value no longer bounds the real one
+    ret.vehicleNaviTurnInfo = decoded["turn_info"]
+    ret.vehicleNaviTurnDistance = float(max(floor_dist, self.vehicleNaviTbtAnchorDist - traveled))
+    ret.vehicleNaviTurnNextDistance = float(decoded["next_dist_m"])
+    ret.vehicleNaviTurnDisplayType = decoded["display_type"]
+
+  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt=None):
     ret.speedBumpDistance = 0.0
     ret.schoolZoneActive = False
     ret.vehicleNaviActive = False
@@ -2291,6 +2484,7 @@ class CarState(CarStateBase):
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
     cp_alt = can_parsers[Bus.alt] if Bus.alt in can_parsers else None
+    self.vehicle_navi_tbt_parser = can_parsers.get(Bus.navi)
     if self.aprk_enabled:
       self._update_aprk(cp, cp_alt)
 
@@ -2691,10 +2885,23 @@ class CarState(CarStateBase):
       # Display-only (carState.bodyState): never part of canValid, see body_state.py.
       register_body_messages(pt_parser)
 
+    # Reject wrong-length route, turn and liveness frames before they enter vl_all (NaviTurn batches).
+    nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
+    for address in nav_addresses:
+      if address in pt_parser.message_states:
+        pt_parser.message_states[address].enforce_size = True
+    # Optional receive-only stock-navi TBT on ECAN. Its own DBC keeps the shared 32-byte camera 0x2A3
+    # definition untouched; never-seen/unchecked frames cannot affect canValid (NaN rate, no counter).
+    navi_parser = CANParser(CANFD_NAVI_TBT_DBC, [], CAN.ECAN)
+    navi_parser._add_message(CANFD_NAVI_TBT_MSG, math.nan, ignore_counter=True)
+    if self is not None:  # tooling may build the parser set without a CarState instance
+      self.vehicle_navi_tbt_parser = navi_parser
+
     return {
       Bus.pt: pt_parser,
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CAN.CAM),
       Bus.alt: CANParser(DBC[CP.carFingerprint][Bus.pt], alt_msgs, CAN.ACAN),
+      Bus.navi: navi_parser,
     }
 
   def get_can_parsers(self, CP):

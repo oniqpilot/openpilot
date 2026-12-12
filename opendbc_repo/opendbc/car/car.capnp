@@ -324,6 +324,13 @@ struct CarState {
   adrvLaneChangeMsg @138 :UInt8; # raw ADRV 0x1EA AUTOLANECHANGE_MSG (stock lane-change check/refusal) while fresh, else 0
   vehicleNaviJunctionAheadDistance @139 :Float32 = -1; # meters to the nearest junction/taper stock navigation announced (route guidance, <= 2500 m); -1 none known
   bodyState @140 :BodyState; # display-only body state (locks, doors, trunk, lamps, windows, seat); every Flag unknown unless decoded from a fresh frame
+  # Stock-navigation turn guidance for ATC (CarrotPilot carrot-wip 1cf494712/34c677ef6; upstream uses @133-@136/@141,
+  # renumbered here because this fork already uses those ordinals).
+  vehicleNaviTurnInfo @141 :Int8 = -1; # -1 inactive, 1..8 Carrot xTurnInfo, 9 straight, 10 roundabout guidance
+  vehicleNaviTurnDistance @142 :Float32; # dead-reckoned stock turn distance, m; ADASIS may hold through -35 m
+  vehicleNaviTurnNextDistance @143 :Float32; # distance to the 2nd upcoming 0x2A3 turn point, m
+  vehicleNaviTurnDisplayType @144 :UInt8; # raw 0x2A3 TBT_DISPLAY_TYPE (0 when inactive)
+  vehicleNaviTurnSource @145 :UInt8; # 0 unavailable, 1 explicit 0x2A3 TBT, 2 ADASIS receiver (including inactive)
 
   # Display only: nothing in control reads it. capnp's default (unknown) is what an older log or an unsupported car reads.
   struct BodyState {

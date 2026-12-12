@@ -9,6 +9,7 @@ import threading
 import time
 import numpy as np
 from datetime import datetime
+from typing import NamedTuple
 
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
@@ -21,6 +22,27 @@ from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
+
+# Stock-navigation (0x2A3 TBT) roundabout guidance, shown only; ATC never acts on it.
+STOCK_ROUNDABOUT_GUIDANCE = {
+  0x43: ("right", {"ko": "회전교차로 출구", "en": "Roundabout exit", "zh": "环岛出口"}),
+  0x60: ("", {"ko": "회전교차로 진입", "en": "Enter roundabout", "zh": "进入环岛"}),
+  0x69: ("", {"ko": "회전교차로 진입", "en": "Enter roundabout", "zh": "进入环岛"}),
+}
+ROUNDABOUT_GUIDANCE = {
+  **STOCK_ROUNDABOUT_GUIDANCE,
+  0x44: ("right", {"ko": "회전교차로 우측 연결로", "en": "Roundabout right bypass", "zh": "环岛右侧连接道"}),
+  0x45: ("left", {"ko": "회전교차로 좌측 방향 출구", "en": "Roundabout exit to the left", "zh": "环岛左侧出口"}),
+  0x66: ("", {"ko": "회전교차로 통과", "en": "Continue through roundabout", "zh": "通过环岛"}),
+}
+
+class SelectedTurn(NamedTuple):
+  turn_info: int
+  dist: float
+  text: str
+  stock_display_type: int | None  # set when the stock navigation owns this turn
+  stock_guidance: tuple | None  # stock display-only guidance (U-turn, straight, roundabout)
+
 
 nav_type_mapping = {
   12: ("turn", "left", 1),
@@ -168,6 +190,13 @@ class CarrotServ:
 
     self.xTurnInfo = -1
     self.xDistToTurn = 0
+    # Stock-navigation turn guidance (carState.vehicleNaviTurn*) as an ATC source.
+    self.vehicleNaviRouteDrive = False
+    self.mapbox_nav_active = False
+    self.vehicle_navi_stock_turn = None  # (turn_info, dist_m, display_type), never written into xTurnInfo
+    self.mapbox_route_selected = False  # set by carrot_man in the same loop, before update_navi
+    self.vehicle_navi_guidance = None
+    self.vehicle_navi_tbt_hold = None
     self.xTurnInfoNext = -1
     self.xDistToTurnNext = 0
 
@@ -233,6 +262,7 @@ class CarrotServ:
     self.autoNaviSpeedCtrlMode = self.params.get_int("AutoNaviSpeedCtrlMode")
     self.vehicleNaviCanControl = min(3, max(0, self.params.get_int("VehicleNaviCanControl")))
     self.vehicleNaviSchoolZoneControl = self.params.get_bool("VehicleNaviSchoolZoneControl")
+    self.vehicleNaviRouteDrive = self._get_bool_param("VehicleNaviRouteDrive", False)
     self.vehicleNaviCurveControl = self._get_bool_param("VehicleNaviCurveControl", False)
     self.vehicleNaviCurveMppControl = self._get_bool_param("VehicleNaviCurveMppControl", True)
     self.vehicleNaviRampCurveControl = self._get_bool_param("VehicleNaviRampCurveControl", True)
@@ -1326,9 +1356,11 @@ class CarrotServ:
     return atc_desired, atc_type, atc_speed, atc_dist
 
   def update_nav_instruction(self, sm):
+    self.mapbox_nav_active = False
     if self._external_navigation_connected():
       return
     if sm.alive['navInstruction'] and sm.valid['navInstruction']:
+      self.mapbox_nav_active = True
       msg_nav = sm['navInstruction']
 
       self.nGoPosDist = int(msg_nav.distanceRemaining)
@@ -1346,6 +1378,127 @@ class CarrotServ:
       self.debugText = f"{self.nRoadLimitSpeed if self.is_metric else self.nRoadLimitSpeed * CV.KPH_TO_MPH:.0f},{msg_nav.maneuverType},{msg_nav.maneuverModifier} "
       #print(msg_nav)
       #print(f"navInstruction: {self.xTurnInfo}, {self.xDistToTurn}, {self.szTBTMainText}")
+
+  def _vehicle_navi_tbt_label(self, display_type, turn_info):
+    lang = getattr(self, "lang", "en")
+    if display_type in (0x47, 0x0D) and turn_info == 1:
+      labels = {"ko": "좌측 방향", "en": "Slight left", "zh": "向左前方"}
+      return labels.get(lang, labels["en"])
+    if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
+      labels = {"ko": "우측 출구", "en": "Right exit", "zh": "右侧出口"}
+      return labels.get(lang, labels["en"])
+    if display_type == 0xA1:
+      labels = {"ko": "고속도로 진입", "en": "Highway entry", "zh": "进入高速"}
+      return labels.get(lang, labels["en"])
+    by_turn = {
+      1: {"ko": "좌회전", "en": "Left turn", "zh": "左转"},
+      2: {"ko": "우회전", "en": "Right turn", "zh": "右转"},
+      3: {"ko": "좌측 분기", "en": "Left fork", "zh": "左侧分岔"},
+      4: {"ko": "우측 분기", "en": "Right fork", "zh": "右侧分岔"},
+      6: {"ko": "톨게이트", "en": "Tollgate", "zh": "收费站"},
+      7: {"ko": "유턴", "en": "U-turn", "zh": "掉头"},
+      8: {"ko": "목적지", "en": "Destination", "zh": "目的地"},
+    }
+    entry = by_turn.get(int(turn_info))
+    return entry.get(lang, entry["en"]) if entry is not None else ""
+
+  @staticmethod
+  def _vehicle_navi_tbt_maneuver(display_type, turn_info):
+    if display_type in (0x47, 0x0D) and turn_info == 1:
+      return "turn", "slight left"
+    if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
+      return "off ramp", "right"
+    if display_type == 0xA1:
+      return "on ramp", "right"
+    return {
+      1: ("turn", "left"),
+      2: ("turn", "right"),
+      3: ("fork", "left"),
+      4: ("fork", "right"),
+      6: ("notification", "straight"),
+      7: ("turn", "uturn"),
+      8: ("arrive", "straight"),
+    }.get(int(turn_info), ("invalid", ""))
+
+  def _update_vehicle_navi_stock_turn(self, CS, delta_dist=0.0):
+    """Track stock-navigation guidance (carState.vehicleNaviTurn*) in its own fields.
+
+    Runs only in the update_navi loop and never writes the external-navigation fields (xTurnInfo, xDistToTurn,
+    szTBTMainText); _select_turn picks between the two once per cycle. Ported from upstream 1cf494712 / 34c677ef6.
+    """
+    self.vehicle_navi_stock_turn = None
+    self.vehicle_navi_guidance = None
+    if not self.vehicleNaviRouteDrive or CS is None:
+      self.vehicle_navi_tbt_hold = None
+      return
+    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    if horizon_turn:
+      # ADASIS owns its bounded intersection hold and route-reset lifecycle.
+      self.vehicle_navi_tbt_hold = None
+    now = time.monotonic()
+
+    # 0x2A3 often switches to the next far maneuver 0..20 m before the intersection apex, while external
+    # navigation holds the turn through -50 m. Keep a bounded hold (-35 m / 8 s) for close city turns.
+    cancel_display_types = (0x00, 0x02, 0x03, 0x08, 0x09)
+    hold = self.vehicle_navi_tbt_hold
+    if hold is not None:
+      hold["dist_m"] -= max(0.0, float(delta_dist))
+      hold_live = hold["dist_m"] > -35.0 and now < hold["expires"]
+      roundabout_near = turn_info == 10 and display_type in ROUNDABOUT_GUIDANCE and turn_dist <= 60.0
+      # Only a decoded next maneuver continues the hold; unknown/invalid/pending TBT (turn -1) releases it.
+      # The next maneuver lies beyond the held turn; a closer one is a new instruction and releases the hold.
+      advanced_same_route = (
+        turn_info >= 1 and display_type not in cancel_display_types and turn_dist > hold["dist_m"] and
+        (turn_info != hold["turn_info"] or turn_dist > max(45.0, hold["dist_m"] + 40.0))
+      )
+      if advanced_same_route and not roundabout_near and hold_live:
+        self.vehicle_navi_stock_turn = (hold["turn_info"], hold["dist_m"], hold["display_type"])
+        return
+      stuck_at_apex = (turn_info == hold["turn_info"] and display_type == hold["display_type"] and turn_dist <= 0.0)
+      if stuck_at_apex:
+        # CAN can stay at 0 m past the apex: count the hold down from 0 m (never a positive distance that
+        # would keep turn-speed control on) and drop the turn at -35 m / 8 s without re-arming.
+        hold["dist_m"] = min(0.0, hold["dist_m"])
+        if hold_live:
+          self.vehicle_navi_stock_turn = (turn_info, hold["dist_m"], display_type)
+        return
+      self.vehicle_navi_tbt_hold = None
+
+    atc_turn = 1 <= turn_info <= 8 and turn_info != 7  # U-turns are shown only, never fed to ATC.
+    if atc_turn and (turn_dist >= 0.0 or (horizon_turn and turn_info in (1, 2) and -35.0 < turn_dist < 0.0)):
+      self.vehicle_navi_stock_turn = (turn_info, turn_dist, display_type)
+      if not horizon_turn and turn_info in (1, 2) and turn_dist <= 35.0:
+        self.vehicle_navi_tbt_hold = {
+          "turn_info": turn_info,
+          "display_type": display_type,
+          "dist_m": turn_dist,
+          "expires": now + 8.0,
+        }
+    else:
+      if turn_info == 7 and turn_dist >= 0.0:
+        self.vehicle_navi_guidance = ("turn", "uturn", turn_dist, self._vehicle_navi_tbt_label(display_type, 7))
+      elif turn_info == 9 and turn_dist >= 0.0:
+        self.vehicle_navi_guidance = ("continue", "straight", turn_dist, "")
+      elif turn_info == 10 and turn_dist >= 0.0 and display_type in ROUNDABOUT_GUIDANCE:
+        modifier, labels = ROUNDABOUT_GUIDANCE[display_type]
+        self.vehicle_navi_guidance = ("roundabout", modifier, turn_dist, labels.get(self.lang, labels["en"]))
+
+  def _select_turn(self):
+    """The turn this cycle publishes: external navigation / Mapbox fields, else the stock turn.
+
+    Reads the shared fields once, then the live connection state. The UDP thread sets active_count before any
+    guidance field, so external guidance arriving after these reads takes over from the next cycle.
+    """
+    turn_info, dist, text, go_pos_dist = self.xTurnInfo, self.xDistToTurn, self.szTBTMainText, self.nGoPosDist
+    stock_owned = (self.vehicleNaviRouteDrive and turn_info < 0 and go_pos_dist <= 0 and not self.mapbox_nav_active
+                   and not self.mapbox_route_selected and not self._external_navigation_connected())
+    if stock_owned and self.vehicle_navi_stock_turn is not None:
+      stock_turn, stock_dist, display_type = self.vehicle_navi_stock_turn
+      return SelectedTurn(stock_turn, stock_dist, self._vehicle_navi_tbt_label(display_type, stock_turn), display_type, None)
+    return SelectedTurn(turn_info, dist, text, None, self.vehicle_navi_guidance if stock_owned else None)
 
   def update_kisa(self, data):
     self.active_kisa_count = 100
@@ -1441,6 +1594,9 @@ class CarrotServ:
       self.nGoPosDist = 0
     if self.active_carrot <= 1 or self.active_kisa_count > 0:
       self.update_nav_instruction(sm)
+    else:
+      self.mapbox_nav_active = False
+    self._update_vehicle_navi_stock_turn(CS, delta_dist)
 
     rear_camera_speed, rear_camera_remaining = self._rear_camera_speed(CS, delta_dist)
     if self.xSpdType < 0 or (self.xSpdType not in [100,101] and self.xSpdDist <= 0) or (self.xSpdType in [100,101] and self.xSpdDist < -250):
@@ -1452,6 +1608,7 @@ class CarrotServ:
       self.xTurnInfo = -1
       self.xDistToTurnNext = 0
       self.xTurnInfoNext = -1
+    turn = self._select_turn()
 
     sdi_speed = 250
     vehicle_camera_speed = 250
@@ -1503,7 +1660,7 @@ class CarrotServ:
 
     #print(f"sdi_speed: {sdi_speed}, vehicle_speed_camera_active: {vehicle_speed_camera_active}, xSpdType: {self.xSpdType}, xSpdDist: {self.xSpdDist}, active_carrot: {self.active_carrot}, v_ego_kph: {v_ego_kph}, nRoadLimitSpeed: {self.nRoadLimitSpeed}")
     ### TBT 속도제어
-    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego*3.6, sm, self.xTurnInfo, self.xDistToTurn, True)
+    atc_desired, self.atcType, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego*3.6, sm, turn.turn_info, turn.dist, True)
     atc_desired_next, _, _, _ = self.update_auto_turn(v_ego*3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False)
 
     if self.nSdiType  >= 0: # or self.active_carrot > 0:
@@ -1552,7 +1709,7 @@ class CarrotServ:
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
     if self.turnSpeedControlMode == 2:
-      if -500 < self.xDistToTurn < 500:
+      if -500 < turn.dist < 500:
         speed_n_sources.append((route_speed, "route"))
     elif self.turnSpeedControlMode in [3, 4]:
       speed_n_sources.append((route_speed, "route"))
@@ -1577,7 +1734,7 @@ class CarrotServ:
         speed_countdown_distance, self.speed_countdown_distance_last, self.left_spd_sec, v_ego,
       )
       left_tbt_sec, self.turn_countdown_distance_last, turn_countdown_rearmed = self._countdown_channel(
-        self.xDistToTurn, self.turn_countdown_distance_last, self.left_tbt_sec, v_ego,
+        turn.dist, self.turn_countdown_distance_last, self.left_tbt_sec, v_ego,
       )
     else:
       self.speed_countdown_distance_last = 0.0
@@ -1599,13 +1756,13 @@ class CarrotServ:
     msg.carrotMan.xSpdLimit = int(self.xSpdLimit)
     msg.carrotMan.xSpdDist = int(self.xSpdDist)
     msg.carrotMan.xSpdCountDown = int(left_spd_sec)
-    msg.carrotMan.xTurnInfo = int(self.xTurnInfo)
-    msg.carrotMan.xDistToTurn = int(self.xDistToTurn)
+    msg.carrotMan.xTurnInfo = int(turn.turn_info)
+    msg.carrotMan.xDistToTurn = int(turn.dist)
     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
     msg.carrotMan.atcType = self.atcType
     msg.carrotMan.vTurnSpeed = int(vturn_speed)
     msg.carrotMan.szPosRoadName = f"{self.szPosRoadName} {self.debugText}".strip()
-    msg.carrotMan.szTBTMainText = self.szTBTMainText
+    msg.carrotMan.szTBTMainText = turn.text
     msg.carrotMan.desiredSpeed = int(desired_speed)
     msg.carrotMan.desiredSource = source
     vehicle_navi_active, vehicle_navi_speed, vehicle_navi_section_active = self._vehicle_navigation_display(CS)
@@ -1648,8 +1805,12 @@ class CarrotServ:
     msg.carrotMan.leftSec = int(self.carrot_left_sec)
     pm.send('carrotMan', msg)
 
+    pm.send('navInstructionCarrot', self._nav_instruction_message(sm, turn))
+
+  def _nav_instruction_message(self, sm, turn):
     inst = messaging.new_message('navInstructionCarrot', valid=False)
-    if self.active_carrot > 1 and self.active_kisa_count <= 0:
+    # Stock camera/section/school-zone control also raise active_carrot; only external navigation owns this branch.
+    if self.external_navigation_active and self.active_carrot > 1 and self.active_kisa_count <= 0:
       inst.valid = True
 
       instruction = inst.navInstructionCarrot
@@ -1688,11 +1849,40 @@ class CarrotServ:
           maneuvers.append(maneuver)
 
       instruction.allManeuvers = maneuvers
+    elif turn.stock_display_type is not None and turn.turn_info > 0:
+      navType, navModifier = self._vehicle_navi_tbt_maneuver(turn.stock_display_type, turn.turn_info)
+      if navType != "invalid":
+        inst.valid = True
+        instruction = inst.navInstructionCarrot
+        instruction.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
+        instruction.maneuverDistance = float(max(0.0, turn.dist))
+        instruction.maneuverPrimaryText = turn.text
+        instruction.maneuverType = navType
+        instruction.maneuverModifier = navModifier
+        instruction.allManeuvers = [{
+          'distance': float(max(0.0, turn.dist)),
+          'type': navType,
+          'modifier': navModifier,
+        }]
+    elif turn.stock_guidance is not None:
+      inst.valid = True
+      instruction = inst.navInstructionCarrot
+      instruction.speedLimit = self.nRoadLimitSpeed / 3.6 if self.nRoadLimitSpeed > 0 else 0
+      nav_type, modifier, distance, label = turn.stock_guidance
+      instruction.maneuverDistance = distance
+      instruction.maneuverType = nav_type
+      instruction.maneuverModifier = modifier
+      instruction.maneuverPrimaryText = label
+      instruction.allManeuvers = [{
+        'distance': distance,
+        'type': nav_type,
+        'modifier': modifier,
+      }]
     elif not self._external_navigation_connected() and sm.alive['navInstruction'] and sm.valid['navInstruction']:
       inst.valid = True
       inst.navInstructionCarrot = sm['navInstruction']
 
-    pm.send('navInstructionCarrot', inst)
+    return inst
 
   def _update_system_time(self, epoch_time_remote, timezone_remote):
     epoch_time = int(time.time())

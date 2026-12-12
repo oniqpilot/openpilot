@@ -348,6 +348,12 @@ def calculate_curvature(p1, p2, p3):
     #curvature_cache[key] = curvature
     return curvature
 
+def mapbox_route_selected(route_source):
+  """A selected Mapbox route owns turns even while its navInstruction drops out."""
+  selected = route_source.selected
+  return bool(selected and selected[0] == 'mapbox' and selected[1])
+
+
 class CarrotMan:
   def __init__(self):
     print("************************************************CarrotMan init************************************************")
@@ -533,6 +539,7 @@ class CarrotMan:
 
   def _select_navigation_route(self, carrot_navi):
     selected = self.route_source.select(self.carrot_serv._external_navigation_connected(), carrot_navi)
+    self.carrot_serv.mapbox_route_selected = mapbox_route_selected(self.route_source)
     if selected is not None:
       self.navi_points = [(c['longitude'], c['latitude']) for c in selected]
       self.navi_points_start_index = 0
