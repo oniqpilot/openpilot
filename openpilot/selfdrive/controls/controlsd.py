@@ -158,6 +158,14 @@ class Controls:
     below_min_speed = abs(CS.vEgo) <= max(self.CP.minSteerSpeed, MIN_LATERAL_CONTROL_SPEED)
     # This Tesla engagement change must not relax other brands' speed gates.
     steer_at_standstill = self.CP.brand == "tesla" and self.CP.steerAtStandstill
+    # AllowStandstillSteer (experimental, default off, cleared on boot/ignition off): on the Hyundai angle path
+    # only, lift the 0.3 m/s and standstill gates while in D with the driver belted, the door shut and no
+    # driver torque. Angle, rate and torque limits in the car controller are unchanged. Off = release behavior.
+    if (self.CP.brand == "hyundai" and self.CP.steerControlType == car.CarParams.SteerControlType.angle and
+        self.params.get_bool("AllowStandstillSteer") and CS.gearShifter == gear.drive and
+        not CS.seatbeltUnlatched and not CS.doorOpen and not CS.steeringPressed):
+      below_min_speed = False
+      steer_at_standstill = True
     CC.latActive = lateral_control_allowed(self.sm['selfdriveState'].active, lateral_enabled, CS.latEnabled,
                                            CS.steerFaultTemporary, CS.steerFaultPermanent, below_min_speed,
                                            CS.standstill, steer_at_standstill)

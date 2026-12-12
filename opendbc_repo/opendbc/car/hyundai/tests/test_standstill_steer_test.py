@@ -1,0 +1,473 @@
+"""StandstillSteerTest: the host-side limits are the only safety layer (panda does not check 0x0CB angles),
+so every abort path, the start conditions and the angle/rate/torque caps are tested here, on the state
+machine and on the decoded LFA_ALT frames the car controller sends."""
+import csv
+import math
+from types import SimpleNamespace as NS
+
+import pytest
+
+from opendbc.car import Bus, DT_CTRL, structs
+from opendbc.car.hyundai import carcontroller, hyundaicanfd
+from opendbc.car.hyundai import standstill_steer_test as sst
+from opendbc.car.hyundai.values import CAR, HyundaiFlags
+
+GearShifter = structs.CarState.GearShifter
+THRESHOLD = 150
+
+
+class Harness:
+  def __init__(self, armed=True, cap=0, torque=0):
+    self.params = {"armed": armed, "cap": cap, "torque": torque}
+    self.cleared = 0
+    self.saved = []
+    self.logs = []
+    self.test = sst.StandstillSteerTest(
+      lambda: (self.params["armed"], self.params["cap"], self.params["torque"]),
+      self.clear, THRESHOLD, self.logs.append, log_dir="/nonexistent", save_rows=lambda p, r: self.saved.append((p, r)))
+
+  def clear(self):
+    self.cleared += 1
+    self.params["armed"] = False
+
+
+def make_cs(**out):
+  base = dict(gearShifter=GearShifter.drive, standstill=True, vEgoRaw=0.0, brakePressed=True, canValid=True,
+              steeringAngleDeg=0.0)
+  base.update(out)
+  return NS(out=structs.CarState(**base), doors_seatbelts={"DRIVER_DOOR": 0}, lfa_alt={}, mdps={"LFA2_ACTIVE": 1})
+
+
+def tick(h, cs, follow=True, enabled=False, lat=False):
+  """One frame. The simulated EPS follows the previous command exactly (one-frame lag)."""
+  cmd = h.test.update(cs, enabled, lat)
+  if follow and cmd is not None:
+    cs.out.steeringAngleDeg = cmd.angle_deg
+  return cmd
+
+
+def trigger(h, cs, side="left"):
+  # The param is polled on the first frame; a blinker already on at boot is not an edge.
+  assert tick(h, cs) is None
+  setattr(cs.out, f"{side}Blinker", True)
+  return tick(h, cs)
+
+
+def run_to_end(h, cs, max_frames=int(40 / DT_CTRL)):
+  cmds = []
+  for _ in range(max_frames):
+    cmd = tick(h, cs)
+    if cmd is None:
+      return cmds
+    cmds.append(cmd)
+  raise AssertionError("run did not end")
+
+
+# --- defaults: off means nothing ---
+
+def test_disarmed_never_commands():
+  h = Harness(armed=False)
+  cs = make_cs()
+  for i in range(500):
+    cs.out.leftBlinker = (i // 50) % 2 == 0
+    cs.out.rightBlinker = (i // 70) % 2 == 1
+    assert tick(h, cs) is None
+  assert h.saved == [] and h.cleared == 0
+
+
+def test_params_and_keys_registered_default_off():
+  from pathlib import Path
+  header = (Path(__file__).resolve().parents[5] / "openpilot" / "common" / "params_keys.h").read_text()
+  assert '{"AllowStandstillSteer", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}}' in header
+  assert '{"StandstillSteerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}}' in header
+  assert '{"StandstillSteerTestCap", {PERSISTENT, INT, "90"}}' in header
+  assert '{"StandstillSteerTestTorque", {PERSISTENT, INT, "150"}}' in header
+
+
+# --- a full run ---
+
+@pytest.mark.parametrize("side,sign", [("left", 1), ("right", -1)])
+def test_full_run_ladder_caps_and_return(side, sign):
+  h = Harness()
+  cs = make_cs()
+  first = trigger(h, cs, side)
+  assert first is not None and first.angle_deg == 0.0 and first.max_torque == 0.0
+  cmds = [first] + run_to_end(h, cs)
+  angles = [c.angle_deg for c in cmds]
+  torques = [c.max_torque for c in cmds]
+  # rate cap 30 deg/s, angle cap 90, torque cap 150 (defaults)
+  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.MAX_RATE_DEG_PER_FRAME + 1e-9
+  assert max(abs(a) for a in angles) == pytest.approx(90.0)
+  assert max(torques) == pytest.approx(150.0)
+  assert max(abs(b - a) for a, b in zip(torques, torques[1:], strict=False)) <= 150 * DT_CTRL / sst.TORQUE_RAMP_S + 1e-9
+  # first three steps hold for 2 s each at +-10, +-20, +-30, and the run returns to 0
+  for step in (10, 20, 30):
+    held = sum(1 for a in angles if a == sign * step)
+    assert held == pytest.approx(sst.HOLD_S / DT_CTRL, abs=2)
+  assert all(a * sign >= 0 for a in angles)
+  assert angles[-1] == 0.0
+  assert len(cmds) * DT_CTRL < sst.TIMEOUT_S
+  assert h.test.last_end == "done" and h.cleared == 1 and h.test.latched
+  path, rows = h.saved[0]
+  assert path.startswith("/nonexistent/steer_test_") and rows[-1][-1] == "end:done"
+  assert rows[0][-1] == "start"
+
+
+def test_one_run_per_arming():
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  run_to_end(h, cs)
+  h.params["armed"] = True  # param written back by hand without passing through 0
+  cs.out.leftBlinker = False
+  for _ in range(30):
+    tick(h, cs)
+  cs.out.leftBlinker = True
+  assert tick(h, cs) is None and not h.test.active
+  h.params["armed"] = False
+  for _ in range(sst.PARAM_READ_FRAMES):
+    tick(h, cs)
+  h.params["armed"] = True
+  cs.out.leftBlinker = False
+  for _ in range(sst.PARAM_READ_FRAMES):
+    tick(h, cs)
+  cs.out.leftBlinker = True
+  assert tick(h, cs) is not None
+
+
+def test_blinker_already_on_when_armed_is_not_a_trigger():
+  h = Harness()
+  cs = make_cs(leftBlinker=True)
+  for _ in range(100):
+    assert tick(h, cs) is None
+
+
+def test_both_edges_at_once_is_not_a_trigger():
+  h = Harness()
+  cs = make_cs()
+  tick(h, cs)
+  cs.out.leftBlinker = cs.out.rightBlinker = True
+  assert tick(h, cs) is None
+
+
+# --- caps ---
+
+@pytest.mark.parametrize("cap,expect", [(0, 90), (-5, 90), (5, 10), (45, 45), (175, 175), (500, 175)])
+def test_cap_clamp(cap, expect):
+  assert sst.clamp_cap(cap) == expect
+
+
+@pytest.mark.parametrize("torque,expect", [(0, 150), (-1, 150), (5, 10), (100, 100), (250, 250), (999, 250)])
+def test_torque_clamp(torque, expect):
+  assert sst.clamp_torque(torque) == expect
+
+
+def test_ladder_odd_cap():
+  assert sst.ladder(1, 45) == [10, 20, 30, 40, 45, 0.0]
+  assert sst.ladder(-1, 10) == [-10, 0.0]
+
+
+@pytest.mark.parametrize("cap", [110, 175, 500])
+def test_large_cap_returns_to_center_before_timeout(cap):
+  h = Harness(cap=cap, torque=999)
+  cs = make_cs()
+  cmds = [trigger(h, cs)] + run_to_end(h, cs)
+  angles = [c.angle_deg for c in cmds]
+  assert max(abs(a) for a in angles) <= 175.0
+  assert max(c.max_torque for c in cmds) == 250.0
+  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.MAX_RATE_DEG_PER_FRAME + 1e-9
+  assert h.test.last_end == "done", "time budget must bring the wheel back before the hard timeout"
+  assert angles[-1] == 0.0
+  assert len(cmds) * DT_CTRL < sst.TIMEOUT_S
+  assert any(r[-1] == "early_return" for r in h.saved[0][1])
+
+
+def test_cap_and_torque_frozen_during_run():
+  h = Harness(cap=30, torque=100)
+  cs = make_cs()
+  trigger(h, cs)
+  h.params["cap"], h.params["torque"] = 175, 250
+  cmds = run_to_end(h, cs)
+  assert max(abs(c.angle_deg) for c in cmds) == 30.0
+  assert max(c.max_torque for c in cmds) == 100.0
+
+
+# --- start conditions ---
+
+START_BLOCKERS = {
+  "gear_park": dict(gearShifter=GearShifter.park),
+  "gear_reverse": dict(gearShifter=GearShifter.reverse),
+  "gear_neutral": dict(gearShifter=GearShifter.neutral),
+  "moving": dict(standstill=False, vEgoRaw=0.5),
+  "creeping": dict(vEgoRaw=0.2),
+  "no_brake": dict(brakePressed=False),
+  "door": dict(doorOpen=True),
+  "seatbelt": dict(seatbeltUnlatched=True),
+  "pressed": dict(steeringPressed=True),
+  "torque": dict(steeringTorque=THRESHOLD + 1),
+  "fault_temp": dict(steerFaultTemporary=True),
+  "fault_perm": dict(steerFaultPermanent=True),
+  "can": dict(canValid=False),
+  "not_centered": dict(steeringAngleDeg=15.0),
+}
+
+
+@pytest.mark.parametrize("name", list(START_BLOCKERS) + ["engaged", "lat_active", "no_lfa_alt", "no_door_signal"])
+def test_start_refused(name):
+  h = Harness()
+  cs = make_cs(**START_BLOCKERS.get(name, {}))
+  if name == "no_lfa_alt":
+    cs.lfa_alt = None
+  if name == "no_door_signal":
+    cs.doors_seatbelts = None
+  enabled, lat = name == "engaged", name == "lat_active"
+  assert h.test.update(cs, enabled, lat) is None
+  cs.out.leftBlinker = True
+  assert h.test.update(cs, enabled, lat) is None
+  assert not h.test.active and h.saved == []
+  assert any("trigger ignored" in m for m in h.logs)
+
+
+# --- abort paths: each ends the run on the same frame, hands the wheel back, latches and saves ---
+
+def _set(field, value):
+  return lambda h, cs: setattr(cs.out, field, value)
+
+
+ABORTS = {
+  "driver_override": _set("steeringPressed", True),
+  "driver_torque": _set("steeringTorque", -(THRESHOLD + 1)),
+  "speed": _set("vEgoRaw", 3.1 / 3.6),
+  "door": _set("doorOpen", True),
+  "seatbelt": _set("seatbeltUnlatched", True),
+  "brake_released": _set("brakePressed", False),
+  "gear": _set("gearShifter", GearShifter.park),
+  "fault_temp": _set("steerFaultTemporary", True),
+  "fault_perm": _set("steerFaultPermanent", True),
+  "can_invalid": _set("canValid", False),
+  "no_lfa_alt_template": lambda h, cs: setattr(cs, "lfa_alt", None),
+  "no_door_belt_signal": lambda h, cs: setattr(cs, "doors_seatbelts", None),
+  "exception": lambda h, cs: setattr(cs, "out", None),
+}
+EXPECTED = {"driver_torque": "driver_override", "fault_temp": "steer_fault", "fault_perm": "steer_fault",
+            "exception": "exception:AttributeError"}
+
+
+@pytest.mark.parametrize("name", list(ABORTS))
+@pytest.mark.parametrize("at_frame", [10, 200])  # during the torque ramp and on the ladder
+def test_abort_paths(name, at_frame):
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(at_frame):
+    assert tick(h, cs) is not None
+  ABORTS[name](h, cs)
+  assert h.test.update(cs, False, False) is None
+  assert not h.test.active and h.test.latched and h.cleared == 1
+  assert h.test.last_end == EXPECTED.get(name, name)
+  assert len(h.saved) == 1
+  if name != "exception":
+    assert h.saved[0][1][-1][-1] == f"end:{h.test.last_end}"
+
+
+@pytest.mark.parametrize("enabled,lat", [(True, False), (False, True)])
+def test_abort_when_openpilot_engages_mid_run(enabled, lat):
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(100):
+    tick(h, cs)
+  assert h.test.update(cs, enabled, lat) is None
+  assert h.test.last_end == "openpilot_engaged"
+
+
+def test_abort_when_eps_does_not_follow():
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  frames = 0
+  while tick(h, cs, follow=False) is not None:
+    frames += 1
+  assert h.test.last_end == "not_tracking"
+  # torque ramp 0.5 s, 8 deg at 30 deg/s, then 1 s of sustained error
+  expected = sst.TORQUE_RAMP_S + sst.TRACK_ERROR_DEG / sst.RATE_DEG_S + sst.TRACK_ERROR_S
+  assert frames * DT_CTRL == pytest.approx(expected, abs=0.05)
+
+
+def test_abort_on_instant_angle_error():
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(100):
+    tick(h, cs)
+  cs.out.steeringAngleDeg = h.test.cmd + 21.0  # wheel jumps (e.g. a wheel knock or a bad sensor)
+  assert h.test.update(cs, False, False) is None
+  assert h.test.last_end == "angle_error"
+
+
+def test_eps_lag_within_tracking_tolerance_does_not_abort():
+  h = Harness(cap=100)
+  cs = make_cs()
+  lagged = []
+  cmd = trigger(h, cs)
+  for _ in range(int(35 / DT_CTRL)):
+    lagged.append(cmd.angle_deg)
+    cs.out.steeringAngleDeg = lagged[-25] if len(lagged) >= 25 else lagged[0]  # 0.25 s EPS lag
+    cmd = h.test.update(cs, False, False)
+    if cmd is None:
+      break
+  assert h.test.last_end == "done"
+
+
+def test_abort_when_param_turned_off():
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(100):
+    tick(h, cs)
+  h.params["armed"] = False
+  for _ in range(sst.PARAM_READ_FRAMES):
+    if tick(h, cs) is None:
+      break
+  assert not h.test.active and h.test.last_end == "param_off"
+
+
+def test_hard_timeout(monkeypatch):
+  monkeypatch.setattr(sst, "RETURN_MARGIN_S", -1000.0)  # disable the time budget to reach the hard stop
+  h = Harness(cap=175)
+  cs = make_cs()
+  trigger(h, cs)
+  frames = 1 + len(run_to_end(h, cs))
+  assert h.test.last_end == "timeout"
+  assert frames * DT_CTRL == pytest.approx(sst.TIMEOUT_S, abs=0.02)
+
+
+def test_save_and_clear_failures_do_not_raise():
+  def boom(*a):
+    raise OSError("disk")
+  h = Harness()
+  h.test._save_rows = boom
+  h.test._clear_arm = boom
+  cs = make_cs()
+  trigger(h, cs)
+  cs.out.steeringPressed = True
+  assert h.test.update(cs, False, False) is None
+  assert h.test.latched
+
+
+def test_csv_writer(tmp_path):
+  h = Harness()
+  h.test._save_rows = sst.write_csv
+  h.test._log_dir = str(tmp_path / "steer_test")
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(60):
+    tick(h, cs)
+  cs.out.brakePressed = False
+  tick(h, cs)
+  files = list((tmp_path / "steer_test").glob("steer_test_*.csv"))
+  assert len(files) == 1
+  rows = list(csv.DictReader(files[0].open()))
+  assert list(rows[0]) == list(sst.CSV_FIELDS)
+  assert rows[0]["event"] == "start" and rows[-1]["event"] == "end:brake_released"
+  assert rows[-1]["max_torque_cmd"] == "0"
+  assert rows[10]["lfa2_active"] == "1"
+
+
+# --- car controller: LFA_ALT frames on CAN ---
+
+def decode_lfa_alt(data):
+  active = (data[3] >> 4) & 0x3
+  raw = data[4] | ((data[5] & 0x3F) << 8)
+  if raw & 0x2000:
+    raw -= 0x4000
+  # hyundaicanfd packs LKAS_ANGLE_CMD = -apply_angle with scale -0.1, so raw * 0.1 is apply_angle
+  return active, raw * 0.1, data[6]
+
+
+def setup_controller(monkeypatch, settings):
+  def get_int(key):
+    return settings.get(key, 0)
+
+  params = NS(get_int=get_int, get_bool=lambda key: bool(settings.get(key, False)),
+              put_bool_nonblocking=lambda key, val: settings.__setitem__(key, val))
+  monkeypatch.setattr(carcontroller, "Params", lambda: params)
+  monkeypatch.setattr(hyundaicanfd, "Params", lambda: params)
+  monkeypatch.setattr(hyundaicanfd, "create_lfahda_cluster", lambda *a, **kw: [])
+  monkeypatch.setattr(carcontroller.CarController, "create_button_messages", lambda *a, **kw: [])
+  saved = []
+  flags = HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL | HyundaiFlags.CAMERA_SCC
+  cp = structs.CarParams(carFingerprint=CAR.KIA_EV6, flags=int(flags), wheelbase=3.0, steerRatio=14.26)
+  controller = carcontroller.CarController({Bus.pt: "hyundai_canfd_generated"}, cp)
+  controller.standstill_steer_test._save_rows = lambda p, r: saved.append(r)
+  cs = make_cs()
+  cs.modelV2 = NS(frameId=1, position=NS(yStd=[0.1] * 33))
+  cs.is_metric, cs.adrv_0x161, cs.steer_touch_2af, cs.lfa = True, None, None, {}
+  cs.mdps = None
+  cc = structs.CarControl(enabled=False, latActive=False)
+  return controller, cs, cc, saved
+
+
+def ctl_step(controller, cs, cc):
+  actuators, messages = controller.update(cc.as_reader(), cs, (controller.frame + 1) * 10_000_000)
+  return actuators, decode_lfa_alt(next(d for a, d, b in messages if a == 0xCB)), messages
+
+
+def test_platforms_without_angle_camera_scc_have_no_tester(monkeypatch):
+  monkeypatch.setattr(carcontroller, "Params", lambda: NS(get_int=lambda k: 0, get_bool=lambda k: False))
+  for flags in (HyundaiFlags.CANFD, HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC,
+                HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL, 0):
+    cp = structs.CarParams(carFingerprint=CAR.KIA_EV6, flags=int(flags), wheelbase=3.0, steerRatio=14.26)
+    assert carcontroller.CarController({Bus.pt: "hyundai_canfd_generated"}, cp).standstill_steer_test is None
+
+
+def test_default_off_can_output_identical_to_no_tester(monkeypatch):
+  a, cs_a, cc, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89})
+  b, cs_b, _, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89})
+  b.standstill_steer_test = None
+  for i in range(400):
+    for cs in (cs_a, cs_b):
+      cs.out.leftBlinker = (i // 40) % 2 == 0
+      cs.out.rightBlinker = (i // 55) % 2 == 1
+      cs.modelV2.frameId = i // 5 + 1
+    out_a = ctl_step(a, cs_a, cc)
+    out_b = ctl_step(b, cs_b, cc)
+    assert out_a[2] == out_b[2]
+    assert out_a[0].to_dict() == out_b[0].to_dict()
+    assert out_a[1][0] == 1 and out_a[1][2] == 0
+
+
+def test_controller_sends_ramp_and_releases_on_abort(monkeypatch):
+  settings = {"MaxAngleFrames": 89, "StandstillSteerTest": True, "StandstillSteerTestCap": 30,
+              "StandstillSteerTestTorque": 120}
+  controller, cs, cc, saved = setup_controller(monkeypatch, settings)
+  actuators, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 1 and lfa[2] == 0
+  cs.out.leftBlinker = True
+  sent = []
+  for _ in range(600):  # torque ramp 0.5 s, then 10 / 20 / 30 with 2 s holds
+    actuators, lfa, _ = ctl_step(controller, cs, cc)
+    sent.append(lfa)
+    cs.out.steeringAngleDeg = lfa[1]  # EPS follows
+    assert lfa[0] == 2
+    assert abs(actuators.torqueOutputCan - lfa[2]) <= 0.5
+    assert actuators.steeringAngleDeg == pytest.approx(lfa[1], abs=0.05)
+  # apply_angle_last stays the normal (measured) value, not the test command
+  assert controller.apply_angle_last == pytest.approx(cs.out.steeringAngleDeg, abs=1.0)
+  angles = [s[1] for s in sent]
+  assert max(abs(x - y) for x, y in zip(angles, angles[1:], strict=False)) <= 0.3 + 0.1 + 1e-6  # 0.1 deg CAN resolution
+  assert max(angles) <= 30.0 + 0.05 and min(angles) >= -0.05
+  assert max(s[2] for s in sent) == 120
+  assert 29.9 <= max(angles)
+  # driver grabs the wheel: the very same frame goes back to ACTIVE=1 with zero torque
+  cs.out.steeringPressed = True
+  actuators, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 1 and lfa[2] == 0
+  assert actuators.torqueOutputCan == 0
+  assert settings["StandstillSteerTest"] is False
+  assert saved and saved[0][-1][-1] == "end:driver_override"
+  cs.out.steeringPressed = False
+  for _ in range(50):
+    actuators, lfa, _ = ctl_step(controller, cs, cc)
+    assert lfa[0] == 1 and lfa[2] == 0
+  assert math.isfinite(actuators.steeringAngleDeg)

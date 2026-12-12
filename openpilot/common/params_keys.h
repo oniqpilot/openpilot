@@ -390,6 +390,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlinkerTurnSpeedCap", {PERSISTENT, BOOL, "1"}},
     {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},
     {"MaxAngleFrames", {PERSISTENT, INT, "89"}},
+    // Experimental standstill steering (test branch only). The two switches clear on boot and ignition off.
+    {"AllowStandstillSteer", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
+    {"StandstillSteerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
+    {"StandstillSteerTestCap", {PERSISTENT, INT, "90"}},
+    {"StandstillSteerTestTorque", {PERSISTENT, INT, "150"}},
 
     {"LatMpcPathCost", {PERSISTENT, INT, "200"}},
     {"LatMpcMotionCost", {PERSISTENT, INT, "7"}},
