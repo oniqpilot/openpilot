@@ -1,6 +1,8 @@
 """The Ioniq 9 body state reaches the phone: recorded CAN frames -> carstate's parsers and CarState.update_canfd -> this
 repo's real cereal carState -> the vendored bridge's frame JSON."""
 import json
+
+import pytest
 from types import SimpleNamespace as NS
 
 from opendbc.car import Bus, gen_empty_fingerprint, structs
@@ -66,3 +68,24 @@ def test_window_flags_and_seat_reach_the_wire():
   assert wire["car"]["seatPosition"] == round(0x20 / 127, 3)
   closed = _wire((0x442, WINDOWS_CLOSED_442), (0x388, SEAT_REAR_388))
   assert closed["car"]["windowOpenFlags"] == 0 and closed["car"]["seatPosition"] == 0.0
+
+
+def _wire_of(body_fields):
+  """A carState whose bodyState is set field by field (states the one 0x41A byte never splits), through build_frame."""
+  car_state = structs.CarState()
+  car_state.gearShifter = structs.CarState.GearShifter.park
+  for name, value in body_fields.items():
+    setattr(car_state.bodyState, name, value)
+  model = messaging.new_message("modelV2").modelV2.as_reader()
+  latest = LatestMessages(carState=car_state.as_reader(), modelV2=model, carParams=NS(brand="hyundai"))
+  return json.loads(build_frame(0.0, latest).to_json())["car"]
+
+
+@pytest.mark.parametrize(("low", "high", "headlights"), [
+  ("no", "unknown", None), ("unknown", "no", None), ("no", "no", False), ("yes", "unknown", True), ("unknown", "yes", True),
+])
+def test_headlights_are_off_only_when_both_beams_are_known_off(low, high, headlights):
+  car = _wire_of({"lowBeam": low, "highBeam": high})
+  assert car.get("headlights") is headlights
+  if headlights is None:
+    assert "headlights" not in car
