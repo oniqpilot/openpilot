@@ -1791,8 +1791,12 @@ class CarrotServ:
     msg.carrotMan.leftSec = int(self.carrot_left_sec)
     pm.send('carrotMan', msg)
 
+    pm.send('navInstructionCarrot', self._nav_instruction_message(sm))
+
+  def _nav_instruction_message(self, sm):
     inst = messaging.new_message('navInstructionCarrot', valid=False)
-    if self.active_carrot > 1 and self.active_kisa_count <= 0:
+    # Stock camera/section/school-zone control also raise active_carrot; only external navigation owns this branch.
+    if self.external_navigation_active and self.active_carrot > 1 and self.active_kisa_count <= 0:
       inst.valid = True
 
       instruction = inst.navInstructionCarrot
@@ -1864,7 +1868,7 @@ class CarrotServ:
       inst.valid = True
       inst.navInstructionCarrot = sm['navInstruction']
 
-    pm.send('navInstructionCarrot', inst)
+    return inst
 
   def _update_system_time(self, epoch_time_remote, timezone_remote):
     epoch_time = int(time.time())

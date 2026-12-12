@@ -312,3 +312,29 @@ def test_explicit_close_city_turn_holds_through_the_intersection():
   serv.xTurnInfo = -1
   serv._apply_vehicle_navi_tbt(cs, delta_dist=45.)
   assert (serv.xTurnInfo, serv.xDistToTurn) == (1, 600.)
+
+
+class _SM(dict):
+  def __init__(self):
+    super().__init__()
+    self.alive = {'navInstruction': False}
+    self.valid = {'navInstruction': False}
+
+
+@pytest.mark.parametrize('active_carrot', [0, 3, 4, 6])  # stock camera / section / school zone raise active_carrot
+def test_stock_turn_is_shown_while_stock_speed_control_is_active(active_carrot):
+  serv = _serv(1)
+  serv.active_carrot, serv.active_kisa_count, serv.carrot_navi_active = active_carrot, 0, False
+  serv.nRoadLimitSpeed, serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText = 50, 2, 120., '우회전'
+  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_display_type, serv.vehicle_navi_guidance = True, 0x43, None
+  inst = serv._nav_instruction_message(_SM())
+  assert inst.valid
+  assert (inst.navInstructionCarrot.maneuverType, inst.navInstructionCarrot.maneuverModifier) == ('turn', 'right')
+  assert inst.navInstructionCarrot.maneuverDistance == 120.
+
+
+def test_no_guidance_sends_invalid_instruction():
+  serv = _serv(1)
+  serv.active_carrot, serv.active_kisa_count, serv.carrot_navi_active = 3, 0, False
+  serv.xTurnInfo, serv.vehicle_navi_tbt_active, serv.vehicle_navi_guidance = -1, False, None
+  assert not serv._nav_instruction_message(_SM()).valid
