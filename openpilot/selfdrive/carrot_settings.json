@@ -179,6 +179,7 @@
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
                 "AutoTurnMapChange",
+                "VehicleNaviRouteDrive",
                 "OvertakeAssistHighway"
               ]
             },
@@ -1541,6 +1542,23 @@
       "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "VehicleNaviRouteDrive",
+      "title": "순정 내비 ATC",
+      "descr": "외부 내비(휴대폰 내비 앱·Waze)와 Mapbox 안내가 없을 때 순정 내비의 회전·분기 안내를 ATC에 씁니다. 현대·기아 CAN-FD의 24바이트 TBT(0x2A3)가 있으면 그것을, 없으면 목적지 안내 중인 ADASIS 경로의 뚜렷한 일반도로 좌·우회전(45~135도)만 씁니다. 목적지 없는 예상 경로·유턴·회전교차로는 쓰지 않습니다. 실제 조향·감속은 ATC(AutoTurnControl) 설정을 따르며, 0이면 안내 표시만 합니다. 수신만 하며 차에 보내는 메시지는 없습니다.",
+      "egroup": "LATSET",
+      "etitle": "Stock Navigation ATC",
+      "edescr": "Feeds stock-navigation turn and fork guidance to ATC when no external navigation (phone navigation app or Waze) or Mapbox guidance is active. Uses Hyundai/Kia CAN-FD 24-byte TBT (0x2A3) when present, otherwise only clear surface-road left/right turns (45-135 deg) on a guided ADASIS route. Unguided predicted paths, U-turns and roundabouts are not used. Steering and speed follow AutoTurnControl; at 0 it only shows guidance. Receive-only, nothing is sent to the car.",
+      "cgroup": "转向设置",
+      "ctitle": "原车导航 ATC",
+      "cdescr": "在没有外部导航（手机导航应用、Waze）和Mapbox导航时，将原车导航的转弯和分岔提示用于ATC。现代/起亚CAN-FD有24字节TBT（0x2A3）时优先使用，否则只使用已设目的地ADASIS路线中明确的普通道路左/右转（45~135度）。不使用无目的地预测路线、掉头和环岛。实际转向与减速遵循AutoTurnControl设置，为0时仅显示提示。只接收，不向车辆发送任何消息。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "조향일반",

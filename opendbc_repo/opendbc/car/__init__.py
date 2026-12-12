@@ -107,6 +107,7 @@ class Bus(StrEnum):
   main = auto()
   party = auto()
   ap_party = auto()
+  navi = auto()  # optional receive-only stock-navigation TBT (Hyundai CAN-FD 0x2A3)
 
 
 def apply_driver_steer_torque_limits(apply_torque: int, apply_torque_last: int, driver_torque: float, LIMITS, steer_max: int = None):

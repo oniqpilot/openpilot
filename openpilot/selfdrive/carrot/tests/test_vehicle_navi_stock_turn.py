@@ -1,0 +1,314 @@
+"""Stock-navigation turn guidance for ATC (0x2A3 TBT and selected-route ADASIS turns).
+
+Adapted from CarrotPilot carrot-wip openpilot/selfdrive/carrot/tests/test_vehicle_navi_adasis_turn.py (34c677ef6).
+EV4/PV5 (wrapped protocol) are left out: this fork does not register their 0x363 position message.
+"""
+from types import SimpleNamespace
+
+import pytest
+
+from opendbc.car import Bus, structs
+from opendbc.can import CANPacker
+from opendbc.car.hyundai.carstate import CANFD_NAVI_TBT_DBC, CANFD_NAVI_TBT_MSG, CarState
+from opendbc.car.hyundai.values import CAR
+from openpilot.selfdrive.carrot.tests.test_vehicle_navi_curve_junction import _make_hyundai_state, _segment_values, _step
+from openpilot.selfdrive.carrot.tests.test_vehicle_speed_camera_control import _serv
+
+PLATFORMS = [CAR.HYUNDAI_IONIQ_9, CAR.HYUNDAI_IONIQ_5_PE, CAR.HYUNDAI_IONIQ_5_N, CAR.KIA_EV6_PE]
+
+
+@pytest.fixture(params=PLATFORMS)
+def navi(monkeypatch, request):
+  cs, parsers, packer = _make_hyundai_state(monkeypatch, request.param)
+  names = ('NEW_MSG_4B9', 'NEW_MSG_4BF', 'NEW_MSG_4B4', 'HDA_INFO_4A3')
+
+  def frame(kind, **values):
+    return Bus.pt, packer.make_can_msg(names[kind], parsers[Bus.pt].bus, values)
+
+  def tick(t, *frames):
+    return _step(cs, parsers, t, frames, v_ego=0)
+
+  def stub(offset=54, angle=-84.375, **extra):
+    values = {'STUB_OFFSET': offset, 'STUB_PATH_INDEX': 8, 'STUB_BRANCH_TYPE': 0xA9,
+              'STUB_SUB_PATH_FLAGS': 0, 'STUB_ROAD_ATTR': 0xAD, 'STUB_TURN_ANGLE': angle}
+    values.update(extra)
+    return frame(1, **values)
+
+  def heartbeat(link=0):
+    return frame(2, POS_OFFSET=0, POS_RANGE_AVG_SPEED=0), frame(3, LinkClass=link)
+
+  def route(value=1, path=8):
+    return frame(0, **_segment_values(value, path))
+
+  def settled(t, *frames, link=0):
+    tick(t, *frames)
+    return tick(t + 1.01, *heartbeat(link))
+
+  def tbt(**values):
+    bus = parsers[Bus.navi].bus
+    return Bus.navi, CANPacker(CANFD_NAVI_TBT_DBC).make_can_msg(CANFD_NAVI_TBT_MSG, bus, values)
+
+  tick(1., route(), *heartbeat())
+  return SimpleNamespace(cs=cs, parsers=parsers, frame=frame, tick=tick, settled=settled, stub=stub,
+                         heartbeat=heartbeat, route=route, tbt=tbt)
+
+
+def test_selected_route_reaches_atc_contract_and_counts_down(navi):
+  n = navi
+  ret = n.settled(1.01, n.stub())  # Recorded owner payload: 54 m, -84.375 deg, rattr=0xAD.
+  assert (ret.vehicleNaviTurnSource, ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance) == (2, 1, 54)
+  n.cs.totalDistance = 20
+  ret = n.tick(2.03)
+  assert ret.vehicleNaviTurnDistance == 34
+  # Repeated receipt of the same horizon offset cannot move the target.
+  ret = n.tick(2.04, n.stub(offset=34))
+  assert ret.vehicleNaviTurnDistance == 34
+  assert len(n.cs.navi_turn.points) == 1
+  serialized = structs.CarState(vehicleNaviTurnSource=ret.vehicleNaviTurnSource,
+                                vehicleNaviTurnInfo=ret.vehicleNaviTurnInfo, vehicleNaviTurnDistance=ret.vehicleNaviTurnDistance)
+  with structs.CarState.from_bytes(serialized.to_bytes()) as reader:
+    assert reader.vehicleNaviTurnSource == 2 and reader.vehicleNaviTurnInfo == 1
+
+
+def test_carstate_default_turn_is_inactive():
+  assert structs.CarState().vehicleNaviTurnInfo == -1
+
+
+def test_unguided_most_probable_path_like_our_ioniq9_logs_never_turns(navi):
+  # Every 0x4BF stub in our recorded Ioniq 9 drives: path 8, ROAD_ATTR & 8 == 0, 0x4B9 route field 0.
+  n = navi
+  n.tick(1.005, n.route(0, 8))
+  assert n.settled(1.01, n.stub(STUB_ROAD_ATTR=0xA5)).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('extra', [{'STUB_ROAD_ATTR': 0xA6}, {'STUB_PATH_INDEX': 9},
+                                   {'STUB_PATH_INDEX': 0}, {'STUB_SUB_PATH_FLAGS': 1}, {'STUB_BRANCH_TYPE': 0x49},
+                                   {'STUB_OFFSET': 8191}, {'STUB_TURN_ANGLE': 28.125}, {'STUB_TURN_ANGLE': -180}])
+def test_unselected_or_ambiguous_geometry_cannot_request_turn(navi, extra):
+  assert navi.settled(1.01, navi.stub(**extra)).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('state,path', [(0, 8), (2, 0), (3, 63), (1, 9), (1, 0), (1, 63)])
+def test_cancel_recalculate_invalid_and_path_change_drop_old_turn(navi, state, path):
+  n = navi
+  assert n.settled(1.01, n.stub()).vehicleNaviTurnInfo == 1
+  assert n.tick(2.03, n.route(state, path)).vehicleNaviTurnInfo == -1
+  # A new route announcement does not resurrect old cached geometry.
+  assert n.tick(2.04, n.route()).vehicleNaviTurnInfo == -1
+  assert n.settled(2.05, n.stub(angle=87.1875)).vehicleNaviTurnInfo == 2
+
+
+def test_recalculation_in_same_batch_cannot_be_hidden_by_last_segment(navi):
+  n = navi
+  n.tick(1.01, n.stub())
+  ret = n.tick(1.02, n.route(2, 0), n.route(), n.stub())
+  assert ret.vehicleNaviTurnInfo == -1
+  assert n.settled(1.03, n.stub(angle=87.1875)).vehicleNaviTurnInfo == 2
+
+
+def test_padding_does_not_renew_route_and_horizon_is_not_a_heartbeat(navi):
+  n = navi
+  padding = n.frame(0, **{f'BYTE_{i + 1}': 255 for i in range(8)})
+  n.tick(1.01, n.stub())
+  assert n.tick(2.02, padding, *n.heartbeat()).vehicleNaviTurnInfo == 1
+  assert n.tick(602., padding, *n.heartbeat()).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('loss', ['position', 'hda', 'position_invalid', 'rollback', 'clock'])
+def test_lost_liveness_or_odometry_clears_candidates(navi, loss):
+  n = navi
+  n.tick(1.01, n.stub())
+  if loss == 'position':
+    ret = n.tick(2.1, n.heartbeat()[1])
+  elif loss == 'hda':
+    ret = n.tick(3.1, n.heartbeat()[0])
+  elif loss == 'position_invalid':
+    ret = n.tick(1.02, n.frame(2, POS_OFFSET=8191))
+  elif loss == 'rollback':
+    n.cs.totalDistance = -1
+    ret = n.tick(1.02)
+  else:
+    ret = n.tick(0.5)
+  assert ret.vehicleNaviTurnInfo == -1
+  assert n.tick(4., *n.heartbeat()).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('link', [1, 2, 3, 4, 6, 7])
+def test_non_city_road_does_not_turn(navi, link):
+  assert navi.settled(1.01, navi.stub(), *navi.heartbeat(link), link=link).vehicleNaviTurnInfo == -1
+
+
+def test_bounded_passage_hold_and_close_conflicting_points(navi):
+  n = navi
+  n.tick(1.01, n.stub())
+  n.cs.totalDistance = 64
+  n.tick(1.02)
+  assert n.tick(2.02, *n.heartbeat()).vehicleNaviTurnDistance == -10
+  assert n.tick(9.03, *n.heartbeat()).vehicleNaviTurnInfo == -1
+  n.tick(9.04, n.stub(100), n.stub(105, angle=90))
+  assert n.tick(10.06, *n.heartbeat()).vehicleNaviTurnInfo == -1
+
+
+def test_approach_can_wait_at_red_light_without_renewing_passage_hold(navi):
+  n = navi
+  n.tick(1.01, n.stub(10))
+  assert n.tick(30., *n.heartbeat()).vehicleNaviTurnInfo == 1
+  n.cs.totalDistance = 46
+  assert n.tick(30.01).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('kind', [0, 1, 2, 3])
+def test_wrong_length_does_not_enter_navigation_batch(navi, kind):
+  n = navi
+  frame = [n.route(), n.stub(), *n.heartbeat()][kind]
+  address, data, bus = frame[1]
+  n.tick(1.01, (Bus.pt, (address, data + b'\0', bus)))
+  assert not any(n.parsers[Bus.pt].vl_all[address].values())
+
+
+def test_compound_turns_are_not_guessed_as_independent_instructions(navi):
+  n = navi
+  assert n.tick(1.01, n.stub(129, -84.375)).vehicleNaviTurnInfo == -1
+  n.tick(1.51, n.stub(169, -102.65625))
+  ret = n.tick(2.03, *n.heartbeat())
+  assert ret.vehicleNaviTurnInfo == -1
+
+
+def test_small_negative_filtered_speed_at_stop_is_not_a_route_reset(navi):
+  n = navi
+  n.settled(1.01, n.stub())
+  n.cs.totalDistance = -0.01
+  ret = n.tick(2.03)
+  assert ret.vehicleNaviTurnInfo == 1 and ret.vehicleNaviTurnDistance == 54
+
+
+def test_overflow_cannot_hide_route_reset_and_retain_an_old_turn(navi):
+  n = navi
+  n.settled(1.01, n.stub())
+  ret = n.tick(2.03, n.route(2, 0), *([n.route()] * 500))
+  assert ret.vehicleNaviTurnInfo == -1
+  assert n.settled(2.04, n.stub()).vehicleNaviTurnInfo == -1
+
+
+def test_explicit_tbt_including_cancel_prevents_horizon_fallback(navi):
+  n = navi
+  cp = n.parsers[Bus.pt]
+  n.tick(1.01, n.stub())
+  assert n.cs.navi_turn.update(cp, 0., hda_fresh=True, link_class=0, tbt_present=True) is None
+  assert n.tick(1.02, n.stub()).vehicleNaviTurnInfo == -1
+  assert n.tick(10., n.route(), *n.heartbeat()).vehicleNaviTurnInfo == -1
+  assert n.tick(10.01, n.stub()).vehicleNaviTurnInfo == -1
+
+
+@pytest.mark.parametrize('icon,turn', [(0x46, 1), (0x08, -1), (0xFF, -1)])
+def test_real_explicit_tbt_parser_owns_overlapping_geometry(navi, icon, turn):
+  n = navi
+  n.settled(1.01, n.stub(angle=90))
+  ret = n.tick(2.03, n.tbt(TBT_DISPLAY_TYPE=icon, TBT_DISTANCE_TURN_POINT=100))
+  assert ret.vehicleNaviTurnSource == 1 and ret.vehicleNaviTurnInfo == turn
+  assert n.tick(6., n.route(), *n.heartbeat()).vehicleNaviTurnInfo == -1
+  assert n.settled(6.01, n.stub(angle=90)).vehicleNaviTurnInfo == -1
+
+
+def test_explicit_tbt_counts_down_between_display_steps(navi):
+  n = navi
+  ret = n.tick(1.01, n.tbt(TBT_DISPLAY_TYPE=0x43, TBT_DISTANCE_TURN_POINT=250, TBT_NEXT_DISTANCE=0xFFFF))
+  assert (ret.vehicleNaviTurnSource, ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance) == (1, 2, 250)
+  assert ret.vehicleNaviTurnDisplayType == 0x43
+  n.cs.totalDistance += 6
+  ret = n.tick(1.2, n.tbt(TBT_DISPLAY_TYPE=0x43, TBT_DISTANCE_TURN_POINT=250, TBT_NEXT_DISTANCE=0xFFFF))
+  assert ret.vehicleNaviTurnDistance == pytest.approx(244)
+  # Never below the next lower displayed step (10 m steps under 300 m).
+  n.cs.totalDistance += 30
+  ret = n.tick(1.4, n.tbt(TBT_DISPLAY_TYPE=0x43, TBT_DISTANCE_TURN_POINT=250, TBT_NEXT_DISTANCE=0xFFFF))
+  assert ret.vehicleNaviTurnDistance == pytest.approx(240)
+
+
+def test_explicit_tbt_expires(navi):
+  n = navi
+  assert n.tick(1.01, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=100)).vehicleNaviTurnInfo == 1
+  ret = n.tick(3.2, *n.heartbeat())
+  assert ret.vehicleNaviTurnInfo == -1 and ret.vehicleNaviTurnSource == 2
+
+
+def test_shared_32_byte_camera_0x2a3_is_not_tbt_and_keeps_can_valid(navi):
+  n = navi
+  cp = n.parsers[Bus.navi]
+  for i in range(40):
+    ret = n.tick(1.01 + i * 0.01, (Bus.navi, (0x2A3, bytes(range(32)), cp.bus)))
+  assert ret.vehicleNaviTurnSource == 2 and ret.vehicleNaviTurnInfo == -1
+  assert cp.can_valid and not cp.bus_timeout
+  # Valid 24-byte layout with a non-zero reserved byte is rejected too.
+  _, dat, bus = n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=100)[1]
+  bad = bytearray(dat)
+  bad[4] = 1
+  assert n.tick(2., (Bus.navi, (0x2A3, bytes(bad), bus))).vehicleNaviTurnSource != 1
+
+
+def test_missing_tbt_parser_never_invalidates_can():
+  CP = structs.CarParams(carFingerprint=CAR.HYUNDAI_IONIQ_9)
+  parsers = CarState.get_can_parsers_canfd(None, CP)
+  navi = parsers[Bus.navi]
+  navi.update([(int(10e9), [])])
+  assert navi.can_valid and not navi.bus_timeout
+
+
+@pytest.mark.parametrize('values,link,expected', [
+  ({'TBT_DISPLAY_TYPE': 0x46, 'TBT_DISTANCE_TURN_POINT': 120}, 0, (1, 120.0)),
+  ({'TBT_DISPLAY_TYPE': 0x43, 'TBT_DISTANCE_TURN_POINT': 2, 'TBT_SCALE': 1, 'TBT_DIST_DECIMAL': 3}, 0, (2, 2300.0)),
+  ({'TBT_DISPLAY_TYPE': 0x47, 'TBT_DISTANCE_TURN_POINT': 400}, 1, (3, 400.0)),
+  ({'TBT_DISPLAY_TYPE': 0x47, 'TBT_DISTANCE_TURN_POINT': 400}, 0, (1, 400.0)),
+  ({'TBT_DISPLAY_TYPE': 0x93, 'TBT_DISTANCE_TURN_POINT': 900}, 1, (4, 900.0)),
+  ({'TBT_DISPLAY_TYPE': 0x48, 'TBT_DISTANCE_TURN_POINT': 50}, 0, (7, 50.0)),
+  ({'TBT_DISPLAY_TYPE': 0x48, 'TBT_DISTANCE_TURN_POINT': 50}, 2, (9, 50.0)),
+  ({'TBT_DISPLAY_TYPE': 0x41, 'TBT_DISTANCE_TURN_POINT': 50, 'TBT_SIDE_STREET': 0xFFFF}, 0, (9, 50.0)),
+  ({'TBT_DISPLAY_TYPE': 0x08, 'TBT_DISTANCE_TURN_POINT': 50}, 0, None),
+  ({'TBT_DISPLAY_TYPE': 0x46, 'TBT_DISTANCE_TURN_POINT': 0xFFFF}, 0, None),
+  ({'TBT_DISPLAY_TYPE': 0xEE, 'TBT_DISTANCE_TURN_POINT': 50}, 0, None),
+])
+def test_tbt_display_type_mapping_fails_closed(values, link, expected):
+  decoded = CarState._decode_vehicle_navi_tbt(values, link)
+  assert (None if decoded is None else (decoded["turn_info"], decoded["dist_m"])) == expected
+
+
+@pytest.mark.parametrize('owner', ['off', 'carrot', 'waze', 'mapbox', 'other_turn', 'destination', 'none'])
+def test_external_navigation_and_setting_own_atc(owner):
+  serv = _serv(1)
+  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
+  serv.vehicle_navi_tbt_active = False
+  serv.vehicle_navi_tbt_hold = None
+  serv.vehicleNaviRouteDrive = owner != 'off'
+  serv.external_navigation_active = owner in ('carrot', 'waze')
+  serv.mapbox_nav_active = owner == 'mapbox'
+  serv.xTurnInfo = 4 if owner == 'other_turn' else -1
+  serv.nGoPosDist = 1000 if owner == 'destination' else 0
+  cs = SimpleNamespace(vehicleNaviTurnInfo=1, vehicleNaviTurnDistance=-10., vehicleNaviTurnSource=2, vehicleNaviTurnDisplayType=0)
+  serv._apply_vehicle_navi_tbt(cs)
+  assert serv.vehicle_navi_tbt_active == (owner == 'none')
+  assert serv.vehicle_navi_tbt_hold is None
+  if owner == 'none':
+    assert (serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText) == (1, -10, '좌회전')
+    serv.xTurnInfo = -1  # per-cycle reset while no external navigation is active
+    cs.vehicleNaviTurnInfo = -1
+    serv._apply_vehicle_navi_tbt(cs)
+    assert not serv.vehicle_navi_tbt_active and serv.szTBTMainText == ''
+
+
+def test_explicit_close_city_turn_holds_through_the_intersection():
+  serv = _serv(1)
+  serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
+  serv.vehicle_navi_tbt_active = False
+  serv.vehicle_navi_tbt_hold = None
+  serv.vehicleNaviRouteDrive = True
+  serv.mapbox_nav_active = False
+  cs = SimpleNamespace(vehicleNaviTurnInfo=2, vehicleNaviTurnDistance=20., vehicleNaviTurnSource=1, vehicleNaviTurnDisplayType=0x43)
+  serv._apply_vehicle_navi_tbt(cs)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 20.)
+  # The stock navi jumps to the next far maneuver before the apex: keep the right turn, counting down.
+  serv.xTurnInfo = -1
+  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDistance, cs.vehicleNaviTurnDisplayType = 1, 600., 0x46
+  serv._apply_vehicle_navi_tbt(cs, delta_dist=15.)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 5.)
+  serv.xTurnInfo = -1
+  serv._apply_vehicle_navi_tbt(cs, delta_dist=45.)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (1, 600.)
