@@ -188,7 +188,6 @@ class CarrotServ:
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
     self.vehicle_navi_tbt_hold = None
-    self.vehicle_navi_tbt_written = (-1, 0.0)
     self.xTurnInfoNext = -1
     self.xDistToTurnNext = 0
 
@@ -722,6 +721,7 @@ class CarrotServ:
       249: ("", "", 6)   #TG
     }
 
+    self.vehicle_navi_tbt_active = False  # Carrot navi owns xTurnInfo from here
     if self.nTBTTurnType in turn_type_mapping:
       self.navType, self.navModifier, self.xTurnInfo = turn_type_mapping[self.nTBTTurnType]
     else:
@@ -1353,6 +1353,7 @@ class CarrotServ:
       return
     if sm.alive['navInstruction'] and sm.valid['navInstruction']:
       self.mapbox_nav_active = True
+      self.vehicle_navi_tbt_active = False  # Mapbox owns xTurnInfo from here
       msg_nav = sm['navInstruction']
 
       self.nGoPosDist = int(msg_nav.distanceRemaining)
@@ -1420,17 +1421,13 @@ class CarrotServ:
     """
     self.vehicle_navi_guidance = None
     if self.vehicle_navi_tbt_active:
-      # Withdraw last cycle's stock turn before ownership is checked. active_carrot 2 (Waze/SDI) skips the
-      # per-cycle xTurnInfo reset, so a stale stock turn would otherwise look like another source's turn.
-      turn, dist = self.vehicle_navi_tbt_written
-      # Ours only if untouched since we wrote it (update_navi may have counted the distance down);
-      # Mapbox/external navigation rewrite the distance from their own data even for the same maneuver code.
-      if self.xTurnInfo == turn and self.xDistToTurn in (dist, dist - delta_dist):
-        self.xTurnInfo = -1
-      if not self.external_navigation_active and self.xTurnInfo < 0:
+      # Still ours: every other turn writer (Carrot navi _update_tbt, Mapbox update_nav_instruction) drops
+      # vehicle_navi_tbt_active when it takes xTurnInfo. Withdraw it before ownership is checked, because
+      # active_carrot 2 (Waze/SDI) skips the per-cycle reset and a stale stock turn would look like another source's.
+      self.xTurnInfo = -1
+      if not self.external_navigation_active:
         self.szTBTMainText = ""
       self.vehicle_navi_tbt_active = False
-      self.vehicle_navi_tbt_written = (-1, 0.0)
     if (not self.vehicleNaviRouteDrive or self.external_navigation_active or self.mapbox_nav_active
         or self.xTurnInfo >= 0 or self.nGoPosDist > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
@@ -1497,7 +1494,6 @@ class CarrotServ:
     self.vehicle_navi_tbt_display_type = display_type
     self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
     self.vehicle_navi_tbt_active = True
-    self.vehicle_navi_tbt_written = (turn_info, dist_m)
 
   def update_kisa(self, data):
     self.active_kisa_count = 100
