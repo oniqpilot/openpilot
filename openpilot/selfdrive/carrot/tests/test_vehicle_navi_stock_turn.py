@@ -462,9 +462,10 @@ SHARED_FIELDS = ('xTurnInfo', 'xDistToTurn', 'szTBTMainText', 'nGoPosDist', 'xTu
 @pytest.fixture
 def navi_cycle(monkeypatch):
   """Drive the real CarrotServ.update_navi cycle; record what ATC (update_auto_turn) receives and the carrotMan publish."""
-  def make(setting=1):
+  def make(setting=1, real_atc=False):
     values = {"VehicleNaviRouteDrive": setting, "IsMetric": 1, "AutoRoadSpeedLimitOffset": -1, "AutoNaviSpeedCtrlMode": 2,
-              "AutoNaviSpeedSafetyFactor": 100, "VehicleNaviCanControl": 1}
+              "AutoNaviSpeedSafetyFactor": 100, "VehicleNaviCanControl": 1,
+              "AutoTurnControl": 2, "AutoTurnControlSpeedTurn": 20, "AutoTurnControlTurnEnd": 3, "AutoNaviSpeedDecelRate": 120}
 
     class Params:
       def __init__(self, *_args):
@@ -492,6 +493,13 @@ def navi_cycle(monkeypatch):
       if check_steer:
         atc.append((x_turn_info, x_dist_to_turn))
       return 250., "none", 250., 0.
+    if real_atc:
+      real = serv.update_auto_turn
+
+      def update_auto_turn(v, sm_, x_turn_info, x_dist_to_turn, check_steer=False):  # noqa: F811
+        if check_steer:
+          atc.append((x_turn_info, x_dist_to_turn))
+        return real(v, sm_, x_turn_info, x_dist_to_turn, check_steer)
     serv.update_auto_turn = update_auto_turn
     CS = _car_state(speed_limit=0, distance=0, v_ego=10.)
     CS.vehicleNaviTurnInfo, CS.vehicleNaviTurnDistance, CS.vehicleNaviTurnSource, CS.vehicleNaviTurnDisplayType = 2, 20., 1, 0x43
@@ -622,3 +630,18 @@ def test_route_selection_hands_the_mapbox_route_flag_to_the_service(navi_cycle):
   man._select_navigation_route(None)
   assert not serv.mapbox_route_selected
   assert cycle(4., 16.)[0] == (2, 16.)
+
+
+def test_cycle_stock_right_turn_drives_the_real_atc(navi_cycle):
+  """No stub: AutoTurnControl 2 turns the stock right turn into the published atcType and a turn-speed target."""
+  serv, CS, cycle = navi_cycle(real_atc=True)
+  CS.vehicleNaviTurnDistance = 100.
+  _, cm = cycle(0.)
+  assert cm.atcType == "atc right" and cm.xTurnInfo == 2  # auto lane change toward the turn
+  CS.vehicleNaviTurnDistance = 40.
+  _, cm = cycle(60.)
+  assert cm.atcType == "turn right"
+  assert cm.desiredSource == "atc" and cm.desiredSpeed < 50
+  CS.vehicleNaviTurnInfo = 7  # stock U-turn: display only, no ATC
+  _, cm = cycle(70.)
+  assert cm.xTurnInfo == -1 and cm.atcType == "none"
