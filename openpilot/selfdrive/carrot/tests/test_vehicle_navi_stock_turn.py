@@ -228,6 +228,15 @@ def test_explicit_tbt_counts_down_between_display_steps(navi):
   assert ret.vehicleNaviTurnDistance == pytest.approx(240)
 
 
+def test_explicit_tbt_reports_the_next_maneuver_distance(navi):
+  n = navi
+  ret = n.tick(1.01, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=120, TBT_NEXT_DISTANCE=300, TBT_NEXT_SCALE=0))
+  assert (ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnNextDistance) == (1, 300.)
+  ret = n.tick(1.2, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=120, TBT_NEXT_DISTANCE=2, TBT_NEXT_SCALE=1,
+                          TBT_NEXT_DIST_DECIMAL=5))
+  assert ret.vehicleNaviTurnNextDistance == 2500.
+
+
 def test_explicit_tbt_expires(navi):
   n = navi
   assert n.tick(1.01, n.tbt(TBT_DISPLAY_TYPE=0x46, TBT_DISTANCE_TURN_POINT=100)).vehicleNaviTurnInfo == 1
@@ -302,7 +311,7 @@ def _stock_serv(monkeypatch, clock=None):
   serv = _serv(1)
   serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.xDistToTurn, serv.nGoPosDist = 'ko', '', -1, 0, 0
   serv.vehicle_navi_stock_turn, serv.vehicle_navi_guidance, serv.vehicle_navi_tbt_hold = None, None, None
-  serv.vehicleNaviRouteDrive, serv.mapbox_nav_active = True, False
+  serv.vehicleNaviRouteDrive, serv.mapbox_nav_active, serv.mapbox_route_selected = True, False, False
   if clock is not None:
     monkeypatch.setattr(carrot_serv.time, 'monotonic', lambda: clock[0])
   return serv
@@ -319,13 +328,14 @@ def _track(serv, cs, delta_dist=0.):
   return turn.turn_info, turn.dist
 
 
-@pytest.mark.parametrize('owner', ['off', 'carrot', 'waze', 'mapbox', 'other_turn', 'destination', 'none'])
+@pytest.mark.parametrize('owner', ['off', 'carrot', 'waze', 'mapbox', 'mapbox_route', 'other_turn', 'destination', 'none'])
 def test_external_navigation_and_setting_own_atc(monkeypatch, owner):
   serv = _stock_serv(monkeypatch)
   serv.vehicleNaviRouteDrive = owner != 'off'
   serv.carrot_navi_active = owner == 'carrot'
   serv.active_kisa_count = 100 if owner == 'waze' else 0
   serv.mapbox_nav_active = owner == 'mapbox'
+  serv.mapbox_route_selected = owner == 'mapbox_route'  # route kept while navInstruction dropped out
   serv.xTurnInfo, serv.xDistToTurn, serv.szTBTMainText = (4, 300., 'other') if owner == 'other_turn' else (-1, 0, 'ext')
   serv.nGoPosDist = 1000 if owner == 'destination' else 0
   serv._update_vehicle_navi_stock_turn(_tbt_cs(1, -10., 0, source=2))
@@ -344,6 +354,16 @@ def test_explicit_close_city_turn_holds_through_the_intersection(monkeypatch):
   # The stock navi jumps to the next far maneuver before the apex: keep the right turn, counting down.
   assert _track(serv, _tbt_cs(1, 600, 0x46), 15.) == (2, 5.)
   assert _track(serv, _tbt_cs(1, 600, 0x46), 45.) == (1, 600.)
+
+
+@pytest.mark.parametrize('turn,display', [(1, 0x46), (7, 0x48)])
+def test_closer_new_instruction_replaces_the_held_turn(monkeypatch, turn, display):
+  serv = _stock_serv(monkeypatch)
+  _track(serv, _tbt_cs(2, 20, 0x43))
+  selected = _track(serv, _tbt_cs(turn, 12, display), 1.)
+  assert selected == ((1, 12.) if turn == 1 else (-1, 0))
+  if turn == 7:
+    assert serv._select_turn().stock_guidance[:3] == ('turn', 'uturn', 12.)
 
 
 @pytest.mark.parametrize('turn,display,dist', [(-1, 0xFF, 600.), (-1, 0x46, 0.)])
@@ -572,3 +592,31 @@ def test_cycle_stock_setting_never_changes_external_state(navi_cycle, seam):
     assert inject['done'] and serv.xTurnInfo == 1
     return snapshots
   assert run(1) == run(0)
+
+
+def test_cycle_stock_turn_drives_the_route_speed_window_and_turn_countdown(navi_cycle):
+  serv, CS, cycle = navi_cycle()
+  serv.update_params = lambda: None  # keep the modes set below
+  serv.turnSpeedControlMode, serv.autoNaviCountDownMode = 2, 2
+  CS.vehicleNaviTurnDistance = 800.
+  _, cm = cycle(0.)
+  assert cm.desiredSource != "route"  # mode 2: route speed only within -500..500 m of the selected turn
+  CS.vehicleNaviTurnDistance = 300.
+  _, cm = cycle(2.)
+  assert cm.desiredSource == "route"
+  assert 0 < cm.xTurnCountDown < 100  # countdown runs on the stock distance
+
+
+def test_mapbox_route_selection_flag_follows_the_route_source():
+  from openpilot.selfdrive.carrot.carrot_man import mapbox_route_selected
+  from openpilot.selfdrive.navigation.source import RouteSource
+  source = RouteSource()
+  assert not mapbox_route_selected(source)
+  source.mapbox = ((37.5, 127.0), (37.6, 127.1))
+  source.select(False)
+  assert mapbox_route_selected(source)
+  source.select(True)  # external navigation connected: its route is selected instead
+  assert not mapbox_route_selected(source)
+  source.mapbox = ()
+  source.select(False)
+  assert not mapbox_route_selected(source)

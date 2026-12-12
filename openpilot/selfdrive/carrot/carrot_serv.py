@@ -194,6 +194,7 @@ class CarrotServ:
     self.vehicleNaviRouteDrive = False
     self.mapbox_nav_active = False
     self.vehicle_navi_stock_turn = None  # (turn_info, dist_m, display_type), never written into xTurnInfo
+    self.mapbox_route_selected = False  # set by carrot_man in the same loop, before update_navi
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_hold = None
     self.xTurnInfoNext = -1
@@ -1448,8 +1449,9 @@ class CarrotServ:
       hold_live = hold["dist_m"] > -35.0 and now < hold["expires"]
       roundabout_near = turn_info == 10 and display_type in ROUNDABOUT_GUIDANCE and turn_dist <= 60.0
       # Only a decoded next maneuver continues the hold; unknown/invalid/pending TBT (turn -1) releases it.
+      # The next maneuver lies beyond the held turn; a closer one is a new instruction and releases the hold.
       advanced_same_route = (
-        turn_info >= 1 and display_type not in cancel_display_types and
+        turn_info >= 1 and display_type not in cancel_display_types and turn_dist > hold["dist_m"] and
         (turn_info != hold["turn_info"] or turn_dist > max(45.0, hold["dist_m"] + 40.0))
       )
       if advanced_same_route and not roundabout_near and hold_live:
@@ -1492,7 +1494,7 @@ class CarrotServ:
     """
     turn_info, dist, text, go_pos_dist = self.xTurnInfo, self.xDistToTurn, self.szTBTMainText, self.nGoPosDist
     stock_owned = (self.vehicleNaviRouteDrive and turn_info < 0 and go_pos_dist <= 0 and not self.mapbox_nav_active
-                   and not self._external_navigation_connected())
+                   and not self.mapbox_route_selected and not self._external_navigation_connected())
     if stock_owned and self.vehicle_navi_stock_turn is not None:
       stock_turn, stock_dist, display_type = self.vehicle_navi_stock_turn
       return SelectedTurn(stock_turn, stock_dist, self._vehicle_navi_tbt_label(display_type, stock_turn), display_type, None)
