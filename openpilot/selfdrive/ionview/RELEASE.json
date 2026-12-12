@@ -1,19 +1,19 @@
 {
-  "version": "2026.12.11",
+  "version": "2026.12.12",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "순정 내비로 목적지를 안내받을 때 회전 · 분기 안내를 ATC에 써요. 새 설정 「순정 내비 ATC」가 기본으로 켜져 있어요. ATC가 1 · 2면 차선 변경(왼쪽 포함)과 회전을 스스로 하고, 0(기본값)이면 표시만 해요.",
-    "실제 차에서 순정 내비 안내 신호가 들어오는지 아직 확인하지 못했어요. 목적지 안내 중 회전 안내가 제대로 나오는지 먼저 확인하고, 그 전에 ATC를 켰다면 꼭 지켜봐 주세요.",
-    "차 정보 구조가 바뀌어 업데이트 뒤 첫 부팅 때 빌드가 평소보다 오래 걸려요.",
-    "휴대폰 내비(외부 내비 · Waze)나 Mapbox 경로가 연결돼 있으면 순정 안내는 쓰지 않아요. 순정 내비의 유턴은 표시만 하고, 목적지 없는 예상 경로와 회전교차로는 ATC에 쓰지 않아요.",
-    "순정 단속 카메라 · 구간 감속 중에 휴대폰 내비가 없으면 빈 내비 안내를 더 보내지 않아요. 내비 없이 다니는 평소 주행은 달라지지 않아요. 순정 내비 신호는 읽기만 하고 차로 보내는 신호는 없어요."
+    "정지 상태 조향 시험용 설정 두 개(AllowStandstillSteer · StandstillSteerTest)가 생겼어요. 둘 다 기본 꺼짐이고 부팅 · 시동 끔 때 다시 꺼져요. 꺼져 있으면 12.11과 똑같아요. 주행 중에는 절대 켜지 마세요.",
+    "시험은 사람 없는 빈 공터에서만, 보고서 순서대로 해 주세요: ssh로 켜기 → 브레이크를 밟은 채 깜빡이 한쪽 → 핸들을 잡거나 브레이크를 떼면 바로 멈춰요. 기록은 /data/media/0/steer_test/에 남아요.",
+    "설정 항목과 차 제어 구조(CarControl)가 바뀌어 업데이트 뒤 첫 부팅 때 빌드가 평소보다 오래 걸려요.",
+    "AllowStandstillSteer를 켜면 신호 대기 중에도 조향이 켜져 있어 핸들이 손 밑에서 돌 수 있어요. 공터 시험 때만 켜세요. Panda는 이 동작을 따로 막지 않아요.",
+    "12.11의 순정 내비 ATC는 그대로예요. 새 CAN 송신 주소는 없어요."
   ],
   "notes_en": [
-    "Stock-navigation turn and fork guidance now feeds ATC during route guidance. New setting Stock Navigation ATC is on by default. ATC 1 or 2 can change lanes (left too) and turn; 0 only shows it.",
-    "Stock-navigation guidance has not been confirmed arriving on a real car yet. First check that turn guidance shows during route guidance; until then, watch closely if ATC is on.",
-    "The car data layout changed, so the first boot after the update takes longer to build than usual.",
-    "Stock guidance is not used while a phone navigation app, Waze or a Mapbox route is connected. Stock U-turns are shown only; unguided predicted paths and roundabouts never feed ATC.",
-    "Without phone navigation, stock speed-camera or section control no longer sends an empty navigation instruction; normal driving without navigation is unchanged. Stock signals are only read."
+    "Adds two standstill steering test settings, AllowStandstillSteer and StandstillSteerTest. Both default off and reset at boot and ignition off; off behaves as 12.11. Never enable while driving.",
+    "Test only in an empty lot, following the report: enable over ssh, hold the brake and turn on one blinker; grabbing the wheel or releasing the brake stops it. Logs go to /data/media/0/steer_test/.",
+    "New settings and a CarControl schema change mean the first boot after the update takes longer to build than usual.",
+    "With AllowStandstillSteer on, steering stays active while stopped at a light and the wheel can turn under your hands. Use it only for the lot test; panda does not block this.",
+    "12.11 stock-navigation ATC is unchanged. No new CAN transmit address."
   ]
 }
