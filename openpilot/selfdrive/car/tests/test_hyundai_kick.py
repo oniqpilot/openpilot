@@ -669,6 +669,8 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked):
   ns['controls_update'](card, cs.as_reader(), car.CarControl.new_message().as_reader())
   with log.Event.from_bytes(sent[-1][1]) as event:
     assert len(event.sendcan) == int(blocked is None)
+  # The Hyundai StandstillSteerTest sees the same reboot blanking (it would otherwise keep its own LFA_ALT command).
+  assert controller.controls_inhibited is (blocked == 'dashcam')
 
 
 @pytest.mark.parametrize('send_fails', [False, True])

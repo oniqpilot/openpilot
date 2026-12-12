@@ -152,12 +152,19 @@ class CanBus(CanBusBase):
 
 
 
-def create_steering_messages_camera_scc(frame, packer, CP, CAN, CC, lat_active, apply_steer, CS, apply_angle, max_torque, angle_control):
+STOCK_EMERGENCY_STEERING_ALERTS = (11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 26)
 
-  emergency_steering = False
-  if CS.adrv_0x161 is not None:
-    values = CS.adrv_0x161
-    emergency_steering = values["ALERTS_1"] in [11, 12, 13, 14, 15, 21, 22, 23, 24, 25, 26]
+
+def is_stock_emergency_steering(CS) -> bool:
+  """Stock ADAS emergency steering: the camera-SCC encoder then forwards the stock LFA frames untouched."""
+  adrv = getattr(CS, "adrv_0x161", None)
+  return adrv is not None and adrv["ALERTS_1"] in STOCK_EMERGENCY_STEERING_ALERTS
+
+
+def create_steering_messages_camera_scc(frame, packer, CP, CAN, CC, lat_active, apply_steer, CS, apply_angle, max_torque, angle_control,
+                                        lfa_alt_active=None):
+  # [lfa_alt_active]: overrides CC.latActive for LFA_ALT (0x0CB) only (StandstillSteerTest); LFA keeps CC.latActive.
+  emergency_steering = is_stock_emergency_steering(CS)
 
 
   ret = []
@@ -197,9 +204,10 @@ def create_steering_messages_camera_scc(frame, packer, CP, CAN, CC, lat_active, 
         pass
       else:
         #values = {} #CS.lfa_alt
-        values["LKAS_ANGLE_ACTIVE"] = 2 if CC.latActive else 1
+        alt_active = CC.latActive if lfa_alt_active is None else lfa_alt_active
+        values["LKAS_ANGLE_ACTIVE"] = 2 if alt_active else 1
         values["LKAS_ANGLE_CMD"] = -apply_angle
-        values["LKAS_ANGLE_MAX_TORQUE"] = max_torque if CC.latActive else 0
+        values["LKAS_ANGLE_MAX_TORQUE"] = max_torque if alt_active else 0
       ret.append(packer.make_can_msg("LFA_ALT", CAN.ECAN, values, rx_counter = rx_counter))
 
     if CS.lfa is not None:

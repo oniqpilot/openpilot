@@ -158,6 +158,19 @@ class Controls:
     below_min_speed = abs(CS.vEgo) <= max(self.CP.minSteerSpeed, MIN_LATERAL_CONTROL_SPEED)
     # This Tesla engagement change must not relax other brands' speed gates.
     steer_at_standstill = self.CP.brand == "tesla" and self.CP.steerAtStandstill
+    # AllowStandstillSteer (experimental, default off, cleared on boot/ignition off): on the Hyundai angle path
+    # only, lift the 0.3 m/s and standstill gates while in D with the driver belted, the door shut and no
+    # driver torque. Angle, rate and torque limits in the car controller are unchanged. Off = release behavior.
+    # The car controller clips commands to +-175 deg, so with the wheel far beyond that (U-turn, parking) the
+    # first command would be a step, not a ramp: stay off there.
+    standstill_steer = False
+    if (self.CP.brand == "hyundai" and self.CP.steerControlType == car.CarParams.SteerControlType.angle and
+        self.params.get_bool("AllowStandstillSteer") and CS.gearShifter == gear.drive and
+        not CS.seatbeltUnlatched and not CS.doorOpen and not CS.steeringPressed and
+        abs(CS.steeringAngleDeg) <= 180.):
+      standstill_steer = (CS.standstill and not steer_at_standstill) or (not CS.standstill and below_min_speed)
+      below_min_speed = False
+      steer_at_standstill = True
     CC.latActive = lateral_control_allowed(self.sm['selfdriveState'].active, lateral_enabled, CS.latEnabled,
                                            CS.steerFaultTemporary, CS.steerFaultPermanent, below_min_speed,
                                            CS.standstill, steer_at_standstill)
@@ -172,6 +185,8 @@ class Controls:
     # AlwaysLateral must also stop while manager drains workers for this reboot.
     if self.params.get_bool("ImpactDashcamReboot"):
       CC.enabled = CC.latActive = CC.longActive = False
+    # Marks steering that exists only through AllowStandstillSteer; the car controller re-checks it on apply.
+    CC.standstillSteer = bool(CC.latActive and standstill_steer)
 
     actuators = CC.actuators
 

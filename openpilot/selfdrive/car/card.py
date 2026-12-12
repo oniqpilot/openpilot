@@ -466,6 +466,8 @@ class Car:
         self.CI.CC.kick_direction = self.kick_output.request(
           CS, kick_now, self.initialized_prev, self.CI.CC.kick_output_ready, clock=time.monotonic)
         self.CI.CC.kick_request_id = self.kick_output.request_id
+      # Hyundai StandstillSteerTest must stop with the controls blanked above; other controllers ignore it.
+      self.CI.CC.controls_inhibited = impact_reboot
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos, model_v2, radar_state)
       can_sends = self.kick_output.isolate(can_sends, model_v2, time.monotonic())
       if self.tesla_signals.configured:
