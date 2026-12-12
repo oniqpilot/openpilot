@@ -16,9 +16,9 @@ CSV off-thread when the run ends.
 """
 import csv
 import os
-import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from collections.abc import Callable
 
@@ -104,41 +104,26 @@ def ladder(direction: int, cap_deg: float) -> list[float]:
   return targets + [0.0]
 
 
-NAMED_RETRIES = 100
+def csv_path_for_run(log_dir: str) -> str:
+  """One file per run: local timestamp plus a uuid4, so no two runs ever share a name."""
+  stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+  return os.path.join(log_dir, f"steer_test_{stamp}_{uuid.uuid4().hex}.csv")
 
 
-def _open_new(path: str):
-  """Open a file that did not exist before: [path], then [path]-1 .. -99, then a random unique name in the same
-  directory. Never truncates an earlier run and never gives up while the directory accepts new files."""
-  base, ext = os.path.splitext(path)
-  for n in range(NAMED_RETRIES):
-    candidate = path if n == 0 else f"{base}-{n}{ext}"
-    try:
-      return open(candidate, "x", newline=""), candidate
-    except FileExistsError:
-      continue
-  # Short fixed prefix: the fallback name never gets longer than the names tried above.
-  fd, candidate = tempfile.mkstemp(prefix="steer_test_", suffix=".csv", dir=os.path.dirname(path))
-  return os.fdopen(fd, "w", newline=""), candidate
-
-
-def write_csv(path: str, rows: list) -> str:
-  """Write the run to a new file and return the path actually used."""
+def write_csv(path: str, rows: list) -> None:
   os.makedirs(os.path.dirname(path), exist_ok=True)
-  f, actual = _open_new(path)
-  with f:
+  with open(path, "w", newline="") as f:
     w = csv.writer(f)
     w.writerow(CSV_FIELDS)
     w.writerows(rows)
-  return actual
 
 
-def write_csv_in_background(path: str, rows: list, log: Callable[[str], None] | None = None) -> None:
-  log = log or (lambda msg: None)
-
+def write_csv_in_background(path: str, rows: list, log: Callable[[str], None]) -> None:
+  """Write off the control loop. A failed write is only logged: it never touches steering or the abort logic."""
   def run():
     try:
-      log(f"StandstillSteerTest: csv saved {write_csv(path, rows)}")
+      write_csv(path, rows)
+      log(f"StandstillSteerTest: csv saved {path}")
     except Exception as e:
       log(f"StandstillSteerTest: csv save failed {path}: {type(e).__name__}: {e}")
   threading.Thread(target=run, name="steer_test_csv", daemon=True).start()
@@ -162,9 +147,8 @@ class StandstillSteerTest:
     self._read_params = read_params
     self._clear_arm = clear_arm
     self.steer_threshold = float(steer_threshold)
-    self._log = log or (lambda msg: None)
+    self._log = log if log is not None else (lambda msg: None)
     self._log_dir = log_dir
-    # default: write off-thread and log the path actually used (it differs from csv_path after a name clash)
     self._save_rows = save_rows if save_rows is not None else (lambda path, rows: write_csv_in_background(path, rows, self._log))
 
     self.frame = 0
@@ -332,9 +316,7 @@ class StandstillSteerTest:
     self.cmd = _clip(float(CS.out.steeringAngleDeg), -self.cap_deg, self.cap_deg)
     self.torque = 0.0
     self.last_end = ""
-    # Frame suffix: two runs in the same second never share a file.
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-    self.csv_path = os.path.join(self._log_dir, f"steer_test_{stamp}_{self.frame}.csv")
+    self.csv_path = csv_path_for_run(self._log_dir)
     self._log(f"StandstillSteerTest: start dir={direction} cap={self.cap_deg:.0f} torque={self.max_torque:.0f} " +
               f"targets={self.targets} csv={self.csv_path}")
 
@@ -415,7 +397,7 @@ class StandstillSteerTest:
       pass
     self._reset_run()
     self.latched = True
-    self._log(f"StandstillSteerTest: end reason={reason} rows={len(rows)} csv_target={path}")
+    self._log(f"StandstillSteerTest: end reason={reason} rows={len(rows)} csv={path}")
     try:
       self._clear_arm()
     except Exception as e:

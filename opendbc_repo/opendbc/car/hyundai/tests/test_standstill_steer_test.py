@@ -594,12 +594,12 @@ def test_runs_in_the_same_second_get_separate_csv_files(tmp_path, monkeypatch):
 
 
 def test_new_controller_instance_never_loses_a_run(tmp_path, monkeypatch):
-  # Frozen clock and a restarted controller at the same frame: same name, the second run still gets its own file.
+  # Frozen clock and a restarted controller at the same frame: every run still gets its own file.
   monkeypatch.setattr(sst.time, "strftime", lambda fmt, t=None: "20261212-120000")
   paths = []
   for _ in range(3):
     h = Harness()
-    h.test._save_rows = lambda p, r: paths.append(sst.write_csv(p, r))
+    h.test._save_rows = lambda p, r: (sst.write_csv(p, r), paths.append(p))
     h.test._log_dir = str(tmp_path)
     cs = make_cs()
     trigger(h, cs)
@@ -609,8 +609,17 @@ def test_new_controller_instance_never_loses_a_run(tmp_path, monkeypatch):
     tick(h, cs)
   assert len(set(paths)) == 3
   assert sorted(p.name for p in tmp_path.iterdir()) == sorted(p.rsplit("/", 1)[1] for p in paths)
-  assert paths[1] == paths[0].replace(".csv", "-1.csv")
   assert all(len(list(csv.reader(open(p)))) == 8 for p in paths)  # header + start + 5 + end
+
+
+def test_csv_name_is_timestamp_and_uuid(monkeypatch):
+  monkeypatch.setattr(sst.time, "strftime", lambda fmt, t=None: "20261212-120000")
+  a, b = sst.csv_path_for_run("/d"), sst.csv_path_for_run("/d")
+  assert a != b
+  for p in (a, b):
+    name = p.rsplit("/", 1)[1]
+    assert p.startswith("/d/steer_test_20261212-120000_") and name.endswith(".csv")
+    assert len(name.removeprefix("steer_test_20261212-120000_").removesuffix(".csv")) == 32
 
 
 def _lfa(messages):
@@ -700,25 +709,13 @@ def join_writers():
     if t.name == "steer_test_csv":
       t.join(5)
 
-def test_writer_never_gives_up_while_the_directory_accepts_files(tmp_path):
-  path = tmp_path / "steer_test_20261212-120000_5.csv"
-  path.write_text("old")
-  for n in range(1, sst.NAMED_RETRIES):
-    (tmp_path / f"steer_test_20261212-120000_5-{n}.csv").write_text("old")
-  actual = sst.write_csv(str(path), [("row",)])
-  assert actual.startswith(str(tmp_path / "steer_test_")) and actual.endswith(".csv")
-  assert list(csv.reader(open(actual)))[1] == ["row"]
-  assert path.read_text() == "old"
-
-
-def test_background_writer_logs_the_path_actually_used(tmp_path):
+def test_background_writer_logs_the_saved_path(tmp_path):
   logs = []
   target = tmp_path / "steer_test_x.csv"
-  target.write_text("old")
   sst.write_csv_in_background(str(target), [("row",)], logs.append)
   join_writers()
-  assert logs == [f"StandstillSteerTest: csv saved {tmp_path / 'steer_test_x-1.csv'}"]
-  assert target.read_text() == "old"
+  assert logs == [f"StandstillSteerTest: csv saved {target}"]
+  assert list(csv.reader(target.open()))[1] == ["row"]
 
 
 def test_background_writer_logs_failures(tmp_path):
@@ -740,17 +737,6 @@ def test_default_saver_uses_the_tester_log(tmp_path):
 
 # --- review r4 ---
 
-def test_fallback_name_is_short_even_for_a_long_stem(tmp_path):
-  stem = "s" * 200
-  path = tmp_path / f"{stem}.csv"
-  path.write_text("old")
-  for n in range(1, sst.NAMED_RETRIES):
-    (tmp_path / f"{stem}-{n}.csv").write_text("old")
-  actual = sst.write_csv(str(path), [])
-  name = actual.rsplit("/", 1)[1]
-  assert name.startswith("steer_test_") and name.endswith(".csv") and len(name) < 40
-
-
 def test_falsy_saver_is_still_used():
   class Saver:
     def __init__(self):
@@ -770,3 +756,23 @@ def test_falsy_saver_is_still_used():
   cs.out.brakePressed = False
   tick(h, cs)
   assert len(saver.calls) == 1 and saver.calls[0][1][-1][-1] == "end:brake_released"
+
+
+def test_failed_csv_write_only_logs_and_never_changes_steering(tmp_path):
+  # The default background saver aimed at an unwritable directory: the run ends, the wheel is handed back,
+  # the arm param is cleared, and the failure shows up only in the log.
+  blocker = tmp_path / "file"
+  blocker.write_text("")
+  h = Harness()
+  h.test = sst.StandstillSteerTest(lambda: (h.params["armed"], 0, 0), h.clear, THRESHOLD, h.logs.append,
+                                   log_dir=str(blocker / "sub"))
+  cs = make_cs()
+  trigger(h, cs)
+  for _ in range(5):
+    assert tick(h, cs) is not None
+  cs.out.brakePressed = False
+  assert tick(h, cs) is None
+  join_writers()
+  assert h.test.latched and h.test.last_end == "brake_released" and h.cleared == 1
+  assert any("csv save failed" in m for m in h.logs)
+  assert tick(h, cs) is None
