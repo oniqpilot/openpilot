@@ -161,9 +161,12 @@ class Controls:
     # AllowStandstillSteer (experimental, default off, cleared on boot/ignition off): on the Hyundai angle path
     # only, lift the 0.3 m/s and standstill gates while in D with the driver belted, the door shut and no
     # driver torque. Angle, rate and torque limits in the car controller are unchanged. Off = release behavior.
+    # The car controller clips commands to +-175 deg, so with the wheel far beyond that (U-turn, parking) the
+    # first command would be a step, not a ramp: stay off there.
     if (self.CP.brand == "hyundai" and self.CP.steerControlType == car.CarParams.SteerControlType.angle and
         self.params.get_bool("AllowStandstillSteer") and CS.gearShifter == gear.drive and
-        not CS.seatbeltUnlatched and not CS.doorOpen and not CS.steeringPressed):
+        not CS.seatbeltUnlatched and not CS.doorOpen and not CS.steeringPressed and
+        abs(CS.steeringAngleDeg) <= 180.):
       below_min_speed = False
       steer_at_standstill = True
     CC.latActive = lateral_control_allowed(self.sm['selfdriveState'].active, lateral_enabled, CS.latEnabled,

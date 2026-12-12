@@ -27,8 +27,9 @@ def fixture(brand="hyundai", angle=True, allow=False):
   return control, step, settings, reads
 
 
-def set_cs(control, *, v=0.0, standstill=True, gear='drive', belt_off=False, door=False, pressed=False):
+def set_cs(control, *, v=0.0, standstill=True, gear='drive', belt_off=False, door=False, pressed=False, angle=-2.2):
   cs = control.sm['carState']
+  cs.steeringAngleDeg = angle
   cs.vEgo = v
   cs.standstill = standstill
   cs.gearShifter = gear
@@ -103,3 +104,11 @@ def test_on_does_not_change_moving_behavior():
     for kw in ({"belt_off": True}, {"door": True}, {"pressed": True}, {}):
       set_cs(control, v=5.0, standstill=False, **kw)
       assert step()[0].latActive
+
+
+@pytest.mark.parametrize('angle,active', [(-180.0, True), (179.0, True), (181.0, False), (-250.0, False), (480.0, False)])
+def test_on_stays_off_with_the_wheel_beyond_the_command_clip(angle, active):
+  # +-175 command clip: from 250 deg the first command would be a 75 deg step, not a ramp
+  control, step, _, _ = fixture(allow=True)
+  set_cs(control, angle=angle)
+  assert step()[0].latActive == active

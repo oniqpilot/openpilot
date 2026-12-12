@@ -108,8 +108,9 @@ def process_hud_alert(enabled, fingerprint, hud_control):
 
 def _read_standstill_steer_test_params():
   params = Params()
-  return (params.get_bool(standstill_steer_test.PARAM_ARM), params.get_int(standstill_steer_test.PARAM_CAP),
-          params.get_int(standstill_steer_test.PARAM_TORQUE))
+  if not params.get_bool(standstill_steer_test.PARAM_ARM):
+    return False, 0, 0  # disarmed: one read per poll
+  return True, params.get_int(standstill_steer_test.PARAM_CAP), params.get_int(standstill_steer_test.PARAM_TORQUE)
 
 
 def _clear_standstill_steer_test_arm():
