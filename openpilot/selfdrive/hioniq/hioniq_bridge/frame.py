@@ -460,7 +460,8 @@ def body_status(car_state: Any) -> dict[str, Any]:
     low, high = _flag(body, "lowBeam"), _flag(body, "highBeam")
     out: dict[str, Any] = {
         "locked": _flag(body, "locked"),
-        "headlights": None if low is None and high is None else bool(low or high),
+        # On if either beam is on; off only when both are known off, so one unknown beam never reads as lights off.
+        "headlights": True if low or high else False if low is False and high is False else None,
         "highBeam": high,
     }
     if bool(getattr(body, "windowsKnown", False)):

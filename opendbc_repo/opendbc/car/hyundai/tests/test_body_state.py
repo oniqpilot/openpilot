@@ -24,6 +24,7 @@ UNLOCKED_411 = "6d82505000200000"        # seg 2 t=232.48
 DRIVER_DOOR_411 = "68a2505100200000"     # seg 13 t=858.05: b3 0x51
 REAR_LEFT_DOOR_411 = "6092505000201000"  # seg 17 t=1098.81: b6 0x10
 REAR_RIGHT_DOOR_411 = "7082505000200001"  # seg 11 t=728.39: b7 0x01
+PASSENGER_DOOR_411 = "6d82505004200000"  # synthesized: UNLOCKED_411 with b4.2 (PASSENGER_DOOR) set; the route has none
 OPENING_170 = "9b553300000004004d0a000000000004"     # seg 10 t=712.70: b15 0x04 = a door or the tailgate open; not decoded
 TAILGATE_CLOSED = "725142000e300006"     # seg 20 t=1289.97
 TAILGATE_OPENED = "e50141010e500006"     # seg 19 t=1218.49
@@ -34,6 +35,8 @@ LAMP_LOW = "c330120050410000"            # seg 2 t=226.76
 LAMP_HIGH = "c330120050450000"           # synthesized: LAMP_LOW with b5 0x45 (user-verified value, not in the route)
 WINDOWS_CLOSED = "3170000100303000"      # live frame read 2026-12-12 ~03:50 UTC
 WINDOW_DRIVER_OPEN = "3170000101303000"  # synthesized: b4 0x01
+WINDOWS_OTHER_THREE_OPEN = "3170000154303000"  # synthesized: b4 0x54, the three unmapped window bits
+WINDOWS_ALL_BITS = "31700001ff303000"        # synthesized: b4 0xFF, only the four window bits are kept
 SEAT_REAR = "1d01313230010000"           # seg 10 t=652.88: b7 0x00
 SEAT_MID = "1a01313230010020"            # seg 3 t=279.76: b7 0x20 while the seat slid back from 0x28 to 0x0D
 
@@ -112,6 +115,7 @@ def test_lock_state(parser, payload, locked):
 @pytest.mark.parametrize(("payload", "doors"), [
   (UNLOCKED_411, ("no", "no", "no", "no")),
   (DRIVER_DOOR_411, ("yes", "no", "no", "no")),
+  (PASSENGER_DOOR_411, ("no", "yes", "no", "no")),
   (REAR_LEFT_DOOR_411, ("no", "no", "yes", "no")),
   (REAR_RIGHT_DOOR_411, ("no", "no", "no", "yes")),
 ])
@@ -140,7 +144,9 @@ def test_headlamps(parser, payload, low, high):
   assert (body.lowBeam, body.highBeam) == (low, high)
 
 
-@pytest.mark.parametrize(("payload", "flags"), [(WINDOWS_CLOSED, 0), (WINDOW_DRIVER_OPEN, 0x01)])
+@pytest.mark.parametrize(("payload", "flags"), [
+  (WINDOWS_CLOSED, 0), (WINDOW_DRIVER_OPEN, 0x01), (WINDOWS_OTHER_THREE_OPEN, 0x54), (WINDOWS_ALL_BITS, 0x55),
+])
 def test_windows(parser, payload, flags):
   feed(parser, T0, (0x442, payload))
   body = decode(parser)
@@ -151,6 +157,32 @@ def test_windows(parser, payload, flags):
 def test_seat(parser, payload, position):
   feed(parser, T0, (0x388, payload))
   assert math.isclose(decode(parser).seatPosition, position, rel_tol=1e-6)
+
+
+def test_update_canfd_publishes_the_body_state():
+  """The production path: card's parsers fed body frames, then CarState.update_canfd (not decode_body_state directly)."""
+  Params().put("FingerPrints", repr(gen_empty_fingerprint()))
+  CP = ioniq9_params()
+  car_state = CarState(CP)
+  parsers = CarState.get_can_parsers_canfd(None, CP)
+  parsers[Bus.pt]._add_message("DOORS_SEATBELTS")  # carstate registers it once seen
+  frames = [(0x411, PASSENGER_DOOR_411), (0x3A6, TAILGATE_OPENED), (0x41A, LAMP_HIGH), (0x442, WINDOWS_OTHER_THREE_OPEN),
+            (0x388, SEAT_MID)]
+  for cp in parsers.values():
+    feed(cp, T0, *frames)
+  body = car_state.update_canfd(parsers).bodyState
+  assert (body.locked, body.frontLeftDoorOpen, body.frontRightDoorOpen, body.rearLeftDoorOpen, body.rearRightDoorOpen) == \
+    ("no", "no", "yes", "no", "no")
+  assert (body.trunkOpen, body.lowBeam, body.highBeam) == ("yes", "yes", "yes")
+  assert body.windowsKnown and body.windowOpenFlags == 0x54
+  assert math.isclose(body.seatPosition, 0x20 / 127, rel_tol=1e-6)
+
+  other = ioniq9_params(CAR.HYUNDAI_IONIQ_5)
+  other_parsers = CarState.get_can_parsers_canfd(None, other)
+  for cp in other_parsers.values():
+    feed(cp, T0, *frames)
+  quiet = CarState(other).update_canfd(other_parsers).bodyState
+  assert (quiet.locked, quiet.trunkOpen, quiet.lowBeam) == ("unknown",) * 3 and not quiet.windowsKnown
 
 
 def test_a_stale_frame_reads_unknown(parser):
