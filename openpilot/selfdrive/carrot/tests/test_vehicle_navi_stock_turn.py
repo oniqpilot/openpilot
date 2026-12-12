@@ -342,7 +342,7 @@ def test_explicit_close_city_turn_holds_through_the_intersection():
 def _stock_serv(monkeypatch, clock=None):
   serv = _serv(1)
   serv.lang, serv.szTBTMainText, serv.xTurnInfo, serv.nGoPosDist = 'ko', '', -1, 0
-  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_hold, serv.vehicle_navi_tbt_turn = False, None, -1
+  serv.vehicle_navi_tbt_active, serv.vehicle_navi_tbt_hold, serv.vehicle_navi_tbt_written = False, None, (-1, 0.)
   serv.vehicleNaviRouteDrive, serv.mapbox_nav_active, serv.external_navigation_active = True, False, False
   if clock is not None:
     monkeypatch.setattr(carrot_serv.time, 'monotonic', lambda: clock[0])
@@ -370,6 +370,37 @@ def test_another_source_turn_is_never_withdrawn(monkeypatch):
   serv.xTurnInfo = 3  # another source wrote its own turn since the last cycle
   serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43))
   assert serv.xTurnInfo == 3 and not serv.vehicle_navi_tbt_active
+
+
+@pytest.mark.parametrize('counted_down', [False, True])
+def test_withdraws_its_own_turn_after_update_navi_counts_it_down(monkeypatch, counted_down):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  serv.external_navigation_active = True
+  if counted_down:
+    serv.xDistToTurn -= 2.  # update_navi counts xDistToTurn down before this call
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
+  assert serv.xTurnInfo == -1
+
+
+def test_mapbox_replacement_with_the_same_maneuver_code_is_kept(monkeypatch):
+  serv = _stock_serv(monkeypatch)
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 20, 0x43))
+  # Mapbox takes over with its own right turn before the stock cleanup runs.
+  serv.mapbox_nav_active, serv.xTurnInfo, serv.xDistToTurn = True, 2, 95.
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 18, 0x43), delta_dist=2.)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 95.) and not serv.vehicle_navi_tbt_active
+
+
+def test_apex_hold_never_sends_a_positive_distance(monkeypatch):
+  serv = _stock_serv(monkeypatch, [100.])
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 5, 0x43))
+  serv.xTurnInfo = -1
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=1.)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, 0.)
+  serv.xTurnInfo = -1
+  serv._apply_vehicle_navi_tbt(_tbt_cs(2, 0, 0x43), delta_dist=3.)
+  assert (serv.xTurnInfo, serv.xDistToTurn) == (2, -3.)
 
 
 @pytest.mark.parametrize('turn,display,dist', [(-1, 0xFF, 600.), (-1, 0x46, 0.)])

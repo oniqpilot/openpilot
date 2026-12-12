@@ -188,7 +188,7 @@ class CarrotServ:
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
     self.vehicle_navi_tbt_hold = None
-    self.vehicle_navi_tbt_turn = -1
+    self.vehicle_navi_tbt_written = (-1, 0.0)
     self.xTurnInfoNext = -1
     self.xDistToTurnNext = 0
 
@@ -1422,12 +1422,15 @@ class CarrotServ:
     if self.vehicle_navi_tbt_active:
       # Withdraw last cycle's stock turn before ownership is checked. active_carrot 2 (Waze/SDI) skips the
       # per-cycle xTurnInfo reset, so a stale stock turn would otherwise look like another source's turn.
-      if self.xTurnInfo == self.vehicle_navi_tbt_turn:
+      turn, dist = self.vehicle_navi_tbt_written
+      # Ours only if untouched since we wrote it (update_navi may have counted the distance down);
+      # Mapbox/external navigation rewrite the distance from their own data even for the same maneuver code.
+      if self.xTurnInfo == turn and self.xDistToTurn in (dist, dist - delta_dist):
         self.xTurnInfo = -1
       if not self.external_navigation_active and self.xTurnInfo < 0:
         self.szTBTMainText = ""
       self.vehicle_navi_tbt_active = False
-      self.vehicle_navi_tbt_turn = -1
+      self.vehicle_navi_tbt_written = (-1, 0.0)
     if (not self.vehicleNaviRouteDrive or self.external_navigation_active or self.mapbox_nav_active
         or self.xTurnInfo >= 0 or self.nGoPosDist > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
@@ -1460,8 +1463,9 @@ class CarrotServ:
         return
       stuck_at_apex = (turn_info == hold["turn_info"] and display_type == hold["display_type"] and turn_dist <= 0.0)
       if stuck_at_apex:
-        # CAN can stay at 0 m past the apex: count the hold down and drop the turn at -35 m / 8 s
-        # without re-arming until a new maneuver arrives.
+        # CAN can stay at 0 m past the apex: count the hold down from 0 m (never a positive distance that
+        # would keep turn-speed control on) and drop the turn at -35 m / 8 s without re-arming.
+        hold["dist_m"] = min(0.0, hold["dist_m"])
         if hold_live:
           self._set_vehicle_navi_turn(turn_info, hold["dist_m"], display_type)
         return
@@ -1493,7 +1497,7 @@ class CarrotServ:
     self.vehicle_navi_tbt_display_type = display_type
     self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
     self.vehicle_navi_tbt_active = True
-    self.vehicle_navi_tbt_turn = turn_info
+    self.vehicle_navi_tbt_written = (turn_info, dist_m)
 
   def update_kisa(self, data):
     self.active_kisa_count = 100
