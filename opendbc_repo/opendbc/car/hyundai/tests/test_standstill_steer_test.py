@@ -103,7 +103,7 @@ def test_full_run_ladder_caps_and_return(side, sign):
   angles = [c.angle_deg for c in cmds]
   torques = [c.max_torque for c in cmds]
   # rate cap 30 deg/s, angle cap 90, torque cap 150 (defaults)
-  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.MAX_RATE_DEG_PER_FRAME + 1e-9
+  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.RATE_DEG_S * DT_CTRL + 1e-9
   assert max(abs(a) for a in angles) == pytest.approx(90.0)
   assert max(torques) == pytest.approx(150.0)
   assert max(abs(b - a) for a, b in zip(torques, torques[1:], strict=False)) <= 150 * DT_CTRL / sst.TORQUE_RAMP_S + 1e-9
@@ -182,7 +182,7 @@ def test_large_cap_returns_to_center_before_timeout(cap):
   angles = [c.angle_deg for c in cmds]
   assert max(abs(a) for a in angles) <= 175.0
   assert max(c.max_torque for c in cmds) == 250.0
-  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.MAX_RATE_DEG_PER_FRAME + 1e-9
+  assert max(abs(b - a) for a, b in zip(angles, angles[1:], strict=False)) <= sst.RATE_DEG_S * DT_CTRL + 1e-9
   assert h.test.last_end == "done", "time budget must bring the wheel back before the hard timeout"
   assert angles[-1] == 0.0
   assert len(cmds) * DT_CTRL < sst.TIMEOUT_S
@@ -668,6 +668,8 @@ def test_controller_stops_when_card_inhibits(monkeypatch):
   ("belt", 1),
   ("gear", 1),
   ("pressed", 1),
+  ("raw_torque", 1),
+  ("raw_torque_at_threshold", 2),
   ("wheel", 1),
 ])
 def test_allowance_command_rechecked_on_apply(monkeypatch, change, expect):
@@ -683,6 +685,10 @@ def test_allowance_command_rechecked_on_apply(monkeypatch, change, expect):
     cs.out.gearShifter = GearShifter.reverse
   elif change == "pressed":
     cs.out.steeringPressed = True
+  elif change == "raw_torque":
+    cs.out.steeringTorque = -(controller.params.STEER_THRESHOLD + 1)  # steeringPressed still False
+  elif change == "raw_torque_at_threshold":
+    cs.out.steeringTorque = controller.params.STEER_THRESHOLD
   elif change == "wheel":
     cs.out.steeringAngleDeg = 250.0
   cc = structs.CarControl(enabled=True, latActive=True, standstillSteer=True)
@@ -700,6 +706,103 @@ def test_unmarked_lat_active_is_never_touched(monkeypatch):
   for _ in range(3):
     _, lfa, _ = ctl_step(controller, cs, cc)
   assert lfa[0] == 2
+
+
+# --- review r6 ---
+
+def test_raw_torque_spike_drops_allowance_for_that_update_and_resumes_from_the_wheel(monkeypatch):
+  # One raw driver-torque sample over the threshold (steeringPressed still False) turns LFA_ALT off on that update.
+  # controlsd still marks the next command, so steering comes back, starting from where the driver left the wheel.
+  controller, cs, _, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89, "AllowStandstillSteer": False})
+  cc = structs.CarControl(enabled=True, latActive=True, standstillSteer=True)
+  for _ in range(5):
+    _, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 2
+  cs.out.steeringTorque = controller.params.STEER_THRESHOLD + 50
+  cs.out.steeringAngleDeg = 15.0  # the driver turned the wheel
+  _, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 1
+  cs.out.steeringTorque = 0
+  _, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 2
+  # Starts at the wheel (15) and heads for the planner's 0 at the normal angle rate limit: no step back to 0.
+  assert 13.0 < lfa[1] <= 15.0
+
+
+def test_unmarked_lat_active_ignores_raw_torque(monkeypatch):
+  controller, cs, _, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89, "AllowStandstillSteer": True})
+  cs.out.steeringTorque = controller.params.STEER_THRESHOLD + 50
+  cc = structs.CarControl(enabled=True, latActive=True)
+  for _ in range(3):
+    _, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 2
+
+
+def run_with_interval(h, cs, intervals):
+  """Drive a run with the given update intervals (cycled); the EPS follows each command."""
+  start = h.now
+  cmds, times = [], []
+  i = 0
+  while True:
+    cmd = h.update(cs, dt_ns=intervals[i % len(intervals)])
+    i += 1
+    if cmd is None:
+      return cmds, times, (h.now - start) * 1e-9
+    cmds.append(cmd.angle_deg)
+    times.append(h.now)
+    cs.out.steeringAngleDeg = cmd.angle_deg
+    assert i < 100_000
+
+
+@pytest.mark.parametrize("intervals_ms", [[10], [20], [40], [50], [10, 40, 50, 20, 30]])
+def test_full_cap_returns_to_center_at_any_accepted_update_rate(intervals_ms):
+  # Reviewer repro: cap 175, slower updates within the accepted gap, EPS following. The command must move at
+  # 30 deg/s of wall time and the time budget must bring it home before the hard timeout.
+  h = Harness(cap=175, torque=250)
+  cs = make_cs()
+  assert trigger(h, cs) is not None
+  cmds, times, wall = run_with_interval(h, cs, [ms * 1_000_000 for ms in intervals_ms])
+  assert h.test.last_end == "done"
+  assert cmds[-1] == 0.0 and wall < sst.TIMEOUT_S
+  assert max(abs(c) for c in cmds) <= 175.0
+  pairs = list(zip(cmds, times, strict=True))
+  for (a, ta), (b, tb) in zip(pairs, pairs[1:], strict=False):
+    assert abs(b - a) <= sst.RATE_DEG_S * (tb - ta) * 1e-9 + 1e-9
+    assert abs(b - a) <= sst.MAX_STEP_DEG + 1e-9
+
+
+@pytest.mark.parametrize("interval_ms", [10, 40])
+def test_hold_and_torque_ramp_are_wall_time(interval_ms):
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  cmds, times, _ = run_with_interval(h, cs, [interval_ms * 1_000_000])
+  held = [t for c, t in zip(cmds, times, strict=True) if c == 10.0]
+  assert (held[-1] - held[0]) * 1e-9 == pytest.approx(sst.HOLD_S, abs=interval_ms * 1e-3 * 1.5)
+  torque_end = next(r for r in h.saved[0][1] if r[-1] == "ladder")
+  assert float(torque_end[1]) == pytest.approx(sst.TORQUE_RAMP_S, abs=interval_ms * 1e-3 * 1.5)
+
+
+@pytest.mark.parametrize("interval_ms", [10, 40])
+def test_not_tracking_abort_is_wall_time(interval_ms):
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  start = h.now
+  while h.update(cs, dt_ns=interval_ms * 1_000_000) is not None:  # EPS never follows
+    pass
+  assert h.test.last_end == "not_tracking"
+  expected = sst.TORQUE_RAMP_S + sst.TRACK_ERROR_DEG / sst.RATE_DEG_S + sst.TRACK_ERROR_S
+  assert (h.now - start) * 1e-9 == pytest.approx(expected, abs=interval_ms * 1e-3 * 2)
+
+
+def test_clock_that_does_not_advance_is_an_update_gap():
+  h = Harness()
+  cs = make_cs()
+  trigger(h, cs)
+  tick(h, cs)
+  assert h.update(cs, dt_ns=0) is None
+  assert h.test.last_end == "update_gap"
 
 
 # --- review r3 ---

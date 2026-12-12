@@ -11,6 +11,9 @@ while every start condition holds. One direction per run and one run per arming:
 when a run ends for any reason the param is written back to 0 and the test stays
 latched until the param has been seen at 0 again.
 
+Timing is wall time (now_nanos): the 30 deg/s ramp, the holds, the torque ramp, the not-tracking timer, the
+time budget and the hard timeout all use the same clock, whatever the controller's update rate.
+
 Nothing here blocks the 100 Hz loop: rows are kept in memory and written to the
 CSV off-thread when the run ends.
 """
@@ -35,7 +38,6 @@ PARAM_TORQUE = "StandstillSteerTestTorque"
 STEP_DEG = 10.0
 HOLD_S = 2.0
 RATE_DEG_S = 30.0
-MAX_RATE_DEG_PER_FRAME = RATE_DEG_S * DT_CTRL  # 0.3 deg per 10 ms frame
 DEFAULT_CAP_DEG = 90.0
 HARD_CAP_DEG = 175.0  # same as the host STEER_ANGLE_MAX on this platform
 MIN_CAP_DEG = STEP_DEG
@@ -56,6 +58,10 @@ PARAM_READ_FRAMES = 10
 # Card skips the controller when carControl is not alive; panda then falls back to the stock frame. A run never
 # resumes across such a gap, and the timeout is wall time, not controller calls.
 MAX_UPDATE_GAP_NS = 50_000_000
+# Every timer and the ramp run on wall time (now_nanos), the same clock as the timeout and the return budget, so a
+# slower controller (up to the accepted gap) changes neither the 30 deg/s rate nor any duration. One update can move
+# the command by at most this much (1.5 deg at a 50 ms gap, 0.3 deg at the usual 10 ms).
+MAX_STEP_DEG = RATE_DEG_S * MAX_UPDATE_GAP_NS * 1e-9
 MAX_ROWS = int((TIMEOUT_S + 5.0) / DT_CTRL)
 LOG_DIR = "/data/media/0/steer_test"
 
@@ -175,12 +181,13 @@ class StandstillSteerTest:
     self.start_frame = 0
     self.start_nanos = 0
     self.last_nanos = 0
-    self.phase_frame = 0
+    self.phase_nanos = 0
+    self.dt = 0.0
     self.targets: list[float] = []
     self.target_idx = 0
     self.cmd = 0.0
     self.torque = 0.0
-    self.track_error_frames = 0
+    self.track_error_s = 0.0
     self.rows: list = []
 
   def _poll_params(self):
@@ -228,7 +235,8 @@ class StandstillSteerTest:
 
   def abort_reason(self, CS, enabled: bool, normal_lat_active: bool, inhibited: bool) -> str:
     out = CS.out
-    if not 0 <= self.now_nanos - self.last_nanos <= MAX_UPDATE_GAP_NS:
+    # A clock that does not move would freeze every timer, the timeout included: treat it as a gap.
+    if not 0 < self.now_nanos - self.last_nanos <= MAX_UPDATE_GAP_NS:
       return "update_gap"
     if self.now_nanos - self.start_nanos >= TIMEOUT_S * 1e9:
       return "timeout"
@@ -243,8 +251,8 @@ class StandstillSteerTest:
     error = abs(self.cmd - out.steeringAngleDeg)
     if error > ANGLE_ERROR_ABORT_DEG:
       return "angle_error"
-    self.track_error_frames = self.track_error_frames + 1 if error > TRACK_ERROR_DEG else 0
-    if self.track_error_frames * DT_CTRL >= TRACK_ERROR_S:
+    self.track_error_s = self.track_error_s + self.dt if error > TRACK_ERROR_DEG else 0.0
+    if self.track_error_s >= TRACK_ERROR_S - 1e-9:
       return "not_tracking"
     if abs(out.vEgoRaw) > MAX_SPEED_MS:
       return "speed"
@@ -300,6 +308,7 @@ class StandstillSteerTest:
       self.last_nanos = self.now_nanos
       return self._emit(CS, "start")
 
+    self.dt = (self.now_nanos - self.last_nanos) * 1e-9
     reason = self.abort_reason(CS, enabled, normal_lat_active, inhibited)
     self.last_nanos = self.now_nanos
     if reason:
@@ -310,8 +319,8 @@ class StandstillSteerTest:
   def _start(self, CS, direction: int):
     self._reset_run()
     self.phase = self.TORQUE_RAMP
-    self.start_frame = self.phase_frame = self.frame
-    self.start_nanos = self.now_nanos
+    self.start_frame = self.frame
+    self.start_nanos = self.phase_nanos = self.now_nanos
     self.targets = ladder(direction, self.cap_deg)
     self.cmd = _clip(float(CS.out.steeringAngleDeg), -self.cap_deg, self.cap_deg)
     self.torque = 0.0
@@ -325,34 +334,35 @@ class StandstillSteerTest:
 
   def _step(self, CS) -> SteerCommand | None:
     event = ""
-    elapsed = (self.frame - self.phase_frame) * DT_CTRL
+    elapsed = (self.now_nanos - self.phase_nanos) * 1e-9
     if self.phase == self.TORQUE_RAMP:
-      self.torque = min(self.max_torque, self.torque + self.max_torque * DT_CTRL / TORQUE_RAMP_S)
+      self.torque = min(self.max_torque, self.torque + self.max_torque * self.dt / TORQUE_RAMP_S)
       if self.torque >= self.max_torque:
-        self.phase, self.phase_frame = self.LADDER, self.frame
+        self.phase, self.phase_nanos = self.LADDER, self.now_nanos
         event = "ladder"
     elif self.phase == self.LADDER:
       last = len(self.targets) - 1
       return_needed = abs(self.cmd) / RATE_DEG_S + FINAL_HOLD_S + RETURN_MARGIN_S
       if self.target_idx != last and self._time_left() <= return_needed:
         # Time budget: never let the hard timeout drop torque with the wheel far off center.
-        self.target_idx, self.phase_frame = last, self.frame
+        self.target_idx, self.phase_nanos = last, self.now_nanos
         event = "early_return"
         self._log(f"StandstillSteerTest: early return from {self.cmd:.0f}")
       target = self.targets[self.target_idx]
       if self.cmd != target:
-        self.cmd += _clip(target - self.cmd, -MAX_RATE_DEG_PER_FRAME, MAX_RATE_DEG_PER_FRAME)
+        step = min(RATE_DEG_S * self.dt, MAX_STEP_DEG)
+        self.cmd += _clip(target - self.cmd, -step, step)
         if abs(self.cmd - target) < 1e-9:
           self.cmd = target
-          self.phase_frame = self.frame
+          self.phase_nanos = self.now_nanos
           event = f"reached:{target:.0f}"
           self._log(f"StandstillSteerTest: reached {target:.0f} meas={CS.out.steeringAngleDeg:.1f}")
       elif self.target_idx == last:
-        self.phase, self.phase_frame = self.FINAL_HOLD, self.frame
+        self.phase, self.phase_nanos = self.FINAL_HOLD, self.now_nanos
         event = "final_hold"
       elif elapsed >= HOLD_S:
         self.target_idx += 1
-        self.phase_frame = self.frame
+        self.phase_nanos = self.now_nanos
         event = f"next:{self.targets[self.target_idx]:.0f}"
     elif self.phase == self.FINAL_HOLD:
       if elapsed >= FINAL_HOLD_S:

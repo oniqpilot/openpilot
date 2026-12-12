@@ -106,12 +106,13 @@ def process_hud_alert(enabled, fingerprint, hud_control):
 
   return sys_warning, sys_state, left_lane_warning, right_lane_warning
 
-def standstill_steer_ok(CS) -> bool:
-  """Conditions for AllowStandstillSteer steering, from the controller's own CarState."""
+def standstill_steer_ok(CS, steer_threshold: float) -> bool:
+  """Conditions for AllowStandstillSteer steering, from the controller's own CarState. Raw driver torque is checked
+  as well as steeringPressed, which needs several samples over the threshold before it turns on."""
   out = CS.out
   return (getattr(CS, "doors_seatbelts", None) is not None and not out.doorOpen and not out.seatbeltUnlatched and
           out.gearShifter == structs.CarState.GearShifter.drive and not out.steeringPressed and
-          abs(out.steeringAngleDeg) <= 180.)
+          abs(out.steeringTorque) <= steer_threshold and abs(out.steeringAngleDeg) <= 180.)
 
 
 def _read_standstill_steer_test_params():
@@ -384,9 +385,10 @@ class CarController(CarControllerBase):
 
     # AllowStandstillSteer: controlsd marks steering that exists only through the allowance (CC.standstillSteer).
     # Re-check it here on this frame's CarState, independent of the setting's current value: real door/belt data
-    # (until DOORS_SEATBELTS arrives both default to closed/latched), door, belt, D, no driver torque, wheel angle.
+    # (until DOORS_SEATBELTS arrives both default to closed/latched), door, belt, D, no driver torque (pressed or raw
+    # torque over the threshold), wheel angle.
     # Release never sets the mark, so without the allowance this changes nothing.
-    if CC.latActive and CC.standstillSteer and not standstill_steer_ok(CS):
+    if CC.latActive and CC.standstillSteer and not standstill_steer_ok(CS, self.params.STEER_THRESHOLD):
       CC = CC.as_builder()
       CC.latActive = False
       CC = CC.as_reader()
