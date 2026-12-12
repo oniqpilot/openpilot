@@ -42,7 +42,6 @@ PRE_OVERRIDE_CONFIRM_FRAMES = 2
 PRE_OVERRIDE_MAX_TORQUE_DELTA = -10.0
 # Hand-resting torque blips shorter than this must not stretch recovery_time.
 OVERRIDE_COUNT_MIN_FRAMES = int(0.3 / DT_CTRL)
-STANDSTILL_STEER_SPEED = 0.3  # m/s, controlsd MIN_LATERAL_CONTROL_SPEED: below it only AllowStandstillSteer steers
 LOW_SPEED_ANGLE_RATE_RAMP_SPEED = 15.0 * CV.KPH_TO_MS
 MID_SPEED_ANGLE_RATE_LIMIT_SPEED = 40.0 * CV.KPH_TO_MS
 LARGE_ANGLE_UNWIND_RATE = 1.5  # deg/tick: allow a quicker return from the EPS fault-angle region
@@ -106,6 +105,14 @@ def process_hud_alert(enabled, fingerprint, hud_control):
     right_lane_warning = 1 if fingerprint in (CAR.GENESIS_G90, CAR.GENESIS_G80) else 2
 
   return sys_warning, sys_state, left_lane_warning, right_lane_warning
+
+def standstill_steer_ok(CS) -> bool:
+  """Conditions for AllowStandstillSteer steering, from the controller's own CarState."""
+  out = CS.out
+  return (getattr(CS, "doors_seatbelts", None) is not None and not out.doorOpen and not out.seatbeltUnlatched and
+          out.gearShifter == structs.CarState.GearShifter.drive and not out.steeringPressed and
+          abs(out.steeringAngleDeg) <= 180.)
+
 
 def _read_standstill_steer_test_params():
   params = Params()
@@ -375,11 +382,11 @@ class CarController(CarControllerBase):
         CC.latActive = False
         CC = CC.as_reader()
 
-    # AllowStandstillSteer needs real door and belt data: until DOORS_SEATBELTS arrives CarState reports both as
-    # closed/latched by default, so steering below the release speed gate is withheld here. The param is read only
-    # in that rare case, so with the setting off this is never a change from release.
-    if (CC.latActive and getattr(CS, "doors_seatbelts", None) is None and
-        (CS.out.standstill or abs(CS.out.vEgo) <= STANDSTILL_STEER_SPEED) and Params().get_bool("AllowStandstillSteer")):
+    # AllowStandstillSteer: controlsd marks steering that exists only through the allowance (CC.standstillSteer).
+    # Re-check it here on this frame's CarState, independent of the setting's current value: real door/belt data
+    # (until DOORS_SEATBELTS arrives both default to closed/latched), door, belt, D, no driver torque, wheel angle.
+    # Release never sets the mark, so without the allowance this changes nothing.
+    if CC.latActive and CC.standstillSteer and not standstill_steer_ok(CS):
       CC = CC.as_builder()
       CC.latActive = False
       CC = CC.as_reader()

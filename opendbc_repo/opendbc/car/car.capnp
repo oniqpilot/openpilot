@@ -536,6 +536,9 @@ struct CarControl {
   leftBlinker @15: Bool;
   rightBlinker @16: Bool;
   assistantLaneSignalId @18 :Text; # Correlates an eligible voice request with the native indicator output.
+  # latActive only because of AllowStandstillSteer (below the release speed/standstill gate). The car controller
+  # re-checks door, belt, gear, driver torque and wheel angle on its own CarState before sending it.
+  standstillSteer @19 :Bool;
 
   orientationNED @13 :List(Float32);
   angularVelocity @14 :List(Float32);

@@ -590,8 +590,26 @@ def test_runs_in_the_same_second_get_separate_csv_files(tmp_path, monkeypatch):
   files = sorted(tmp_path.glob("steer_test_20261212-120000_*.csv"))
   assert len(files) == 2
   assert all(len(list(csv.reader(f.open()))) == 23 for f in files)  # header + start + 20 + end
-  with pytest.raises(FileExistsError):
-    sst.write_csv(str(files[0]), [])
+
+
+def test_new_controller_instance_never_loses_a_run(tmp_path, monkeypatch):
+  # Frozen clock and a restarted controller at the same frame: same name, the second run still gets its own file.
+  monkeypatch.setattr(sst.time, "strftime", lambda fmt, t=None: "20261212-120000")
+  paths = []
+  for _ in range(3):
+    h = Harness()
+    h.test._save_rows = lambda p, r: paths.append(sst.write_csv(p, r))
+    h.test._log_dir = str(tmp_path)
+    cs = make_cs()
+    trigger(h, cs)
+    for _ in range(5):
+      tick(h, cs)
+    cs.out.brakePressed = False
+    tick(h, cs)
+  assert len(set(paths)) == 3
+  assert sorted(p.name for p in tmp_path.iterdir()) == sorted(p.rsplit("/", 1)[1] for p in paths)
+  assert paths[1] == paths[0].replace(".csv", "-1.csv")
+  assert all(len(list(csv.reader(open(p)))) == 8 for p in paths)  # header + start + 5 + end
 
 
 def _lfa(messages):
@@ -631,20 +649,44 @@ def test_controller_stops_when_card_inhibits(monkeypatch):
   assert saved[0][-1][-1] == "end:output_inhibited"
 
 
-@pytest.mark.parametrize("allow,doors,v,standstill,expect", [
-  (True, None, 0.0, True, 1),      # door/belt data missing at a stop: withheld
-  (True, None, 0.2, False, 1),
-  (True, {"DRIVER_DOOR": 0}, 0.0, True, 2),
-  (True, None, 5.0, False, 2),     # moving: release behavior
-  (False, None, 0.0, True, 2),     # setting off: never changes what controlsd decided
+# --- review r2: queued allowance commands are re-checked on the controller's own CarState ---
+
+@pytest.mark.parametrize("change,expect", [
+  (None, 2),
+  ("doors_missing", 1),
+  ("door_open", 1),
+  ("belt", 1),
+  ("gear", 1),
+  ("pressed", 1),
+  ("wheel", 1),
 ])
-def test_standstill_allowance_needs_door_belt_data(monkeypatch, allow, doors, v, standstill, expect):
-  settings = {"MaxAngleFrames": 89, "AllowStandstillSteer": allow}
-  controller, cs, _, _ = setup_controller(monkeypatch, settings)
-  cs.doors_seatbelts = doors
-  cs.out.vEgo = cs.out.vEgoRaw = v
-  cs.out.standstill = standstill
-  cc = structs.CarControl(enabled=True, latActive=True)
+def test_allowance_command_rechecked_on_apply(monkeypatch, change, expect):
+  # The setting is already off at apply time (or never read): the mark alone drives the re-check.
+  controller, cs, _, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89, "AllowStandstillSteer": False})
+  if change == "doors_missing":
+    cs.doors_seatbelts = None
+  elif change == "door_open":
+    cs.out.doorOpen = True
+  elif change == "belt":
+    cs.out.seatbeltUnlatched = True
+  elif change == "gear":
+    cs.out.gearShifter = GearShifter.reverse
+  elif change == "pressed":
+    cs.out.steeringPressed = True
+  elif change == "wheel":
+    cs.out.steeringAngleDeg = 250.0
+  cc = structs.CarControl(enabled=True, latActive=True, standstillSteer=True)
   for _ in range(3):
     _, lfa, _ = ctl_step(controller, cs, cc)
   assert lfa[0] == expect
+
+
+def test_unmarked_lat_active_is_never_touched(monkeypatch):
+  # Release commands carry no mark: missing door data, open door etc. change nothing (identical to release).
+  controller, cs, _, _ = setup_controller(monkeypatch, {"MaxAngleFrames": 89, "AllowStandstillSteer": True})
+  cs.doors_seatbelts = None
+  cs.out.doorOpen = True
+  cc = structs.CarControl(enabled=True, latActive=True)
+  for _ in range(3):
+    _, lfa, _ = ctl_step(controller, cs, cc)
+  assert lfa[0] == 2

@@ -103,12 +103,23 @@ def ladder(direction: int, cap_deg: float) -> list[float]:
   return targets + [0.0]
 
 
-def write_csv(path: str, rows: list) -> None:
+def write_csv(path: str, rows: list) -> str:
+  """Write a new file and return its path. Never truncates an earlier run: on a name clash (same second after a
+  restart, frozen clock) the next free name with a -N suffix is used."""
   os.makedirs(os.path.dirname(path), exist_ok=True)
-  with open(path, "x", newline="") as f:  # never truncate an earlier run
-    w = csv.writer(f)
-    w.writerow(CSV_FIELDS)
-    w.writerows(rows)
+  base, ext = os.path.splitext(path)
+  for n in range(1000):
+    candidate = path if n == 0 else f"{base}-{n}{ext}"
+    try:
+      f = open(candidate, "x", newline="")
+    except FileExistsError:
+      continue
+    with f:
+      w = csv.writer(f)
+      w.writerow(CSV_FIELDS)
+      w.writerows(rows)
+    return candidate
+  raise FileExistsError(path)
 
 
 def write_csv_in_background(path: str, rows: list) -> None:

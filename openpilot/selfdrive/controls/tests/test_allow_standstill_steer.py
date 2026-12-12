@@ -57,6 +57,7 @@ def test_default_off_matches_release_gate(brand, angle):
     set_cs(control, v=v, standstill=standstill, gear=gear, belt_off=belt_off, door=door, pressed=pressed)
     cc, _ = step()
     assert cc.latActive == release_gate(active, v, standstill, gear), (active, v, standstill, gear, belt_off, door, pressed)
+    assert not cc.standstillSteer
 
 
 def test_other_platforms_never_read_the_setting():
@@ -72,9 +73,11 @@ def test_other_platforms_never_read_the_setting():
 def test_on_lifts_only_the_speed_gate(v, standstill):
   control, step, settings, _ = fixture(allow=True)
   set_cs(control, v=v, standstill=standstill)
-  assert step()[0].latActive
+  cc = step()[0]
+  assert cc.latActive and cc.standstillSteer  # marked: the car controller re-checks it on apply
   settings['AllowStandstillSteer'] = False
-  assert not step()[0].latActive
+  cc = step()[0]
+  assert not cc.latActive and not cc.standstillSteer
 
 
 @pytest.mark.parametrize('kw', [{"gear": 'reverse'}, {"gear": 'park'}, {"gear": 'neutral'}, {"gear": 'sport'},
@@ -103,7 +106,8 @@ def test_on_does_not_change_moving_behavior():
     control, step, _, _ = fixture(allow=allow)
     for kw in ({"belt_off": True}, {"door": True}, {"pressed": True}, {}):
       set_cs(control, v=5.0, standstill=False, **kw)
-      assert step()[0].latActive
+      cc = step()[0]
+      assert cc.latActive and not cc.standstillSteer
 
 
 @pytest.mark.parametrize('angle,active', [(-180.0, True), (179.0, True), (181.0, False), (-250.0, False), (480.0, False)])
