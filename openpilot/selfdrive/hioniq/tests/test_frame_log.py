@@ -735,32 +735,25 @@ def test_a_payload_arriving_while_the_writer_encodes_is_not_kept(tmp_path):
   assert len(env.rec._wire) == 0
 
 
-def test_a_backpressured_peer_that_read_the_frame_decides_the_logged_body(tmp_path):
-  """send_str can stay suspended on a slow socket after the client has read the frame: the log is flushed in that window."""
-  import asyncio
-  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster, DiagnosticFrame, PlannerSignal
-  tick = time.monotonic_ns()
-  diag = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+def _v2_frame(tick):
+  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticFrame, PlannerSignal
+  return DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
                          planner_signal=PlannerSignal(tick - 999_000_000, "red", False, None), tick_ns=tick, inputs={})
-  env = Env(tmp_path, encode=frame_log.wire_json)
-  env.route()
-  seg = env.segment(0)
-  env.mono = tick
-  out = DiagnosticBroadcaster("t", env.rec)
-  seen = []
 
-  class Slow:
-    async def send_str(self, text):
-      seen.append(text)  # the client reads it now ...
-      await asyncio.sleep(0.2)  # ... while the drain of the socket backlog keeps send_str suspended
+
+def _send_to(peers, env, diag, tick, between=None):
+  """Offers `diag` to a DiagnosticBroadcaster with these v2 peers, send time 1.5 ms after the tick (the signal has expired)."""
+  import asyncio
+  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
+  out = DiagnosticBroadcaster("t", env.rec)
 
   async def scenario():
-    out.v2.add(Slow())
+    for peer in peers:
+      out.v2.add(peer)
     out.offer(diag, time.monotonic())
     await asyncio.sleep(0.05)
-    assert seen
-    env.clock.now += 0.1
-    env.rec.step()  # the writer flushes inside that window
+    if between:
+      between()
     await out.v2.close(1.0)
   real = time.monotonic_ns
   try:
@@ -768,9 +761,55 @@ def test_a_backpressured_peer_that_read_the_frame_decides_the_logged_body(tmp_pa
     asyncio.run(scenario())
   finally:
     time.monotonic_ns = real
+
+
+def test_a_send_that_fails_after_a_writer_pass_never_reaches_the_log(tmp_path):
+  import asyncio
+  tick = time.monotonic_ns()
+  diag = _v2_frame(tick)
+  env = Env(tmp_path, encode=frame_log.wire_json)
+  env.route()
+  seg = env.segment(0)
+  env.mono = tick
+
+  class Dies:
+    async def send_str(self, text):
+      await asyncio.sleep(0.1)  # the writer flushes while this send is still pending ...
+      raise ConnectionResetError  # ... and then it fails: no client got the bytes
+
+  def writer_pass():
+    env.clock.now += 0.1
+    env.rec.step()
+  _send_to([Dies()], env, diag, tick, between=writer_pass)
   env.rec.close()
   body = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"][0]["frame"]
-  assert "plannerSignal" not in seen[0] and body == json.loads(seen[0])
+  assert "plannerSignal" in body  # the tick-time body: nobody received the send-time one
+
+
+def test_a_failed_peer_never_erases_another_peers_payload(tmp_path):
+  import asyncio
+  tick = time.monotonic_ns()
+  diag = _v2_frame(tick)
+  env = Env(tmp_path, encode=frame_log.wire_json)
+  env.route()
+  seg = env.segment(0)
+  env.mono = tick
+  got = []
+
+  class Ok:
+    async def send_str(self, text):
+      got.append(text)
+
+  class Dies:
+    async def send_str(self, text):
+      await asyncio.sleep(0.02)  # fails after the good peer finished: the same body, so equality would have matched
+      raise ConnectionResetError
+  _send_to([Ok(), Dies()], env, diag, tick)
+  env.clock.now += 0.1
+  env.rec.step()
+  env.rec.close()
+  body = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"][0]["frame"]
+  assert got and "plannerSignal" not in got[0] and body == json.loads(got[0])
 
 
 def test_the_disk_guard_stopping_the_writer_is_not_undone_by_a_later_group(tmp_path):

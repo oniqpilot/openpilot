@@ -24,8 +24,9 @@ inputs, and the raw values the frame rounds or filters away (model lines' y, z a
 radar track, calibration, nav messages, the signal display packet, Params). Fidelity: when a v2 websocket client is connected, "frame" is the payload the bridge actually
 sent it for that tick (its first sender's: diagnostics aged and dropped at the real send time, carStateAgeMs with the send lag),
 taken from the sender with no extra serialization (Broadcaster.on_sent -> FrameRecorder.sent). With no v2 client (nothing was
-shown) it is built by the writer from the frame at the reader tick, ages as of that tick; a payload that reaches the
-recorder after its flush is not used (the tick-time body stands)."
+shown) it is built by the writer from the frame at the reader tick, ages as of that tick; a payload is recorded only once its
+send_str has completed (the first completed send wins; a failed send neither writes nor erases anything), so a payload that
+completes after the frame's flush, e.g. a backpressured peer still draining, is not used (the tick-time body stands)."
 
 Privacy: frames carry GPS position and navigation text (maneuver text, destination names) unredacted, because the app draws
 them and a replay needs them. They stay on the device and on the NAS like rlog, which already holds GPS; the file is marked
@@ -420,11 +421,6 @@ class _WirePayloads:
   def release(self, tick: int) -> None:
     self.take(tick)
 
-  def retract(self, tick: Any, text: str) -> None:
-    with self._lock:
-      if self._by_tick.get(tick) == text:  # still the payload that failed to send: the tick is open for the next peer
-        self._by_tick[tick] = None
-
   def __len__(self) -> int:
     return len(self._by_tick)
 
@@ -568,13 +564,6 @@ class FrameRecorder:
     carStateAgeMs with the send lag). The log keeps the first one, so a replay shows what the client was shown. Never raises."""
     try:
       self._wire.put(getattr(frame, "tick_ns", None), text)
-    except Exception:
-      pass
-
-  def unsent(self, frame: Any, text: str) -> None:
-    """The bridge's tap: the send of that payload failed, so no client was shown it. Never raises."""
-    try:
-      self._wire.retract(getattr(frame, "tick_ns", None), text)
     except Exception:
       pass
 
