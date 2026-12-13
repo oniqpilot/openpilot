@@ -13,6 +13,7 @@ from opendbc.car.hyundai.stopping import (
 )
 from opendbc.car.hyundai.tests.stop_replay import load_stops, replay
 from opendbc.car.hyundai.tests.test_stopping import make_car_controller, make_cs, send
+from opendbc.car import structs
 
 BASELINE = os.path.join(os.path.dirname(__file__), "data", "recorded_stops_20261212_baseline.json.gz")
 
@@ -57,6 +58,21 @@ def glide(controller, v0, a0, tau=0.0, smooth_for=None, max_time=8.0):
   return np.array(values), np.array(speeds), np.array(accels), cmd
 
 
+AREQ_LSB = 0.01  # SCC_CONTROL aReqValue resolution
+
+
+def assert_jerk_envelope(values, key=""):
+  """The glide on the wire: whole 0.01 m/s^2 steps that, over any interval, add braking no faster than
+  SMOOTH_APPLY_JERK and release it no faster than SMOOTH_RELEASE_JERK, give or take one resolution step.
+  A single 0.01 step in one 20 ms frame (0.5 m/s^3) is the smallest change the packet can carry."""
+  values = np.asarray(values, dtype=float)
+  t = np.arange(len(values)) * DT
+  for i in range(len(values)):
+    span = t[i:] - t[i]
+    assert np.all(values[i:] - values[i] >= -SMOOTH_APPLY_JERK * span - AREQ_LSB - 1e-9), key
+    assert np.all(values[i:] - values[i] <= SMOOTH_RELEASE_JERK * span + AREQ_LSB + 1e-9), key
+
+
 ENTRIES = [(v0, a0) for v0 in (0.2, 0.4, ENTRY_SPEED) for a0 in (-1.2, -0.8, -0.5, -0.3, -0.12, -0.02)]
 
 
@@ -64,9 +80,9 @@ ENTRIES = [(v0, a0) for v0 in (0.2, 0.4, ENTRY_SPEED) for a0 in (-1.2, -0.8, -0.
 def test_glide_is_jerk_limited_and_never_adds_braking_suddenly(v0, a0):
   values, _, _, cmd = glide(smooth_controller(), v0, a0, tau=0.3)
   assert len(values) > 0 and cmd.stop_req == 1
-  steps = np.diff(np.r_[a0, values]) / DT
-  assert steps.min() >= -SMOOTH_APPLY_JERK - 1e-9  # more braking: at most SMOOTH_APPLY_JERK
-  assert steps.max() <= SMOOTH_RELEASE_JERK + 1e-9  # less braking: at most SMOOTH_RELEASE_JERK
+  assert_jerk_envelope(np.r_[a0, values])
+  t = np.arange(1, len(values) + 1) * DT
+  assert np.all(values >= a0 - SMOOTH_APPLY_JERK * t - 1e-9)  # never more braking than the limited ramp allows
   assert values.max() <= 0.0
 
 
@@ -179,7 +195,7 @@ def test_glide_timeout_falls_back():
   assert ticks * DT == pytest.approx(SMOOTH_MAX_TIME, abs=2 * DT)
 
 
-@pytest.mark.parametrize("grade,expected", [(None, "smooth_blocked_grade"), (SMOOTH_MAX_GRADE + 0.01, "smooth_blocked_grade"),
+@pytest.mark.parametrize("grade,expected", [(None, "smooth_blocked_no_imu"), (SMOOTH_MAX_GRADE + 0.01, "smooth_blocked_grade"),
                                             (SMOOTH_MAX_GRADE - 0.01, "smooth_glide")])
 def test_grade_gate_at_entry(grade, expected):
   controller = smooth_controller(grade=grade)
@@ -282,9 +298,9 @@ def scc_cs(speed, standstill=False, brake=False):
   cs.out.aEgo = -0.4
   cs.out.standstill = standstill
   cs.out.brakePressed = brake
-  cs.out.stockFcw = cs.out.stockAeb = False
   cs.imu_long_accel = -0.5
-  cs.radarState = None
+  no_lead = SimpleNamespace(status=False, dRel=0.0, yRel=0.0, vRel=0.0, vLead=0.0, radar=False, radarTrackId=-1)
+  cs.radarState = SimpleNamespace(leadOne=no_lead, leadTwo=no_lead)  # valid and alive, no lead
   cs.modelV2 = None
   return cs
 
@@ -302,20 +318,6 @@ def test_packets_glide_then_driver_brake_uses_existing_interlock():
   assert controller.phase == StopPhase.idle
 
 
-def test_stock_fcw_from_car_falls_back():
-  controller = CanfdStopping()
-  controller.smooth_enabled = True
-  for _ in range(30):
-    controller.observe_grade(-0.5, -0.4)
-  values = send(True, controller, scc_cs(0.6), accel=-0.5, previous_value=-0.45)
-  assert controller.phase == StopPhase.glide
-  cs = scc_cs(0.58)
-  cs.out.stockFcw = True
-  values = send(True, controller, cs, accel=-0.5, previous_value=values["aReqValue"])
-  assert (values["StopReq"], values["aReqValue"]) == (1, 0.0)
-  assert controller.reason == "smooth_fallback_fcw"
-
-
 def test_car_controller_reads_smooth_stop_setting(monkeypatch):
   controller = make_car_controller(monkeypatch)
   assert controller.canfd_stopping.smooth_enabled is False
@@ -326,7 +328,7 @@ def test_car_controller_reads_smooth_stop_setting(monkeypatch):
   make_car_controller(monkeypatch, canfd=False).refresh_smooth_stop(SimpleNamespace(get_bool=lambda key: True))
 
 
-def test_param_registered_default_on():
+def test_param_registered_default_off():
   from pathlib import Path
   header = (Path(__file__).resolve().parents[5] / "openpilot" / "common" / "params_keys.h").read_text()
   assert '{"SmoothStop", {PERSISTENT, BOOL, "0"}}' in header
@@ -363,8 +365,8 @@ def test_setting_on_over_recorded_stops():
     assert [round(o[1], 4) for o in outputs[:first]] == expected[key]["aReqValue"][:first], key
     glide_values = [o[1] for o in outputs if o[2] == "glide"]
     assert all(v <= 0.0 for v in glide_values), key
-    steps = np.diff([outputs[first - 1][1]] + glide_values) / DT if glide_values else np.zeros(1)
-    assert steps.min() >= -SMOOTH_APPLY_JERK - 1e-6 and steps.max() <= SMOOTH_RELEASE_JERK + 1e-6, key
+    if glide_values:
+      assert_jerk_envelope([outputs[first - 1][1]] + glide_values, key)
     # StopReq, once raised inside the stop episode, stays raised as before.
     sr = [o[0] for o in outputs]
     for i in range(1, len(sr)):
@@ -373,3 +375,132 @@ def test_setting_on_over_recorded_stops():
   # Open loop: the recorded car stopped on the old ESC profile, so the glide is cut short
   # by the recorded standstill; what matters here is that most stops enter it.
   assert glides >= 20
+
+
+# --- review r1: fail-closed inputs, positive entry request, wire quantisation, packet paths ---
+
+FCW = structs.CarControl.HUDControl.VisualAlert.fcw
+
+
+def gliding(camera, speed=0.6, previous=-0.45):
+  controller = CanfdStopping()
+  controller.smooth_enabled = True
+  for _ in range(30):  # settle the grade estimate
+    controller.observe_grade(-0.5, -0.4)
+  values = send(camera, controller, scc_cs(speed), accel=-0.5, previous_value=previous)
+  assert values["StopReq"] == 0 and values["aReqValue"] < 0 and controller.phase == StopPhase.glide
+  return controller, values
+
+
+@pytest.mark.parametrize("camera", [True, False])
+def test_losing_the_imu_during_a_glide_falls_back(camera):
+  controller, values = gliding(camera)
+  cs = scc_cs(0.58)
+  cs.imu_long_accel = None  # 0x4A stale or missing
+  values = send(camera, controller, cs, accel=-0.5, previous_value=values["aReqValue"])
+  assert (values["StopReq"], values["aReqValue"]) == (1, 0.0)
+  assert controller.reason == "smooth_fallback_no_imu"
+
+
+@pytest.mark.parametrize("camera", [True, False])
+def test_unavailable_radar_state_prevents_and_ends_the_glide(camera):
+  controller = CanfdStopping()
+  controller.smooth_enabled = True
+  for _ in range(30):
+    controller.observe_grade(-0.5, -0.4)
+  cs = scc_cs(0.6)
+  cs.radarState = None  # card.py: radarState invalid or not alive
+  values = send(camera, controller, cs, accel=-0.5, previous_value=-0.45)
+  assert values["StopReq"] == 1 and controller.reason == "smooth_blocked_no_inputs"
+
+  controller, values = gliding(camera)
+  cs = scc_cs(0.58)
+  cs.radarState = None
+  values = send(camera, controller, cs, accel=-0.5, previous_value=values["aReqValue"])
+  assert (values["StopReq"], values["aReqValue"]) == (1, 0.0)
+  assert controller.reason == "smooth_fallback_no_inputs"
+
+
+def test_positive_request_at_entry_keeps_the_old_sequence():
+  controller = smooth_controller()
+  cmd = step(controller, 0.6, 0.10)
+  assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0.0, 0.0)  # the old first StopReq frame, unchanged
+  assert controller.reason == "smooth_blocked_positive_request"
+
+
+@pytest.mark.parametrize("camera", [True, False])
+@pytest.mark.parametrize("speed,entry", [(0.65, -0.15), (0.65, -0.153), (0.4, -1.2)])
+def test_wire_value_never_runs_ahead_of_the_jerk_limited_glide(camera, speed, entry):
+  """aReqValue has a 0.01 m/s^2 resolution and a glide step is 0.006 (apply) or 0.02 (release) per frame.
+  On the wire the glide moves in whole 0.01 steps and is never further along than the jerk-limited path from the
+  entry value, so over any interval it stays within that path plus one resolution step."""
+  controller = CanfdStopping()
+  controller.smooth_enabled = True
+  for _ in range(30):
+    controller.observe_grade(-0.5, -0.4)
+  previous = entry
+  wire = [round(entry / AREQ_LSB) * AREQ_LSB]  # what the packer put on the wire for the entry value
+  for k in range(1, 60):
+    values = send(camera, controller, scc_cs(max(0.15, speed - 0.004 * k)), accel=-0.5, previous_value=previous)
+    assert values["StopReq"] == 0 and controller.phase == StopPhase.glide
+    previous = values["aReqValue"]
+    wire.append(previous)
+  wire = np.array(wire)
+  t = np.arange(len(wire)) * DT
+  assert np.allclose(wire, np.round(wire / AREQ_LSB) * AREQ_LSB, atol=1e-9)
+  assert np.all(np.abs(np.diff(wire)) <= np.ceil(SMOOTH_RELEASE_JERK * DT / AREQ_LSB) * AREQ_LSB + 1e-9)
+  assert_jerk_envelope(wire)
+  # Never ahead of the jerk-limited path from the last packed value before the glide.
+  assert np.all(wire >= wire[0] - SMOOTH_APPLY_JERK * t - 1e-9)
+  assert np.all(wire <= wire[0] + SMOOTH_RELEASE_JERK * t + 1e-9)
+
+
+@pytest.mark.parametrize("camera", [True, False])
+def test_planner_fcw_on_the_hud_interrupts_the_glide_on_the_wire(camera):
+  controller, values = gliding(camera)
+  values = send(camera, controller, scc_cs(0.58), accel=-0.5, previous_value=values["aReqValue"])
+  assert values["StopReq"] == 0  # no alert: still gliding
+  values = send(camera, controller, scc_cs(0.56), accel=-0.5, previous_value=values["aReqValue"], visual_alert=FCW)
+  assert (values["StopReq"], values["aReqValue"]) == (1, 0.0)
+  assert controller.reason == "smooth_fallback_fcw"
+
+
+@pytest.mark.parametrize("camera", [True, False])
+def test_enabled_glide_until_handoff_on_both_builders(camera):
+  controller, values = gliding(camera)
+  speed, sent = 0.6, []
+  for _ in range(400):
+    speed = max(0.0, speed + values["aReqValue"] * DT)
+    values = send(camera, controller, scc_cs(speed, standstill=speed <= 0.05), accel=-0.5, previous_value=values["aReqValue"])
+    sent.append((values["StopReq"], values["aReqValue"]))
+    if values["StopReq"]:
+      break
+  assert all(sr == 0 and v < 0 for sr, v in sent[:-1])  # the glide, not the legacy StopReq, until the handoff
+  assert sent[-1] == (1, 0.0) and controller.reason == "smooth_handoff"
+
+
+def test_carstate_decodes_a_fresh_imu_long_accel_and_drops_it_when_stale():
+  from opendbc.can import CANPacker
+  from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, gen_empty_fingerprint
+  from opendbc.car.hyundai.carstate import CarState
+  from opendbc.car.hyundai.tests.test_body_state import ioniq9_params
+  from openpilot.common.params import Params
+
+  Params().put("FingerPrints", repr(gen_empty_fingerprint()))
+  CP = ioniq9_params()
+  car_state = CarState(CP)
+  parsers = CarState.get_can_parsers_canfd(None, CP)
+  cp = parsers[Bus.pt]
+  cp._add_message("IMU_01_10MS", ignore_counter=True)  # carstate registers it once seen (add_and_cache)
+  imu = CANPacker("hyundai_canfd_generated").make_can_msg("IMU_01_10MS", 0, {"IMU_LongAccelVal": -0.05})
+  t0 = 1_000_000_000
+  for p in parsers.values():
+    p.update([t0, [(imu[0], imu[1], p.bus)] if p is cp else []])
+  car_state.update_canfd(parsers)
+  assert car_state.imu_long_accel == pytest.approx(-0.05 * ACCELERATION_DUE_TO_GRAVITY, abs=0.0002 * ACCELERATION_DUE_TO_GRAVITY)
+
+  later = t0 + 200_000_000  # older than the 150 ms freshness limit
+  for p in parsers.values():
+    p.update([later, []])
+  car_state.update_canfd(parsers)
+  assert car_state.imu_long_accel is None

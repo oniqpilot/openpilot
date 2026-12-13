@@ -54,6 +54,7 @@ SMOOTH_MIN_LEAD_DIST = 4.0  # m; a lead this close at entry (longcontrol's fcw_s
 SMOOTH_LEAD_REVERSE = -0.3  # m/s; a lead moving back towards us => fallback
 SMOOTH_MAX_GRADE = 0.6  # m/s^2 (about 3.5 deg) |IMU long accel - aEgo| at glide entry, else no glide
 SMOOTH_GRADE_TAU = 0.5  # s; low-pass of the grade estimate
+AREQ_RESOLUTION = 0.01  # m/s^2; SCC_CONTROL aReqValue scale, the smallest step the glide can put on the wire
 
 
 def preview_speed(speed: float, decel: float) -> float:
@@ -67,6 +68,19 @@ def smooth_gain(speed: float, accel: float) -> float:
   if excess <= 0.0:
     return SMOOTH_GAIN_MIN
   return min(SMOOTH_GAIN_MAX, max(SMOOTH_GAIN_MIN, excess / max(preview_speed(speed, -accel), 0.05)))
+
+
+def packed(value: float) -> float:
+  """aReqValue as the CAN packer puts it on the wire (round half up to AREQ_RESOLUTION)."""
+  return round(math.floor(value / AREQ_RESOLUTION + 0.5) * AREQ_RESOLUTION, 2)
+
+
+def toward_wire(target: float, last_wire: float) -> float:
+  """The aReqValue grid point nearest target that is not past it as seen from last_wire, so the packed value never runs
+  ahead of the jerk-limited glide; it trails it by less than AREQ_RESOLUTION."""
+  steps = target / AREQ_RESOLUTION
+  n = math.ceil(steps - 1e-6) if target < last_wire else math.floor(steps + 1e-6)
+  return round(n * AREQ_RESOLUTION, 2)
 
 
 def smooth_target(speed: float, gain: float) -> float:
@@ -155,6 +169,7 @@ class CanfdStopping:
     self.glide_min_speed = 0.0
     self.stall_time = 0.0
     self.settle_time = 0.0
+    self.glide_value = 0.0  # jerk-limited glide request before quantisation to AREQ_RESOLUTION
 
   def enter(self, phase: StopPhase, reason: str):
     self.phase = phase
@@ -179,7 +194,10 @@ class CanfdStopping:
         return "lead_close"
       if self.phase != StopPhase.glide and smooth.lead_distance < SMOOTH_MIN_LEAD_DIST:
         return "lead_close"
-    if self.phase != StopPhase.glide and (self.grade is None or self.grade > SMOOTH_MAX_GRADE):
+    if self.grade is None:  # IMU 0x4A missing or stale: no grade estimate, so no glide (also ends one in progress)
+      return "no_imu"
+    # The magnitude gate is checked at entry only: during the glide pitch from the braking itself shifts |IMU - aEgo|.
+    if self.phase != StopPhase.glide and self.grade > SMOOTH_MAX_GRADE:
       return "grade"
     return None
 
@@ -207,7 +225,10 @@ class CanfdStopping:
       return None
 
     raw = smooth_target(speed, self.glide_gain)
-    value = min(0.0, max(previous_value - SMOOTH_APPLY_JERK * DT, min(raw, previous_value + SMOOTH_RELEASE_JERK * DT)))
+    g = self.glide_value
+    self.glide_value = min(0.0, max(g - SMOOTH_APPLY_JERK * DT, min(raw, g + SMOOTH_RELEASE_JERK * DT)))
+    # Quantise toward the last packed value so the wire never leads the limited path.
+    value = toward_wire(self.glide_value, packed(previous_value))
     return StopCommand(0, raw, value, STOP_LOWER_BAND)
 
   def update(self, *, active: bool, requested: bool, speed: float, held: bool,
@@ -256,6 +277,9 @@ class CanfdStopping:
     """At the moment the old sequence would raise StopReq, start the glide instead when every rail passes."""
     if not self.smooth_episode or speed <= SMOOTH_HANDOFF_SPEED or (smooth is not None and smooth.standstill):
       return
+    if previous_value > 0.0:  # a stop requested while still asking for acceleration: the glide can only brake
+      self.reason = "smooth_blocked_positive_request"
+      return
     gain = smooth_gain(speed, previous_value)
     reason = self.glide_block_reason(speed, -previous_value, smooth, gain)
     if reason is not None:
@@ -264,4 +288,5 @@ class CanfdStopping:
     self.glide_gain = gain
     self.glide_time = self.stall_time = self.settle_time = 0.0
     self.glide_min_speed = speed
+    self.glide_value = packed(previous_value)  # the ramp starts from what the car last received
     self.enter(StopPhase.glide, "smooth_glide")

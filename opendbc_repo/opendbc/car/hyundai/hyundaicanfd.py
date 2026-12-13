@@ -37,13 +37,17 @@ def fcw_alert(hud_control) -> bool:
   return getattr(hud_control, "visualAlert", None) == structs.CarControl.HUDControl.VisualAlert.fcw
 
 
-def smooth_stop_inputs(CS, soft_hold: bool, fcw: bool) -> SmoothInputs:
-  """Inputs for the smooth-stop rails. A missing radar state counts as no lead."""
-  lead = getattr(getattr(CS, "radarState", None), "leadOne", None)
-  lead_status = bool(lead is not None and lead.status)
+def smooth_stop_inputs(CS, soft_hold: bool, fcw: bool) -> SmoothInputs | None:
+  """Inputs for the smooth-stop rails; None (no glide, or end it) while radarState is invalid or not alive, because the
+  lead gap can then not be checked. fcw is openpilot's planner FCW on the HUD: CAN FD CarState decodes no stock
+  FCW/AEB signal (CS.out.stockFcw/stockAeb are only set on the legacy CAN path)."""
+  radar = getattr(CS, "radarState", None)
+  if radar is None:
+    return None
+  lead = radar.leadOne
+  lead_status = bool(lead.status)
   return SmoothInputs(
-    a_ego=CS.out.aEgo, standstill=bool(CS.out.standstill), soft_hold=soft_hold,
-    fcw=bool(fcw or getattr(CS.out, "stockFcw", False) or getattr(CS.out, "stockAeb", False)),
+    a_ego=CS.out.aEgo, standstill=bool(CS.out.standstill), soft_hold=soft_hold, fcw=bool(fcw),
     lead_status=lead_status,
     lead_distance=float(lead.dRel) if lead_status else math.inf,
     lead_speed=float(lead.vLead) if lead_status else 0.0,

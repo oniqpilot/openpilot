@@ -110,10 +110,10 @@ def make_cs():
 
 
 def send(camera, controller, CS, *, enabled=True, override=False, stopping=True, accel=-0.5,
-         previous_value=-0.5, previous_target=-0.5, jerk_upper=2.0):
+         previous_value=-0.5, previous_target=-0.5, jerk_upper=2.0, visual_alert=None):
   packer = CANPacker("hyundai_canfd_generated")
   can = SimpleNamespace(ECAN=0)
-  hud = SimpleNamespace(leadDistanceBars=2, leadVisible=False)
+  hud = SimpleNamespace(leadDistanceBars=2, leadVisible=False, visualAlert=visual_alert)
   jerk = SimpleNamespace(carrot_cruise=0, jerk_u=jerk_upper, jerk_l=1.0)
   if camera:
     msg, actual_value = create_acc_control_scc2(packer, can, enabled, previous_value, accel, stopping, override, 30.0, hud, jerk, CS, controller)
