@@ -3,6 +3,7 @@ import random
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -646,3 +647,35 @@ def test_default_shared_bus_subscribes_to_and_reads_diagnostics(monkeypatch):
   monkeypatch.setattr(live, "_cereal", lambda: (None, messaging))
   bus = bridged.SharedBus()("127.0.0.1")
   assert bus.receive() == list(messages.values())
+
+
+# --- the frame log
+
+
+def test_without_wifi_a_recorder_keeps_a_socketless_session():
+  """With the frame log on, no wlan0 address still reads the bus (host None: nothing listens); an address replaces it."""
+  rig = Rig(addr=None)
+  rig.bridge.recorder = SimpleNamespace(cpu_s=0.0)
+  rig.step()
+  assert rig.log == [("start", None)] and rig.status()["state"] == "no_wifi"
+  rig.step(bridged.CHECK_S)
+  assert rig.log == [("start", None)]  # kept, not rebuilt every check
+  rig.addr = "10.0.0.5"
+  rig.step(bridged.CHECK_S)
+  assert rig.log == [("start", None), ("stop", None), ("start", "10.0.0.5")] and rig.status()["state"] == "serving"
+  rig.addr = None
+  rig.step(bridged.CHECK_S)
+  assert rig.log[-2:] == [("stop", "10.0.0.5"), ("start", None)]
+
+
+def test_without_a_recorder_no_wifi_means_no_session():
+  rig = Rig(addr=None)
+  rig.step()
+  assert rig.log == [] and rig.status()["state"] == "no_wifi"
+
+
+def test_the_recorder_cpu_is_not_the_bridge_cpu():
+  cpu = [10.0]
+  recorder = SimpleNamespace(cpu_s=4.0)
+  bridge = Bridge(FakeParams(), "tok", lookup=lambda _: None, cpu_clock=lambda: cpu[0], session=lambda *a: None, recorder=recorder)
+  assert bridge.cpu_clock() == 6.0
