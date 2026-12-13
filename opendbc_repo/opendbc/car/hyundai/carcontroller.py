@@ -370,6 +370,11 @@ class CarController(CarControllerBase):
       ret.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, self.frame, self.blinker_side == 3, self.blinker_side == 4))
     return ret
 
+  def refresh_smooth_stop(self, params):
+    # Latched per stop episode inside CanfdStopping; 0 restores the previous StopReq sequence exactly.
+    if self.canfd_stopping is not None:
+      self.canfd_stopping.smooth_enabled = params.get_bool("SmoothStop")
+
   def update(self, CC, CS, now_nanos):
 
     if not self.steering_template_ready and self.CP.flags & HyundaiFlags.CANFD and self.CP.flags & HyundaiFlags.CAMERA_SCC:
@@ -424,6 +429,7 @@ class CarController(CarControllerBase):
         self.steerDeltaDownLC = self.steerDeltaDown
 
       self.soft_hold_mode = 1 if params.get_int("AutoCruiseControl") > 1 else 2
+      self.refresh_smooth_stop(params)
       # CANFD_BLINKER_KICK: set at fingerprint time only for verified SPAS/stalk protocol on the camera-SCC harness, and panda admits the Kick
       # ids only with it. The setting can still switch the Kick off mid-drive; switching it on waits for the next start.
       self.blinker_control = (any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in self.CP.safetyConfigs)

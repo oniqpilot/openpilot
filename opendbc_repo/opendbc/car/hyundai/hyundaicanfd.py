@@ -6,7 +6,8 @@ from opendbc.car import CanBusBase, DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.crc import CRC16_XMODEM
 from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiExtFlags
-from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
+from opendbc.car import structs
+from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND, SmoothInputs
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
 from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -32,10 +33,28 @@ def apply_accel_jerk_limit(a_raw: float, a_value_last: float, jerk_u: float, jer
   return clip_float(a_raw, a_value_last - lower_step, a_value_last + upper_step)
 
 
-def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, jerk_l):
+def fcw_alert(hud_control) -> bool:
+  return getattr(hud_control, "visualAlert", None) == structs.CarControl.HUDControl.VisualAlert.fcw
+
+
+def smooth_stop_inputs(CS, soft_hold: bool, fcw: bool) -> SmoothInputs:
+  """Inputs for the smooth-stop rails. A missing radar state counts as no lead."""
+  lead = getattr(getattr(CS, "radarState", None), "leadOne", None)
+  lead_status = bool(lead is not None and lead.status)
+  return SmoothInputs(
+    a_ego=CS.out.aEgo, standstill=bool(CS.out.standstill), soft_hold=soft_hold,
+    fcw=bool(fcw or getattr(CS.out, "stockFcw", False) or getattr(CS.out, "stockAeb", False)),
+    lead_status=lead_status,
+    lead_distance=float(lead.dRel) if lead_status else math.inf,
+    lead_speed=float(lead.vLead) if lead_status else 0.0,
+  )
+
+
+def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, jerk_l, fcw=False):
   """Apply the zero-aReq stopping sequence after the normal SCC interlocks."""
   if controller is None:
     return
+  controller.observe_grade(getattr(CS, "imu_long_accel", None), CS.out.aEgo)
 
   wheels = CS.out.wheelSpeeds
   speeds = [CS.out.vEgo, CS.out.vEgoRaw, wheels.fl, wheels.fr, wheels.rl, wheels.rr]
@@ -52,6 +71,8 @@ def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, 
     active=values["ACCMode"] == 1 and not blocked, requested=bool(values["StopReq"]), speed=speed,
     held=CS.canfdSccHoldActive, accel=accel, previous_value=previous_value,
     jerk_u=max(0.0, min(jerk_u, 5.0)), jerk_l=max(1.0, min(jerk_l, 5.0)),
+    smooth=(smooth_stop_inputs(CS, soft_hold, fcw)
+            if finite and (controller.smooth_enabled or controller.smooth_episode) else None),
   )
   if blocked or values["ACCMode"] != 1:
     values.update(StopReq=0, aReqRaw=0.0, aReqValue=0.0, AccelLimitBandLower=0.0)
@@ -575,7 +596,7 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
   values["AccelLimitBandLower"] = 0.0
 
   values["ZEROS_7"] = 0 if stop_controller is not None else 1
-  apply_canfd_stopping(values, CS, stop_controller, accel, previous_value, jerk_u, jerk_l)
+  apply_canfd_stopping(values, CS, stop_controller, accel, previous_value, jerk_u, jerk_l, fcw=fcw_alert(hud_control))
 
   # OEM SCC_ObjSta=2 denotes an object controllable longitudinally. During a
   # final stop request, also promote a receding real lead from state 1. Keep
@@ -632,7 +653,7 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
   # accel_last is the legacy raw target, not necessarily the previous SCC
   # output. Keep ordinary packet limiting; anchor recovery to the returned value.
   previous_value = accel_last if accel_value_last is None else accel_value_last
-  apply_canfd_stopping(values, CS, stop_controller, accel, previous_value, jerk_u, jerk_l)
+  apply_canfd_stopping(values, CS, stop_controller, accel, previous_value, jerk_u, jerk_l, fcw=fcw_alert(hud_control))
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), values["aReqValue"]
 
 

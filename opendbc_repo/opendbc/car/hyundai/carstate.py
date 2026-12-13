@@ -5,7 +5,7 @@ import numpy as np
 import ast
 
 from opendbc.can import CANDefine, CANParser
-from opendbc.car import Bus, create_button_events, structs, DT_CTRL
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -331,6 +331,7 @@ class CarState(CarStateBase):
     self.blindspots_front_corner_1 = None
     self.brake_light_412 = None
     self.imu_01_10ms = None
+    self.imu_long_accel = None
     self.cp_bsm_front = None
     self.steering_rate_sign = SteeringRateSign()
 
@@ -2543,6 +2544,8 @@ class CarState(CarStateBase):
     imu = fresh_values(cp, "IMU_01_10MS", 0x04A, 32, now)
     if imu is not None:
       ret.yawRate = math.radians(imu["IMU_YawRtVal"])
+    # Longitudinal specific force (m/s^2) for the smooth-stop grade rail; None while missing or stale.
+    self.imu_long_accel = imu["IMU_LongAccelVal"] * ACCELERATION_DUE_TO_GRAVITY if imu is not None else None
 
     ret.steeringRateDeg = cp.vl["STEERING_SENSORS"]["STEERING_RATE"]
 

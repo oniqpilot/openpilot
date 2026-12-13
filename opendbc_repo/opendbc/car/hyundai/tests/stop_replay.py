@@ -17,9 +17,11 @@ import os
 from types import SimpleNamespace
 
 from opendbc.can import CANPacker
+from opendbc.car import structs
 from opendbc.car.hyundai.hyundaicanfd import create_acc_control_scc2
 from opendbc.car.hyundai.stopping import CanfdStopping
 
+VisualAlert = structs.CarControl.HUDControl.VisualAlert
 DATA = os.path.join(os.path.dirname(__file__), "data", "recorded_stops_20261212.json.gz")
 
 
@@ -63,7 +65,7 @@ def replay(stop, configure=None):
   for i in range(len(stop["t"])):
     CS = frame_cs(stop, i)
     hud = SimpleNamespace(leadDistanceBars=2, leadVisible=bool(stop["leadStatus"][i]), signalStopObject=False,
-                          fcw=bool(stop["fcw"][i]))
+                          visualAlert=VisualAlert.fcw if stop["fcw"][i] else VisualAlert.none)
     jerk = SimpleNamespace(carrot_cruise=0, jerk_u=stop["rec_jerk_u"][i], jerk_l=stop["rec_jerk_l"][i])
     msg, value_last = create_acc_control_scc2(packer, can, bool(stop["enabled"][i]), value_last, stop["accel"][i],
                                               bool(stop["stopping"][i]), bool(stop["gas"][i]), 30.0, hud, jerk, CS,
