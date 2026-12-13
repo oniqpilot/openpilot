@@ -616,3 +616,67 @@ def test_the_header_carries_the_privacy_statement(tmp_path):
   header = read_lines(seg / FILENAME)[0]
   assert header["privacy"] == frame_log.PRIVACY
   assert "unredacted" in header["privacy"] and "uploader" in header["privacy"]
+
+
+def test_frames_offered_before_the_route_is_set_join_the_first_segment(tmp_path):
+  env = Env(tmp_path)  # CurrentRoute not set yet: startup
+  env.mono += 100_000_000
+  env.clock.now += 0.1
+  env.rec.offer(frame(env.mono))
+  first = env.mono
+  env.route()
+  seg = env.segment(0)
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  second = env.mono
+  env.rec.close()
+  frames = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"]
+  assert [f["mono"] for f in frames] == [first, second]  # the startup frame is not stranded
+
+
+def test_the_log_keeps_the_payload_a_v2_client_was_sent(tmp_path):
+  """A planner signal 999 ms old at the reader tick is dropped by the live payload serialized 1.5 ms later: the log
+  carries what the client got, not a tick-time body that still has it."""
+  import asyncio
+  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster, DiagnosticFrame, PlannerSignal
+  tick = time.monotonic_ns()
+  diag = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                         planner_signal=PlannerSignal(tick - 999_000_000, "red", False, None), tick_ns=tick, inputs={})
+  assert "plannerSignal" in frame_log.wire_json(diag, tick)  # tick-time serialization keeps it
+  env = Env(tmp_path, encode=frame_log.wire_json)
+  env.route()
+  seg = env.segment(0)
+  env.mono = tick
+  out = DiagnosticBroadcaster("t", env.rec)
+  sent = []
+
+  class WS:
+    async def send_str(self, text):
+      sent.append(text)
+
+  async def scenario():
+    out.v2.add(WS())
+    out.offer(diag, time.monotonic())
+    await asyncio.sleep(0)  # the sender task serializes now, after the tick
+    await asyncio.sleep(0)
+    await out.v2.close(0.5)
+  real = time.monotonic_ns
+  try:
+    time.monotonic_ns = lambda: tick + 1_500_000  # send time: 1.5 ms after the tick
+    asyncio.run(scenario())
+  finally:
+    time.monotonic_ns = real
+  assert sent and "plannerSignal" not in sent[0]  # the live payload omitted it at the cutoff
+  env.clock.now += 0.1
+  env.rec.step()
+  env.rec.close()
+  body = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"][0]["frame"]
+  assert "plannerSignal" not in body and body == json.loads(sent[0])
+
+
+def test_the_tap_ignores_frames_the_log_does_not_hold(tmp_path):
+  env = Env(tmp_path)
+  env.rec.sent(frame(123), "{}")
+  env.rec.sent(object(), "{}")
+  assert env.rec._sent == {}

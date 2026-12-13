@@ -17,15 +17,15 @@ cannot be read back at all, EIO, is left untouched and that segment is not recor
 loses at most the batch being written: every earlier zstd frame is complete and fsynced. Each frame is stamped at offer time with
 the route CurrentRoute held then, and the writer puts it in that route's folder only (the segment number is a hint; the
 route is never reassigned by a cache or a later lookup). A frame whose route has no folder yet, or whose folder is gone, is
-held up to PENDING_MAX and then dropped and counted ("drop"); it is never written under another route. "frame" is the v2 body at the reader's tick (v1 is the same body without
-plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: each new input
+held up to PENDING_MAX and then dropped and counted ("drop"); it is never written under another route. "frame" is the v2 body (v1 is the same body without
+plannerSignal / cameraCalibration / intent and with version 1; see Fidelity). "in" says what that frame was built from: each new input
 message's age at the tick ("src", microseconds: logMonoTime = mono - 1000 * age, the rlog join key), stale optional
 inputs, and the raw values the frame rounds or filters away (model lines' y, z and std, the x grid when it changes, every
-radar track, calibration, nav messages, the signal display packet, Params). Fidelity limit: the recorded body uses the
-reader tick's ages, while a live websocket client gets carStateAgeMs and the diagnostics stamped at send time, so a replay
-can differ from what a client saw by the delivery delay (a few ms, up to a send backlog): a diagnostic that ages past its
-limit (LIMITS_NS) in that window is shown in the replay but was omitted on the wire. Accepted: serializing at send time would
-put the JSON work back on the bridge's event loop; "in"."src" keeps each input's age so the difference can be seen.
+radar track, calibration, nav messages, the signal display packet, Params). Fidelity: when a v2 websocket client is connected, "frame" is the payload the bridge actually
+sent it for that tick (its first sender's: diagnostics aged and dropped at the real send time, carStateAgeMs with the send lag),
+taken from the sender with no extra serialization (Broadcaster.on_sent -> FrameRecorder.sent). With no v2 client (nothing was
+shown) it is built by the writer from the frame at the reader tick, ages as of that tick; a payload that reaches the
+recorder after its flush is not used (the tick-time body stands)."
 
 Privacy: frames carry GPS position and navigation text (maneuver text, destination names) unredacted, because the app draws
 them and a replay needs them. They stay on the device and on the NAS like rlog, which already holds GPS; the file is marked
@@ -492,6 +492,8 @@ class FrameRecorder:
     self.seq = 0
     self.dropped_total = 0
     self._queue: deque[Item] = deque()
+    self._wanted: set[int] = set()  # ticks of frames queued or held: only those payloads are kept from the websocket
+    self._sent: dict[int, str] = {}  # tick -> the v2 payload a client was actually sent
     self._drop_pending = 0
     self._last_tick: int | None = None
     self._pending: deque[Item] = deque()
@@ -523,9 +525,24 @@ class FrameRecorder:
         self.dropped_total += 1
         return
       self._queue.append((frame, tick, self.wall_ns(), self._drop_pending, self._stamp()))
+      self._wanted.add(tick)
       self._drop_pending = 0
     except Exception:
       self._done = True
+
+  def sent(self, frame: Any, text: str) -> None:
+    """The bridge's tap: the payload a v2 client was just sent for this frame (its diagnostics aged at the real send time,
+    carStateAgeMs with the send lag). The log keeps the first one, so a replay shows what the client was shown. Never raises."""
+    try:
+      tick = getattr(frame, "tick_ns", None)
+      if tick in self._wanted and tick not in self._sent:
+        self._sent[tick] = text
+    except Exception:
+      pass
+
+  def _forget(self, tick: int) -> None:
+    self._wanted.discard(tick)
+    self._sent.pop(tick, None)
 
   def _stamp(self) -> Stamp | None:
     """The route this frame is offered in, fixed here for good: no cache or later lookup can move the frame to another
@@ -636,14 +653,19 @@ class FrameRecorder:
   def _groups(self, items: list[Item]) -> tuple[list[tuple[Segment, list[Item]]], list[Item]]:
     """Consecutive frames of one segment, in order, and the frames that cannot be placed yet. A frame goes to the folder of
     the route it was stamped with, never to another route's: a frame whose route has no folder yet (or whose stamped folder
-    is gone) is held, and dropped and counted if the hold overflows. A frame with no stamp follows the open file."""
+    is gone) is held, and dropped and counted if the hold overflows. A frame offered before any route was set (no stamp,
+    claims no route) follows the open file, or else joins the next frame that finds its folder: the first segment of the drive."""
     groups: list[tuple[Segment, list[Item]]] = []
     held: list[Item] = []
+    floating: list[Item] = []
     newest: dict[str, int | None] = {}
     for item in items:
       stamp = item[4]
       if stamp is None:
-        key = (*self._file.key, self._file.path.parent) if self._file is not None else None
+        if self._file is None:
+          floating.append(item)
+          continue
+        key: Segment | None = (*self._file.key, self._file.path.parent)
       else:
         route, n = stamp
         if n is None:
@@ -653,11 +675,15 @@ class FrameRecorder:
         path = self.root / f"{route}--{n}"
         key = (route, n, path) if n is not None and path.is_dir() else None
       if key is None:
-        held.append(item)
+        held.extend([*floating, item])
+        floating = []
       elif groups and groups[-1][0][:2] == key[:2]:
-        groups[-1][1].append(item)
+        groups[-1][1].extend([*floating, item])
+        floating = []
       else:
-        groups.append((key, [item]))
+        groups.append((key, [*floating, item]))
+        floating = []
+    held.extend(floating)
     return groups, held
 
   def _hold(self, items: list[Item]) -> None:
@@ -665,7 +691,8 @@ class FrameRecorder:
     for item in items:
       self._pending.append(item)
       if len(self._pending) > self.pending_max:
-        _, _, _, lost, _ = self._pending.popleft()
+        _, lost_tick, _, lost, _ = self._pending.popleft()
+        self._forget(lost_tick)
         frame, tick, wall, drop, key = self._pending[0]
         self._pending[0] = (frame, tick, wall, drop + lost + 1, key)
         self.dropped_total += 1
@@ -719,7 +746,8 @@ class FrameRecorder:
     assert self._file is not None
     lines = []
     for frame, tick, wall, drop, _ in items:
-      body = self.encode(frame, tick)
+      body = self._sent.pop(tick, None) or self.encode(frame, tick)  # a client's actual payload when one was sent
+      self._wanted.discard(tick)
       inputs = getattr(frame, "inputs", None)
       extra = json.dumps(self._inputs.record(inputs), separators=(",", ":"), allow_nan=False) if inputs else "{}"
       lines.append(f'{{"k":"frame","seq":{self.seq},"mono":{tick},"wall":{wall},"drop":{drop},"frame":{body},"in":{extra}}}')
