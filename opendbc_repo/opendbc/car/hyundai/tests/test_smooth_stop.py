@@ -328,10 +328,10 @@ def test_car_controller_reads_smooth_stop_setting(monkeypatch):
   make_car_controller(monkeypatch, canfd=False).refresh_smooth_stop(SimpleNamespace(get_bool=lambda key: True))
 
 
-def test_param_registered_default_off():
+def test_param_registered_default_on():
   from pathlib import Path
   header = (Path(__file__).resolve().parents[5] / "openpilot" / "common" / "params_keys.h").read_text()
-  assert '{"SmoothStop", {PERSISTENT, BOOL, "0"}}' in header
+  assert '{"SmoothStop", {PERSISTENT, BOOL, "1"}}' in header  # on by default (user decision 12/13)
 
 
 def baseline():
@@ -344,7 +344,8 @@ def test_setting_off_reproduces_recorded_stops_bit_for_bit():
   stops = load_stops()
   assert len(stops) == len(expected) == 24
   for stop in stops:
-    frames, _ = replay(stop)
+    # SmoothStop=0, set explicitly as the car controller does from the param (the param defaults to on).
+    frames, _ = replay(stop, configure=lambda c: setattr(c, "smooth_enabled", False))
     key = f"{stop['route']}-{stop['seg']}-{stop['t_in_seg']}"
     assert hashlib.sha256(b"".join(frames)).hexdigest() == expected[key]["sha256"], key
 
@@ -535,3 +536,38 @@ def test_glide_starts_from_the_packed_previous_value(camera):
   assert values["StopReq"] == 0 and controller.phase == StopPhase.glide
   step_up = values["aReqValue"] - wire_value(previous)
   assert -SMOOTH_APPLY_JERK * DT - 1e-9 <= step_up <= SMOOTH_RELEASE_JERK * DT + 1e-9
+
+
+# --- user decision 12/13: on by default, and each stop says which path ran ---
+
+def test_each_stop_logs_its_path_and_reason_for_the_drive_review():
+  """carlog -> cloudlog -> rlog logMessage: event carrot_stopping, reason (smooth_glide, smooth_handoff,
+  smooth_fallback_<rail>, smooth_blocked_<rail>, entry_speed when off) and smooth (the latched setting)."""
+  import logging
+  from opendbc.car.carlog import carlog
+
+  class Records(logging.Handler):
+    def __init__(self):
+      super().__init__()
+      self.events = []
+
+    def emit(self, record):
+      if isinstance(record.msg, dict) and record.msg.get("event") == "carrot_stopping":
+        self.events.append(record.msg)
+
+  records = Records()
+  carlog.addHandler(records)
+  try:
+    controller, values = gliding(True)
+    cs = scc_cs(0.58)
+    cs.radarState = None
+    send(True, controller, cs, accel=-0.5, previous_value=values["aReqValue"])
+    off = CanfdStopping()
+    send(True, off, scc_cs(0.6), accel=-0.5, previous_value=-0.45)
+  finally:
+    carlog.removeHandler(records)
+  assert [(e["phase"], e["reason"], e["smooth"]) for e in records.events] == [
+    ("glide", "smooth_glide", True),
+    ("request", "smooth_fallback_no_inputs", True),
+    ("request", "stop_requested", False),
+  ]

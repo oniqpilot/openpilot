@@ -3,7 +3,7 @@
 Thresholds below are experimental, not OEM acceptance conditions. This controller
 cannot guarantee stopping; ECU response must be measured on the vehicle.
 
-Smooth stop (Params SmoothStop, default off until the car A/B): below ENTRY_SPEED the old sequence
+Smooth stop (Params SmoothStop, default on; 0 restores the old sequence exactly): below ENTRY_SPEED the old sequence
 raises StopReq with zero aReq and lets the ESC finish the stop. The 2026-12-12
 Ioniq 9 logs show the ESC then ends every stop (openpilot 25/25, stock SCC 14/14)
 with 0.35-0.46 m/s^2 still applied and an IMU jerk of 7-10 m/s^3 at standstill,

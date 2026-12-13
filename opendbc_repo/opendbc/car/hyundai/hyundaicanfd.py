@@ -97,7 +97,7 @@ def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, 
 
   if controller.phase != previous_phase:
     carlog.warning({"event": "carrot_stopping", "from": str(previous_phase), "phase": str(controller.phase),
-                    "reason": controller.reason, "speed": speed, "aEgo": CS.out.aEgo,
+                    "reason": controller.reason, "smooth": controller.smooth_episode, "speed": speed, "aEgo": CS.out.aEgo,
                     "held": CS.canfdSccHoldActive,
                     "soft_hold": soft_hold,
                     "StopReq": values["StopReq"], "aReqRaw": values["aReqRaw"], "aReqValue": values["aReqValue"]})
