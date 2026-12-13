@@ -35,7 +35,8 @@ class Broadcaster:
         self.token = token
         self._slots: dict[object, asyncio.Queue[tuple[SceneFrame, float]]] = {}
         self._senders: dict[object, asyncio.Task[None]] = {}
-        self.on_sent: Callable[[SceneFrame, str], None] | None = None  # sees each serialized payload (the frame log's tap)
+        self.on_sent: Callable[[SceneFrame, str], None] | None = None  # sees each serialized payload just before it is sent (the frame log's tap)
+        self.on_unsent: Callable[[SceneFrame, str], None] | None = None  # that payload's send failed: the tap takes it back
 
     @property
     def count(self) -> int:
@@ -62,18 +63,28 @@ class Broadcaster:
                     late_ms = math.ceil(max(0.0, time.monotonic() - scheduled_at) * 1000)
                     frame = replace(frame, carStateAgeMs=frame.carStateAgeMs + late_ms)
                 text = frame.to_json()
-                await ws.send_str(text)
-                if self.on_sent is not None:  # only a payload that was really sent: a failed send tells the log nothing
-                    try:
-                        self.on_sent(frame, text)
-                    except Exception:
-                        self.on_sent = None  # a tap that fails never touches the client's stream
+                # The body is decided here, before send_str can suspend on a backpressured peer: the client may read the frame
+                # while the drain is still pending, and the log must already hold what it read. A send that then fails is taken back.
+                self._tap("on_sent", frame, text)
+                try:
+                    await ws.send_str(text)
+                except BaseException:
+                    self._tap("on_unsent", frame, text)
+                    raise
             except (ConnectionResetError, RuntimeError):
                 self._slots.pop(ws, None)
                 self._senders.pop(ws, None)
                 return
             finally:
                 slot.task_done()
+
+    def _tap(self, name: str, frame: SceneFrame, text: str) -> None:
+        fn = getattr(self, name)
+        if fn is not None:
+            try:
+                fn(frame, text)
+            except Exception:
+                setattr(self, name, None)  # a tap that fails never touches the client's stream
 
     async def send(self, frame: SceneFrame, scheduled_at: float) -> None:
         self.offer(frame, scheduled_at)

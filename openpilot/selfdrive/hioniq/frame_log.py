@@ -420,6 +420,11 @@ class _WirePayloads:
   def release(self, tick: int) -> None:
     self.take(tick)
 
+  def retract(self, tick: Any, text: str) -> None:
+    with self._lock:
+      if self._by_tick.get(tick) == text:  # still the payload that failed to send: the tick is open for the next peer
+        self._by_tick[tick] = None
+
   def __len__(self) -> int:
     return len(self._by_tick)
 
@@ -566,6 +571,13 @@ class FrameRecorder:
     except Exception:
       pass
 
+  def unsent(self, frame: Any, text: str) -> None:
+    """The bridge's tap: the send of that payload failed, so no client was shown it. Never raises."""
+    try:
+      self._wire.retract(getattr(frame, "tick_ns", None), text)
+    except Exception:
+      pass
+
   def _stamp(self) -> Stamp | None:
     """The route this frame is offered in, fixed here for good: no cache or later lookup can move the frame to another
     route. The segment number is only a hint (the cache may lag by up to check_s); None when the route's folder did not
@@ -645,6 +657,9 @@ class FrameRecorder:
     groups, held = self._groups(items)
     self._hold(held)
     for key, group in groups:
+      if self._done:  # a guard (disk, cpu) stopped recording earlier in this pass: nothing opens or writes again
+        self._release(group)
+        continue
       if self._file is not None and self._file.key != key[:2]:
         self._close_file("segment")
       if self._file is None:

@@ -413,7 +413,8 @@ class DiagnosticBroadcaster(Broadcaster):
     super().__init__(token)
     self.v2 = Broadcaster(token)
     self.recorder = recorder
-    self.v2.on_sent = getattr(recorder, "sent", None)  # the log keeps the payload a v2 client was actually sent
+    self.v2.on_sent = getattr(recorder, "sent", None)  # the log keeps the payload a v2 client is sent, decided before the send
+    self.v2.on_unsent = getattr(recorder, "unsent", None)  # ... and gives it up if that send fails
 
   @property
   def count(self) -> int:

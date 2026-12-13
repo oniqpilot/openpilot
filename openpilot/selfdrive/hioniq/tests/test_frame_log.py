@@ -733,3 +733,64 @@ def test_a_payload_arriving_while_the_writer_encodes_is_not_kept(tmp_path):
   frames = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"]
   assert frames and all("t" in f["frame"] for f in frames)  # the tick-time body, whole
   assert len(env.rec._wire) == 0
+
+
+def test_a_backpressured_peer_that_read_the_frame_decides_the_logged_body(tmp_path):
+  """send_str can stay suspended on a slow socket after the client has read the frame: the log is flushed in that window."""
+  import asyncio
+  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster, DiagnosticFrame, PlannerSignal
+  tick = time.monotonic_ns()
+  diag = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                         planner_signal=PlannerSignal(tick - 999_000_000, "red", False, None), tick_ns=tick, inputs={})
+  env = Env(tmp_path, encode=frame_log.wire_json)
+  env.route()
+  seg = env.segment(0)
+  env.mono = tick
+  out = DiagnosticBroadcaster("t", env.rec)
+  seen = []
+
+  class Slow:
+    async def send_str(self, text):
+      seen.append(text)  # the client reads it now ...
+      await asyncio.sleep(0.2)  # ... while the drain of the socket backlog keeps send_str suspended
+
+  async def scenario():
+    out.v2.add(Slow())
+    out.offer(diag, time.monotonic())
+    await asyncio.sleep(0.05)
+    assert seen
+    env.clock.now += 0.1
+    env.rec.step()  # the writer flushes inside that window
+    await out.v2.close(1.0)
+  real = time.monotonic_ns
+  try:
+    time.monotonic_ns = lambda: tick + 1_500_000
+    asyncio.run(scenario())
+  finally:
+    time.monotonic_ns = real
+  env.rec.close()
+  body = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"][0]["frame"]
+  assert "plannerSignal" not in seen[0] and body == json.loads(seen[0])
+
+
+def test_the_disk_guard_stopping_the_writer_is_not_undone_by_a_later_group(tmp_path):
+  calls = []
+
+  def free(_):
+    calls.append(1)
+    return 0 if len(calls) == 1 else 100 * 1024 ** 3  # full at the first group's check, space freed by the second's
+
+  env = Env(tmp_path, free_bytes=free)
+  env.route()
+  seg0 = env.segment(0)
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))  # stamped for segment 0
+  seg1 = env.segment(1)
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))  # stamped for segment 1: a second group in the same pass
+  env.rec.step()
+  assert env.rec.state == "disk" and env.rec._done
+  assert not (seg0 / FILENAME).exists() and not (seg1 / FILENAME).exists()
+  assert env.rec._file is None and len(env.rec._wire) == 0
