@@ -55,6 +55,7 @@ SMOOTH_LEAD_REVERSE = -0.3  # m/s; a lead moving back towards us => fallback
 SMOOTH_MAX_GRADE = 0.6  # m/s^2 (about 3.5 deg) |IMU long accel - aEgo| at glide entry, else no glide
 SMOOTH_GRADE_TAU = 0.5  # s; low-pass of the grade estimate
 AREQ_RESOLUTION = 0.01  # m/s^2; SCC_CONTROL aReqValue scale, the smallest step the glide can put on the wire
+AREQ_OFFSET = -10.23  # m/s^2; SCC_CONTROL aReqValue offset (hyundai_canfd_generated.dbc)
 
 
 def preview_speed(speed: float, decel: float) -> float:
@@ -71,8 +72,10 @@ def smooth_gain(speed: float, accel: float) -> float:
 
 
 def packed(value: float) -> float:
-  """aReqValue as the CAN packer puts it on the wire (round half up to AREQ_RESOLUTION)."""
-  return round(math.floor(value / AREQ_RESOLUTION + 0.5) * AREQ_RESOLUTION, 2)
+  """aReqValue as the CAN packer puts it on the wire: the packer's raw = floor((value - offset) / scale + 0.5),
+  decoded back as raw * scale + offset. The offset matters: -0.585 packs to -0.59, not -0.58."""
+  raw = math.floor((value - AREQ_OFFSET) / AREQ_RESOLUTION + 0.5)
+  return round(raw * AREQ_RESOLUTION + AREQ_OFFSET, 2)
 
 
 def toward_wire(target: float, last_wire: float) -> float:

@@ -504,3 +504,34 @@ def test_carstate_decodes_a_fresh_imu_long_accel_and_drops_it_when_stale():
     p.update([later, []])
   car_state.update_canfd(parsers)
   assert car_state.imu_long_accel is None
+
+
+# --- review r2: the glide ramp starts from exactly what the packer sent ---
+
+def wire_value(value):
+  """aReqValue after the real CAN packer and parser."""
+  from opendbc.can import CANPacker, CANParser
+  msg = CANPacker("hyundai_canfd_generated").make_can_msg("SCC_CONTROL", 0, {"aReqValue": value})
+  parser = CANParser("hyundai_canfd_generated", [("SCC_CONTROL", 50)], 0)
+  parser.update([1_000_000_000, [(msg[0], msg[1], 0)]])
+  return parser.vl["SCC_CONTROL"]["aReqValue"]
+
+
+def test_packed_matches_the_can_packer_including_the_signal_offset():
+  from opendbc.car.hyundai.stopping import packed
+  for value in np.round(np.arange(-2.0, 0.0005, 0.0005), 4):
+    assert packed(float(value)) == pytest.approx(wire_value(float(value)), abs=1e-9), value
+
+
+@pytest.mark.parametrize("camera", [True, False])
+def test_glide_starts_from_the_packed_previous_value(camera):
+  previous = -0.585  # packs to -0.59 (offset -10.23), not -0.58
+  assert wire_value(previous) == pytest.approx(-0.59)
+  controller = CanfdStopping()
+  controller.smooth_enabled = True
+  for _ in range(30):
+    controller.observe_grade(-0.5, -0.4)
+  values = send(camera, controller, scc_cs(0.65), accel=-0.5, previous_value=previous)
+  assert values["StopReq"] == 0 and controller.phase == StopPhase.glide
+  step_up = values["aReqValue"] - wire_value(previous)
+  assert -SMOOTH_APPLY_JERK * DT - 1e-9 <= step_up <= SMOOTH_RELEASE_JERK * DT + 1e-9
