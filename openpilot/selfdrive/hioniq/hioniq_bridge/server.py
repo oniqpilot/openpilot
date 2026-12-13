@@ -12,7 +12,7 @@ import logging
 import math
 import random
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 
 from aiohttp import WSMsgType, web
@@ -35,6 +35,7 @@ class Broadcaster:
         self.token = token
         self._slots: dict[object, asyncio.Queue[tuple[SceneFrame, float]]] = {}
         self._senders: dict[object, asyncio.Task[None]] = {}
+        self.on_sent: Callable[[SceneFrame, str], None] | None = None  # sees each payload after its send_str completed (the frame log's tap)
 
     @property
     def count(self) -> int:
@@ -60,13 +61,22 @@ class Broadcaster:
                     # compares it with its own clock, while laneLineAgeMs stays on the frame's t clock.
                     late_ms = math.ceil(max(0.0, time.monotonic() - scheduled_at) * 1000)
                     frame = replace(frame, carStateAgeMs=frame.carStateAgeMs + late_ms)
-                await ws.send_str(frame.to_json())
+                text = frame.to_json()
+                await ws.send_str(text)
+                self._tap(frame, text)  # only a send that completed reaches the log; a failed peer neither writes nor erases anything
             except (ConnectionResetError, RuntimeError):
                 self._slots.pop(ws, None)
                 self._senders.pop(ws, None)
                 return
             finally:
                 slot.task_done()
+
+    def _tap(self, frame: SceneFrame, text: str) -> None:
+        if self.on_sent is not None:
+            try:
+                self.on_sent(frame, text)
+            except Exception:
+                self.on_sent = None  # a tap that fails never touches the client's stream
 
     async def send(self, frame: SceneFrame, scheduled_at: float) -> None:
         self.offer(frame, scheduled_at)

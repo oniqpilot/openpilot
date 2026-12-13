@@ -479,6 +479,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
     {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},
+    {"HioniqFrameLog", {PERSISTENT, BOOL, "1"}},  // every frame the bridge sends, beside the segment logs (selfdrive/hioniq/frame_log.py)
     {"WebRoadCameraPairing", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"WebRoadCameraPairingFailures", {CLEAR_ON_MANAGER_START | DONT_LOG, JSON}},
     {"IonpilotWebTerminalAllowed", {CLEAR_ON_MANAGER_START, BOOL, "0"}},  // device screen only; off after every boot

@@ -3,6 +3,7 @@ import random
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -646,3 +647,91 @@ def test_default_shared_bus_subscribes_to_and_reads_diagnostics(monkeypatch):
   monkeypatch.setattr(live, "_cereal", lambda: (None, messaging))
   bus = bridged.SharedBus()("127.0.0.1")
   assert bus.receive() == list(messages.values())
+
+
+# --- the frame log
+
+
+def test_without_wifi_a_recorder_keeps_a_socketless_session():
+  """With the frame log on, no wlan0 address still reads the bus (host None: nothing listens); an address replaces it."""
+  rig = Rig(addr=None)
+  rig.bridge.recorder = SimpleNamespace(cpu_s=0.0)
+  rig.step()
+  assert rig.log == [("start", None)] and rig.status()["state"] == "no_wifi"
+  rig.step(bridged.CHECK_S)
+  assert rig.log == [("start", None)]  # kept, not rebuilt every check
+  rig.addr = "10.0.0.5"
+  rig.step(bridged.CHECK_S)
+  assert rig.log == [("start", None), ("stop", None), ("start", "10.0.0.5")] and rig.status()["state"] == "serving"
+  rig.addr = None
+  rig.step(bridged.CHECK_S)
+  assert rig.log[-2:] == [("stop", "10.0.0.5"), ("start", None)]
+
+
+def test_without_wifi_the_real_startup_still_feeds_the_recorder(tmp_path):
+  """The real Bridge + Session path with no wlan0 address and no fake session: the reader task must run, or no frame ever
+  reaches the recorder (a drive without Wi-Fi is not recorded)."""
+  import json
+  from dataclasses import dataclass
+
+  import zstandard
+
+  from openpilot.selfdrive.hioniq.frame_log import FILENAME, FrameRecorder
+
+  @dataclass(frozen=True)
+  class Tick:
+    tick_ns: int
+    stream: int | None = None
+    inputs: None = None
+
+  class Frames:
+    def __init__(self) -> None:
+      self._stop = threading.Event()
+
+    def ticks(self):
+      for i in range(1, 11):
+        yield Tick(i * 100_000_000, 0), i * 100_000_000
+      while not self._stop.wait(0.02):
+        pass
+
+    def stop(self) -> None:
+      self._stop.set()
+
+  route = "0000002a--0123456789"
+  (tmp_path / "params").mkdir()
+  (tmp_path / "params" / "CurrentRoute").write_text(route)
+  (tmp_path / "realdata" / f"{route}--0").mkdir(parents=True)
+  recorder = FrameRecorder(tmp_path / "params", root=tmp_path / "realdata", meta=lambda: {}, encode=lambda f, t: json.dumps({"t": t}))
+  clock = FakeClock()
+  bridge = Bridge(FakeParams(), "tok", lookup=lambda _: None, clock=clock, cpu_clock=lambda: 0.0, recorder=recorder,
+                  session=lambda host, port, token: bridged.Session(host, port, token, Frames(), recorder=recorder))
+
+  async def scenario():
+    await bridge.step()
+    assert bridge.session is not None and bridge.session.host is None
+    for _ in range(100):
+      if recorder._queue:
+        break
+      await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
+    await bridge.session.stop()
+
+  asyncio.run(scenario())
+  recorder.step()
+  recorder.close()
+  data = (tmp_path / "realdata" / f"{route}--0" / FILENAME).read_bytes()
+  text = zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True).read().decode()
+  assert text.count('"k":"frame"') == 10  # all ten ticks of the real reader reached the file
+
+
+def test_without_a_recorder_no_wifi_means_no_session():
+  rig = Rig(addr=None)
+  rig.step()
+  assert rig.log == [] and rig.status()["state"] == "no_wifi"
+
+
+def test_the_recorder_cpu_is_not_the_bridge_cpu():
+  cpu = [10.0]
+  recorder = SimpleNamespace(cpu_s=4.0)
+  bridge = Bridge(FakeParams(), "tok", lookup=lambda _: None, cpu_clock=lambda: cpu[0], session=lambda *a: None, recorder=recorder)
+  assert bridge.cpu_clock() == 6.0

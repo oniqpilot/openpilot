@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -225,13 +225,20 @@ class Diagnostics:
     self._signal_mode = 0
     self._signal_mode_read_at: int | None = None
     self.display = DisplayColour(display_path)
+    # The newest message of every service this process drained (for `can`, the newest batch), for the frame log
+    # (frame_log.py): which inputs each frame was built from. References only; nothing is copied or parsed here.
+    self.latest: dict[str, Any] = {}
 
   def receive(self) -> list[Any]:
     scene_events = []
     events = self.bus.receive()
     now_ns = time.monotonic_ns()
+    latest = self.latest
     for event in events:
       service = event.which()
+      held = latest.get(service)
+      if held is None or held.logMonoTime <= event.logMonoTime:
+        latest[service] = event
       if service in SAMPLED and 0 < event.logMonoTime <= now_ns:
         self.samples[service] = event
       if service not in SERVICES:
@@ -334,6 +341,12 @@ class Diagnostics:
     gap, adjust = self.stop_params(tick_ns)
     return Intent(event.logMonoTime, stop, reason, self._control(tick_ns), gap, adjust, slowdown)
 
+  def inputs(self, tick_ns: int) -> dict[str, Any]:
+    """What this tick's frame was built from, for the frame log: the newest message per service (references), the
+    detector's display packet as last read, and the Params values read from files. Cheap: one dict copy."""
+    return {"tick_ns": tick_ns, "events": dict(self.latest), "display": self.display._raw,
+            "params": {"signalMode": self._signal_mode, "stopGapM": self._stop_params[0], "stopAdjustM": self._stop_params[1]}}
+
   def calibration(self, tick_ns: int) -> CameraCalibration | None:
     event = self.samples.get("liveCalibration")
     if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
@@ -351,14 +364,18 @@ class DiagnosticFrame(SceneFrame):
   camera_calibration: CameraCalibration | None = None
   intent: Intent | None = None
   protocol: int = 1
+  # For the frame log only, never on the wire: the reader's tick (monotonic ns) and Diagnostics.inputs at that tick.
+  tick_ns: int | None = field(default=None, compare=False)
+  inputs: Any = field(default=None, compare=False, repr=False)
 
-  def to_json(self) -> str:
-    base = SceneFrame(**{field.name: getattr(self, field.name) for field in fields(SceneFrame)}).to_json()
+  def to_json(self, now_ns: int | None = None) -> str:
+    """The wire body; the diagnostics' ages are measured at now_ns (default: now, the send time)."""
+    base = SceneFrame(**{f.name: getattr(self, f.name) for f in fields(SceneFrame)}).to_json()
     if self.protocol == 1:
       return base
     body = json.loads(base)
     body["version"] = 2
-    now = time.monotonic_ns()
+    now = time.monotonic_ns() if now_ns is None else now_ns
     for key, diagnostic in (("plannerSignal", self.planner_signal), ("cameraCalibration", self.camera_calibration),
                             ("intent", self.intent)):
       if diagnostic is not None and (value := diagnostic.to_wire(now)) is not None:
@@ -379,25 +396,32 @@ class DiagnosticSource(LiveSource):
   def ticks(self):
     for frame, tick_ns in super().ticks():
       yield DiagnosticFrame(
-        **{field.name: getattr(frame, field.name) for field in fields(SceneFrame)},
+        **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
         intent=self.diagnostics.intent(tick_ns),
+        tick_ns=tick_ns,
+        inputs=self.diagnostics.inputs(tick_ns),
       ), tick_ns
 
 
 class DiagnosticBroadcaster(Broadcaster):
-  """Use the existing latest-frame queue independently for each wire version."""
+  """Use the existing latest-frame queue independently for each wire version. Every frame also goes to the recorder
+  (frame_log.FrameRecorder), whether or not a client is connected; its offer never blocks or raises."""
 
-  def __init__(self, token: str):
+  def __init__(self, token: str, recorder: Any = None):
     super().__init__(token)
     self.v2 = Broadcaster(token)
+    self.recorder = recorder
+    self.v2.on_sent = getattr(recorder, "sent", None)  # the log keeps the payload of the first v2 send that completed
 
   @property
   def count(self) -> int:
     return super().count + self.v2.count
 
   def offer(self, frame: SceneFrame, scheduled_at: float) -> None:
+    if self.recorder is not None:
+      self.recorder.offer(frame)
     super().offer(frame, scheduled_at)
     if isinstance(frame, DiagnosticFrame) and self.v2.count:
       self.v2.offer(replace(frame, protocol=2), scheduled_at)
