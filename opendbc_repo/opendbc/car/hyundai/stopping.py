@@ -10,7 +10,11 @@ with 0.35-0.46 m/s^2 still applied and an IMU jerk of 7-10 m/s^3 at standstill,
 whatever deceleration it was handed. The glide phase instead keeps StopReq off,
 lowers the requested deceleration with speed so that only SMOOTH_END_DECEL is
 left at standstill, and raises StopReq (zero aReq, then the unchanged held logic)
-once the car reports standstill. Any rail below falls back, for the rest of the
+only after the car has settled: vEgo at STOP_SPEED, or SMOOTH_SETTLE_TIME spent at or
+below SMOOTH_HANDOFF_SPEED. In the gentle human stops of 12/12 the IMU shows the car
+coming to rest 0.2-0.3 s after vEgo crosses 0.10 m/s, at vEgo 0.06-0.07, so handing
+over at 0.10 m/s (or at carState.standstill, which is wheel speed <= 0.104 m/s) would
+give the ESC the last few centimetres and its end-of-stop bite. Any rail below falls back, for the rest of the
 episode, to the unchanged StopReq sequence. The ESC response to a small aReq down
 to standstill and to a StopReq raised at standstill is unverified on the car.
 """
@@ -35,7 +39,8 @@ SMOOTH_GAIN_MIN = 0.3  # 1/s; also used when entry braking is already below SMOO
 SMOOTH_GAIN_MAX = 0.6  # 1/s; strong entries release towards the profile at SMOOTH_RELEASE_JERK
 SMOOTH_APPLY_JERK = 0.3  # m/s^3; the glide never adds braking faster than this
 SMOOTH_RELEASE_JERK = 1.0  # m/s^3; the glide never releases braking faster than this (strong entries near a lead)
-SMOOTH_HANDOFF_SPEED = 0.10  # m/s; vEgo at which the 12/12 IMU shows the car physically stopping
+SMOOTH_HANDOFF_SPEED = 0.10  # m/s; below this the glide only waits for the car to settle (and never starts)
+SMOOTH_SETTLE_TIME = 0.5  # s at or below SMOOTH_HANDOFF_SPEED; gentle 12/12 stops come to rest 0.2-0.3 s after it
 SMOOTH_MAX_TIME = 5.0  # s; predicted glides last 1.1-2.8 s on 12/12, under 4 s from 0.7 m/s at any entry; then fall back
 SMOOTH_STALL_SPEED = 0.20  # m/s
 SMOOTH_STALL_DECEL = 0.05  # m/s^2; above SMOOTH_STALL_SPEED, weaker than this for SMOOTH_STALL_TIME => fallback
@@ -146,6 +151,7 @@ class CanfdStopping:
     self.glide_time = 0.0
     self.glide_min_speed = 0.0
     self.stall_time = 0.0
+    self.settle_time = 0.0
 
   def enter(self, phase: StopPhase, reason: str):
     self.phase = phase
@@ -189,7 +195,9 @@ class CanfdStopping:
     if reason is not None:
       self.enter(StopPhase.request, f"smooth_fallback_{reason}")
       return None
-    if smooth.standstill or speed <= SMOOTH_HANDOFF_SPEED:
+    settling = smooth.standstill or speed <= SMOOTH_HANDOFF_SPEED
+    self.settle_time = self.settle_time + DT if settling else 0.0
+    if speed <= STOP_SPEED or self.settle_time >= SMOOTH_SETTLE_TIME:
       self.enter(StopPhase.request, "smooth_handoff")
       return None
 
@@ -249,6 +257,6 @@ class CanfdStopping:
       self.reason = f"smooth_blocked_{reason}"
       return
     self.glide_gain = gain
-    self.glide_time = self.stall_time = 0.0
+    self.glide_time = self.stall_time = self.settle_time = 0.0
     self.glide_min_speed = speed
     self.enter(StopPhase.glide, "smooth_glide")

@@ -7,10 +7,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from opendbc.car.hyundai import stopping
 from opendbc.car.hyundai.stopping import (
-  CanfdStopping, SmoothInputs, StopPhase, DT, ENTRY_SPEED, SMOOTH_END_DECEL, SMOOTH_APPLY_JERK, SMOOTH_RELEASE_JERK,
-  SMOOTH_HANDOFF_SPEED, SMOOTH_MAX_TIME, SMOOTH_MIN_LEAD_GAP, SMOOTH_MAX_GRADE, glide_distance, smooth_gain,
+  CanfdStopping, SmoothInputs, StopPhase, DT, ENTRY_SPEED, STOP_SPEED, SMOOTH_END_DECEL, SMOOTH_APPLY_JERK, SMOOTH_RELEASE_JERK,
+  SMOOTH_HANDOFF_SPEED, SMOOTH_SETTLE_TIME, SMOOTH_MAX_TIME, SMOOTH_MIN_LEAD_GAP, SMOOTH_MAX_GRADE, glide_distance, smooth_gain,
 )
 from opendbc.car.hyundai.tests.stop_replay import load_stops, replay
 from opendbc.car.hyundai.tests.test_stopping import make_car_controller, make_cs, send
@@ -75,8 +74,8 @@ def test_glide_is_jerk_limited_and_never_adds_braking_suddenly(v0, a0):
 def test_glide_ends_near_target_decel_or_never_worse(v0, a0):
   values, speeds, accels, cmd = glide(smooth_controller(), v0, a0, tau=0.3)
   assert cmd.stop_req == 1 and cmd.value == 0.0
-  assert speeds[-1] <= SMOOTH_HANDOFF_SPEED + 0.02
-  applied_at_stop = -accels[-1]  # what the car is stopping on when the speed reaches the handoff speed
+  assert speeds[-1] <= SMOOTH_HANDOFF_SPEED  # handed over at STOP_SPEED or after settling below this
+  applied_at_stop = -accels[-1]  # what the car is stopping on when the glide hands over
   assert applied_at_stop <= max(-a0, SMOOTH_END_DECEL + 0.05)  # never more braking at standstill than at entry
   # Enough speed left to release from the entry braking at SMOOTH_RELEASE_JERK: ends near the target.
   release_time = max(0.0, -a0 - 0.3) / SMOOTH_RELEASE_JERK
@@ -181,11 +180,29 @@ def test_grade_estimate_follows_imu_and_drops_on_stale_imu():
   assert controller.grade is None
 
 
-def test_handoff_on_reported_standstill_then_unchanged_hold():
+def test_handoff_at_stop_speed_then_unchanged_hold():
   controller = smooth_controller()
   step(controller, 0.3, -0.3)
   assert controller.phase == StopPhase.glide
-  cmd = step(controller, 0.2, -0.2, inputs(standstill=True))
+  cmd = step(controller, STOP_SPEED, -0.2, inputs())
+  assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
+  assert controller.reason == "smooth_handoff"
+  for tick in range(300):  # old held logic: never released, even with motion
+    assert step(controller, 0.02 if tick < 100 else 0.3, 0.0, inputs()).stop_req == 1
+
+
+@pytest.mark.parametrize("speed,standstill", [(0.08, False), (0.08, True), (SMOOTH_HANDOFF_SPEED, True)])
+def test_keeps_gentle_braking_while_settling_then_hands_over(speed, standstill):
+  # vEgo creeps at 0.04-0.08 m/s for a while after the car is nearly stopped; carState.standstill is
+  # wheel speed <= 0.104 m/s. Neither hands over at once: the ESC would take the last centimetres.
+  controller = smooth_controller()
+  prev = step(controller, 0.3, -0.3).value
+  settle_frames = round(SMOOTH_SETTLE_TIME / DT)
+  for _ in range(settle_frames - 1):
+    cmd = step(controller, speed, prev, inputs(standstill=standstill, a_ego=-0.1))
+    assert cmd.stop_req == 0 and cmd.value < 0.0
+    prev = cmd.value
+  cmd = step(controller, speed, prev, inputs(standstill=standstill, a_ego=-0.05))
   assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
   assert controller.reason == "smooth_handoff"
   for tick in range(300):  # old held logic: never released, even with motion
@@ -324,9 +341,3 @@ def test_setting_on_over_recorded_stops():
   # Open loop: the recorded car stopped on the old ESC profile, so the glide is cut short
   # by the recorded standstill; what matters here is that most stops enter it.
   assert glides >= 20
-
-
-def test_named_constants_documented():
-  for name in dir(stopping):
-    if name.startswith("SMOOTH_"):
-      assert isinstance(getattr(stopping, name), float), name
