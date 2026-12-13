@@ -372,6 +372,7 @@
               "params": [
                 "StopDistanceCarrot",
                 "StoppingAccel",
+                "SmoothStop",
                 "VEgoStopping",
                 "AChangeCostStarting"
               ]
@@ -4255,6 +4256,24 @@
       "max": -50,
       "default": -50,
       "unit": 10
+    },
+    {
+      "group": "주행튜닝",
+      "name": "SmoothStop",
+      "title": "부드러운 정지",
+      "descr": "기본 켜짐. 정지의 마지막 순간(약 2.5km/h 이하)을 살짝 밟듯 부드럽게 멈춥니다. 비상 제동 기능이 아닙니다.\n현대·기아 CANFD 오픈파일럿 종방향 정지에서 0.7m/s 이하일 때 바로 ESC 정지 요청(StopReq)을 보내지 않고, 속도가 줄수록 약해지는 감속(정지 순간 약 0.10m/s²)을 직접 보내다가 차가 멈춘 뒤 기존 정지 요청과 정지 유지로 넘깁니다. 감속을 늘리는 변화는 0.3m/s³, 줄이는 변화는 1.0m/s³를 넘지 않습니다.\n앞차가 예상 정지거리+2.5m보다 가깝거나 뒤로 오면, 오픈파일럿 FCW, 속도 증가, 0.6초 동안 감속되지 않음, 5초 초과, 소프트홀드, 레이더·IMU 정보가 없거나 입력 이상이면 그 정지 동안 즉시 기존 정지 순서로 돌아갑니다. 경사(약 3.5° 초과)이거나 시작할 때 앞차가 4m 안에 있으면 사용하지 않습니다. 차의 전방 충돌 방지 보조(FCA)는 따로 동작하며 바뀌지 않습니다. 페달·기어·CAN 인터록도 그대로입니다.\n끄면 기존 동작과 같습니다. 변경은 약 1초 안에 반영되며 진행 중인 정지에는 다음 정지부터 적용됩니다. 작은 감속 요청과 정지 후 정지 요청에 대한 ESC 반응은 실차 검증 중입니다.",
+      "egroup": "LONG",
+      "etitle": "Smooth Stop",
+      "edescr": "On by default. Brings the last moment of a stop (below about 2.5 km/h) to rest gently, like easing off the brake. Not an emergency-braking function.\nOn Hyundai/Kia CANFD openpilot longitudinal stops, below 0.7 m/s it does not send the ESC stop request (StopReq) right away; it sends a deceleration that fades with speed (about 0.10 m/s² at standstill) and hands over to the existing stop request and hold once the car has stopped. Braking increases by at most 0.3 m/s³ and releases by at most 1.0 m/s³.\nIf the lead is closer than the predicted stopping distance + 2.5 m or moves back, on openpilot FCW, rising speed, no deceleration for 0.6 s, more than 5 s, soft hold, missing radar or IMU data or invalid input, it returns immediately to the existing stop sequence for that stop. It is not used on a grade (above about 3.5°) or when the lead is within 4 m at the start. The car's own forward collision-avoidance assist (FCA) works independently and is unchanged, as are the pedal, gear and CAN interlocks.\nOff behaves exactly as before. Changes apply within about one second; a stop already in progress keeps its setting. The ESC response to small deceleration requests and to a stop request after standstill is being verified on the vehicle.",
+      "cgroup": "纵向控制",
+      "ctitle": "平稳停车",
+      "cdescr": "默认开启。让停车的最后一刻(约2.5km/h以下)像轻踩刹车一样平稳停住。不是紧急制动功能。\n现代/起亚 CANFD openpilot 纵向控制停车时，低于0.7m/s不立即发送 ESC 停车请求(StopReq)，而是发送随速度减弱的减速(停车瞬间约0.10m/s²)，车辆停止后再交给原有的停车请求和保持。增加制动不超过0.3m/s³，减少制动不超过1.0m/s³。\n前车比预计停车距离+2.5m更近或后退、openpilot FCW、速度上升、0.6秒未减速、超过5秒、软保持、缺少雷达或 IMU 数据或输入异常时，本次停车立即恢复原有停车流程。坡道(约3.5°以上)或开始时前车在4m以内时不使用。车辆自身的前方碰撞避免辅助(FCA)独立工作，不受影响；踏板、挡位和 CAN 联锁也不变。\n关闭时与原有行为相同。修改约一秒内生效，进行中的停车从下一次起适用。ESC 对小减速请求和停车后停车请求的反应正在实车验证。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "가속설정",

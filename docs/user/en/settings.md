@@ -163,6 +163,7 @@ This page documents source inputs for offline log analysis, replay, and simulati
 - `ShowRouteInfo`
 - `ShowTpms`
 - `SignalAssistMode`
+- `SmoothStop`
 - `SoftwareMenu`
 - `SoundLanguageSetting`
 - `SoundVolumeAdjust`
