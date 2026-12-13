@@ -5,7 +5,7 @@ cannot guarantee stopping; ECU response must be measured on the vehicle.
 
 Smooth stop (Params SmoothStop, default on): below ENTRY_SPEED the old sequence
 raises StopReq with zero aReq and lets the ESC finish the stop. The 2026-12-12
-Ioniq 9 logs show the ESC then ends every stop (openpilot 24/24, stock SCC 14/14)
+Ioniq 9 logs show the ESC then ends every stop (openpilot 25/25, stock SCC 14/14)
 with 0.35-0.46 m/s^2 still applied and an IMU jerk of 7-10 m/s^3 at standstill,
 whatever deceleration it was handed. The glide phase instead keeps StopReq off,
 lowers the requested deceleration with speed so that only SMOOTH_END_DECEL is
