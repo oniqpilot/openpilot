@@ -3,7 +3,7 @@
 Thresholds below are experimental, not OEM acceptance conditions. This controller
 cannot guarantee stopping; ECU response must be measured on the vehicle.
 
-Smooth stop (Params SmoothStop, default on): below ENTRY_SPEED the old sequence
+Smooth stop (Params SmoothStop, default off until the car A/B): below ENTRY_SPEED the old sequence
 raises StopReq with zero aReq and lets the ESC finish the stop. The 2026-12-12
 Ioniq 9 logs show the ESC then ends every stop (openpilot 25/25, stock SCC 14/14)
 with 0.35-0.46 m/s^2 still applied and an IMU jerk of 7-10 m/s^3 at standstill,
@@ -50,6 +50,7 @@ SMOOTH_STALL_TIME = 0.6  # s
 SMOOTH_SPEED_RISE = 0.10  # m/s above the lowest glide speed => fallback
 SMOOTH_RESPONSE_DELAY = 0.3  # s; median aEgo lag behind aReq on 12/12, added to the predicted glide distance
 SMOOTH_MIN_LEAD_GAP = 2.5  # m left to the lead after the predicted glide distance, else fallback
+SMOOTH_MIN_LEAD_DIST = 4.0  # m; a lead this close at entry (longcontrol's fcw_stop distance) => no glide
 SMOOTH_LEAD_REVERSE = -0.3  # m/s; a lead moving back towards us => fallback
 SMOOTH_MAX_GRADE = 0.6  # m/s^2 (about 3.5 deg) |IMU long accel - aEgo| at glide entry, else no glide
 SMOOTH_GRADE_TAU = 0.5  # s; low-pass of the grade estimate
@@ -175,6 +176,8 @@ class CanfdStopping:
       if smooth.lead_speed < SMOOTH_LEAD_REVERSE:
         return "lead_reversing"
       if smooth.lead_distance - glide_distance(speed, decel, gain) < SMOOTH_MIN_LEAD_GAP:
+        return "lead_close"
+      if self.phase != StopPhase.glide and smooth.lead_distance < SMOOTH_MIN_LEAD_DIST:
         return "lead_close"
     if self.phase != StopPhase.glide and (self.grade is None or self.grade > SMOOTH_MAX_GRADE):
       return "grade"

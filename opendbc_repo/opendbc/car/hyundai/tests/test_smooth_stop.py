@@ -9,7 +9,7 @@ import pytest
 
 from opendbc.car.hyundai.stopping import (
   CanfdStopping, SmoothInputs, StopPhase, DT, ENTRY_SPEED, STOP_SPEED, SMOOTH_END_DECEL, SMOOTH_APPLY_JERK, SMOOTH_RELEASE_JERK,
-  SMOOTH_HANDOFF_SPEED, SMOOTH_SETTLE_TIME, SMOOTH_MAX_TIME, SMOOTH_MIN_LEAD_GAP, SMOOTH_MAX_GRADE, glide_distance, smooth_gain,
+  SMOOTH_HANDOFF_SPEED, SMOOTH_SETTLE_TIME, SMOOTH_MAX_TIME, SMOOTH_MIN_LEAD_GAP, SMOOTH_MIN_LEAD_DIST, SMOOTH_MAX_GRADE, glide_distance, smooth_gain,
 )
 from opendbc.car.hyundai.tests.stop_replay import load_stops, replay
 from opendbc.car.hyundai.tests.test_stopping import make_car_controller, make_cs, send
@@ -91,9 +91,26 @@ def test_glide_stops_within_predicted_distance(v0, a0):
   assert travelled <= glide_distance(v0, -a0, smooth_gain(v0, a0))
 
 
+def test_lead_within_fcw_stop_distance_at_entry_keeps_old_sequence():
+  # longcontrol treats a lead under 4 m as fcw_stop; the glide does not start there even if the predicted gap fits.
+  v0, a0 = 0.3, -0.3
+  assert glide_distance(v0, -a0, smooth_gain(v0, a0)) + SMOOTH_MIN_LEAD_GAP < SMOOTH_MIN_LEAD_DIST - 0.01
+  controller = smooth_controller()
+  cmd = step(controller, v0, a0, inputs(lead_status=True, lead_distance=SMOOTH_MIN_LEAD_DIST - 0.01, a_ego=a0))
+  assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
+  assert controller.reason == "smooth_blocked_lead_close"
+  controller = smooth_controller()
+  cmd = step(controller, v0, a0, inputs(lead_status=True, lead_distance=SMOOTH_MIN_LEAD_DIST + 0.01, a_ego=a0))
+  assert cmd.stop_req == 0 and controller.phase == StopPhase.glide
+  # Once gliding, closing in below 4 m on a stopped lead is fine while the predicted gap still holds.
+  cmd = step(controller, 0.25, cmd.value, inputs(lead_status=True, lead_distance=3.6, a_ego=-0.3))
+  assert cmd.stop_req == 0 and controller.phase == StopPhase.glide
+
+
 def test_lead_closer_than_glide_distance_keeps_old_sequence():
   for v0, a0 in ((0.6, -0.4), (0.7, -0.9), (0.7, -0.05)):
-    need = glide_distance(v0, -a0, smooth_gain(v0, a0)) + SMOOTH_MIN_LEAD_GAP
+    # At entry the stricter of the predicted gap and the 4 m fcw_stop distance applies.
+    need = max(glide_distance(v0, -a0, smooth_gain(v0, a0)) + SMOOTH_MIN_LEAD_GAP, SMOOTH_MIN_LEAD_DIST)
     controller = smooth_controller()
     cmd = step(controller, v0, a0, inputs(lead_status=True, lead_distance=need - 0.01, a_ego=a0))
     assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
@@ -312,7 +329,7 @@ def test_car_controller_reads_smooth_stop_setting(monkeypatch):
 def test_param_registered_default_on():
   from pathlib import Path
   header = (Path(__file__).resolve().parents[5] / "openpilot" / "common" / "params_keys.h").read_text()
-  assert '{"SmoothStop", {PERSISTENT, BOOL, "1"}}' in header
+  assert '{"SmoothStop", {PERSISTENT, BOOL, "0"}}' in header
 
 
 def baseline():
