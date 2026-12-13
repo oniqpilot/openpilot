@@ -1,4 +1,7 @@
+import builtins
+import errno
 import json
+import shutil
 import threading
 import time
 from dataclasses import fields, replace
@@ -489,3 +492,104 @@ def test_threads_offer_while_writing(tmp_path):
   env.rec.close(timeout_s=5.0)
   frames = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"]
   assert len(frames) + env.rec.dropped_total == 500
+
+
+def test_a_read_error_on_a_valid_log_never_truncates_it(tmp_path, monkeypatch):
+  env = Env(tmp_path)
+  env.route()
+  seg = env.segment(0)
+  env.feed(3.0)
+  env.rec.close()
+  path = seg / FILENAME
+  before = path.read_bytes()
+  real_open = builtins.open
+
+  def flaky(file, mode="r", *args, **kwargs):
+    if Path(file) == path and "r" in mode:
+      raise OSError(errno.EIO, "Input/output error")  # the write-only open worked; reading it back does not
+    return real_open(file, mode, *args, **kwargs)
+  monkeypatch.setattr(builtins, "open", flaky)
+  again = Env(tmp_path)
+  again.clock.now = env.clock.now + 5
+  again.feed(1.0)
+  assert again.rec.state == "unreadable" and not again.rec._done  # this segment is skipped, the recorder lives on
+  seg1 = again.segment(1)
+  again.feed(1.0)
+  again.rec.close()
+  monkeypatch.setattr(builtins, "open", real_open)
+  assert path.read_bytes() == before  # every completed batch is still there, nothing appended
+  assert [line["k"] for line in read_lines(seg1 / FILENAME)][0] == "header"  # and the next segment records
+
+
+def test_a_frame_offered_after_a_route_switch_is_not_stamped_with_the_old_route(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg_a = env.segment(0)
+  env.feed(1.0)
+  env.rec.stamp_locator = SegmentLocator(env.root, env.params, check_s=1.0, clock=env.clock)  # the real default: cached for 1 s
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))  # the stamper looks under A and caches it
+  env.route(OTHER)  # loggerd starts route B and its first segment right away
+  seg_b = env.segment(0, OTHER)
+  env.clock.now += 0.1  # well inside the stamper's second
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  env.rec.step()
+  env.rec.close()
+  a, b = read_lines(seg_a / FILENAME), read_lines(seg_b / FILENAME)
+  assert sum(line["k"] == "frame" for line in a) == 10 + 1
+  assert [line["mono"] for line in b if line["k"] == "frame"] == [env.mono]  # not in A
+
+
+def test_a_frame_offered_after_a_switch_waits_for_the_new_folder(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg_a = env.segment(0)
+  env.feed(1.0)
+  env.rec.stamp_locator = SegmentLocator(env.root, env.params, check_s=1.0, clock=env.clock)
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  env.route(OTHER)  # B's folder does not exist yet
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  late = env.mono
+  env.rec.step()
+  seg_b = env.segment(0, OTHER)
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  env.rec.step()
+  env.rec.close()
+  a, b = read_lines(seg_a / FILENAME), read_lines(seg_b / FILENAME)
+  assert sum(line["k"] == "frame" for line in a) == 10 + 1
+  assert [line["mono"] for line in b if line["k"] == "frame"][0] == late
+
+
+def test_frames_stamped_with_a_vanished_folder_are_placed_by_what_exists(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg0 = env.segment(0)
+  for _ in range(5):
+    env.clock.now += 0.1
+    env.mono += 100_000_000
+    env.rec.offer(frame(env.mono))  # stamped with segment 0
+  shutil.rmtree(seg0)  # cleaned up before the flush
+  seg1 = env.segment(1)
+  env.rec.step()
+  env.rec.close()
+  assert env.rec.state != "error"
+  assert sum(line["k"] == "frame" for line in read_lines(seg1 / FILENAME)) == 5
+
+
+def test_the_header_carries_the_privacy_statement(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg = env.segment(0)
+  env.feed(1.0)
+  env.rec.close()
+  header = read_lines(seg / FILENAME)[0]
+  assert header["privacy"] == frame_log.PRIVACY
+  assert "unredacted" in header["privacy"] and "uploader" in header["privacy"]

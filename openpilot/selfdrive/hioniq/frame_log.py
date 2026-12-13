@@ -12,7 +12,8 @@ Format: a sequence of independent zstd frames, one per flush (about a second). E
   {"k":"frame", "seq", "mono", "wall", "drop", "frame":{the v2 wire body}, "in":{the inputs}}
   {"k":"footer", "wallEnd", "monoEnd", "frames", "dropped", "reason"}                      on a clean close
 A bridge restart in the same segment appends a second header; if the file ends in a torn batch (power cut, SIGKILL) the
-restart first truncates it back to the last complete zstd frame, so the whole file stays one decodable stream. A power cut
+restart first truncates it back to the last complete zstd frame, so the whole file stays one decodable stream (a file that
+cannot be read back at all, EIO, is left untouched and that segment is not recorded). A power cut
 loses at most the batch being written: every earlier zstd frame is complete and fsynced. Each frame is written to the
 segment that was current when the bridge offered it, not the one current when the writer flushes. "frame" is the v2 body at the reader's tick (v1 is the same body without
 plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: each new input
@@ -97,16 +98,21 @@ class SegmentLocator:
     self._checked: float | None = None
     self._current: tuple[str, int, Path] | None = None
 
-  def current(self) -> tuple[str, int, Path] | None:
-    now = self.clock()
-    if self._checked is not None and now - self._checked < self.check_s:
-      return self._current
-    self._checked = now
+  def param_route(self) -> str:
+    """CurrentRoute as it reads right now ("" when unset or malformed); never cached."""
     try:
       route = (self.params_dir / "CurrentRoute").read_text().strip()
     except OSError:
-      route = ""
-    if not ROUTE.fullmatch(route):
+      return ""
+    return route if ROUTE.fullmatch(route) else ""
+
+  def current(self, fresh: bool = False) -> tuple[str, int, Path] | None:
+    now = self.clock()
+    if not fresh and self._checked is not None and now - self._checked < self.check_s:
+      return self._current
+    self._checked = now
+    route = self.param_route()
+    if not route:
       self._route, self._n, self._current = None, -1, None
       return None
     if route != self._route:
@@ -378,13 +384,21 @@ Segment = tuple[str, int, Path]  # route, segment number, folder
 Item = tuple[Any, int, int, int, "Segment | None"]  # frame, tick_ns, wall_ns, frames dropped just before, segment at offer time
 
 
+class Unreadable(OSError):
+  """An existing log could not be read back to check its tail: its content is unknown, so it is left exactly as it is."""
+
+
 class _File:
   def __init__(self, path: Path, key: tuple[str, int]) -> None:
     self.path, self.key = path, key
     self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-    self.bytes = os.fstat(self.fd).st_size
-    if self.bytes:
-      self.bytes = self._repair()
+    try:
+      self.bytes = os.fstat(self.fd).st_size
+      if self.bytes:
+        self.bytes = self._repair()
+    except BaseException:
+      os.close(self.fd)
+      raise
     self.frames = 0
     self.dropped = 0
     self.last_mono: int | None = None
@@ -395,7 +409,9 @@ class _File:
 
   def _repair(self) -> int:
     """A file that ends in a torn zstd frame (power cut or kill mid-write) gets cut back to its last complete frame, so
-    what is appended next is reachable by a decoder reading the file front to back. Returns the new size."""
+    what is appended next is reachable by a decoder reading the file front to back. Returns the new size. Only content
+    that is not a whole zstd frame is cut; a read that fails (EIO) says nothing about the content, so it raises Unreadable
+    and the file is not touched."""
     import zstandard
     good, size = 0, self.bytes
     try:
@@ -411,8 +427,10 @@ class _File:
             break
           good = f.tell() - len(d.unused_data)
           f.seek(good)
-    except (zstandard.ZstdError, OSError):
-      pass  # unreadable from `good` on: it is cut like a torn frame
+    except zstandard.ZstdError:
+      pass  # garbage from `good` on: it is cut like a torn frame
+    except OSError as e:
+      raise Unreadable(f"{self.path}: {e}") from e
     if good < size:
       log.warning("frame log: %s ends in a torn batch; cut from %d to %d bytes", self.path, size, good)
       os.ftruncate(self.fd, good)
@@ -458,7 +476,7 @@ class FrameRecorder:
     self.file_cap, self.min_free, self.cpu_limit, self.cpu_window_s = file_cap, min_free, cpu_limit, cpu_window_s
     self.encode = encode
     self.min_gap_ns = int(0.75e9 / hz)  # 20 Hz ticks jitter; every second one is taken at 10 Hz
-    self.state = "waiting"  # waiting (no segment yet) | recording | idle | full (segment over the cap) | disk | cpu | error | stopped
+    self.state = "waiting"  # waiting (no segment yet) | recording | idle | full (segment over the cap) | unreadable (its old log cannot be read) | disk | cpu | error | stopped
     self.cpu_s = 0.0  # the writer thread's CPU seconds, taken out of the bridge's own CPU guard
     self.seq = 0
     self.dropped_total = 0
@@ -468,6 +486,7 @@ class FrameRecorder:
     self._pending: deque[Item] = deque()
     self._file: _File | None = None
     self._full_key: tuple[str, int] | None = None
+    self._full_state = "full"  # why _full_key is skipped: over the cap, or its existing log cannot be read
     self._inputs = InputRecorder()
     self._last_frame_at: float | None = None
     self._disk_checked: float | None = None
@@ -498,8 +517,18 @@ class FrameRecorder:
       self._done = True
 
   def _stamp(self) -> Segment | None:
+    """The segment this frame is offered in. The cache may lag a route switch by up to check_s, so it is trusted only while
+    it names the route CurrentRoute holds right now; otherwise it is refreshed, and a frame whose route has no folder yet
+    goes unstamped (the writer places it by the segment current when it flushes), never into the previous route."""
     try:
-      return self.stamp_locator.current()
+      segment = self.stamp_locator.current()
+      route = self.stamp_locator.param_route()
+      if segment is not None and segment[0] == route:
+        return segment
+      if segment is None and not route:
+        return None
+      segment = self.stamp_locator.current(fresh=True)
+      return segment if segment is not None and segment[0] == route else None
     except Exception:
       return None  # the writer resolves it at flush, as before the stamp existed
 
@@ -574,6 +603,9 @@ class FrameRecorder:
       return  # nothing to write: a file is opened by the first frame, never while idle
     items = [*self._pending, *items]
     self._pending.clear()
+    items, vanished = self._revalidate(items)
+    if vanished:
+      segment = self.locator.current(fresh=True)  # a stamped folder is gone: place those frames by what exists now
     # Each frame goes to the segment stamped on it at offer time; one without a stamp (no folder yet then) goes to the
     # segment current now, or to the file already open.
     for key, group in self._groups(items, segment):
@@ -581,14 +613,17 @@ class FrameRecorder:
         self._close_file("segment")
       if self._file is None:
         if self._full_key == key[:2]:
-          self.state = "full"
+          self.state = self._full_state
           continue
         if not self._disk_ok(now, force=True):
           break
         self._open(key)
+        if self._file is None:
+          self.state = self._full_state
+          continue
       self._write_frames(group)
       if self._file is not None and self._file.bytes >= self.file_cap:
-        self._full_key = self._file.key
+        self._full_key, self._full_state = self._file.key, "full"
         self._close_file("cap")
         self.state = "full"
     if self._file is not None and segment is not None and self._file.key != segment[:2]:
@@ -598,6 +633,19 @@ class FrameRecorder:
       self.state = "idle"
     self._disk_ok(now)
 
+  @staticmethod
+  def _revalidate(items: list[Item]) -> tuple[list[Item], bool]:
+    """Frames stamped with a segment folder that no longer exists lose the stamp: the writer places them by the segment
+    current now instead of failing to open a file in a missing folder."""
+    alive: dict[Path, bool] = {}
+    out, vanished = [], False
+    for item in items:
+      key = item[4]
+      if key is not None and not alive.setdefault(key[2], key[2].is_dir()):
+        item, vanished = (*item[:4], None), True
+      out.append(item)
+    return out, vanished
+
   def _groups(self, items: list[Item], segment: Segment | None) -> list[tuple[Segment, list[Item]]]:
     """Consecutive frames of one segment, in order. A frame with no segment yet (held for loggerd's folder) joins the
     next frame's; ones after the last known segment are held again."""
@@ -605,8 +653,8 @@ class FrameRecorder:
     unplaced: list[Item] = []
     for item in items:
       key = item[4] or segment
-      if key is None and self._file is not None:
-        key = (*self._file.key, self._file.path.parent)
+      if key is None and self._file is not None and self.locator.param_route() in ("", self._file.key[0]):
+        key = (*self._file.key, self._file.path.parent)  # not after a route switch: those wait for the new route's folder
       if key is None:
         unplaced.append(item)
         continue
@@ -656,7 +704,12 @@ class FrameRecorder:
 
   def _open(self, segment: Segment) -> None:
     route, n, folder = segment
-    self._file = _File(folder / FILENAME, (route, n))
+    try:
+      self._file = _File(folder / FILENAME, (route, n))
+    except Unreadable:
+      log.exception("frame log: cannot read back %s; not recording this segment, the file is left untouched", folder / FILENAME)
+      self._full_key, self._full_state = (route, n), "unreadable"
+      return
     self._inputs.reset()
     try:
       meta = self.meta()
