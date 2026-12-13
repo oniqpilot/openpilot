@@ -4,7 +4,9 @@
 Display-only and read-only. It composes the vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
-own CPU. Its only writes are the Hioniq* params.
+own CPU. Its only writes are the Hioniq* params and the frame log (frame_log.py: what the app was sent, beside the
+segment's logs; HioniqFrameLog, on by default). While wlan0 has no address it still reads the bus for the frame log, with
+no listening socket.
 
 It never exits on its own while the manager wants it running. This fork's manager restarts any process that exits
 (process.py ensure_running reaps it and starts it again), and the managerState sent between an exit and that reap
@@ -55,6 +57,7 @@ MAX_STARTS = 3
 # would otherwise relaunch on every manager tick with a crash report each time. Same rule: only refuses a new launch.
 MAX_LAUNCHES = 10
 TOKEN_BYTES = 12
+RECORDER_CLOSE_S = 1.0  # the frame log's share of a manager stop
 
 SIOCGIFADDR = 0xC0206921 if platform.system() == "Darwin" else 0x8915
 
@@ -196,9 +199,12 @@ class Session:
   """The vendored server on one address: Broadcaster + aiohttp site + the live reader, as serve() builds them, but
   stoppable from outside and with the client count in reach."""
 
-  def __init__(self, host: str, port: int, token: str, source: Source, on_stuck: Callable[[], None] | None = None) -> None:
+  def __init__(self, host: str | None, port: int, token: str, source: Source, on_stuck: Callable[[], None] | None = None,
+               recorder: Any = None) -> None:
+    """host None: no listening socket, the frames only go to the recorder (no Wi-Fi address)."""
     self.host, self.port, self.token, self.source = host, port, token, source
     self.on_stuck = on_stuck
+    self.recorder = recorder
     self._out: Any = None
     self._runner: Any = None
     self._play: asyncio.Task | None = None
@@ -208,7 +214,10 @@ class Session:
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
     from openpilot.selfdrive.hioniq.hioniq_bridge.server import play_live
 
-    self._out = DiagnosticBroadcaster(self.token)
+    self._out = DiagnosticBroadcaster(self.token, self.recorder)
+    if self.host is None:
+      self._play = asyncio.create_task(play_live(self.source, self._out))
+      return
     app = web.Application()
     app.router.add_get("/", self._out.handle)
     # No access log: it prints each request line, ?token= included.
@@ -267,27 +276,32 @@ class SharedBus:
     self._bus = None
 
 
-def live_session(params_dir: Path, bus: SharedBus | None = None) -> Callable[[str, int, str], Session]:
+def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any = None) -> Callable[[str | None, int, str], Session]:
   shared = bus or SharedBus()
 
-  def make(host: str, port: int, token: str) -> Session:
+  def make(host: str | None, port: int, token: str) -> Session:
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
-    return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard)
+    return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
+                   recorder=recorder)
   return make
 
 
 class Bridge:
   def __init__(self, params: Any, token: str, lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE,
                port: int = PORT, clock: Callable[[], float] = time.monotonic, cpu_clock: Callable[[], float] = time.process_time,
-               session: Callable[[str, int, str], Any] | None = None, guard: CpuGuard | None = None, check_s: float = CHECK_S) -> None:
+               session: Callable[[str | None, int, str], Any] | None = None, guard: CpuGuard | None = None, check_s: float = CHECK_S,
+               recorder: Any = None) -> None:
+    """recorder: the frame log (frame_log.FrameRecorder) or None. With one, a session runs without Wi-Fi too (host None),
+    and its writer thread's CPU is not counted by the guard (it has a limit of its own)."""
     self.params = params
+    self.recorder = recorder
     self.token = token
     self.lookup = lookup
     self.iface = iface
     self.port = port
     self.clock = clock
-    self.cpu_clock = cpu_clock
-    self.make_session = session or live_session(Path(params.get_param_path()), SharedBus(on_open=lambda: count_start(params)))
+    self.cpu_clock = cpu_clock if recorder is None else (lambda: cpu_clock() - recorder.cpu_s)
+    self.make_session = session or live_session(Path(params.get_param_path()), SharedBus(on_open=lambda: count_start(params)), recorder)
     self.guard = guard or CpuGuard()
     self.check_s = check_s
     self.status = StatusWriter(params, port, clock())
@@ -337,6 +351,10 @@ class Bridge:
       await self._drop()
     if addr is None:
       self.status.set(now, state="no_wifi", addr="")
+      if self.recorder is not None and self.session is None:
+        session = self.make_session(None, self.port, self.token)
+        await session.start()  # binds nothing, so it cannot fail like a listening one
+        self.session = session
       return
     if self.session is None:
       self.status.set(now, state="starting", addr=addr)
@@ -379,11 +397,18 @@ class Bridge:
     self.params.put_bool("HioniqBridgeTripped", True)
 
 
-def _exit_on_signal(params: Any, keep_status: Callable[[], bool]) -> None:
-  """The manager's stop: leave within its tick, without draining clients or joining the reader."""
+def _exit_on_signal(params: Any, keep_status: Callable[[], bool], recorder: Callable[[], Any] = lambda: None) -> None:
+  """The manager's stop: leave within its tick, without draining clients or joining the reader. The frame log gets
+  RECORDER_CLOSE_S to write what is queued and its footer (the manager waits 5 s before SIGKILL)."""
   def handler(signum: int, frame: Any) -> None:
     if not keep_status():
       params.remove("HioniqBridgeStatus")  # nothing stale for the screen; cpu and error stay until the next start
+    log = recorder()
+    if log is not None:
+      try:
+        log.close(RECORDER_CLOSE_S)
+      except Exception:
+        cloudlog.exception("hioniq bridge: frame log close failed")
     os._exit(0)
 
   signal.signal(signal.SIGINT, handler)
@@ -398,12 +423,16 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
   os.nice(10)
   failed = False
   bridge: Bridge | None = None
-  _exit_on_signal(params, lambda: failed or (bridge is not None and bridge.stopped))
+  recorder: Any = None
+  _exit_on_signal(params, lambda: failed or (bridge is not None and bridge.stopped), lambda: recorder)
   try:
     import aiohttp  # noqa: F401  fail here, inside the guard, not at the first bind
     from openpilot.selfdrive.hioniq.hioniq_bridge import live, server  # noqa: F401
     token = ensure_token(params)
-    bridge = Bridge(params, token, lookup=lookup, iface=iface, port=port, guard=CpuGuard(cpu_limit, cpu_window_s, cpu_grace_s), check_s=check_s)
+    from openpilot.selfdrive.hioniq.frame_log import make_recorder
+    recorder = make_recorder(Path(params.get_param_path()))  # None when off or unavailable; never raises
+    bridge = Bridge(params, token, lookup=lookup, iface=iface, port=port, guard=CpuGuard(cpu_limit, cpu_window_s, cpu_grace_s), check_s=check_s,
+                    recorder=recorder)
   except Exception:
     cloudlog.exception("hioniq bridge could not start; stopped until the next drive")
     failed = True
