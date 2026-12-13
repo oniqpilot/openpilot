@@ -43,7 +43,7 @@ SMOOTH_APPLY_JERK = 0.3  # m/s^3; the glide never adds braking faster than this
 SMOOTH_RELEASE_JERK = 1.0  # m/s^3; the glide never releases braking faster than this (strong entries near a lead)
 SMOOTH_HANDOFF_SPEED = 0.10  # m/s; below this the glide only waits for the car to settle (and never starts)
 SMOOTH_SETTLE_TIME = 1.0  # s from first reaching SMOOTH_HANDOFF_SPEED; 12/12 human stops come to rest 0.2-0.8 s after it
-SMOOTH_MAX_TIME = 5.0  # s; predicted glides last 1.1-2.8 s on 12/12, under 4 s from 0.7 m/s at any entry; then fall back
+SMOOTH_MAX_TIME = 5.0  # s; predicted glides on 12/12 last up to 3.2 s (median 1.9-2.4 s for a 0.15-0.5 s lag); then fall back
 SMOOTH_STALL_SPEED = 0.20  # m/s
 SMOOTH_STALL_DECEL = 0.05  # m/s^2; above SMOOTH_STALL_SPEED, weaker than this for SMOOTH_STALL_TIME => fallback
 SMOOTH_STALL_TIME = 0.6  # s
