@@ -27,6 +27,7 @@
 - `LongTuningKpV`
 - `MyDrivingMode`
 - `MyDrivingModeAuto`
+- `SmoothStop`
 - `SpeedTFFactor`
 - `StopDistanceCarrot`
 - `StoppingAccel`

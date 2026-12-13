@@ -27,6 +27,7 @@ This page documents source inputs for offline log analysis, replay, and simulati
 - `LongTuningKpV`
 - `MyDrivingMode`
 - `MyDrivingModeAuto`
+- `SmoothStop`
 - `SpeedTFFactor`
 - `StopDistanceCarrot`
 - `StoppingAccel`

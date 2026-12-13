@@ -179,6 +179,7 @@
 - `ShowRouteInfo`
 - `ShowTpms`
 - `SignalAssistMode`
+- `SmoothStop`
 - `SoftwareMenu`
 - `SoundLanguageSetting`
 - `SoundVolumeAdjust`
