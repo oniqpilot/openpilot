@@ -45,13 +45,15 @@ class Env:
   def __init__(self, tmp_path: Path, **kwargs) -> None:
     self.root = tmp_path / "realdata"
     self.params = tmp_path / "params"
-    self.root.mkdir()
-    self.params.mkdir()
+    self.root.mkdir(exist_ok=True)
+    self.params.mkdir(exist_ok=True)
     self.clock = Clock()
     self.free = 100 * 1024 ** 3
     self.mono = 0
     locator = SegmentLocator(self.root, self.params, check_s=0.0, clock=self.clock)
-    defaults = {"root": self.root, "meta": lambda: {"bridgeSource": "hioniq test"}, "locator": locator, "clock": self.clock,
+    stamper = SegmentLocator(self.root, self.params, check_s=0.0, clock=self.clock)
+    defaults = {"root": self.root, "meta": lambda: {"bridgeSource": "hioniq test"}, "locator": locator, "stamp_locator": stamper,
+                "clock": self.clock,
                 "wall_ns": lambda: int(self.clock.now * 1e9) + 1_700_000_000_000_000_000, "mono_ns": lambda: int(self.clock.now * 1e9),
                 "thread_cpu": lambda: 0.0, "free_bytes": lambda _: self.free, "encode": lambda f, t: json.dumps({"t": t})}
     defaults.update(kwargs)
@@ -220,6 +222,72 @@ def test_truncated_file_keeps_every_complete_flush(tmp_path):
   path.write_bytes(data[:-7])  # the last flush torn mid-frame
   torn = read_lines(path)
   assert len(whole) == 31 and len(torn) == 21 and torn == whole[:21]
+
+
+def decompress_all(path: Path) -> bytes:
+  """The whole file as one stream, strictly: any torn or garbage frame raises."""
+  return zstandard.ZstdDecompressor().stream_reader(path.read_bytes(), read_across_frames=True).read()
+
+
+def test_restart_after_a_torn_batch_repairs_the_stream(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg = env.segment(0)
+  env.feed(3.0)  # header + 3 flushes, no footer: killed mid-write
+  path = seg / FILENAME
+  path.write_bytes(path.read_bytes()[:-7])  # the last batch torn mid-frame
+  again = Env(tmp_path)  # the bridge restarts in the same segment
+  again.clock.now = env.clock.now + 5
+  again.feed(1.0)
+  again.rec.close()
+  lines = [json.loads(line) for line in decompress_all(path).split(b"\n") if line]  # the whole file decodes
+  kinds = [line["k"] for line in lines]
+  assert kinds.count("header") == 2 and kinds[-1] == "footer"
+  second = [i for i, line in enumerate(lines) if line["k"] == "header"][1]
+  assert lines[second]["resumed"] is True
+  assert [line["seq"] for line in lines[1:second] if line["k"] == "frame"] == list(range(20))  # two whole batches survived
+  assert sum(line["k"] == "frame" for line in lines[second:]) == 10  # and the new frames are reachable after them
+
+
+def test_restart_after_garbage_or_a_half_header_cuts_to_the_last_whole_frame(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg = env.segment(0)
+  env.feed(2.0)
+  path = seg / FILENAME
+  whole = path.read_bytes()
+  for tail in (b"\x28\xb5\x2f", b"\x00" * 5, b"not zstd at all"):
+    path.write_bytes(whole + tail)
+    again = Env(tmp_path)
+    again.feed(1.0)
+    again.rec.close()
+    assert decompress_all(path).count(b'"k":"frame"') == 30  # 20 kept + 10 new, torn tail gone
+    path.write_bytes(whole)
+
+
+def test_frames_stay_in_the_segment_they_were_offered_in(tmp_path):
+  env = Env(tmp_path)
+  env.route()
+  seg_a = env.segment(0)
+  env.feed(1.0)  # flushed: A's file is open
+  for _ in range(10):  # 10 frames (100 ms apart) offered under A, not flushed yet
+    env.clock.now += 0.1
+    env.mono += 100_000_000
+    env.rec.offer(frame(env.mono))
+  env.route(OTHER)  # loggerd moves on to a new route and creates its first segment before the writer flushes
+  seg_b = env.segment(0, OTHER)
+  for _ in range(10):
+    env.clock.now += 0.1
+    env.mono += 100_000_000
+    env.rec.offer(frame(env.mono))
+  env.rec.step()
+  env.rec.close()
+  a, b = read_lines(seg_a / FILENAME), read_lines(seg_b / FILENAME)
+  count_a = sum(line["k"] == "frame" for line in a)
+  count_b = sum(line["k"] == "frame" for line in b)
+  assert count_a == 10 + 10 and count_b == 10  # 10 flushed, 10 queued under A, 10 under B
+  assert a[-1]["reason"] == "segment" and b[0]["route"] == OTHER
+  assert max(line["mono"] for line in a if line["k"] == "frame") < min(line["mono"] for line in b if line["k"] == "frame")
 
 
 def test_writer_thread_and_close(tmp_path):

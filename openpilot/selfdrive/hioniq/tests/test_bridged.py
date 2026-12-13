@@ -668,6 +668,62 @@ def test_without_wifi_a_recorder_keeps_a_socketless_session():
   assert rig.log[-2:] == [("stop", "10.0.0.5"), ("start", None)]
 
 
+def test_without_wifi_the_real_startup_still_feeds_the_recorder(tmp_path):
+  """The real Bridge + Session path with no wlan0 address and no fake session: the reader task must run, or no frame ever
+  reaches the recorder (a drive without Wi-Fi is not recorded)."""
+  import json
+  from dataclasses import dataclass
+
+  import zstandard
+
+  from openpilot.selfdrive.hioniq.frame_log import FILENAME, FrameRecorder
+
+  @dataclass(frozen=True)
+  class Tick:
+    tick_ns: int
+    stream: int | None = None
+    inputs: None = None
+
+  class Frames:
+    def __init__(self) -> None:
+      self._stop = threading.Event()
+
+    def ticks(self):
+      for i in range(1, 11):
+        yield Tick(i * 100_000_000, 0), i * 100_000_000
+      while not self._stop.wait(0.02):
+        pass
+
+    def stop(self) -> None:
+      self._stop.set()
+
+  route = "0000002a--0123456789"
+  (tmp_path / "params").mkdir()
+  (tmp_path / "params" / "CurrentRoute").write_text(route)
+  (tmp_path / "realdata" / f"{route}--0").mkdir(parents=True)
+  recorder = FrameRecorder(tmp_path / "params", root=tmp_path / "realdata", meta=lambda: {}, encode=lambda f, t: json.dumps({"t": t}))
+  clock = FakeClock()
+  bridge = Bridge(FakeParams(), "tok", lookup=lambda _: None, clock=clock, cpu_clock=lambda: 0.0, recorder=recorder,
+                  session=lambda host, port, token: bridged.Session(host, port, token, Frames(), recorder=recorder))
+
+  async def scenario():
+    await bridge.step()
+    assert bridge.session is not None and bridge.session.host is None
+    for _ in range(100):
+      if recorder._queue:
+        break
+      await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
+    await bridge.session.stop()
+
+  asyncio.run(scenario())
+  recorder.step()
+  recorder.close()
+  data = (tmp_path / "realdata" / f"{route}--0" / FILENAME).read_bytes()
+  text = zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True).read().decode()
+  assert text.count('"k":"frame"') == 10  # all ten ticks of the real reader reached the file
+
+
 def test_without_a_recorder_no_wifi_means_no_session():
   rig = Rig(addr=None)
   rig.step()

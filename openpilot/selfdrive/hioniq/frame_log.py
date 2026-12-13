@@ -11,12 +11,20 @@ Format: a sequence of independent zstd frames, one per flush (about a second). E
   {"k":"header", "schema":1, "route", "segment", "wallStart", "monoStart", "bootId", ...}   first line of every open
   {"k":"frame", "seq", "mono", "wall", "drop", "frame":{the v2 wire body}, "in":{the inputs}}
   {"k":"footer", "wallEnd", "monoEnd", "frames", "dropped", "reason"}                      on a clean close
-A bridge restart in the same segment appends a second header. A power cut loses at most the batch being written: every
-earlier zstd frame is complete and fsynced. "frame" is the v2 body at the reader's tick (v1 is the same body without
+A bridge restart in the same segment appends a second header; if the file ends in a torn batch (power cut, SIGKILL) the
+restart first truncates it back to the last complete zstd frame, so the whole file stays one decodable stream. A power cut
+loses at most the batch being written: every earlier zstd frame is complete and fsynced. Each frame is written to the
+segment that was current when the bridge offered it, not the one current when the writer flushes. "frame" is the v2 body at the reader's tick (v1 is the same body without
 plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: each new input
 message's age at the tick ("src", microseconds: logMonoTime = mono - 1000 * age, the rlog join key), stale optional
 inputs, and the raw values the frame rounds or filters away (model lines' y, z and std, the x grid when it changes, every
-radar track, calibration, nav messages, the signal display packet, Params).
+radar track, calibration, nav messages, the signal display packet, Params). Fidelity limit: the recorded body uses the
+reader tick's ages, while a live websocket client gets carStateAgeMs and the diagnostics stamped at send time, so a replay
+can differ from what a client saw by the delivery delay (a few ms, up to a send backlog).
+
+Privacy: frames carry GPS position and navigation text (maneuver text, destination names) unredacted, because the app draws
+them and a replay needs them. They stay on the device and on the NAS like rlog, which already holds GPS; the file is marked
+uploaded so loggerd's uploader skips it. The header's "privacy" field says the same.
 
 Load: the bridge's event loop only appends a reference to a deque (offer); a low-priority writer thread does the JSON,
 the zstd and the disk. When the writer is behind, offer drops the frame and counts it (the next line's "drop") rather
@@ -58,6 +66,8 @@ ZSTD_LEVEL = 3
 NAV_MIN_GAP_NS = 1_000_000_000  # nav messages are recorded at most once a second, and only when new
 ROUTE = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}")
 UPLOAD_ATTR = ("user.upload", b"1")  # loggerd's uploader skips files marked uploaded: this file never leaves the device
+PRIVACY = ("frames carry GPS and navigation text unredacted (the app draws them, a replay needs them); they stay on the "
+           "device and the NAS like rlog, and the file is marked uploaded so loggerd's uploader skips it")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 HERE = Path(__file__).resolve().parent
 
@@ -364,11 +374,17 @@ def disk_free(path: Path) -> int:
   return stat.f_bavail * stat.f_frsize
 
 
+Segment = tuple[str, int, Path]  # route, segment number, folder
+Item = tuple[Any, int, int, int, "Segment | None"]  # frame, tick_ns, wall_ns, frames dropped just before, segment at offer time
+
+
 class _File:
   def __init__(self, path: Path, key: tuple[str, int]) -> None:
     self.path, self.key = path, key
     self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     self.bytes = os.fstat(self.fd).st_size
+    if self.bytes:
+      self.bytes = self._repair()
     self.frames = 0
     self.dropped = 0
     self.last_mono: int | None = None
@@ -376,6 +392,31 @@ class _File:
       os.setxattr(path, *UPLOAD_ATTR)  # type: ignore[attr-defined]
     except (AttributeError, OSError):
       pass
+
+  def _repair(self) -> int:
+    """A file that ends in a torn zstd frame (power cut or kill mid-write) gets cut back to its last complete frame, so
+    what is appended next is reachable by a decoder reading the file front to back. Returns the new size."""
+    import zstandard
+    good, size = 0, self.bytes
+    try:
+      with open(self.path, "rb") as f:
+        while good < size:
+          d = zstandard.ZstdDecompressor().decompressobj()
+          while not d.eof:
+            chunk = f.read(1 << 16)
+            if not chunk:
+              break
+            d.decompress(chunk)
+          if not d.eof:
+            break
+          good = f.tell() - len(d.unused_data)
+          f.seek(good)
+    except (zstandard.ZstdError, OSError):
+      pass  # unreadable from `good` on: it is cut like a torn frame
+    if good < size:
+      log.warning("frame log: %s ends in a torn batch; cut from %d to %d bytes", self.path, size, good)
+      os.ftruncate(self.fd, good)
+    return good
 
   def write(self, data: bytes) -> None:
     view = memoryview(data)
@@ -398,7 +439,7 @@ class FrameRecorder:
   def __init__(self, params_dir: Path, *, root: Path = REALDATA, hz: int = RECORD_HZ,
                meta: Callable[[], dict[str, Any]] | None = None, locator: SegmentLocator | None = None,
                clock: Callable[[], float] = time.monotonic, wall_ns: Callable[[], int] = time.time_ns,
-               mono_ns: Callable[[], int] = time.monotonic_ns,
+               mono_ns: Callable[[], int] = time.monotonic_ns, stamp_locator: SegmentLocator | None = None,
                thread_cpu: Callable[[], float] = time.thread_time, free_bytes: Callable[[Path], int] | None = None,
                flush_s: float = FLUSH_S, queue_max: int = QUEUE_MAX, pending_max: int = PENDING_MAX, idle_s: float = IDLE_S,
                file_cap: int = FILE_CAP_BYTES, min_free: int = MIN_FREE_BYTES, cpu_limit: float = CPU_LIMIT,
@@ -408,6 +449,9 @@ class FrameRecorder:
     self.params_dir, self.root, self.hz = params_dir, root, hz
     self.meta = meta or (lambda: static_meta(params_dir))
     self.locator = locator or SegmentLocator(root, params_dir, clock=clock)
+    # offer() stamps each frame with the segment current when it was offered; its own locator, because the writer's runs on
+    # another thread and keeps its own cache.
+    self.stamp_locator = stamp_locator or SegmentLocator(root, params_dir, clock=clock)
     self.clock, self.wall_ns, self.mono_ns, self.thread_cpu = clock, wall_ns, mono_ns, thread_cpu
     self.free_bytes = free_bytes or disk_free
     self.flush_s, self.queue_max, self.pending_max, self.idle_s = flush_s, queue_max, pending_max, idle_s
@@ -418,10 +462,10 @@ class FrameRecorder:
     self.cpu_s = 0.0  # the writer thread's CPU seconds, taken out of the bridge's own CPU guard
     self.seq = 0
     self.dropped_total = 0
-    self._queue: deque[tuple[Any, int, int, int]] = deque()
+    self._queue: deque[Item] = deque()
     self._drop_pending = 0
     self._last_tick: int | None = None
-    self._pending: deque[tuple[Any, int, int, int]] = deque()
+    self._pending: deque[Item] = deque()
     self._file: _File | None = None
     self._full_key: tuple[str, int] | None = None
     self._inputs = InputRecorder()
@@ -448,10 +492,16 @@ class FrameRecorder:
         self._drop_pending += 1
         self.dropped_total += 1
         return
-      self._queue.append((frame, tick, self.wall_ns(), self._drop_pending))
+      self._queue.append((frame, tick, self.wall_ns(), self._drop_pending, self._stamp()))
       self._drop_pending = 0
     except Exception:
       self._done = True
+
+  def _stamp(self) -> Segment | None:
+    try:
+      return self.stamp_locator.current()
+    except Exception:
+      return None  # the writer resolves it at flush, as before the stamp existed
 
   def start(self) -> None:
     self._thread = threading.Thread(target=self._run, name="hioniq-frame-log", daemon=True)
@@ -507,15 +557,13 @@ class FrameRecorder:
 
   def _step(self) -> None:
     now = self.clock()
-    items = []
+    items: list[Item] = []
     while self._queue:
       items.append(self._queue.popleft())
     if items:
       self._last_frame_at = now
     segment = self.locator.current()
-    if segment is not None and self._file is not None and self._file.key != segment[:2]:
-      self._close_file("segment")
-    if segment is None and self._file is None:
+    if segment is None and self._file is None and not any(item[4] for item in items):
       self._hold(items)
       self.state = "waiting"
       return
@@ -524,35 +572,60 @@ class FrameRecorder:
     if self._file is None and not items and not self._pending:
       self._disk_ok(now)
       return  # nothing to write: a file is opened by the first frame, never while idle
-    if self._file is None and segment is not None:
-      if self._full_key == segment[:2]:
-        self.state = "full"
-        return
-      if not self._disk_ok(now, force=True):
-        return
-      self._open(segment)
-    if self._file is not None:
-      items = [*self._pending, *items]
-      self._pending.clear()
-      if items:
-        self._write_frames(items)
+    items = [*self._pending, *items]
+    self._pending.clear()
+    # Each frame goes to the segment stamped on it at offer time; one without a stamp (no folder yet then) goes to the
+    # segment current now, or to the file already open.
+    for key, group in self._groups(items, segment):
+      if self._file is not None and self._file.key != key[:2]:
+        self._close_file("segment")
+      if self._file is None:
+        if self._full_key == key[:2]:
+          self.state = "full"
+          continue
+        if not self._disk_ok(now, force=True):
+          break
+        self._open(key)
+      self._write_frames(group)
       if self._file is not None and self._file.bytes >= self.file_cap:
         self._full_key = self._file.key
         self._close_file("cap")
         self.state = "full"
-      elif self._file is not None and self._last_frame_at is not None and now - self._last_frame_at >= self.idle_s:
-        self._close_file("idle")
-        self.state = "idle"
+    if self._file is not None and segment is not None and self._file.key != segment[:2]:
+      self._close_file("segment")
+    if self._file is not None and self._last_frame_at is not None and now - self._last_frame_at >= self.idle_s:
+      self._close_file("idle")
+      self.state = "idle"
     self._disk_ok(now)
 
-  def _hold(self, items: list[tuple[Any, int, int, int]]) -> None:
+  def _groups(self, items: list[Item], segment: Segment | None) -> list[tuple[Segment, list[Item]]]:
+    """Consecutive frames of one segment, in order. A frame with no segment yet (held for loggerd's folder) joins the
+    next frame's; ones after the last known segment are held again."""
+    groups: list[tuple[Segment, list[Item]]] = []
+    unplaced: list[Item] = []
+    for item in items:
+      key = item[4] or segment
+      if key is None and self._file is not None:
+        key = (*self._file.key, self._file.path.parent)
+      if key is None:
+        unplaced.append(item)
+        continue
+      if groups and groups[-1][0][:2] == key[:2]:
+        groups[-1][1].extend([*unplaced, item])
+      else:
+        groups.append((key, [*unplaced, item]))
+      unplaced = []
+    self._hold(unplaced)
+    return groups
+
+  def _hold(self, items: list[Item]) -> None:
     """Keeps the newest pending_max frames; an older one is dropped and counted on the frame after it."""
     for item in items:
       self._pending.append(item)
       if len(self._pending) > self.pending_max:
-        _, _, _, lost = self._pending.popleft()
-        frame, tick, wall, drop = self._pending[0]
-        self._pending[0] = (frame, tick, wall, drop + lost + 1)
+        _, _, _, lost, _ = self._pending.popleft()
+        frame, tick, wall, drop, key = self._pending[0]
+        self._pending[0] = (frame, tick, wall, drop + lost + 1, key)
         self.dropped_total += 1
 
   def _disk_ok(self, now: float, force: bool = False) -> bool:
@@ -581,7 +654,7 @@ class FrameRecorder:
       self._close_file("cpu")
       self.state, self._done = "cpu", True
 
-  def _open(self, segment: tuple[str, int, Path]) -> None:
+  def _open(self, segment: Segment) -> None:
     route, n, folder = segment
     self._file = _File(folder / FILENAME, (route, n))
     self._inputs.reset()
@@ -591,14 +664,14 @@ class FrameRecorder:
       meta = {"metaError": type(e).__name__}
     header = {"k": "header", "schema": SCHEMA, "route": route, "segment": n, "wallStart": self.wall_ns(),
               "monoStart": self.mono_ns(),
-              "recordHz": self.hz, "frameHz": 20, "resumed": self._file.bytes > 0, **meta}
+              "recordHz": self.hz, "frameHz": 20, "resumed": self._file.bytes > 0, "privacy": PRIVACY, **meta}
     self._file.write(self._compressor.compress((json.dumps(header, separators=(",", ":")) + "\n").encode()))
     self.state = "recording"
 
-  def _write_frames(self, items: list[tuple[Any, int, int, int]]) -> None:
+  def _write_frames(self, items: list[Item]) -> None:
     assert self._file is not None
     lines = []
-    for frame, tick, wall, drop in items:
+    for frame, tick, wall, drop, _ in items:
       body = self.encode(frame, tick)
       inputs = getattr(frame, "inputs", None)
       extra = json.dumps(self._inputs.record(inputs), separators=(",", ":"), allow_nan=False) if inputs else "{}"
