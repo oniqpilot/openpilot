@@ -62,12 +62,12 @@ class Broadcaster:
                     late_ms = math.ceil(max(0.0, time.monotonic() - scheduled_at) * 1000)
                     frame = replace(frame, carStateAgeMs=frame.carStateAgeMs + late_ms)
                 text = frame.to_json()
-                if self.on_sent is not None:
+                await ws.send_str(text)
+                if self.on_sent is not None:  # only a payload that was really sent: a failed send tells the log nothing
                     try:
                         self.on_sent(frame, text)
                     except Exception:
                         self.on_sent = None  # a tap that fails never touches the client's stream
-                await ws.send_str(text)
             except (ConnectionResetError, RuntimeError):
                 self._slots.pop(ws, None)
                 self._senders.pop(ws, None)

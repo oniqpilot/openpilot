@@ -395,6 +395,35 @@ Stamp = tuple[str, "int | None"]  # CurrentRoute at offer time, and the segment 
 Item = tuple[Any, int, int, int, "Stamp | None"]  # frame, tick_ns, wall_ns, frames dropped just before, stamp (None: no route set)
 
 
+class _WirePayloads:
+  """tick -> the v2 payload a client was sent, for the ticks of frames still waiting to be written. This is the only place
+  that knows which ticks want one: a tick is wanted from offer() until take() or release() removes it, in one step, so a
+  payload arriving after that is ignored and nothing stays behind. Called from the event loop and the writer thread."""
+
+  def __init__(self) -> None:
+    self._lock = threading.Lock()
+    self._by_tick: dict[int, str | None] = {}
+
+  def want(self, tick: int) -> None:
+    with self._lock:
+      self._by_tick[tick] = None
+
+  def put(self, tick: Any, text: str) -> None:
+    with self._lock:
+      if self._by_tick.get(tick, "") is None:  # wanted and still empty: the first payload sent wins
+        self._by_tick[tick] = text
+
+  def take(self, tick: int) -> str | None:
+    with self._lock:
+      return self._by_tick.pop(tick, None)
+
+  def release(self, tick: int) -> None:
+    self.take(tick)
+
+  def __len__(self) -> int:
+    return len(self._by_tick)
+
+
 class Unreadable(OSError):
   """An existing log could not be read back to check its tail: its content is unknown, so it is left exactly as it is."""
 
@@ -492,8 +521,7 @@ class FrameRecorder:
     self.seq = 0
     self.dropped_total = 0
     self._queue: deque[Item] = deque()
-    self._wanted: set[int] = set()  # ticks of frames queued or held: only those payloads are kept from the websocket
-    self._sent: dict[int, str] = {}  # tick -> the v2 payload a client was actually sent
+    self._wire = _WirePayloads()  # sole owner of the ticks awaiting a websocket payload, and the payloads kept for them
     self._drop_pending = 0
     self._last_tick: int | None = None
     self._pending: deque[Item] = deque()
@@ -525,7 +553,7 @@ class FrameRecorder:
         self.dropped_total += 1
         return
       self._queue.append((frame, tick, self.wall_ns(), self._drop_pending, self._stamp()))
-      self._wanted.add(tick)
+      self._wire.want(tick)
       self._drop_pending = 0
     except Exception:
       self._done = True
@@ -534,15 +562,9 @@ class FrameRecorder:
     """The bridge's tap: the payload a v2 client was just sent for this frame (its diagnostics aged at the real send time,
     carStateAgeMs with the send lag). The log keeps the first one, so a replay shows what the client was shown. Never raises."""
     try:
-      tick = getattr(frame, "tick_ns", None)
-      if tick in self._wanted and tick not in self._sent:
-        self._sent[tick] = text
+      self._wire.put(getattr(frame, "tick_ns", None), text)
     except Exception:
       pass
-
-  def _forget(self, tick: int) -> None:
-    self._wanted.discard(tick)
-    self._sent.pop(tick, None)
 
   def _stamp(self) -> Stamp | None:
     """The route this frame is offered in, fixed here for good: no cache or later lookup can move the frame to another
@@ -628,12 +650,15 @@ class FrameRecorder:
       if self._file is None:
         if self._full_key == key[:2]:
           self.state = self._full_state
+          self._release(group)
           continue
         if not self._disk_ok(now, force=True):
-          break
+          self._release(group)
+          continue  # recording is stopped: the rest of the groups are released the same way
         self._open(key)
         if self._file is None:
           self.state = self._full_state
+          self._release(group)
           continue
       self._write_frames(group)
       if self._file is not None and self._file.bytes >= self.file_cap:
@@ -649,6 +674,11 @@ class FrameRecorder:
       self._close_file("idle")
       self.state = "idle"
     self._disk_ok(now)
+
+  def _release(self, items: list[Item]) -> None:
+    """Frames that leave the writer without being written: nothing is kept for their ticks."""
+    for item in items:
+      self._wire.release(item[1])
 
   def _groups(self, items: list[Item]) -> tuple[list[tuple[Segment, list[Item]]], list[Item]]:
     """Consecutive frames of one segment, in order, and the frames that cannot be placed yet. A frame goes to the folder of
@@ -692,7 +722,7 @@ class FrameRecorder:
       self._pending.append(item)
       if len(self._pending) > self.pending_max:
         _, lost_tick, _, lost, _ = self._pending.popleft()
-        self._forget(lost_tick)
+        self._wire.release(lost_tick)
         frame, tick, wall, drop, key = self._pending[0]
         self._pending[0] = (frame, tick, wall, drop + lost + 1, key)
         self.dropped_total += 1
@@ -746,8 +776,7 @@ class FrameRecorder:
     assert self._file is not None
     lines = []
     for frame, tick, wall, drop, _ in items:
-      body = self._sent.pop(tick, None) or self.encode(frame, tick)  # a client's actual payload when one was sent
-      self._wanted.discard(tick)
+      body = self._wire.take(tick) or self.encode(frame, tick)  # a client's actual payload when one was sent
       inputs = getattr(frame, "inputs", None)
       extra = json.dumps(self._inputs.record(inputs), separators=(",", ":"), allow_nan=False) if inputs else "{}"
       lines.append(f'{{"k":"frame","seq":{self.seq},"mono":{tick},"wall":{wall},"drop":{drop},"frame":{body},"in":{extra}}}')

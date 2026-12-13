@@ -679,4 +679,57 @@ def test_the_tap_ignores_frames_the_log_does_not_hold(tmp_path):
   env = Env(tmp_path)
   env.rec.sent(frame(123), "{}")
   env.rec.sent(object(), "{}")
-  assert env.rec._sent == {}
+  assert len(env.rec._wire) == 0
+
+
+def test_a_failed_send_tells_the_log_nothing(tmp_path):
+  """The tap runs after send_str returns: a peer whose send raises must not decide what the replay shows."""
+  import asyncio
+  from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster, DiagnosticFrame
+  tick = time.monotonic_ns()
+  diag = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                         planner_signal=None, tick_ns=tick, inputs={})
+  env = Env(tmp_path)
+  env.rec.offer(diag)
+  out = DiagnosticBroadcaster("t", env.rec)
+
+  class Gone:
+    async def send_str(self, text):
+      raise ConnectionResetError
+
+  async def scenario():
+    out.v2.add(Gone())
+    out.offer(diag, time.monotonic())
+    await out.v2.close(0.5)
+  asyncio.run(scenario())
+  assert env.rec._wire._by_tick == {tick: None}  # still wanted, nothing kept from the dead peer
+
+
+def test_frames_the_writer_skips_leave_nothing_behind(tmp_path):
+  env = Env(tmp_path, file_cap=600)
+  env.route()
+  env.segment(0)
+  for _ in range(4):  # the segment goes over the cap, then frames keep coming and being sent
+    env.feed(1.0)
+    for tick in list(env.rec._wire._by_tick):
+      env.rec.sent(frame(tick), '{"wire":1}')
+  env.feed(1.0)
+  assert env.rec.state == "full"
+  assert len(env.rec._wire) == 0 and not env.rec._queue  # skipped frames are released with their payloads
+
+
+def test_a_payload_arriving_while_the_writer_encodes_is_not_kept(tmp_path):
+  holder = {}
+
+  def encode(f, t):
+    holder["rec"].sent(f, '{"wire":1}')  # the send lands after the writer has taken the tick's slot
+    return json.dumps({"t": t})
+  env = Env(tmp_path, encode=encode)
+  holder["rec"] = env.rec
+  env.route()
+  seg = env.segment(0)
+  env.feed(1.0)
+  env.rec.close()
+  frames = [line for line in read_lines(seg / FILENAME) if line["k"] == "frame"]
+  assert frames and all("t" in f["frame"] for f in frames)  # the tick-time body, whole
+  assert len(env.rec._wire) == 0
