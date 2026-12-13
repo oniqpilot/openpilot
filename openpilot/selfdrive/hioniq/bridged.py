@@ -57,7 +57,7 @@ MAX_STARTS = 3
 # would otherwise relaunch on every manager tick with a crash report each time. Same rule: only refuses a new launch.
 MAX_LAUNCHES = 10
 TOKEN_BYTES = 12
-RECORDER_CLOSE_S = 1.0  # the frame log's share of a manager stop
+RECORDER_CLOSE_S = 0.25  # the frame log's share of a manager stop: the manager joins a dying child in its loop
 
 SIOCGIFADDR = 0xC0206921 if platform.system() == "Darwin" else 0x8915
 

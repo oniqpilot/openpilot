@@ -13,9 +13,10 @@ Format: a sequence of independent zstd frames, one per flush (about a second). E
   {"k":"footer", "wallEnd", "monoEnd", "frames", "dropped", "reason"}                      on a clean close
 A bridge restart in the same segment appends a second header. A power cut loses at most the batch being written: every
 earlier zstd frame is complete and fsynced. "frame" is the v2 body at the reader's tick (v1 is the same body without
-plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: the log time
-of every input message (joins to rlog), stale optional inputs, and the raw values the frame rounds or filters away
-(model lines with z and std, every radar track, calibration, nav messages, the signal display packet, Params).
+plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: each new input
+message's age at the tick ("src", microseconds: logMonoTime = mono - 1000 * age, the rlog join key), stale optional
+inputs, and the raw values the frame rounds or filters away (model lines' y, z and std, the x grid when it changes, every
+radar track, calibration, nav messages, the signal display packet, Params).
 
 Load: the bridge's event loop only appends a reference to a deque (offer); a low-priority writer thread does the JSON,
 the zstd and the disk. When the writer is behind, offer drops the frame and counts it (the next line's "drop") rather
@@ -184,7 +185,16 @@ class InputRecorder:
   def record(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
     events: Mapping[str, Any] = inputs.get("events") or {}
     tick_ns = int(inputs.get("tick_ns") or 0)
-    out: dict[str, Any] = {"src": {s: int(e.logMonoTime) for s, e in sorted(events.items())}}
+    # Each input message's age at the tick in microseconds (its logMonoTime is mono - 1000 * age, to the microsecond: the
+    # rlog join key; messages of one service are milliseconds apart), written for the
+    # messages that are new since the last line of this file; an absent service is the one written before.
+    src = {}
+    for service, event in sorted(events.items()):
+      stamp = int(event.logMonoTime)
+      if self._last.get("src:" + service) != stamp:
+        self._last["src:" + service] = stamp
+        src[service] = (tick_ns - stamp) // 1000
+    out: dict[str, Any] = {"src": src}
     stale = sorted(s for s, limit in LIMITS_NS.items() if s in events and tick_ns - events[s].logMonoTime > limit)
     if stale:
       out["stale"] = stale
@@ -230,15 +240,20 @@ class InputRecorder:
     model = self._new(events, "modelV2")
     if model is None:
       return None
+    # modelV2's own frame: x forward, y right, z down; the frame's lines are (x, -y) of these, rounded, non-finite dropped.
+    # x is the model's fixed distance grid (the same in every message of a 2026-12-12 drive): written when it changes.
     out: dict[str, Any] = {
       "frameId": int(model.frameId),
-      # modelV2's own frame: x forward, y right, z down; the frame's lines are (x, -y) of these, rounded, non-finite dropped
-      "lanes": [[_nums(line.x), _nums(line.y), _nums(line.z)] for line in model.laneLines],
+      "lanes": [[_nums(line.y), _nums(line.z)] for line in model.laneLines],
       "laneProbs": _nums(model.laneLineProbs, 3),
       "laneStds": _nums(model.laneLineStds, 3),
-      "edges": [[_nums(edge.x), _nums(edge.y), _nums(edge.z)] for edge in model.roadEdges],
+      "edges": [[_nums(edge.y), _nums(edge.z)] for edge in model.roadEdges],
       "edgeStds": _nums(model.roadEdgeStds, 3),
     }
+    for key, lines in (("laneX", model.laneLines), ("edgeX", model.roadEdges)):
+      grid = [_nums(line.x) for line in lines]
+      if self._changed(key, grid):
+        out[key] = grid
     meta = getattr(model, "meta", None)
     if meta is not None:
       out["meta"] = {"laneChangeState": str(meta.laneChangeState), "laneChangeDirection": str(meta.laneChangeDirection),

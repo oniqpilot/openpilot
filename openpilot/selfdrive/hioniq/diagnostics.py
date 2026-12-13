@@ -225,8 +225,8 @@ class Diagnostics:
     self._signal_mode = 0
     self._signal_mode_read_at: int | None = None
     self.display = DisplayColour(display_path)
-    # The newest message of every service this process drained (not `can`), for the frame log (frame_log.py): which
-    # inputs each frame was built from. References only; nothing is copied or parsed here.
+    # The newest message of every service this process drained (for `can`, the newest batch), for the frame log
+    # (frame_log.py): which inputs each frame was built from. References only; nothing is copied or parsed here.
     self.latest: dict[str, Any] = {}
 
   def receive(self) -> list[Any]:
@@ -236,10 +236,9 @@ class Diagnostics:
     latest = self.latest
     for event in events:
       service = event.which()
-      if service != "can":
-        held = latest.get(service)
-        if held is None or held.logMonoTime <= event.logMonoTime:
-          latest[service] = event
+      held = latest.get(service)
+      if held is None or held.logMonoTime <= event.logMonoTime:
+        latest[service] = event
       if service in SAMPLED and 0 < event.logMonoTime <= now_ns:
         self.samples[service] = event
       if service not in SERVICES:
