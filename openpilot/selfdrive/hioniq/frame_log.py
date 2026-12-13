@@ -14,14 +14,18 @@ Format: a sequence of independent zstd frames, one per flush (about a second). E
 A bridge restart in the same segment appends a second header; if the file ends in a torn batch (power cut, SIGKILL) the
 restart first truncates it back to the last complete zstd frame, so the whole file stays one decodable stream (a file that
 cannot be read back at all, EIO, is left untouched and that segment is not recorded). A power cut
-loses at most the batch being written: every earlier zstd frame is complete and fsynced. Each frame is written to the
-segment that was current when the bridge offered it, not the one current when the writer flushes. "frame" is the v2 body at the reader's tick (v1 is the same body without
+loses at most the batch being written: every earlier zstd frame is complete and fsynced. Each frame is stamped at offer time with
+the route CurrentRoute held then, and the writer puts it in that route's folder only (the segment number is a hint; the
+route is never reassigned by a cache or a later lookup). A frame whose route has no folder yet, or whose folder is gone, is
+held up to PENDING_MAX and then dropped and counted ("drop"); it is never written under another route. "frame" is the v2 body at the reader's tick (v1 is the same body without
 plannerSignal / cameraCalibration / intent and with version 1). "in" says what that frame was built from: each new input
 message's age at the tick ("src", microseconds: logMonoTime = mono - 1000 * age, the rlog join key), stale optional
 inputs, and the raw values the frame rounds or filters away (model lines' y, z and std, the x grid when it changes, every
 radar track, calibration, nav messages, the signal display packet, Params). Fidelity limit: the recorded body uses the
 reader tick's ages, while a live websocket client gets carStateAgeMs and the diagnostics stamped at send time, so a replay
-can differ from what a client saw by the delivery delay (a few ms, up to a send backlog).
+can differ from what a client saw by the delivery delay (a few ms, up to a send backlog): a diagnostic that ages past its
+limit (LIMITS_NS) in that window is shown in the replay but was omitted on the wire. Accepted: serializing at send time would
+put the JSON work back on the bridge's event loop; "in"."src" keeps each input's age so the difference can be seen.
 
 Privacy: frames carry GPS position and navigation text (maneuver text, destination names) unredacted, because the app draws
 them and a replay needs them. They stay on the device and on the NAS like rlog, which already holds GPS; the file is marked
@@ -106,9 +110,19 @@ class SegmentLocator:
       return ""
     return route if ROUTE.fullmatch(route) else ""
 
-  def current(self, fresh: bool = False) -> tuple[str, int, Path] | None:
+  @staticmethod
+  def newest_segment(root: Path, route: str) -> int | None:
+    """The largest n with a <root>/<route>--<n> folder, from the disk (no cache); None when the route has no folder."""
+    prefix = route + "--"
+    try:
+      names = [e.name for e in os.scandir(root) if e.name.startswith(prefix) and e.is_dir(follow_symlinks=False)]
+    except OSError:
+      return None
+    return max((int(n) for n in (name[len(prefix):] for name in names) if n.isdecimal()), default=None)
+
+  def current(self) -> tuple[str, int, Path] | None:
     now = self.clock()
-    if not fresh and self._checked is not None and now - self._checked < self.check_s:
+    if self._checked is not None and now - self._checked < self.check_s:
       return self._current
     self._checked = now
     route = self.param_route()
@@ -116,13 +130,9 @@ class SegmentLocator:
       self._route, self._n, self._current = None, -1, None
       return None
     if route != self._route:
-      self._route, self._n = route, -1
-      prefix = route + "--"
-      try:
-        names = [e.name for e in os.scandir(self.root) if e.name.startswith(prefix) and e.is_dir(follow_symlinks=False)]
-      except OSError:
-        names = []
-      self._n = max((int(n[len(prefix):]) for n in names if n[len(prefix):].isdecimal()), default=-1)
+      self._route = route
+      newest = self.newest_segment(self.root, route)
+      self._n = -1 if newest is None else newest
     while (self.root / f"{route}--{self._n + 1}").is_dir():
       self._n += 1
     path = self.root / f"{route}--{self._n}"
@@ -381,7 +391,8 @@ def disk_free(path: Path) -> int:
 
 
 Segment = tuple[str, int, Path]  # route, segment number, folder
-Item = tuple[Any, int, int, int, "Segment | None"]  # frame, tick_ns, wall_ns, frames dropped just before, segment at offer time
+Stamp = tuple[str, "int | None"]  # CurrentRoute at offer time, and the segment number if its folder was known then
+Item = tuple[Any, int, int, int, "Stamp | None"]  # frame, tick_ns, wall_ns, frames dropped just before, stamp (None: no route set)
 
 
 class Unreadable(OSError):
@@ -516,22 +527,18 @@ class FrameRecorder:
     except Exception:
       self._done = True
 
-  def _stamp(self) -> Segment | None:
-    """The segment this frame is offered in. The cache may lag a route switch by up to check_s, so it is trusted only while
-    it names the route CurrentRoute holds right now; otherwise it is refreshed, and a frame whose route has no folder yet
-    goes unstamped (the writer places it by the segment current when it flushes), never into the previous route."""
+  def _stamp(self) -> Stamp | None:
+    """The route this frame is offered in, fixed here for good: no cache or later lookup can move the frame to another
+    route. The segment number is only a hint (the cache may lag by up to check_s); None when the route's folder did not
+    exist yet. A frame offered while no route is set carries no stamp."""
     try:
-      segment = self.stamp_locator.current()
       route = self.stamp_locator.param_route()
-      if segment is not None and segment[0] == route:
-        return segment
-      if segment is None and not route:
+      if not route:
         return None
-      segment = self.stamp_locator.current(fresh=True)
-      return segment if segment is not None and segment[0] == route else None
+      segment = self.stamp_locator.current()
+      return (route, segment[1] if segment is not None and segment[0] == route else None)
     except Exception:
-      return None  # the writer resolves it at flush, as before the stamp existed
-
+      return None  # offered with no route: it follows the open file, or waits
   def start(self) -> None:
     self._thread = threading.Thread(target=self._run, name="hioniq-frame-log", daemon=True)
     self._thread.start()
@@ -586,29 +593,19 @@ class FrameRecorder:
 
   def _step(self) -> None:
     now = self.clock()
-    items: list[Item] = []
+    fresh = len(self._queue) > 0
+    items: list[Item] = [*self._pending]
+    self._pending.clear()
     while self._queue:
       items.append(self._queue.popleft())
-    if items:
+    if fresh:
       self._last_frame_at = now
-    segment = self.locator.current()
-    if segment is None and self._file is None and not any(item[4] for item in items):
-      self._hold(items)
-      self.state = "waiting"
-      return
-    # segment None with a file open: CurrentRoute went away (offroad) or could not be read; the open file takes the
-    # frames until the idle rule closes it.
-    if self._file is None and not items and not self._pending:
+    if self._file is None and not items:
       self._disk_ok(now)
       return  # nothing to write: a file is opened by the first frame, never while idle
-    items = [*self._pending, *items]
-    self._pending.clear()
-    items, vanished = self._revalidate(items)
-    if vanished:
-      segment = self.locator.current(fresh=True)  # a stamped folder is gone: place those frames by what exists now
-    # Each frame goes to the segment stamped on it at offer time; one without a stamp (no folder yet then) goes to the
-    # segment current now, or to the file already open.
-    for key, group in self._groups(items, segment):
+    groups, held = self._groups(items)
+    self._hold(held)
+    for key, group in groups:
       if self._file is not None and self._file.key != key[:2]:
         self._close_file("segment")
       if self._file is None:
@@ -626,45 +623,42 @@ class FrameRecorder:
         self._full_key, self._full_state = self._file.key, "full"
         self._close_file("cap")
         self.state = "full"
-    if self._file is not None and segment is not None and self._file.key != segment[:2]:
-      self._close_file("segment")
+    if self._file is None and held and not groups:
+      self.state = "waiting"
+    segment = self.locator.current()
+    if self._file is not None and segment is not None and segment[0] == self._file.key[0] and segment[1] > self._file.key[1]:
+      self._close_file("segment")  # loggerd moved on within the route and nothing is left to write to the old file
     if self._file is not None and self._last_frame_at is not None and now - self._last_frame_at >= self.idle_s:
       self._close_file("idle")
       self.state = "idle"
     self._disk_ok(now)
 
-  @staticmethod
-  def _revalidate(items: list[Item]) -> tuple[list[Item], bool]:
-    """Frames stamped with a segment folder that no longer exists lose the stamp: the writer places them by the segment
-    current now instead of failing to open a file in a missing folder."""
-    alive: dict[Path, bool] = {}
-    out, vanished = [], False
-    for item in items:
-      key = item[4]
-      if key is not None and not alive.setdefault(key[2], key[2].is_dir()):
-        item, vanished = (*item[:4], None), True
-      out.append(item)
-    return out, vanished
-
-  def _groups(self, items: list[Item], segment: Segment | None) -> list[tuple[Segment, list[Item]]]:
-    """Consecutive frames of one segment, in order. A frame with no segment yet (held for loggerd's folder) joins the
-    next frame's; ones after the last known segment are held again."""
+  def _groups(self, items: list[Item]) -> tuple[list[tuple[Segment, list[Item]]], list[Item]]:
+    """Consecutive frames of one segment, in order, and the frames that cannot be placed yet. A frame goes to the folder of
+    the route it was stamped with, never to another route's: a frame whose route has no folder yet (or whose stamped folder
+    is gone) is held, and dropped and counted if the hold overflows. A frame with no stamp follows the open file."""
     groups: list[tuple[Segment, list[Item]]] = []
-    unplaced: list[Item] = []
+    held: list[Item] = []
+    newest: dict[str, int | None] = {}
     for item in items:
-      key = item[4] or segment
-      if key is None and self._file is not None and self.locator.param_route() in ("", self._file.key[0]):
-        key = (*self._file.key, self._file.path.parent)  # not after a route switch: those wait for the new route's folder
-      if key is None:
-        unplaced.append(item)
-        continue
-      if groups and groups[-1][0][:2] == key[:2]:
-        groups[-1][1].extend([*unplaced, item])
+      stamp = item[4]
+      if stamp is None:
+        key = (*self._file.key, self._file.path.parent) if self._file is not None else None
       else:
-        groups.append((key, [*unplaced, item]))
-      unplaced = []
-    self._hold(unplaced)
-    return groups
+        route, n = stamp
+        if n is None:
+          if route not in newest:
+            newest[route] = SegmentLocator.newest_segment(self.root, route)
+          n = newest[route]
+        path = self.root / f"{route}--{n}"
+        key = (route, n, path) if n is not None and path.is_dir() else None
+      if key is None:
+        held.append(item)
+      elif groups and groups[-1][0][:2] == key[:2]:
+        groups[-1][1].append(item)
+      else:
+        groups.append((key, [item]))
+    return groups, held
 
   def _hold(self, items: list[Item]) -> None:
     """Keeps the newest pending_max frames; an older one is dropped and counted on the frame after it."""

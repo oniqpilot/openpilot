@@ -568,20 +568,43 @@ def test_a_frame_offered_after_a_switch_waits_for_the_new_folder(tmp_path):
   assert [line["mono"] for line in b if line["k"] == "frame"][0] == late
 
 
-def test_frames_stamped_with_a_vanished_folder_are_placed_by_what_exists(tmp_path):
+def test_a_stale_writer_cache_never_moves_a_frame_to_the_old_route(tmp_path):
   env = Env(tmp_path)
   env.route()
-  seg0 = env.segment(0)
+  seg_a = env.segment(0)
+  env.feed(1.0)  # flushed under A
+  env.rec.locator = SegmentLocator(env.root, env.params, check_s=1.0, clock=env.clock)  # the real default
+  assert env.rec.locator.current()[0] == ROUTE  # the writer's cache now says A
+  env.route(OTHER)  # route B starts; its first folder is not there yet
+  env.clock.now += 0.1
+  env.mono += 100_000_000
+  env.rec.offer(frame(env.mono))
+  late = env.mono
+  env.rec.step()  # inside the cache window: it still says A
+  assert sum(line["k"] == "frame" for line in read_lines(seg_a / FILENAME)) == 10  # the B frame is not in A
+  seg_b = env.segment(0, OTHER)
+  env.rec.step()
+  env.rec.close()
+  assert sum(line["k"] == "frame" for line in read_lines(seg_a / FILENAME)) == 10
+  assert [line["mono"] for line in read_lines(seg_b / FILENAME) if line["k"] == "frame"] == [late]
+
+
+def test_a_frame_whose_stamped_folder_vanished_is_held_then_dropped_never_relabelled(tmp_path):
+  env = Env(tmp_path, pending_max=3)
+  env.route()
+  seg_a = env.segment(0)
   for _ in range(5):
     env.clock.now += 0.1
     env.mono += 100_000_000
-    env.rec.offer(frame(env.mono))  # stamped with segment 0
-  shutil.rmtree(seg0)  # cleaned up before the flush
-  seg1 = env.segment(1)
+    env.rec.offer(frame(env.mono))  # stamped with route A, segment 0
+  shutil.rmtree(seg_a)  # cleaned up before the flush
+  env.route(OTHER)
+  seg_b = env.segment(0, OTHER)
   env.rec.step()
   env.rec.close()
   assert env.rec.state != "error"
-  assert sum(line["k"] == "frame" for line in read_lines(seg1 / FILENAME)) == 5
+  assert not (seg_b / FILENAME).exists()  # not written under route B's header
+  assert env.rec.dropped_total == 2 and len(env.rec._pending) == 3  # held up to the limit, the older two dropped and counted
 
 
 def test_the_header_carries_the_privacy_statement(tmp_path):
