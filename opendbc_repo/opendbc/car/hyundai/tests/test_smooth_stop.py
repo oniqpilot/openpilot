@@ -205,6 +205,21 @@ def test_keeps_gentle_braking_while_settling_then_hands_over(speed, standstill):
   cmd = step(controller, speed, prev, inputs(standstill=standstill, a_ego=-0.05))
   assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
   assert controller.reason == "smooth_handoff"
+
+
+def test_settle_timer_does_not_restart_when_creeping_back_above_the_band():
+  # A dip to 0.06 m/s, then a creep at 0.12-0.15: below the speed_rising and not_slowing rails. The settle
+  # window started at the dip still ends it, so StopReq is off near standstill for at most SMOOTH_SETTLE_TIME.
+  controller = smooth_controller()
+  prev = step(controller, 0.3, -0.3).value
+  speeds = [0.06] + [0.12 + 0.03 * (i % 2) for i in range(round(SMOOTH_SETTLE_TIME / DT) - 2)]
+  for speed in speeds:
+    cmd = step(controller, speed, prev, inputs(a_ego=-0.02))
+    assert cmd.stop_req == 0
+    prev = cmd.value
+  cmd = step(controller, 0.14, prev, inputs(a_ego=-0.02))
+  assert (cmd.stop_req, cmd.raw, cmd.value) == (1, 0., 0.)
+  assert controller.reason == "smooth_handoff"
   for tick in range(300):  # old held logic: never released, even with motion
     assert step(controller, 0.02 if tick < 100 else 0.3, 0.0, inputs()).stop_req == 1
 
