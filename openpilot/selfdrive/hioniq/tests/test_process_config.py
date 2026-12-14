@@ -360,8 +360,9 @@ def test_review_b_toggling_in_one_drive_spends_the_budget_and_never_refunds(brid
 
 
 def test_a_launch_that_never_opens_the_bus_costs_nothing(bridge, mocker):
-  """No Wi-Fi (forced through the lookup): the real process idles in no_wifi without subscribing."""
+  """No Wi-Fi (forced through the lookup) and the frame log off: the real process idles in no_wifi without subscribing."""
   proc, params = bridge
+  params.put_bool("HioniqFrameLog", False)
   mocker.patch.object(proc, "launcher", _real_launcher_without_wifi)
   # The manager's own Process (spawn on macOS): the real launcher in a fork of this threaded pytest worker can segfault.
   mocker.patch.object(proc, "process_factory", multiprocessing.Process)
@@ -376,5 +377,68 @@ def test_a_launch_that_never_opens_the_bus_costs_nothing(bridge, mocker):
       assert params.get_int("HioniqBridgeStarts") == 0
       assert params.get_int("HioniqBridgeLaunches") == launch, "main() counts every launch, first thing"
       params.put_bool("HioniqBridgeEnabled", True)
+  finally:
+    proc.stop()
+
+
+def test_with_the_frame_log_a_launch_without_wifi_costs_one_start_and_the_budget_still_holds(bridge, mocker):
+  """The frame log reads the bus without Wi-Fi, so that launch claims msgq reader slots like a serving one and counts.
+  MAX_STARTS protects openpilot's own readers from slot exhaustion, so recording-only opens are not exempt: the 4th
+  launch in a drive is refused with `limit`."""
+  proc, params = bridge
+  params.put_bool("HioniqFrameLog", True)
+  mocker.patch.object(proc, "launcher", _real_launcher_without_wifi)
+  mocker.patch.object(proc, "process_factory", multiprocessing.Process)
+  try:
+    for launch in range(1, 4):
+      ensure_running([proc], True, params=params, CP=CP)
+      _wait(lambda: _state(params) == "no_wifi" and params.get_int("HioniqBridgeStarts") == launch)  # noqa: B023
+      params.put_bool("HioniqBridgeEnabled", False)
+      ensure_running([proc], True, params=params, CP=CP)
+      proc.proc.join(5)
+      ensure_running([proc], True, params=params, CP=CP)
+      assert params.get_int("HioniqBridgeStarts") == launch, "exactly one start per launch"
+      assert params.get_int("HioniqBridgeLaunches") == launch
+      params.put_bool("HioniqBridgeEnabled", True)
+    ensure_running([proc], True, params=params, CP=CP)
+    assert proc.proc is None, "the budget refuses a 4th launch"
+    assert _state(params) == "limit"
+  finally:
+    proc.stop()
+
+
+WIFI_FILE_ENV = "HIONIQ_TEST_WIFI_FILE"
+
+
+def _serve_following_wifi_file(module: str, name: str) -> None:
+  """The real daemon whose wlan0 address is whatever the test wrote to a file ("" = no Wi-Fi), checked every 0.2 s."""
+  from pathlib import Path
+  from openpilot.selfdrive.hioniq import bridged
+  wifi = Path(os.environ[WIFI_FILE_ENV])
+  bridged.main(lookup=lambda iface: wifi.read_text().strip() or None, port=int(os.environ[PORT_ENV]), check_s=0.2)
+
+
+def test_one_process_going_no_wifi_then_wifi_then_no_wifi_counts_one_start(bridge, mocker, monkeypatch, tmp_path):
+  """The recording-only session and the serving one share the process's bus: switching between them claims no new
+  slots, so one launch is one start however often Wi-Fi comes and goes."""
+  proc, params = bridge
+  params.put_bool("HioniqFrameLog", True)
+  wifi = tmp_path / "wifi"
+  wifi.write_text("")
+  monkeypatch.setenv(WIFI_FILE_ENV, str(wifi))
+  mocker.patch.object(proc, "launcher", _serve_following_wifi_file)
+  try:
+    ensure_running([proc], True, params=params, CP=CP)
+    _wait(lambda: _state(params) == "no_wifi" and params.get_int("HioniqBridgeStarts") == 1)
+    wifi.write_text("127.0.0.1")
+    _wait(lambda: _state(params) == "serving")
+    wifi.write_text("")
+    _wait(lambda: _state(params) == "no_wifi")
+    wifi.write_text("127.0.0.1")
+    _wait(lambda: _state(params) == "serving")
+    time.sleep(0.5)
+    assert proc.proc.exitcode is None
+    assert params.get_int("HioniqBridgeStarts") == 1
+    assert params.get_int("HioniqBridgeLaunches") == 1
   finally:
     proc.stop()
