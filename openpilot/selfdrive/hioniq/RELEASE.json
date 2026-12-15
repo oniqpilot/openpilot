@@ -1,21 +1,19 @@
 {
-  "version": "2026.12.13",
+  "version": "2026.12.15",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "부드러운 정지(SmoothStop)가 기본으로 켜져요. 정지 마지막 순간(약 2.5km/h 이하)을 살짝 밟듯 멈춰요. 처음에는 빈 길에서 먼저 시험해 보세요. 끄려면 SmoothStop=0. 비상 제동 기능이 아니에요.",
-    "앱에 보낸 화면 프레임을 구간마다 함께 기록해요(HioniqFrameLog, 기본 켜짐). 나중에 앱으로 다시 재생할 수 있고, 주행 로그와 같이 NAS에 백업돼요.",
-    "SmoothStop을 끄면 주행 동작은 12.12와 똑같아요. 화면 기록은 주행에 손대지 않아요.",
-    "설정 위치: 주행 제어 → 오닉 크루즈 · 차간 → 정차·재출발 → 부드러운 정지. 앞차가 가깝거나 경사 · 레이더 · IMU 이상이면 그 정지는 기존 방식으로 멈춰요. 차의 전방 충돌 방지 보조(FCA)는 그대로예요.",
-    "화면 기록에는 위치와 내비 안내 문구가 들어 있어요(기기와 NAS에만 남고 올리지 않아요). 설정 항목이 늘어 업데이트 뒤 첫 부팅 빌드가 오래 걸려요. 새 CAN 송신 주소는 없어요.",
-    "화면 기록이 켜져 있으면 와이파이가 없어도 브리지가 차 정보를 읽어 시작 횟수로 셈해요. 한 주행에서 와이파이 없이 하이오닉 브리지를 세 번 껐다 켜면 그 주행 동안은 다시 켜지지 않아요(limit)."
+    "홈 화면 와이파이 아이콘 옆에 업데이트 표시가 생겨요(새 버전 · 받는 중 · 설치 준비됨). 표시를 누르면 업데이트 화면으로 가요.",
+    "집 와이파이(요금 없는 연결)에서 주차(P단) 중이면 새 버전을 자동으로 받아 둬요. 설치는 자동으로 하지 않아요. 받아 둔 뒤 「설치」만 누르면 돼요. 주행 중에는 받지 않아요.",
+    "그 외 동작은 12.13과 같아요. 부드러운 정지(SmoothStop)와 화면 프레임 기록 설정도 그대로예요.",
+    "요금이 붙는 연결(핫스팟 등)에서는 자동으로 받지 않고, 판다 보고가 없는 기기도 마찬가지예요. 받다가 멈춘 표시와 되돌린 릴리스로 받아 둔 빌드가 바뀌는 경우도 정리했어요.",
+    "새 CAN 송신 주소는 없어요. 주행 제어는 바뀐 게 없어요."
   ],
   "notes_en": [
-    "Smooth stop (SmoothStop) is now on by default: the last moment of a stop (below about 2.5 km/h) eases to rest. Try it on an empty road first. SmoothStop=0 turns it off. It is not an emergency brake.",
-    "The car now records the frames it sends the app beside each segment (HioniqFrameLog, default on), for later replay in the app. They are backed up to the NAS with the drive logs.",
-    "With SmoothStop off, driving behaves exactly as 12.12. The frame recording does not touch driving.",
-    "Setting: Driving > ONIQ cruise and following gap > Stop & Resume > Smooth Stop. A close lead, a grade, or missing radar/IMU data makes that stop use the old sequence. The car's own FCA is unchanged.",
-    "The frame log holds GPS position and navigation text; it stays on the device and NAS and is not uploaded. New settings mean a longer first-boot build. No new CAN transmit address.",
-    "With the frame log on, the bridge reads car data even without Wi-Fi, which counts as a start: toggling the Hioniq bridge off and on three times without Wi-Fi leaves it off (limit) for that drive."
+    "The home screen now shows an update indicator beside the Wi-Fi icon (new version / downloading / ready to install). Tap it to open the update screen.",
+    "On home Wi-Fi (an unmetered connection) while parked (P), the new version is downloaded automatically. It is never installed automatically: just tap Install. Nothing is downloaded while driving.",
+    "Everything else behaves as 12.13, including SmoothStop and the frame recording settings.",
+    "Metered connections (hotspots) and devices with no panda report never download automatically. A stalled download no longer shows as downloading; a rolled-back release replaces the saved build.",
+    "No new CAN transmit address. Driving control is unchanged."
   ]
 }
