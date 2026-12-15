@@ -263,15 +263,17 @@ def agnos_installation_allowed(sm, params: Params) -> bool:
 
 def auto_fetch_block() -> str | None:
   """ionpilot: why an automatic download must not start now, or None. It needs the car parked or off, by the AGNOS
-  admission's own evidence (a device alone on a desk reads as ignition off), and with the ignition on unmetered Wi-Fi or
-  ethernet, whatever IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the
-  user's tap downloads then."""
+  admission's own evidence (a device alone on a desk reads as ignition off), and unless the ignition is known off
+  (deviceState not started and the panda reporting ignition off) unmetered Wi-Fi or ethernet, whatever
+  IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the user's tap downloads
+  then. The panda counts too: deviceState.started lags the ignition during the onroad/offroad transitions."""
   from openpilot.cereal import messaging
-  from openpilot.selfdrive.hioniq.parked_update import unmetered_network
+  from openpilot.selfdrive.hioniq.parked_update import ignition_status, unmetered_network
   sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
   if not agnos_installation_allowed(sm, Params()):
     return "car is not parked"
-  if sm["deviceState"].started and not unmetered_network(sm["deviceState"]):
+  ignition_on = sm["deviceState"].started or ignition_status(sm) is not False
+  if ignition_on and not unmetered_network(sm["deviceState"]):
     return "ignition on without unmetered Wi-Fi"
   return None
 
@@ -555,6 +557,10 @@ class Updater:
     # TODO: show agnos download progress
     if AGNOS:
       handle_agnos_update()
+
+    # ionpilot: every network transfer is done; the rest is a local copy, so an automatic download no longer has to stop
+    # when the car leaves Park or the network changes: the update screen keeps it alive like the user's tap
+    self.params.remove("IonpilotAutoFetch")
 
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...")

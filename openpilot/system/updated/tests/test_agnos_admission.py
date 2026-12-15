@@ -101,6 +101,10 @@ def test_agnos_flash_waits_for_vehicle_evidence(monkeypatch, started, mock, spee
   pytest.param(True, False, "on", ("park", 0.), "wifi", False, True, id="parked-ignition-on"),
   pytest.param(True, False, "on", ("park", 0.), "wifi", True, False, id="parked-ignition-on-metered-hotspot"),
   pytest.param(True, False, "on", ("park", 0.), "cell4G", False, False, id="parked-ignition-on-cellular"),
+  # deviceState.started lags the panda during the onroad/offroad transitions: the panda's ignition counts too
+  pytest.param(False, False, "on", ("park", 0.), "wifi", True, False, id="transition-panda-on-metered-hotspot"),
+  pytest.param(False, False, "on", ("park", 0.), "cell4G", True, False, id="transition-panda-on-cellular"),
+  pytest.param(False, False, "off", ("park", 0.), "cell4G", True, True, id="parked-ignition-off-cellular"),  # the toggle
   pytest.param(False, False, "off", ("drive", 2.), "wifi", False, False, id="gear-known-moving"),  # a known gear, not Park
   pytest.param(True, False, "on", ("drive", 0.), "wifi", False, False, id="stopped-in-drive"),
   pytest.param(True, True, "on", ("drive", 0.), "wifi", False, False, id="mock-stopped-in-drive"),
