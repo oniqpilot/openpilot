@@ -20,7 +20,7 @@ from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.selfdrive.hioniq.release_info import local_release, refresh_new_release
-from openpilot.selfdrive.hioniq.staged_record import clear_record, installable, write_record
+from openpilot.selfdrive.hioniq.staged_record import clear_record, installable, installable_record, write_record
 from openpilot.selfdrive.hioniq.update_policy import (CHECK, FETCH, adopt_target, auto_fetch_skip_reason, new_request, pass_kind,
                                                        pick_moved, resolve_pick, seed_done)
 from openpilot.system.hardware import AGNOS, HARDWARE
@@ -222,6 +222,10 @@ def finalize_update() -> None:
 
 
 AGNOS_EVIDENCE_TIMEOUT = 1.0
+# ionpilot: stock waited 1.5 h between passes, longer than the 60 min a parked device stays on (MaxTimeOffroadMin), so a
+# release published after the first pass of a parked session was never seen. A pass with nothing new is a cheap check.
+AUTO_CHECK_INTERVAL_S = 30*60
+FOLLOW_UP_S = 5.0  # after a check-only pass that found a download the automatic rules allow
 
 
 def agnos_installation_allowed(sm, params: Params) -> bool:
@@ -255,6 +259,23 @@ def agnos_installation_allowed(sm, params: Params) -> bool:
         return update_allowed(sm, params)
     if expired:
       return False
+
+
+def auto_fetch_block() -> str | None:
+  """ionpilot: why an automatic download must not start now, or None. It needs the car parked or off, by the AGNOS
+  admission's own evidence (a device alone on a desk reads as ignition off), and with the ignition on unmetered Wi-Fi or
+  ethernet, whatever IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the
+  user's tap downloads then. A panda reporting ignition on counts as on even while deviceState.started lags it during
+  the onroad/offroad transitions; a missing panda report (a NOBOARD bench device) does not, so the toggle decides."""
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.hioniq.parked_update import ignition_status, unmetered_network
+  sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
+  if not agnos_installation_allowed(sm, Params()):
+    return "car is not parked"
+  ignition_on = sm["deviceState"].started or ignition_status(sm) is True
+  if ignition_on and not unmetered_network(sm["deviceState"]):
+    return "ignition on without unmetered Wi-Fi"
+  return None
 
 
 def handle_agnos_update() -> None:
@@ -363,6 +384,18 @@ class Updater:
       branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
       return hash_mismatch or branch_mismatch
     return False
+
+  @property
+  def download_needed(self) -> bool:
+    """ionpilot: this pick's remote commit is neither what runs nor the staged build the launcher would install. Stock
+    downloaded and re-finalized (a full copy of the tree, the staged build gone meanwhile) on every automatic pass."""
+    remote = self.branches.get(self.target_branch)
+    if remote is None:
+      return False
+    record = installable_record(FINALIZED, self.target_branch, head=lambda: self.get_commit_hash(FINALIZED))
+    if record is not None:  # a staged build that is not the remote (newer, or the branch moved back) is replaced
+      return record["commit"] != remote
+    return remote != self.get_commit_hash(BASEDIR) or self.get_branch(BASEDIR) != self.target_branch
 
   def record_staged(self, branch: str) -> None:
     release = local_release(Path(FINALIZED))
@@ -525,6 +558,10 @@ class Updater:
     if AGNOS:
       handle_agnos_update()
 
+    # ionpilot: every network transfer is done; the rest is a local copy, so an automatic download no longer has to stop
+    # when the car leaves Park or the network changes: the update screen keeps it alive like the user's tap
+    self.params.remove("IonpilotAutoFetch")
+
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...")
     finalize_update()
@@ -580,6 +617,7 @@ def main() -> None:
       # Attempt an update
       exception = None
       checked = False
+      follow_up = False
       adopted = params.get("IonpilotTargetBranch")
       try:
         # ionpilot: adopt the slot and fix this pass's pick (git on the installed tree: inside the try)
@@ -618,22 +656,37 @@ def main() -> None:
         if params.get("IonpilotCheckedPick") != pick:
           params.put("IonpilotCheckedPick", pick)
 
-        # download update: ionpilot's update mode and metered toggle decide the automatic fetch
-        skip = auto_fetch_skip_reason(params.get("IonpilotUpdateMode"), params.get_bool("NetworkMetered"),
-                                      params.get("IonpilotNoAutoOnMetered", return_default=True))
+        # download update: ionpilot's update mode, metered toggle and the car's state decide the automatic fetch
         adopt_target(params)
         if updater.resolve_now() != pick:
           # ionpilot: picked another branch during this pass: no download; the next pass checks the new pick
           cloudlog.info(f"skipping fetch, the pick moved from {pick}")
         elif not updater.target_on_remote:
           cloudlog.info(f"skipping fetch, {pick} is not on the remote")
-        elif kind == CHECK:
-          cloudlog.info("skipping fetch, only checking")
-        elif kind is None and skip:
-          cloudlog.info(f"skipping fetch, {skip}")
-        else:
+        elif kind == FETCH:
           updater.fetch_update()
           write_time_to_param(params, "UpdaterLastFetchTime")
+        else:
+          skip = auto_fetch_skip_reason(params.get("IonpilotUpdateMode"), params.get_bool("NetworkMetered"),
+                                        params.get("IonpilotNoAutoOnMetered", return_default=True))
+          if skip is None and not updater.download_needed:
+            skip = "nothing new to download"
+          if skip is None:
+            skip = auto_fetch_block()
+          if kind == CHECK:
+            cloudlog.info("skipping fetch, only checking")
+            # ionpilot: what this check found, the automatic rules would download: the next pass does it now
+            follow_up = skip is None
+          elif skip:
+            cloudlog.info(f"skipping fetch, {skip}")
+          else:
+            # ionpilot: marked, so the manager stops it once the car leaves Park even with the update screen open
+            params.put_bool("IonpilotAutoFetch", True)
+            try:
+              updater.fetch_update()
+            finally:
+              params.remove("IonpilotAutoFetch")
+            write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
       except subprocess.CalledProcessError as e:
         cloudlog.event(
@@ -662,7 +715,7 @@ def main() -> None:
       # ionpilot: sooner when the pick moves or the screen's request waits, signal or not
       def wake(adopted=adopted, done=last_done) -> bool:
         return pick_moved(params, adopted) or new_request(params.get("IonpilotUpdateRequest"), done) is not None
-      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60, wake=wake)
+      wait_helper.sleep(FOLLOW_UP_S if follow_up else 5*60 if update_failed_count > 0 else AUTO_CHECK_INTERVAL_S, wake=wake)
 
 
 if __name__ == "__main__":

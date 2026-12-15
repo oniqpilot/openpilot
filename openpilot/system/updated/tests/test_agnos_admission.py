@@ -88,3 +88,73 @@ def test_agnos_flash_waits_for_vehicle_evidence(monkeypatch, started, mock, spee
     assert flashes == []
   assert len(polls) <= 5
   assert params.get("Offroad_NeosUpdate") is None
+
+
+# --- the automatic download's check (updated.auto_fetch_block) on the same evidence
+
+
+@pytest.mark.parametrize("started,mock,panda_status,sample,network,metered,allowed", [
+  pytest.param(False, False, "off", None, "wifi", False, True, id="desk-device-alone"),     # at home, no car: card never runs
+  pytest.param(False, False, "off", None, "cell4G", True, True, id="desk-cellular"),      # ignition off: the toggle decides
+  pytest.param(False, True, "off", None, "wifi", False, True, id="desk-after-a-mock-fingerprint"),
+  pytest.param(False, False, "off", ("park", 0.), "wifi", False, True, id="parked-ignition-off"),
+  pytest.param(True, False, "on", ("park", 0.), "wifi", False, True, id="parked-ignition-on"),
+  pytest.param(True, False, "on", ("park", 0.), "wifi", True, False, id="parked-ignition-on-metered-hotspot"),
+  pytest.param(True, False, "on", ("park", 0.), "cell4G", False, False, id="parked-ignition-on-cellular"),
+  # deviceState.started lags the panda during the onroad/offroad transitions: the panda's ignition counts too
+  pytest.param(False, False, "on", ("park", 0.), "wifi", True, False, id="transition-panda-on-metered-hotspot"),
+  pytest.param(False, False, "on", ("park", 0.), "cell4G", True, False, id="transition-panda-on-cellular"),
+  pytest.param(False, False, "off", ("park", 0.), "cell4G", True, True, id="parked-ignition-off-cellular"),  # the toggle
+  pytest.param(False, False, "off", ("drive", 2.), "wifi", False, False, id="gear-known-moving"),  # a known gear, not Park
+  pytest.param(True, False, "on", ("drive", 0.), "wifi", False, False, id="stopped-in-drive"),
+  pytest.param(True, True, "on", ("drive", 0.), "wifi", False, False, id="mock-stopped-in-drive"),
+  pytest.param(True, True, "on", ("unknown", 0.), "wifi", False, True, id="mock-stopped-gear-unknown"),
+  pytest.param(True, False, "on", None, "wifi", False, False, id="ignition-on-gear-unknown"),  # car on, no carState
+  pytest.param(False, False, "absent", None, "wifi", False, False, id="no-panda-report"),
+])
+def test_auto_fetch_block(monkeypatch, started, mock, panda_status, sample, network, metered, allowed):
+  assert auto_fetch_allowed(monkeypatch, started, mock, panda_status, sample, network, metered) is allowed
+
+
+@pytest.mark.parametrize("network,metered,allowed", [
+  pytest.param("wifi", False, True, id="noboard-wifi"),
+  pytest.param("cell4G", True, True, id="noboard-cellular"),  # no panda report is not ignition on: the toggle decides
+])
+def test_auto_fetch_block_without_a_panda_report(monkeypatch, network, metered, allowed):
+  assert auto_fetch_allowed(monkeypatch, False, False, "absent", None, network, metered, noboard=True) is allowed
+
+
+def auto_fetch_allowed(monkeypatch, started, mock, panda_status, sample, network, metered, noboard=False) -> bool:
+  params = Params()
+  params.remove("CarParams")
+  if mock:
+    params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
+  if noboard:
+    monkeypatch.setenv("NOBOARD", "1")
+  else:
+    monkeypatch.delenv("NOBOARD", raising=False)
+  clock = [0.]
+  monkeypatch.setattr(updated, "time", SimpleNamespace(monotonic=lambda: clock[0], monotonic_ns=time.monotonic_ns))
+  monkeypatch.setattr(updated, "AGNOS_EVIDENCE_TIMEOUT", 0.025)
+  sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
+  device = messaging.new_message("deviceState", valid=True)
+  device.deviceState.started = started
+  device.deviceState.networkType = network
+  device.deviceState.networkMetered = metered
+  panda = messaging.new_message("pandaStates", 1, valid=True)
+  panda.logMonoTime = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+  panda.pandaStates[0].pandaType = "cuatro"
+  panda.pandaStates[0].ignitionCan = panda_status == "on"
+  pending = [[device], *([[panda]] if panda_status != "absent" else [])]
+  if sample is not None:
+    state = messaging.new_message("carState", valid=True)
+    state.carState.gearShifter, state.carState.vEgo = sample
+    pending.append([state])
+  pending = iter(pending)
+
+  def poll(timeout):
+    clock[0] += 0.005
+    sm.update_msgs(time.monotonic(), next(pending, []))
+  monkeypatch.setattr(sm, "update", poll)
+  monkeypatch.setattr(messaging, "SubMaster", lambda _: sm)
+  return updated.auto_fetch_block() is None

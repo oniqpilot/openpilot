@@ -359,6 +359,25 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
   return view
 
 
+BADGE_AVAILABLE, BADGE_DOWNLOADING, BADGE_READY = "available", "downloading", "ready"
+BADGE_LABELS = {BADGE_AVAILABLE: tr_noop("New version"), BADGE_DOWNLOADING: tr_noop("Downloading..."),
+                BADGE_READY: tr_noop("Ready to install")}
+
+
+def home_badge(s: UpdateSnapshot) -> str | None:
+  """The home screen's mark beside the network icon, from the same snapshot as the update card: a build staged to install
+  (only 재부팅해서 적용 is left), a download in progress, or a newer build to download. Nothing while a new pick waits."""
+  if s.pending_pick:
+    return None
+  if s.updater_state in ("downloading...", "finalizing update..."):
+    return BADGE_DOWNLOADING
+  if s.update_ready:
+    return BADGE_READY
+  if s.fetch_available:
+    return BADGE_AVAILABLE
+  return None
+
+
 def channel_value(pick: str | None) -> str:
   """The channel row's value: the channel's name, or any other branch as is (shown, never rewritten)."""
   return channel_name(pick) or "-"

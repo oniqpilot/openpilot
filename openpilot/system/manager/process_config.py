@@ -73,11 +73,19 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 def enable_updated(started: bool, params: Params, CP: car.CarParams, *, screen_active: bool = False,
-                   parked_status: bool | None = None, offroad_source_ok: bool = False) -> bool:
+                   parked_status: bool | None = None, offroad_source_ok: bool = False, parked_auto: bool = False,
+                   auto_fetching: bool = False) -> bool:
+  """parked_auto: update_policy.parked_auto_fetch; with a fresh Park verdict, updated also runs with the ignition on.
+  auto_fetching: updated's automatic download is in progress (IonpilotAutoFetch); the update screen does not keep that
+  one alive, so it stops as soon as the car leaves Park. A download the user tapped keeps the screen's permission."""
+  if auto_fetching:
+    screen_active = False
   if params.get("Offroad_NeosUpdate") is not None:
     # An OS flash retains the original vehicle admission and motion cancellation.
     screen_active = screen_active and parked_status is True
-  return (screen_active or offroad_update_allowed(started, parked_status, offroad_source_ok)) and params.get_bool("SoftwareMenu")
+  parked_on = parked_auto and parked_status is True
+  return ((screen_active or parked_on or offroad_update_allowed(started, parked_status, offroad_source_ok))
+          and params.get_bool("SoftwareMenu"))
 
 def or_(*fns):
   return lambda *args: any(fn(*args) for fn in fns)

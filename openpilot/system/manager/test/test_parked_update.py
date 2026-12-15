@@ -65,7 +65,9 @@ def test_update_gate_vehicle_matrix(brand, gear, sample, speed, valid, stamp):
   params = {"CarParams": car.CarParams.new_message(brand=brand).to_bytes()}
   status = parked_update.update_park_status(sm, params)
   if brand == "mock":
-    assert status is (sample != "moving")
+    # a reported gear other than Park, fresh and valid, is believed even for a mock car
+    known_not_park = gear == "drive" and sample in ("stopped", "threshold", "moving", "nonfinite")
+    assert status is (sample != "moving" and not known_not_park)
   elif sample in ("stale", "missing"):
     assert status is None
   else:
@@ -126,6 +128,27 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   assert not may_run(car_state())
 
 
+def test_parked_auto_runs_updated_with_the_ignition_on_only_in_park(tmp_path):
+  """Garage download: in Park with the ignition on, on unmetered Wi-Fi in automatic mode (parked_auto). Leaving Park, a
+  stale or missing Park verdict, or the stock software menu off stops it; without parked_auto nothing changes."""
+  params = Params(str(tmp_path))
+  cp = car.CarParams.new_message()
+  params.put("SoftwareMenu", 1)
+
+  def may_run(sm, parked_auto=True):
+    return enable_updated(True, params, cp, parked_status=car_state_park_status(sm), parked_auto=parked_auto)
+
+  assert may_run(car_state())
+  assert not may_run(car_state(), parked_auto=False)
+  assert not may_run(car_state("drive", 0.))
+  assert not may_run(car_state("drive", 1.))
+  assert not may_run(car_state("park", 1.))
+  assert not may_run(car_state(valid=False))
+  assert not may_run(car_state(stamp=1))
+  params.put("SoftwareMenu", 0)
+  assert not may_run(car_state())
+
+
 @pytest.mark.parametrize("samples,approved", [
   ((False,), False),
   ((True, False), False),
@@ -160,9 +183,12 @@ def test_stale_apply_is_consumed_without_reboot(tmp_path):
 
 
 def device_snapshot(*, started=False, ignition_on=False, ignition_line=False, panda_stamp=None, gear="drive", speed=2.0,
-                    car_valid=True, car_stamp=None, danger=False, sources=("pandaStates", "carState")):
+                    car_valid=True, car_stamp=None, danger=False, sources=("pandaStates", "carState"), network="none",
+                    metered=False):
   device = messaging.new_message("deviceState", valid=True)
   device.deviceState.started = started
+  device.deviceState.networkType = network
+  device.deviceState.networkMetered = metered
   if danger:
     device.deviceState.thermalStatus = "danger"
 
@@ -321,3 +347,137 @@ def test_os_flash_revokes_screen_permission_on_motion(tmp_path):
   assert enable_updated(True, params, cp, screen_active=True, parked_status=True)
   assert not enable_updated(True, params, cp, screen_active=True, parked_status=False)
   assert not enable_updated(True, params, cp, screen_active=True, parked_status=None)
+
+
+@pytest.mark.parametrize("network,metered,unmetered", [
+  ("wifi", False, True),
+  ("ethernet", False, True),
+  ("wifi", True, False),    # a hotspot NetworkManager marks metered
+  ("cell4G", False, False),  # cellular is never a garage download
+  ("cell5G", True, False),
+  ("none", False, False),
+])
+def test_unmetered_network(network, metered, unmetered):
+  state = log.DeviceState.new_message(networkType=network, networkMetered=metered)
+  assert parked_update.unmetered_network(state) is unmetered
+
+
+@pytest.mark.parametrize("gear,speed,network,metered,mode,runs", [
+  ("park", 0., "wifi", False, None, True),     # home Wi-Fi, in Park, ignition on: the garage download runs
+  ("park", 0., "wifi", False, 0, True),
+  ("park", 0., "ethernet", False, 0, True),
+  ("park", 0., "wifi", True, 0, False),        # a metered hotspot
+  ("park", 0., "cell4G", False, 0, False),     # cellular
+  ("park", 0., "wifi", False, 1, False),       # manual mode
+  ("drive", 0., "wifi", False, 0, False),      # out of Park
+  ("drive", 3., "wifi", False, 0, False),      # driving
+])
+def test_manager_runs_updated_in_park_on_home_wifi(run_manager, gear, speed, network, metered, mode, runs):
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  if mode is None:
+    params.remove("IonpilotUpdateMode")
+  else:
+    params.put("IonpilotUpdateMode", mode)
+  def snapshot():
+    return device_snapshot(started=True, ignition_on=True, gear=gear, speed=speed, network=network, metered=metered)
+  assert run_manager(snapshot) == [runs]
+
+
+@pytest.mark.parametrize("state,alive,after", [
+  ("downloading...", False, "idle"),           # stopped mid-download: no stale 「받는 중…」
+  ("finalizing update...", False, "idle"),
+  ("checking...", False, "idle"),
+  ("downloading...", True, "downloading..."),  # still working
+  ("idle", False, "idle"),
+  (None, False, None),                         # never ran this boot
+])
+def test_stale_updater_state_is_cleared_once_updated_stops(tmp_path, state, alive, after):
+  params = Params(str(tmp_path))
+  if state is not None:
+    params.put("UpdaterState", state)
+  parked_update.clear_stale_updater_state(params, alive)
+  assert params.get("UpdaterState") == after
+
+
+def test_manager_clears_a_stale_downloading_state(run_manager):
+  """The run_manager harness has no updated process: as after the manager stopped it mid-download."""
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("UpdaterState", "downloading...")
+  run_manager(lambda: device_snapshot(started=True, ignition_on=True, gear="drive", speed=3.))
+  assert params.get("UpdaterState") == "idle"
+
+
+@pytest.mark.parametrize("snapshot,runs", [
+  # the device alone on a desk at home: the internal panda reports ignition off, card never runs (no gear at all)
+  pytest.param({"network": "wifi"}, True, id="desk-wifi"),
+  pytest.param({"network": "cell4G", "metered": True}, True, id="desk-cellular"),  # updated runs; its toggle decides the fetch
+  pytest.param({"network": "wifi", "car_stamp": 1}, True, id="desk-stale-car-state"),
+  # a car whose gear is known and not Park, or that moves, still blocks it
+  pytest.param({"network": "wifi", "with_car": ("drive", 0.)}, False, id="ignition-off-known-drive"),
+  pytest.param({"network": "wifi", "with_car": ("park", 2.)}, False, id="ignition-off-moving"),
+  pytest.param({"network": "wifi", "with_car": ("park", 0.)}, True, id="ignition-off-park"),
+  # ignition on with no gear: the car may be driving with card down, so only the update screen runs updated
+  pytest.param({"network": "wifi", "started": True, "ignition_on": True, "no_car": True}, False, id="ignition-on-gear-unknown"),
+  # no panda report at all (and no NOBOARD): the offroad source is unknown
+  pytest.param({"network": "wifi", "no_panda": True}, False, id="no-panda-report"),
+])
+def test_manager_runs_updated_for_the_device_alone_at_home(run_manager, monkeypatch, snapshot, runs):
+  monkeypatch.delenv("NOBOARD", raising=False)
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("IonpilotUpdateMode", 0)
+  snapshot = dict(snapshot)
+  with_car = snapshot.pop("with_car", None)
+  sources = ["pandaStates", "carState"]
+  if snapshot.pop("no_panda", False):
+    sources.remove("pandaStates")
+  if snapshot.pop("no_car", False) or (with_car is None and "car_stamp" not in snapshot):
+    sources.remove("carState")
+  gear, speed = with_car or ("unknown", 0.)
+
+  def make():
+    return device_snapshot(gear=gear, speed=speed, sources=tuple(sources), **snapshot)
+  assert run_manager(make) == [runs]
+
+
+def test_the_screen_does_not_keep_an_automatic_download_alive(tmp_path):
+  """Check now in Park, then Drive with the screen still open: the automatic download stops; a tapped one goes on."""
+  params = Params(str(tmp_path))
+  cp = car.CarParams.new_message()
+  params.put("SoftwareMenu", 1)
+
+  def may_run(sm, auto_fetching, parked_auto=True):
+    return enable_updated(True, params, cp, screen_active=True, parked_status=car_state_park_status(sm),
+                          parked_auto=parked_auto, auto_fetching=auto_fetching)
+
+  assert may_run(car_state(), auto_fetching=True)                 # still in Park on home Wi-Fi
+  assert not may_run(car_state("drive", 0.), auto_fetching=True)  # left Park
+  assert not may_run(car_state("drive", 3.), auto_fetching=True)
+  assert not may_run(car_state(), auto_fetching=True, parked_auto=False)  # Park, but the Wi-Fi went away
+  assert may_run(car_state("drive", 3.), auto_fetching=False)     # the user's tap: the screen keeps it
+
+
+def test_manager_stops_an_automatic_download_when_the_car_leaves_park(run_manager):
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("IonpilotUpdateMode", 0)
+  params.put_bool("IonpilotAutoFetch", True)
+  def in_park():
+    manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
+    return device_snapshot(started=True, ignition_on=True, gear="park", speed=0., network="wifi")
+  def in_drive():
+    manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
+    params.put_bool("IonpilotAutoFetch", True)  # updated is still downloading
+    return device_snapshot(started=True, ignition_on=True, gear="drive", speed=0., network="wifi")
+  assert run_manager(in_park, in_drive, ui_running=True) == [True, False]
+
+
+def test_a_stopped_updater_leaves_no_automatic_download_flag(tmp_path):
+  params = Params(str(tmp_path))
+  params.put_bool("IonpilotAutoFetch", True)
+  parked_update.clear_stale_updater_state(params, True)
+  assert params.get_bool("IonpilotAutoFetch")
+  parked_update.clear_stale_updater_state(params, False)
+  assert not params.get_bool("IonpilotAutoFetch")

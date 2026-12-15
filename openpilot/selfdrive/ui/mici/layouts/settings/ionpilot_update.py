@@ -24,7 +24,7 @@ from openpilot.selfdrive.hioniq import update_apply
 from openpilot.selfdrive.hioniq.update_apply import ApplyState, Phase, Staged
 from openpilot.selfdrive.hioniq.update_policy import AUTO, CHANNEL_BRANCHES, MANUAL, channel_branch
 from openpilot.selfdrive.ui.ionpilot_update import (MODE_LABELS, PendingRequest, StagedCheck, UpdateView, channel_value,
-                                                    check_blocker, effective_pick, follow_request, installed_build_text, read_snapshot, ready_build,
+                                                    check_blocker, effective_pick, follow_request, home_badge, installed_build_text, read_snapshot, ready_build,
                                                     shown_pick, signal_updater, update_view, write_request)
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
@@ -127,6 +127,12 @@ def current_view(pending: PendingRequest | None = None) -> UpdateView:
   view = update_view(read_snapshot(ui_state.params, record, DEVICE_TYPE, pick=pick),
                      release.version if release else ui_state.params.get("Version"), pending=pending, now=time.monotonic())
   return replace(view, pick=pick, staged_key=staged.key if staged is not None else None)
+
+
+def current_badge() -> str | None:
+  """The home screen's update mark (ionpilot_update.home_badge), from one sample of the pick, like the card."""
+  pick = pick_now()
+  return home_badge(read_snapshot(ui_state.params, staged_check(pick), DEVICE_TYPE, pick=pick))
 
 
 def done_now() -> int:

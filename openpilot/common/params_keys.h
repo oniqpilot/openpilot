@@ -499,4 +499,5 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IonpilotUpdateTaken", {CLEAR_ON_MANAGER_START, INT}},  // the request id updated's pass took, written before it checks
     {"IonpilotNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // {branch, commit, version, notes} of the pending remote release
     {"IonpilotUpdaterPass", {CLEAR_ON_MANAGER_START, JSON}},  // {done, pick, ok, remote} of updated's last pass
+    {"IonpilotAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // updated's automatic download is in progress (the screen lease does not keep it)
 };

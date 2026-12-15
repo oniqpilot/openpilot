@@ -89,3 +89,32 @@ def test_interrupted_agnos_flash_clears_update_alert(monkeypatch):
   with pytest.raises(KeyboardInterrupt):
     updated.handle_agnos_update()
   assert params.get(alert) is None
+
+
+def test_an_automatic_download_unmarks_itself_before_the_local_finalize(tmp_path, monkeypatch):
+  """IonpilotAutoFetch covers the network transfers only: during the local finalize the update screen keeps updated
+  alive again, so leaving Park or losing Wi-Fi then does not throw away a finished download."""
+  params = Params()
+  merged = tmp_path / "merged"
+  merged.mkdir()
+  monkeypatch.setattr(updated, "OVERLAY_MERGED", str(merged))
+  monkeypatch.setattr(updated, "set_consistent_flag", lambda _: None)
+  monkeypatch.setattr(updated, "setup_git_options", lambda _: None)
+  monkeypatch.setattr(updated, "AGNOS", True)
+  seen = {}
+
+  def run(cmd, cwd=None):
+    if cmd[:2] == ["git", "fetch"]:
+      seen["fetch"] = params.get_bool("IonpilotAutoFetch")
+    if cmd[:3] == ["git", "submodule", "update"]:
+      seen["submodules"] = params.get_bool("IonpilotAutoFetch")
+    return ""
+  monkeypatch.setattr(updated, "run", run)
+  monkeypatch.setattr(updated, "handle_agnos_update", lambda: seen.setdefault("agnos", params.get_bool("IonpilotAutoFetch")))
+  monkeypatch.setattr(updated, "finalize_update", lambda: seen.setdefault("finalize", params.get_bool("IonpilotAutoFetch")))
+  updater = updated.Updater()
+  monkeypatch.setattr(updater, "resolve_now", lambda: "release")
+  monkeypatch.setattr(updater, "record_staged", lambda _: None)
+  params.put_bool("IonpilotAutoFetch", True)
+  updater.fetch_update()
+  assert seen == {"fetch": True, "submodules": True, "agnos": True, "finalize": False}
