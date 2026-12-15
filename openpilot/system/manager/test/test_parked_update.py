@@ -405,3 +405,36 @@ def test_manager_clears_a_stale_downloading_state(run_manager):
   params.put("UpdaterState", "downloading...")
   run_manager(lambda: device_snapshot(started=True, ignition_on=True, gear="drive", speed=3.))
   assert params.get("UpdaterState") == "idle"
+
+
+@pytest.mark.parametrize("snapshot,runs", [
+  # the device alone on a desk at home: the internal panda reports ignition off, card never runs (no gear at all)
+  pytest.param({"network": "wifi"}, True, id="desk-wifi"),
+  pytest.param({"network": "cell4G", "metered": True}, True, id="desk-cellular"),  # updated runs; its toggle decides the fetch
+  pytest.param({"network": "wifi", "car_stamp": 1}, True, id="desk-stale-car-state"),
+  # a car whose gear is known and not Park, or that moves, still blocks it
+  pytest.param({"network": "wifi", "with_car": ("drive", 0.)}, False, id="ignition-off-known-drive"),
+  pytest.param({"network": "wifi", "with_car": ("park", 2.)}, False, id="ignition-off-moving"),
+  pytest.param({"network": "wifi", "with_car": ("park", 0.)}, True, id="ignition-off-park"),
+  # ignition on with no gear: the car may be driving with card down, so only the update screen runs updated
+  pytest.param({"network": "wifi", "started": True, "ignition_on": True, "no_car": True}, False, id="ignition-on-gear-unknown"),
+  # no panda report at all (and no NOBOARD): the offroad source is unknown
+  pytest.param({"network": "wifi", "no_panda": True}, False, id="no-panda-report"),
+])
+def test_manager_runs_updated_for_the_device_alone_at_home(run_manager, monkeypatch, snapshot, runs):
+  monkeypatch.delenv("NOBOARD", raising=False)
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("IonpilotUpdateMode", 0)
+  snapshot = dict(snapshot)
+  with_car = snapshot.pop("with_car", None)
+  sources = ["pandaStates", "carState"]
+  if snapshot.pop("no_panda", False):
+    sources.remove("pandaStates")
+  if snapshot.pop("no_car", False) or (with_car is None and "car_stamp" not in snapshot):
+    sources.remove("carState")
+  gear, speed = with_car or ("unknown", 0.)
+
+  def make():
+    return device_snapshot(gear=gear, speed=speed, sources=tuple(sources), **snapshot)
+  assert run_manager(make) == [runs]
