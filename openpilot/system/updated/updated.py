@@ -263,16 +263,16 @@ def agnos_installation_allowed(sm, params: Params) -> bool:
 
 def auto_fetch_block() -> str | None:
   """ionpilot: why an automatic download must not start now, or None. It needs the car parked or off, by the AGNOS
-  admission's own evidence (a device alone on a desk reads as ignition off), and unless the ignition is known off
-  (deviceState not started and the panda reporting ignition off) unmetered Wi-Fi or ethernet, whatever
-  IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the user's tap downloads
-  then. The panda counts too: deviceState.started lags the ignition during the onroad/offroad transitions."""
+  admission's own evidence (a device alone on a desk reads as ignition off), and with the ignition on unmetered Wi-Fi or
+  ethernet, whatever IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the
+  user's tap downloads then. A panda reporting ignition on counts as on even while deviceState.started lags it during
+  the onroad/offroad transitions; a missing panda report (a NOBOARD bench device) does not, so the toggle decides."""
   from openpilot.cereal import messaging
   from openpilot.selfdrive.hioniq.parked_update import ignition_status, unmetered_network
   sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
   if not agnos_installation_allowed(sm, Params()):
     return "car is not parked"
-  ignition_on = sm["deviceState"].started or ignition_status(sm) is not False
+  ignition_on = sm["deviceState"].started or ignition_status(sm) is True
   if ignition_on and not unmetered_network(sm["deviceState"]):
     return "ignition on without unmetered Wi-Fi"
   return None

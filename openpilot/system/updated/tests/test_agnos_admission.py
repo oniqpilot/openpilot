@@ -118,7 +118,7 @@ def test_auto_fetch_block(monkeypatch, started, mock, panda_status, sample, netw
 
 @pytest.mark.parametrize("network,metered,allowed", [
   pytest.param("wifi", False, True, id="noboard-wifi"),
-  pytest.param("cell4G", True, False, id="noboard-cellular"),  # no panda: ignition not known off, the toggle is not asked
+  pytest.param("cell4G", True, True, id="noboard-cellular"),  # no panda report is not ignition on: the toggle decides
 ])
 def test_auto_fetch_block_without_a_panda_report(monkeypatch, network, metered, allowed):
   assert auto_fetch_allowed(monkeypatch, False, False, "absent", None, network, metered, noboard=True) is allowed
