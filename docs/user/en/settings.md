@@ -216,3 +216,7 @@ The parked swipe panel shows the Hioniq pairing QR before initial setup and a 24
 ## Software updates
 
 Open Software Update to check for and download a release while driving. Applying the staged release and installing a required AGNOS update still require a parked or eligible ignition-off state.
+
+With the update mode set to **download automatically** (the default), the device checks for a new release every 30 minutes and downloads it on its own while the ignition is off or the car is in Park. With the ignition on in Park it downloads only over unmetered Wi-Fi or ethernet, and stops when the car leaves Park. When **check now** finds a release under the same conditions, the download follows a few seconds later. A release that is already staged or running is not downloaded again. Installing never happens on its own: tap **reboot to apply**.
+
+The home screen shows the update state next to the Wi-Fi icon: **New version** (a release to download), **Downloading...**, or **Ready to install** (staged, only the install is left). When the status row is crowded it shows only the dot.

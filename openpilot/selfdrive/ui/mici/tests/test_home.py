@@ -109,6 +109,7 @@ def home_render(monkeypatch, mocker):
   layout._experimental_icon = mocker.Mock()
   layout._mic_icon = mocker.Mock()
   layout._status_bar_layout = mocker.Mock()
+  layout._update_badge = home.UpdateBadge(lambda: None)
   monkeypatch.setattr(home.ui_state, "recording_audio", False, raising=False)
   draw = mocker.patch.object(rl, "draw_texture_pro")
   layout._render(layout._rect)
@@ -137,3 +138,91 @@ def test_title_starts_at_the_left_padding_and_text_stays_clear_of_the_mark(home_
   footer = layout._status_bar_layout.render.call_args.args[0]
   assert footer.x + footer.width <= mark.x
 
+
+
+# --- the update mark beside the network icon
+
+
+def test_update_badge_polls_and_hides(monkeypatch):
+  from openpilot.selfdrive.ui import ionpilot_update as upd
+  reads = []
+  answers = iter([upd.BADGE_AVAILABLE, upd.BADGE_READY, None, "bogus"])
+
+  def read():
+    reads.append(True)
+    value = next(answers)
+    return value
+  monkeypatch.setattr(home, "measure_text_cached", lambda font, text, size: rl.Vector2(10 * len(text), size))
+  monkeypatch.setattr(home.UpdateBadge, "_font", lambda self: None)
+  badge = home.UpdateBadge(read)
+  assert not badge.is_visible and not badge.enabled  # hidden until read; taps go to the home screen
+  badge.poll(10.0)
+  assert badge.badge == upd.BADGE_AVAILABLE and badge.is_visible
+  badge.poll(11.0)  # throttled: the staged check can run git
+  assert len(reads) == 1
+  badge.poll(12.0)
+  assert badge.badge == upd.BADGE_READY and badge.is_visible
+  badge.poll(14.0)
+  assert badge.badge is None and not badge.is_visible
+  badge.poll(16.0)
+  assert badge.badge is None and not badge.is_visible  # anything unknown shows nothing
+
+
+def test_update_badge_survives_a_failing_read(monkeypatch):
+  def read():
+    raise OSError("git")
+  badge = home.UpdateBadge(read)
+  badge.set_visible(True)
+  badge.poll(0.0)
+  assert badge.badge is None and not badge.is_visible
+
+
+@pytest.fixture
+def mici_window(monkeypatch):
+  from openpilot.system.ui.lib.application import FontWeight, gui_app
+  from openpilot.system.ui.lib.multilang import multilang
+  monkeypatch.setattr(type(gui_app), "big_ui", staticmethod(lambda: False))
+  for attr, value in (("_width", 536), ("_height", 240), ("_scaled_width", 536), ("_scaled_height", 240), ("_scale", 1)):
+    monkeypatch.setattr(gui_app, attr, value)
+  set_flags = rl.set_config_flags
+  monkeypatch.setattr(rl, "set_config_flags", lambda flags: set_flags(flags | rl.ConfigFlags.FLAG_WINDOW_HIDDEN))
+  previous = multilang.language
+  multilang.change_language("ko", persist=False)
+  gui_app.init_window("mici home badge", font_weights=(FontWeight.BOLD, FontWeight.DISPLAY, FontWeight.ROMAN, FontWeight.SEMI_BOLD))
+  target = rl.load_render_texture(536, 240)
+  try:
+    yield target
+  finally:
+    rl.unload_render_texture(target)
+    gui_app.close()
+    multilang.change_language(previous, persist=False)
+
+
+@pytest.mark.parametrize("experimental,mic,label", [
+  (False, False, True),
+  (True, False, True),    # experimental mode on: every Korean label still fits
+  (True, True, None),     # and recording audio too: a label that does not fit leaves the dot alone
+])
+def test_every_update_badge_fits_beside_the_icons_and_left_of_the_mark(monkeypatch, mici_window, experimental, mic, label):
+  """Korean labels: the footer row stays left of the brand mark, the badge drops its label only when it must."""
+  from openpilot.selfdrive.ui import ionpilot_update as upd
+  layout = MiciHomeLayout()
+  layout.set_rect(rl.Rectangle(0, 0, 536, 240))
+  monkeypatch.setattr(home.ui_state, "recording_audio", mic, raising=False)
+  for badge in upd.BADGE_LABELS:
+    layout._update_badge.set_badge(badge)
+    layout._experimental_mode = experimental
+    rl.begin_texture_mode(mici_window)
+    try:
+      rl.clear_background(rl.BLACK)
+      layout._render(layout._rect)
+    finally:
+      rl.end_texture_mode()
+    shown = [w for w in layout._status_bar_layout.widgets if w.is_visible]
+    assert layout._update_badge in shown and len(shown) == 3 + experimental + mic
+    assert shown[2] is layout._update_badge  # right beside the network icon
+    right = max(w.rect.x + w.rect.width for w in shown)
+    assert right <= layout._web_entry_rect.x - home.SYMBOL_TEXT_GAP + 1e-6, badge
+    if label is not None:
+      assert layout._update_badge._show_text is label, badge
+    assert layout._update_badge.rect.height >= 36

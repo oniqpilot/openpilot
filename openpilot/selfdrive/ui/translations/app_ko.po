@@ -1695,6 +1695,14 @@ msgid "New version available"
 msgstr "새 버전 있음"
 
 #: openpilot/selfdrive/ui/ionpilot_update.py
+msgid "New version"
+msgstr "새 버전"
+
+#: openpilot/selfdrive/ui/ionpilot_update.py
+msgid "Ready to install"
+msgstr "설치 준비됨"
+
+#: openpilot/selfdrive/ui/ionpilot_update.py
 msgid "Downloading..."
 msgstr "받는 중…"
 

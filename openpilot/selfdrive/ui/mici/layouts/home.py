@@ -8,11 +8,13 @@ from openpilot.system.ui.widgets.layouts import HBoxLayout
 from openpilot.system.ui.widgets.icon_widget import IconWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.ionpilot_lang import brand_name
 from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.hioniq.channels import INSTALLED_CHANNEL_NAMES, version_line
 from openpilot.selfdrive.hioniq.release_info import local_release
+from openpilot.selfdrive.ui.ionpilot_update import BADGE_LABELS, BADGE_READY
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
@@ -27,6 +29,7 @@ SYMBOL_MARGIN_RIGHT = 10
 SYMBOL_MARGIN_BOTTOM = 8
 SYMBOL_TEXT_GAP = 12  # text that shares the logo's rows stops this far before it
 FOOTER_HEIGHT = 48
+STATUS_SPACING = 18
 
 NetworkType = log.DeviceState.NetworkType
 
@@ -93,6 +96,82 @@ class NetworkIcon(Widget):
     rl.draw_texture_ex(draw_net_txt, rl.Vector2(draw_x, draw_y), 0.0, 1.0, rl.Color(255, 255, 255, int(255 * 0.9)))
 
 
+class UpdateBadge(Widget):
+  """Beside the network icon: a newer build to download, the download in progress, or a build ready to install. The same
+  facts as the update card (ionpilot_update.home_badge); polled, since the staged check can run git."""
+  POLL_S = 2.0
+  FONT_SIZE = 22  # MICI_KOREAN_MIN_SIZE
+  PAD_X = 10
+  DOT_R = 5
+  DOT_GAP = 8
+  HEIGHT = 36
+  COLORS = {"available": rl.Color(83, 190, 255, 255), "downloading": rl.Color(83, 190, 255, 255),
+            BADGE_READY: rl.Color(46, 204, 113, 255)}
+
+  def __init__(self, read_badge: Callable[[], str | None] | None = None):
+    super().__init__()
+    self._read_badge = read_badge
+    self._badge: str | None = None
+    self._text = ""
+    self._text_width = 0.0
+    self._show_text = True
+    self._next_poll = 0.0
+    self.set_enabled(False)  # taps fall through to the home screen (settings)
+    self.set_visible(False)
+
+  @property
+  def badge(self) -> str | None:
+    return self._badge
+
+  def poll(self, now: float) -> None:
+    """Called by the home screen every frame, also while hidden (a hidden child is not updated by its layout)."""
+    if now < self._next_poll:
+      return
+    self._next_poll = now + self.POLL_S
+    if self._read_badge is None:
+      from openpilot.selfdrive.ui.mici.layouts.settings.ionpilot_update import current_badge
+      self._read_badge = current_badge
+    try:
+      badge = self._read_badge()
+    except Exception:
+      badge = None  # never take the home screen down for a status mark
+    self.set_badge(badge)
+
+  def set_badge(self, badge: str | None) -> None:
+    self._badge = badge if badge in BADGE_LABELS else None
+    self.set_visible(self._badge is not None)
+    if self._badge is None:
+      return
+    self._text = tr(BADGE_LABELS[self._badge])
+    self._text_width = measure_text_cached(self._font(), self._text, self.FONT_SIZE).x
+    self.fit(float("inf"))
+
+  def fit(self, room: float) -> None:
+    """The label when the footer has room for it, else the dot alone (experimental and microphone icons shown too)."""
+    full = 2 * self.PAD_X + 2 * self.DOT_R + self.DOT_GAP + self._text_width
+    self._show_text = full <= room
+    width = full if self._show_text else 2 * self.PAD_X + 2 * self.DOT_R
+    self.set_rect(rl.Rectangle(self._rect.x, self._rect.y, width, self.HEIGHT))
+
+  def _font(self) -> rl.Font:
+    return gui_app.font(FontWeight.SEMI_BOLD if self._text.isascii() else FontWeight.DISPLAY)
+
+  def _render(self, rect: rl.Rectangle):
+    if self._badge is None:
+      return
+    color = self.COLORS[self._badge]
+    rl.draw_rectangle_rounded(rect, 1.0, 12, rl.Color(color.r, color.g, color.b, 46))
+    cx = rect.x + self.PAD_X + self.DOT_R
+    cy = rect.y + rect.height / 2
+    rl.draw_circle(int(cx), int(cy), self.DOT_R, color)
+    if not self._show_text:
+      return
+    font = self._font()
+    size = measure_text_cached(font, self._text, self.FONT_SIZE)
+    rl.draw_text_ex(font, self._text, rl.Vector2(cx + self.DOT_R + self.DOT_GAP, cy - size.y / 2), self.FONT_SIZE, 0,
+                    rl.Color(255, 255, 255, int(255 * 0.9)))
+
+
 class MiciHomeLayout(Widget):
   def __init__(self):
     super().__init__()
@@ -116,13 +195,15 @@ class MiciHomeLayout(Widget):
     self._web_entry_rect = rl.Rectangle(0, 0, 0, 0)
     self._experimental_icon = IconWidget("icons_mici/experimental_mode.png", (48, 48))
     self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
+    self._update_badge = UpdateBadge()
 
     self._status_bar_layout = HBoxLayout([
       IconWidget("icons_mici/settings.png", (48, 48), opacity=0.9),
       NetworkIcon(),
+      self._update_badge,
       self._experimental_icon,
       self._mic_icon,
-    ], spacing=18)
+    ], spacing=STATUS_SPACING)
 
     self._openpilot_label = UnifiedLabel(brand_name(multilang.language), font_size=TITLE_FONT_SIZE,
                                          font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
@@ -149,6 +230,7 @@ class MiciHomeLayout(Widget):
       self._mouse_down_t = None
       self._did_long_press = False
     self._is_pressed_prev = self.is_pressed
+    self._update_badge.poll(rl.get_time())
 
     if self._mouse_down_t is not None:
       if not self._carrot_web_pressed and time.monotonic() - self._mouse_down_t > 0.5:
@@ -230,4 +312,7 @@ class MiciHomeLayout(Widget):
 
     footer_rect = rl.Rectangle(self.rect.x + HOME_PADDING, self.rect.y + self.rect.height - FOOTER_HEIGHT,
                                beside_width, FOOTER_HEIGHT)
+    if self._update_badge.is_visible:
+      others = [w for w in self._status_bar_layout.widgets if w.is_visible and w is not self._update_badge]
+      self._update_badge.fit(footer_rect.width - sum(w.rect.width for w in others) - STATUS_SPACING * len(others))
     self._status_bar_layout.render(footer_rect)

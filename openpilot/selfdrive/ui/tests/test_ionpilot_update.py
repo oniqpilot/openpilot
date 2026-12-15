@@ -697,3 +697,43 @@ def test_notice_distinguishes_an_equal_version():
 
   staged = Staged("release", STAGED, "0.0.0-dev")
   assert upd.notice_text(staged, "0.0.0-dev", tr=ko_tr)[1] == "0.0.0-dev (bbbbbbb)\n눌러서 업데이트"
+
+
+# --- the home screen's mark beside the network icon
+
+
+@pytest.mark.parametrize("kw,badge", [
+  ({}, None),                                                               # up to date
+  ({"fetch_available": True}, upd.BADGE_AVAILABLE),                        # 받기 offered
+  ({"fetch_available": True, "failed": True}, upd.BADGE_AVAILABLE),        # a later check failed: still newer
+  ({"update_ready": True}, upd.BADGE_READY),                               # only 재부팅해서 적용 left
+  ({"update_ready": True, "fetch_available": True}, upd.BADGE_READY),      # staged installs; a newer one waits
+  ({"updater_state": "downloading...", "fetch_available": True}, upd.BADGE_DOWNLOADING),
+  ({"updater_state": "finalizing update...", "update_ready": True}, upd.BADGE_DOWNLOADING),
+  ({"updater_state": "checking...", "fetch_available": True}, upd.BADGE_AVAILABLE),
+  ({"fetch_available": True, "pending_pick": True}, None),                 # a new pick: nothing known for it yet
+  ({"checked": False}, None),
+])
+def test_home_badge(kw, badge):
+  assert upd.home_badge(snap(**kw)) == badge
+
+
+def test_home_badge_labels_are_translated():
+  assert {k: ko_tr(v) for k, v in upd.BADGE_LABELS.items()} == {
+    upd.BADGE_AVAILABLE: "새 버전", upd.BADGE_DOWNLOADING: "받는 중…", upd.BADGE_READY: "설치 준비됨"}
+
+
+def test_home_badge_follows_the_staged_record_and_the_remote(tmp_path):
+  """From real params and a real staged record, as current_badge reads them."""
+  params = Params()
+  params.put("GitBranch", "release")
+  params.put("GitCommit", "a" * 40)
+  params.remove("IonpilotTargetBranch")
+  params.remove("UpdaterTargetBranch")
+  params.put("UpdaterState", "idle")
+  params.put("IonpilotUpdaterPass", {"done": 0, "pick": "release", "ok": True, "remote": "b" * 40})
+  assert upd.home_badge(read_snapshot(params, None, pick="release")) == upd.BADGE_AVAILABLE
+  staged = {"branch": "release", "commit": "b" * 40, "version": "2026.12.13", "notes": []}
+  assert upd.home_badge(read_snapshot(params, staged, pick="release")) == upd.BADGE_READY
+  params.put("IonpilotUpdaterPass", {"done": 0, "pick": "release", "ok": True, "remote": "a" * 40})
+  assert upd.home_badge(read_snapshot(params, None, pick="release")) is None
