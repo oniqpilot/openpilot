@@ -21,8 +21,9 @@ from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
-from openpilot.selfdrive.hioniq.parked_update import (SCREEN_KEY, accept_apply, offroad_source_ready, unmetered_network, update_screen_active, screen_params,
-                                                      update_allowed, update_park_status)
+from openpilot.selfdrive.hioniq.parked_update import (SCREEN_KEY, accept_apply, clear_stale_updater_state, offroad_source_ready,
+                                                      unmetered_network, update_screen_active, screen_params, update_allowed,
+                                                      update_park_status)
 from openpilot.selfdrive.hioniq.staged_record import git_out, installable_record, overlay_fresh
 from openpilot.selfdrive.hioniq.update_policy import adopt_target, parked_auto_fetch, reseed_target, resolve_pick
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
@@ -262,6 +263,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
                                         parked_auto=parked_auto)
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
                    should_run={"updated": should_run_updated})
+    updater = managed_processes.get("updated")
+    clear_stale_updater_state(params, updater is not None and updater.proc is not None and updater.proc.is_alive())
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)

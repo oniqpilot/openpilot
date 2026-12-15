@@ -382,10 +382,10 @@ class Updater:
     remote = self.branches.get(self.target_branch)
     if remote is None:
       return False
-    if remote == self.get_commit_hash(BASEDIR) and self.get_branch(BASEDIR) == self.target_branch:
-      return False
     record = installable_record(FINALIZED, self.target_branch, head=lambda: self.get_commit_hash(FINALIZED))
-    return record is None or record["commit"] != remote
+    if record is not None:  # a staged build that is not the remote (newer, or the branch moved back) is replaced
+      return record["commit"] != remote
+    return remote != self.get_commit_hash(BASEDIR) or self.get_branch(BASEDIR) != self.target_branch
 
   def record_staged(self, branch: str) -> None:
     release = local_release(Path(FINALIZED))

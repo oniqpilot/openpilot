@@ -39,6 +39,16 @@ def unmetered_network(device_state) -> bool:
   return str(device_state.networkType) in UNMETERED_TYPES and not device_state.networkMetered
 
 
+UPDATER_IDLE = "idle"
+
+
+def clear_stale_updater_state(params: Params, updater_alive: bool) -> None:
+  """updated writes UpdaterState and resets it only at its own start and after a pass. Stopped mid-download (the car left
+  Park, Wi-Fi dropped, the update screen closed), it would leave 「받는 중…」 on the home screen until it ran again."""
+  if not updater_alive and params.get("UpdaterState") not in (None, UPDATER_IDLE):
+    params.put("UpdaterState", UPDATER_IDLE)
+
+
 def update_park_status(sm, params: Params) -> bool | None:
   if car_is_unrecognized(params):
     # A thermal stop can mark the device offroad while ignition is still on.

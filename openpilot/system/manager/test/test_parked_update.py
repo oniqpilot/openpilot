@@ -181,9 +181,12 @@ def test_stale_apply_is_consumed_without_reboot(tmp_path):
 
 
 def device_snapshot(*, started=False, ignition_on=False, ignition_line=False, panda_stamp=None, gear="drive", speed=2.0,
-                    car_valid=True, car_stamp=None, danger=False, sources=("pandaStates", "carState")):
+                    car_valid=True, car_stamp=None, danger=False, sources=("pandaStates", "carState"), network="none",
+                    metered=False):
   device = messaging.new_message("deviceState", valid=True)
   device.deviceState.started = started
+  device.deviceState.networkType = network
+  device.deviceState.networkMetered = metered
   if danger:
     device.deviceState.thermalStatus = "danger"
 
@@ -355,3 +358,50 @@ def test_os_flash_revokes_screen_permission_on_motion(tmp_path):
 def test_unmetered_network(network, metered, unmetered):
   state = log.DeviceState.new_message(networkType=network, networkMetered=metered)
   assert parked_update.unmetered_network(state) is unmetered
+
+
+@pytest.mark.parametrize("gear,speed,network,metered,mode,runs", [
+  ("park", 0., "wifi", False, None, True),     # home Wi-Fi, in Park, ignition on: the garage download runs
+  ("park", 0., "wifi", False, 0, True),
+  ("park", 0., "ethernet", False, 0, True),
+  ("park", 0., "wifi", True, 0, False),        # a metered hotspot
+  ("park", 0., "cell4G", False, 0, False),     # cellular
+  ("park", 0., "wifi", False, 1, False),       # manual mode
+  ("drive", 0., "wifi", False, 0, False),      # out of Park
+  ("drive", 3., "wifi", False, 0, False),      # driving
+])
+def test_manager_runs_updated_in_park_on_home_wifi(run_manager, gear, speed, network, metered, mode, runs):
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  if mode is None:
+    params.remove("IonpilotUpdateMode")
+  else:
+    params.put("IonpilotUpdateMode", mode)
+  def snapshot():
+    return device_snapshot(started=True, ignition_on=True, gear=gear, speed=speed, network=network, metered=metered)
+  assert run_manager(snapshot) == [runs]
+
+
+@pytest.mark.parametrize("state,alive,after", [
+  ("downloading...", False, "idle"),           # stopped mid-download: no stale 「받는 중…」
+  ("finalizing update...", False, "idle"),
+  ("checking...", False, "idle"),
+  ("downloading...", True, "downloading..."),  # still working
+  ("idle", False, "idle"),
+  (None, False, None),                         # never ran this boot
+])
+def test_stale_updater_state_is_cleared_once_updated_stops(tmp_path, state, alive, after):
+  params = Params(str(tmp_path))
+  if state is not None:
+    params.put("UpdaterState", state)
+  parked_update.clear_stale_updater_state(params, alive)
+  assert params.get("UpdaterState") == after
+
+
+def test_manager_clears_a_stale_downloading_state(run_manager):
+  """The run_manager harness has no updated process: as after the manager stopped it mid-download."""
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("UpdaterState", "downloading...")
+  run_manager(lambda: device_snapshot(started=True, ignition_on=True, gear="drive", speed=3.))
+  assert params.get("UpdaterState") == "idle"

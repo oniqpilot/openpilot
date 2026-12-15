@@ -600,6 +600,7 @@ def test_a_users_check_is_followed_by_the_automatic_download(monkeypatch, tmp_pa
   (("release", "b" * 40), ("release", "a" * 40), False),      # new and already staged
   (("release", "b" * 40), ("release", "c" * 40), True),       # an older build is staged
   (("other", "a" * 40), None, True),                          # same commit, another branch runs
+  (("release", "a" * 40), ("release", "c" * 40), True),       # the branch moved back: the staged build must not stay
 ])
 def test_download_needed(monkeypatch, tmp_path, installed, staged, needed):
   from openpilot.selfdrive.hioniq.staged_record import MARKER, write_record
