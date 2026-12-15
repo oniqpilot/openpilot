@@ -113,11 +113,26 @@ def test_agnos_flash_waits_for_vehicle_evidence(monkeypatch, started, mock, spee
   pytest.param(False, False, "absent", None, "wifi", False, False, id="no-panda-report"),
 ])
 def test_auto_fetch_block(monkeypatch, started, mock, panda_status, sample, network, metered, allowed):
+  assert auto_fetch_allowed(monkeypatch, started, mock, panda_status, sample, network, metered) is allowed
+
+
+@pytest.mark.parametrize("network,metered,allowed", [
+  pytest.param("wifi", False, True, id="noboard-wifi"),
+  pytest.param("cell4G", True, False, id="noboard-cellular"),  # no panda: ignition not known off, the toggle is not asked
+])
+def test_auto_fetch_block_without_a_panda_report(monkeypatch, network, metered, allowed):
+  assert auto_fetch_allowed(monkeypatch, False, False, "absent", None, network, metered, noboard=True) is allowed
+
+
+def auto_fetch_allowed(monkeypatch, started, mock, panda_status, sample, network, metered, noboard=False) -> bool:
   params = Params()
   params.remove("CarParams")
   if mock:
     params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes())
-  monkeypatch.delenv("NOBOARD", raising=False)
+  if noboard:
+    monkeypatch.setenv("NOBOARD", "1")
+  else:
+    monkeypatch.delenv("NOBOARD", raising=False)
   clock = [0.]
   monkeypatch.setattr(updated, "time", SimpleNamespace(monotonic=lambda: clock[0], monotonic_ns=time.monotonic_ns))
   monkeypatch.setattr(updated, "AGNOS_EVIDENCE_TIMEOUT", 0.025)
@@ -142,4 +157,4 @@ def test_auto_fetch_block(monkeypatch, started, mock, panda_status, sample, netw
     sm.update_msgs(time.monotonic(), next(pending, []))
   monkeypatch.setattr(sm, "update", poll)
   monkeypatch.setattr(messaging, "SubMaster", lambda _: sm)
-  assert (updated.auto_fetch_block() is None) is allowed
+  return updated.auto_fetch_block() is None
