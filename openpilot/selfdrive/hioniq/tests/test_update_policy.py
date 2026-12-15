@@ -5,7 +5,7 @@ import inspect
 import pytest
 
 from openpilot.selfdrive.hioniq.update_policy import (AUTO, CHANNEL_BRANCHES, MANUAL, auto_fetch_skip_reason, channel_branch,
-                                                       new_request, pass_kind, resolve_pick, seed_done)
+                                                       new_request, parked_auto_fetch, pass_kind, resolve_pick, seed_done)
 
 # (mode, metered, no_auto_on_metered) -> fetches by itself. Every row of plan C4, both toggle states each.
 C4 = [
@@ -32,6 +32,17 @@ def test_c4_table(args, fetches):
 def test_the_reason_names_the_rule_for_the_log():
   assert "manual" in auto_fetch_skip_reason(MANUAL, False, True)
   assert "metered" in auto_fetch_skip_reason(AUTO, True, True)
+
+
+@pytest.mark.parametrize("mode,unmetered,runs", [
+  (AUTO, True, True),
+  (None, True, True),     # unset: the default (auto)
+  (AUTO, False, False),   # cellular or a metered hotspot: not in Park with the ignition on, whatever the toggle says
+  (MANUAL, True, False),  # manual: only the update screen runs updated then
+  (MANUAL, False, False),
+])
+def test_parked_auto_fetch(mode, unmetered, runs):
+  assert parked_auto_fetch(mode, unmetered) is runs
 
 
 @pytest.mark.parametrize("raw", [None, 0, 2, -1, 7, "manual", "1", 1.5])

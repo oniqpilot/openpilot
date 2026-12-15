@@ -22,6 +22,13 @@ def auto_fetch_skip_reason(mode, metered: bool, no_auto_on_metered: bool) -> str
   return None
 
 
+def parked_auto_fetch(mode, network_unmetered: bool) -> bool:
+  """Whether updated may run with the ignition on while the car is in Park, so a new build downloads in the garage:
+  automatic mode on unmetered Wi-Fi or ethernet only, whatever IonpilotNoAutoOnMetered says. The manager stops updated
+  as soon as the car leaves Park; installing still waits for the user's tap."""
+  return mode != MANUAL and network_unmetered
+
+
 CHANNEL_NAMES = {"release": "Release"}
 CHANNEL_BRANCHES = tuple(CHANNEL_NAMES)
 LEGACY_CHANNEL_BRANCHES = {"ionpilot": "release", "ionpilot-beta": "release", "ionpilot-staging": "release"}

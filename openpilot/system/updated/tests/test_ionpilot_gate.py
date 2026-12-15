@@ -38,6 +38,7 @@ class FakeUpdater:
     self.passes: list[dict] = []     # per finished pass: pick, fetched
     self.published: list[tuple[bool, int]] = []
     self.device_map = {}
+    self.download_needed = True  # the remote commit is neither installed nor staged
 
   def resolve_now(self) -> str:
     adopted = self.params.get("IonpilotTargetBranch") or LTS
@@ -77,7 +78,7 @@ class FakeUpdater:
 
 
 def run_main(monkeypatch, tmp_path, fake: FakeUpdater | None = None, passes: int = 1, request: int = UserRequest.NONE,
-             during_sleep=lambda n, wait: None, checks: int | None = None) -> FakeUpdater:
+             during_sleep=lambda n, wait: None, checks: int | None = None, vehicle_ok=lambda: True) -> FakeUpdater:
   """main() until `passes` real passes have finished (the first loop only waits for the clock, as stock)."""
   fake = fake or FakeUpdater()
 
@@ -87,10 +88,12 @@ def run_main(monkeypatch, tmp_path, fake: FakeUpdater | None = None, passes: int
       self.user_request = request
       self.sleeps = 0
       self.wakes: list[bool | None] = []
+      self.waits: list[float] = []
       fake.wait = self
 
     def sleep(self, t, wake=None):
       self.sleeps += 1
+      self.waits.append(t)
       during_sleep(self.sleeps, self)
       self.wakes.append(wake() if wake is not None else None)
       if self.sleeps == passes + 1:
@@ -105,6 +108,7 @@ def run_main(monkeypatch, tmp_path, fake: FakeUpdater | None = None, passes: int
   monkeypatch.setattr(updated, "system_time_valid", lambda: True)
   monkeypatch.setattr(updated, "Updater", lambda: fake)
   monkeypatch.setattr(updated, "WaitTimeHelper", FakeWait)
+  monkeypatch.setattr(updated, "auto_fetch_vehicle_ok", vehicle_ok)
   with pytest.raises(_Stop):
     updated.main()
   assert fake.checks == (passes if checks is None else checks)
@@ -526,3 +530,91 @@ def test_os_flash_requires_fresh_park_admission(monkeypatch, allowed, published)
       updated.handle_agnos_update()
   assert calls == ([("sample", 1000)] + (["flash"] if allowed else []) if published else [])
   assert params.get("Offroad_NeosUpdate") is None
+
+
+# --- automatic download in the garage: nothing new is not re-downloaded, never while driving, a check is followed up
+
+
+def test_an_automatic_pass_with_nothing_new_does_not_redownload(monkeypatch, tmp_path):
+  """The remote commit already runs or is staged: stock re-finalized it (the staged build gone meanwhile)."""
+  lts_checked()
+  fake = FakeUpdater()
+  fake.download_needed = False
+  assert run_one_pass(monkeypatch, tmp_path, UserRequest.NONE, fake=fake).fetches == 0
+
+
+def test_the_users_fetch_downloads_even_with_nothing_new_and_while_driving(monkeypatch, tmp_path):
+  lts_checked()
+  fake = FakeUpdater()
+  fake.download_needed = False
+  fake = run_main(monkeypatch, tmp_path, fake=fake, request=UserRequest.FETCH, vehicle_ok=lambda: False)
+  assert fake.fetches == 1
+
+
+def test_no_automatic_download_while_the_car_is_not_parked(monkeypatch, tmp_path):
+  """A live update screen keeps updated running while driving: its automatic pass downloads nothing."""
+  lts_checked()
+  asked = []
+  def vehicle_ok():
+    asked.append(True)
+    return False
+  fake = run_main(monkeypatch, tmp_path, vehicle_ok=vehicle_ok)
+  assert fake.fetches == 0 and asked == [True]
+  assert fake.wait.waits[-1] == updated.AUTO_CHECK_INTERVAL_S
+
+
+def test_the_car_is_asked_only_when_a_download_would_follow(monkeypatch, tmp_path):
+  lts_checked()
+  set_rules(1, False, True)  # manual: the vehicle evidence (up to a second) is not waited for
+  asked = []
+  run_main(monkeypatch, tmp_path, vehicle_ok=lambda: asked.append(True) or True)
+  assert asked == []
+
+
+@pytest.mark.parametrize("mode,metered,toggle,needed,parked,follow_up", [
+  (0, False, True, True, True, True),     # auto on Wi-Fi, parked: the check is followed by the download
+  (0, False, True, False, True, False),   # nothing new
+  (0, False, True, True, False, False),   # driving with the screen open
+  (0, True, True, True, True, False),     # metered, toggle on
+  (0, True, False, True, True, True),     # metered, the user turned the toggle off
+  (1, False, True, True, True, False),    # manual
+])
+def test_a_users_check_is_followed_by_the_automatic_download(monkeypatch, tmp_path, mode, metered, toggle, needed, parked,
+                                                              follow_up):
+  """The check itself never downloads (test_a_users_check_never_downloads); what the automatic rules would download comes
+  in the next pass, FOLLOW_UP_S later instead of AUTO_CHECK_INTERVAL_S."""
+  lts_checked()
+  set_rules(mode, metered, toggle)
+  fake = FakeUpdater()
+  fake.download_needed = needed
+  fake = run_main(monkeypatch, tmp_path, fake=fake, passes=2, during_sleep=lambda n, wait: n == 1 and request("check", LTS),
+                  vehicle_ok=lambda: parked)
+  assert fake.passes[0]["fetched"] is False
+  assert fake.wait.waits[1] == (updated.FOLLOW_UP_S if follow_up else updated.AUTO_CHECK_INTERVAL_S)
+  assert fake.passes[1]["fetched"] is follow_up
+
+
+@pytest.mark.parametrize("installed,staged,needed", [
+  (("release", "a" * 40), None, False),                       # the remote commit runs
+  (("release", "b" * 40), None, True),                        # new, nothing staged
+  (("release", "b" * 40), ("release", "a" * 40), False),      # new and already staged
+  (("release", "b" * 40), ("release", "c" * 40), True),       # an older build is staged
+  (("other", "a" * 40), None, True),                          # same commit, another branch runs
+])
+def test_download_needed(monkeypatch, tmp_path, installed, staged, needed):
+  from openpilot.selfdrive.hioniq.staged_record import MARKER, write_record
+  finalized = tmp_path / "finalized"
+  finalized.mkdir()
+  if staged is not None:
+    (finalized / MARKER).touch()
+    write_record(str(finalized), staged[0], staged[1], "2026.12.13", [])
+  monkeypatch.setattr(updated, "FINALIZED", str(finalized))
+  updater = updated.Updater()
+  updater._pass_target = "release"
+  updater.branches = {"release": "a" * 40}
+  heads = {updated.BASEDIR: installed, str(finalized): staged or (None, None)}
+  monkeypatch.setattr(updated.Updater, "get_branch", lambda self, path: heads[path][0])
+  monkeypatch.setattr(updated.Updater, "get_commit_hash", lambda self, path=updated.OVERLAY_MERGED: heads[path][1])
+  assert updater.download_needed is needed
+  updater.branches = {}
+  assert updater.download_needed is False  # the remote lacks the pick

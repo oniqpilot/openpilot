@@ -126,6 +126,27 @@ def test_manager_gate_and_screen_lease(tmp_path, monkeypatch):
   assert not may_run(car_state())
 
 
+def test_parked_auto_runs_updated_with_the_ignition_on_only_in_park(tmp_path):
+  """Garage download: in Park with the ignition on, on unmetered Wi-Fi in automatic mode (parked_auto). Leaving Park, a
+  stale or missing Park verdict, or the stock software menu off stops it; without parked_auto nothing changes."""
+  params = Params(str(tmp_path))
+  cp = car.CarParams.new_message()
+  params.put("SoftwareMenu", 1)
+
+  def may_run(sm, parked_auto=True):
+    return enable_updated(True, params, cp, parked_status=car_state_park_status(sm), parked_auto=parked_auto)
+
+  assert may_run(car_state())
+  assert not may_run(car_state(), parked_auto=False)
+  assert not may_run(car_state("drive", 0.))
+  assert not may_run(car_state("drive", 1.))
+  assert not may_run(car_state("park", 1.))
+  assert not may_run(car_state(valid=False))
+  assert not may_run(car_state(stamp=1))
+  params.put("SoftwareMenu", 0)
+  assert not may_run(car_state())
+
+
 @pytest.mark.parametrize("samples,approved", [
   ((False,), False),
   ((True, False), False),
@@ -321,3 +342,16 @@ def test_os_flash_revokes_screen_permission_on_motion(tmp_path):
   assert enable_updated(True, params, cp, screen_active=True, parked_status=True)
   assert not enable_updated(True, params, cp, screen_active=True, parked_status=False)
   assert not enable_updated(True, params, cp, screen_active=True, parked_status=None)
+
+
+@pytest.mark.parametrize("network,metered,unmetered", [
+  ("wifi", False, True),
+  ("ethernet", False, True),
+  ("wifi", True, False),    # a hotspot NetworkManager marks metered
+  ("cell4G", False, False),  # cellular is never a garage download
+  ("cell5G", True, False),
+  ("none", False, False),
+])
+def test_unmetered_network(network, metered, unmetered):
+  state = log.DeviceState.new_message(networkType=network, networkMetered=metered)
+  assert parked_update.unmetered_network(state) is unmetered

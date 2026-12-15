@@ -31,6 +31,14 @@ def offroad_update_allowed(started: bool, parked_status: bool | None, offroad_so
   return not started and parked_status is not False and offroad_source_ok
 
 
+UNMETERED_TYPES = ("wifi", "ethernet")
+
+
+def unmetered_network(device_state) -> bool:
+  """Wi-Fi or ethernet that NetworkManager does not mark metered (a phone hotspot usually is); never cellular."""
+  return str(device_state.networkType) in UNMETERED_TYPES and not device_state.networkMetered
+
+
 def update_park_status(sm, params: Params) -> bool | None:
   if car_is_unrecognized(params):
     # A thermal stop can mark the device offroad while ignition is still on.
