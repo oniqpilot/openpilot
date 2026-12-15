@@ -65,7 +65,9 @@ def test_update_gate_vehicle_matrix(brand, gear, sample, speed, valid, stamp):
   params = {"CarParams": car.CarParams.new_message(brand=brand).to_bytes()}
   status = parked_update.update_park_status(sm, params)
   if brand == "mock":
-    assert status is (sample != "moving")
+    # a reported gear other than Park, fresh and valid, is believed even for a mock car
+    known_not_park = gear == "drive" and sample in ("stopped", "threshold", "moving", "nonfinite")
+    assert status is (sample != "moving" and not known_not_park)
   elif sample in ("stale", "missing"):
     assert status is None
   else:
@@ -438,3 +440,44 @@ def test_manager_runs_updated_for_the_device_alone_at_home(run_manager, monkeypa
   def make():
     return device_snapshot(gear=gear, speed=speed, sources=tuple(sources), **snapshot)
   assert run_manager(make) == [runs]
+
+
+def test_the_screen_does_not_keep_an_automatic_download_alive(tmp_path):
+  """Check now in Park, then Drive with the screen still open: the automatic download stops; a tapped one goes on."""
+  params = Params(str(tmp_path))
+  cp = car.CarParams.new_message()
+  params.put("SoftwareMenu", 1)
+
+  def may_run(sm, auto_fetching, parked_auto=True):
+    return enable_updated(True, params, cp, screen_active=True, parked_status=car_state_park_status(sm),
+                          parked_auto=parked_auto, auto_fetching=auto_fetching)
+
+  assert may_run(car_state(), auto_fetching=True)                 # still in Park on home Wi-Fi
+  assert not may_run(car_state("drive", 0.), auto_fetching=True)  # left Park
+  assert not may_run(car_state("drive", 3.), auto_fetching=True)
+  assert not may_run(car_state(), auto_fetching=True, parked_auto=False)  # Park, but the Wi-Fi went away
+  assert may_run(car_state("drive", 3.), auto_fetching=False)     # the user's tap: the screen keeps it
+
+
+def test_manager_stops_an_automatic_download_when_the_car_leaves_park(run_manager):
+  params = Params()
+  params.put("SoftwareMenu", 1)
+  params.put("IonpilotUpdateMode", 0)
+  params.put_bool("IonpilotAutoFetch", True)
+  def in_park():
+    manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
+    return device_snapshot(started=True, ignition_on=True, gear="park", speed=0., network="wifi")
+  def in_drive():
+    manager.screen_params().put(parked_update.SCREEN_KEY, parked_update.monotonic_ms())
+    params.put_bool("IonpilotAutoFetch", True)  # updated is still downloading
+    return device_snapshot(started=True, ignition_on=True, gear="drive", speed=0., network="wifi")
+  assert run_manager(in_park, in_drive, ui_running=True) == [True, False]
+
+
+def test_a_stopped_updater_leaves_no_automatic_download_flag(tmp_path):
+  params = Params(str(tmp_path))
+  params.put_bool("IonpilotAutoFetch", True)
+  parked_update.clear_stale_updater_state(params, True)
+  assert params.get_bool("IonpilotAutoFetch")
+  parked_update.clear_stale_updater_state(params, False)
+  assert not params.get_bool("IonpilotAutoFetch")

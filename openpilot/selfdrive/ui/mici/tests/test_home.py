@@ -226,3 +226,30 @@ def test_every_update_badge_fits_beside_the_icons_and_left_of_the_mark(monkeypat
     if label is not None:
       assert layout._update_badge._show_text is label, badge
     assert layout._update_badge.rect.height >= 36
+
+
+def test_the_home_screen_reads_the_update_badge_through_its_own_update(monkeypatch, mici_window):
+  """Through MiciHomeLayout.render (its _update_state polls the badge): an update shows beside the network icon without
+  anyone calling the badge directly, and goes away again."""
+  from openpilot.selfdrive.ui import ionpilot_update as upd
+  layout = MiciHomeLayout()
+  answer = [upd.BADGE_READY]
+  layout._update_badge._read_badge = lambda: answer[0]
+  monkeypatch.setattr(home.ui_state, "recording_audio", False, raising=False)
+  clock = [100.0]
+  monkeypatch.setattr(rl, "get_time", lambda: clock[0])
+
+  def frame():
+    rl.begin_texture_mode(mici_window)
+    try:
+      rl.clear_background(rl.BLACK)
+      layout.render(rl.Rectangle(0, 0, 536, 240))
+    finally:
+      rl.end_texture_mode()
+    return [w for w in layout._status_bar_layout.widgets if w.is_visible]
+
+  shown = frame()
+  assert layout._update_badge.badge == upd.BADGE_READY and shown[2] is layout._update_badge
+  answer[0] = None
+  clock[0] += home.UpdateBadge.POLL_S
+  assert layout._update_badge not in frame()

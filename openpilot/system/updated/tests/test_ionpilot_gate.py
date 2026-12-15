@@ -69,6 +69,9 @@ class FakeUpdater:
 
   def fetch_update(self):
     self.fetches += 1
+    self.auto_flag_at_fetch = self.params.get_bool("IonpilotAutoFetch")
+    if getattr(self, "fail_fetch", False):
+      raise subprocess.CalledProcessError(1, ["git", "fetch"], "offline")
     self.passes[-1]["fetched"] = True
     self.taken_at_fetch = self.params.get("IonpilotUpdateTaken")
 
@@ -108,7 +111,7 @@ def run_main(monkeypatch, tmp_path, fake: FakeUpdater | None = None, passes: int
   monkeypatch.setattr(updated, "system_time_valid", lambda: True)
   monkeypatch.setattr(updated, "Updater", lambda: fake)
   monkeypatch.setattr(updated, "WaitTimeHelper", FakeWait)
-  monkeypatch.setattr(updated, "auto_fetch_vehicle_ok", vehicle_ok)
+  monkeypatch.setattr(updated, "auto_fetch_block", lambda: None if vehicle_ok() else "car is not parked")
   with pytest.raises(_Stop):
     updated.main()
   assert fake.checks == (passes if checks is None else checks)
@@ -535,16 +538,30 @@ def test_os_flash_requires_fresh_park_admission(monkeypatch, allowed, published)
 # --- automatic download in the garage: nothing new is not re-downloaded, never while driving, a check is followed up
 
 
+def release_checked():
+  """Auto mode on Wi-Fi, the release channel picked and checked: the next automatic pass downloads."""
+  set_rules(0, False, True)
+  params = Params()
+  for key in ("UpdaterTargetBranch", "IonpilotTargetBranch", "IonpilotCheckedPick"):
+    params.put(key, "release")
+
+
+def test_an_automatic_pass_downloads_when_nothing_blocks_it(monkeypatch, tmp_path):
+  """The positive control for the rows below."""
+  release_checked()
+  assert run_one_pass(monkeypatch, tmp_path, UserRequest.NONE).fetches == 1
+
+
 def test_an_automatic_pass_with_nothing_new_does_not_redownload(monkeypatch, tmp_path):
   """The remote commit already runs or is staged: stock re-finalized it (the staged build gone meanwhile)."""
-  lts_checked()
+  release_checked()
   fake = FakeUpdater()
   fake.download_needed = False
   assert run_one_pass(monkeypatch, tmp_path, UserRequest.NONE, fake=fake).fetches == 0
 
 
 def test_the_users_fetch_downloads_even_with_nothing_new_and_while_driving(monkeypatch, tmp_path):
-  lts_checked()
+  release_checked()
   fake = FakeUpdater()
   fake.download_needed = False
   fake = run_main(monkeypatch, tmp_path, fake=fake, request=UserRequest.FETCH, vehicle_ok=lambda: False)
@@ -553,7 +570,7 @@ def test_the_users_fetch_downloads_even_with_nothing_new_and_while_driving(monke
 
 def test_no_automatic_download_while_the_car_is_not_parked(monkeypatch, tmp_path):
   """A live update screen keeps updated running while driving: its automatic pass downloads nothing."""
-  lts_checked()
+  release_checked()
   asked = []
   def vehicle_ok():
     asked.append(True)
@@ -564,7 +581,7 @@ def test_no_automatic_download_while_the_car_is_not_parked(monkeypatch, tmp_path
 
 
 def test_the_car_is_asked_only_when_a_download_would_follow(monkeypatch, tmp_path):
-  lts_checked()
+  release_checked()
   set_rules(1, False, True)  # manual: the vehicle evidence (up to a second) is not waited for
   asked = []
   run_main(monkeypatch, tmp_path, vehicle_ok=lambda: asked.append(True) or True)
@@ -583,11 +600,11 @@ def test_a_users_check_is_followed_by_the_automatic_download(monkeypatch, tmp_pa
                                                               follow_up):
   """The check itself never downloads (test_a_users_check_never_downloads); what the automatic rules would download comes
   in the next pass, FOLLOW_UP_S later instead of AUTO_CHECK_INTERVAL_S."""
-  lts_checked()
+  release_checked()
   set_rules(mode, metered, toggle)
   fake = FakeUpdater()
   fake.download_needed = needed
-  fake = run_main(monkeypatch, tmp_path, fake=fake, passes=2, during_sleep=lambda n, wait: n == 1 and request("check", LTS),
+  fake = run_main(monkeypatch, tmp_path, fake=fake, passes=2, during_sleep=lambda n, wait: n == 1 and request("check", "release"),
                   vehicle_ok=lambda: parked)
   assert fake.passes[0]["fetched"] is False
   assert fake.wait.waits[1] == (updated.FOLLOW_UP_S if follow_up else updated.AUTO_CHECK_INTERVAL_S)
@@ -619,3 +636,19 @@ def test_download_needed(monkeypatch, tmp_path, installed, staged, needed):
   assert updater.download_needed is needed
   updater.branches = {}
   assert updater.download_needed is False  # the remote lacks the pick
+
+
+@pytest.mark.parametrize("request_kind,auto,fail", [
+  (UserRequest.NONE, True, False),
+  (UserRequest.NONE, True, True),   # cleared even when the download fails
+  (UserRequest.FETCH, False, False),  # the user's tap is not marked: the update screen keeps it alive
+])
+def test_an_automatic_download_is_marked_while_it_runs(monkeypatch, tmp_path, request_kind, auto, fail):
+  """IonpilotAutoFetch lets the manager stop an automatic download once the car leaves Park, screen open or not."""
+  release_checked()
+  Params().remove("IonpilotAutoFetch")
+  fake = FakeUpdater()
+  fake.fail_fetch = fail
+  fake = run_main(monkeypatch, tmp_path, fake=fake, request=request_kind)
+  assert fake.fetches == 1 and fake.auto_flag_at_fetch is auto
+  assert not Params().get_bool("IonpilotAutoFetch")

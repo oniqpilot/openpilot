@@ -260,7 +260,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
     parked_auto = parked_auto_fetch(params.get("IonpilotUpdateMode"), unmetered_network(sm['deviceState']))
     should_run_updated = enable_updated(started, params, sm["carParams"], screen_active=screen_active,
                                         parked_status=parked_status, offroad_source_ok=offroad_source_ready(sm),
-                                        parked_auto=parked_auto)
+                                        parked_auto=parked_auto, auto_fetching=params.get_bool("IonpilotAutoFetch"))
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
                    should_run={"updated": should_run_updated})
     updater = managed_processes.get("updated")

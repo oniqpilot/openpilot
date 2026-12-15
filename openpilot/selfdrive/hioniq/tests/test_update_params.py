@@ -60,3 +60,12 @@ def test_the_taken_request_id_is_an_int_cleared_each_boot():
   params.put("IonpilotUpdateTaken", 3)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   assert params.get("IonpilotUpdateTaken") is None
+
+
+def test_the_automatic_download_flag_is_a_bool_cleared_each_boot():
+  params = Params()
+  assert params.get_type("IonpilotAutoFetch") == ParamKeyType.BOOL
+  assert params.get_key_flag("IonpilotAutoFetch") == ParamKeyFlag.CLEAR_ON_MANAGER_START
+  params.put_bool("IonpilotAutoFetch", True)
+  params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
+  assert not params.get_bool("IonpilotAutoFetch")

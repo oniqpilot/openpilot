@@ -261,11 +261,19 @@ def agnos_installation_allowed(sm, params: Params) -> bool:
       return False
 
 
-def auto_fetch_vehicle_ok() -> bool:
-  """ionpilot: an automatic download needs the car parked or off, by the AGNOS admission's own evidence. The update
-  screen keeps updated running while driving; only the user's tap downloads then."""
+def auto_fetch_block() -> str | None:
+  """ionpilot: why an automatic download must not start now, or None. It needs the car parked or off, by the AGNOS
+  admission's own evidence (a device alone on a desk reads as ignition off), and with the ignition on unmetered Wi-Fi or
+  ethernet, whatever IonpilotNoAutoOnMetered says: the update screen keeps updated alive in any state, and only the
+  user's tap downloads then."""
   from openpilot.cereal import messaging
-  return agnos_installation_allowed(messaging.SubMaster(["deviceState", "pandaStates", "carState"]), Params())
+  from openpilot.selfdrive.hioniq.parked_update import unmetered_network
+  sm = messaging.SubMaster(["deviceState", "pandaStates", "carState"])
+  if not agnos_installation_allowed(sm, Params()):
+    return "car is not parked"
+  if sm["deviceState"].started and not unmetered_network(sm["deviceState"]):
+    return "ignition on without unmetered Wi-Fi"
+  return None
 
 
 def handle_agnos_update() -> None:
@@ -657,8 +665,8 @@ def main() -> None:
                                         params.get("IonpilotNoAutoOnMetered", return_default=True))
           if skip is None and not updater.download_needed:
             skip = "nothing new to download"
-          if skip is None and not auto_fetch_vehicle_ok():
-            skip = "car is not parked"
+          if skip is None:
+            skip = auto_fetch_block()
           if kind == CHECK:
             cloudlog.info("skipping fetch, only checking")
             # ionpilot: what this check found, the automatic rules would download: the next pass does it now
@@ -666,7 +674,12 @@ def main() -> None:
           elif skip:
             cloudlog.info(f"skipping fetch, {skip}")
           else:
-            updater.fetch_update()
+            # ionpilot: marked, so the manager stops it once the car leaves Park even with the update screen open
+            params.put_bool("IonpilotAutoFetch", True)
+            try:
+              updater.fetch_update()
+            finally:
+              params.remove("IonpilotAutoFetch")
             write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
       except subprocess.CalledProcessError as e:
