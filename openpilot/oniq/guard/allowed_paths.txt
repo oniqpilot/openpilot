@@ -1,5 +1,6 @@
 # Paths that may differ from openpilot v1.0 (8773a6b3), one prefix per line, each with its reason.
 # Everything else is stock and stays byte-identical to v1.0. Add a line here in the same commit that first touches a stock file.
+# An entry ending in / allows everything under it; any other entry allows exactly that path.
 openpilot/oniq/   # our layer: baseline, schema tables, guard, compat (slice 0-1), Ioniq 9 tests (slice 2)
 .gitmodules       # opendbc from our fork oniqpilot/opendbc (integration of slices 2-3); pins.tsv holds every URL
 opendbc_repo      # gitlink to the fork commit in pins.tsv (Ioniq 9 platform, CAN-FD angle safety); guard.py forks checks it

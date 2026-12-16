@@ -26,11 +26,16 @@ stored as real blobs. `baseline/lfs_materialize.py` fills the other 244 (about 1
 
 ## Reproduce (macOS, Apple silicon)
 
+The slice 0 numbers below were taken on `feature/s-base`, where every pin is v1.0's (upstream opendbc): there the
+two opendbc lines marked "fork" are not needed. From `feature/s-integrate` on, `pins.tsv` pins opendbc to our fork and
+they are.
+
 ```sh
-git worktree add .worktrees/s-base feature/s-base
-cd .worktrees/s-base
-git submodule update --init --depth 1 --jobs 6         # opendbc from the URL in .gitmodules (our fork)
-git -C opendbc_repo fetch --deepen 6 origin            # the 6 fork commits down to v1.0's 66b40028, for guard.py forks
+git worktree add .worktrees/<name> <branch>           # feature/s-base for the slice 0 baseline, or a later branch
+cd .worktrees/<name>
+git -c submodule.opendbc.url="$(git config -f .gitmodules submodule.opendbc.url)" \
+    submodule update --init --depth 1 --jobs 6        # fork: in a shared repo .git/config may still hold the commaai URL
+git -C opendbc_repo fetch --deepen 6 origin            # fork: its commits on top of v1.0's 66b40028 (count in pins.tsv)
 uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
 .venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
 source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models

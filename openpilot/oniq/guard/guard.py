@@ -101,8 +101,10 @@ def _word_counts(tokens: list[str], rev: str | None, root: Path) -> dict[str, Co
   return counts
 
 
-def name_hits(root: Path = ROOT, base_rev: str = BASE, tokens: list[str] | None = None) -> tuple[list[str], list[str]]:
-  """(hits, generic tokens not searched). A hit: a fork-only name in a file more often than in that file in v1.0."""
+def name_hits(root: Path = ROOT, base_rev: str = BASE, tokens: list[str] | None = None,
+              rev: str | None = None) -> tuple[list[str], list[str]]:
+  """(hits, generic tokens not searched). A hit: a fork-only name in a file more often than in that file in v1.0.
+  rev None scans the worktree (tracked and untracked files), a commit scans that commit."""
   if tokens is None:
     tokens = fork_only_names(read_tsv(FORK_TSV), read_tsv(STOCK_TSV))
   base = _word_counts(tokens, base_rev, root)
@@ -110,7 +112,7 @@ def name_hits(root: Path = ROOT, base_rev: str = BASE, tokens: list[str] | None 
   generic = sorted(t for t, n in files_with.items() if n >= GENERIC_FILES)
   searched = set(tokens) - set(generic)
   hits = []
-  for path, counter in sorted(_word_counts(sorted(searched), None, root).items()):
+  for path, counter in sorted(_word_counts(sorted(searched), rev, root).items()):
     if path.startswith(NAME_EXEMPT):
       continue
     for token, n in sorted(counter.items()):
@@ -139,11 +141,20 @@ def changed_paths(root: Path = ROOT, base_rev: str = BASE) -> list[str]:
 
 
 def path_problems(paths: list[str], allowed: list[str]) -> list[str]:
-  return [p for p in paths if not any(p == a or p.startswith(a) for a in allowed)]
+  """An entry ending in / allows everything under it; any other entry allows that one path only."""
+  return [p for p in paths if not any(p.startswith(a) if a.endswith("/") else p == a for a in allowed)]
 
 
 def _pin_rows(path: Path) -> list[list[str]]:
-  return [line.split("\t") for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+  rows = []
+  for n, line in enumerate(path.read_text().splitlines(), 1):
+    if not line.strip() or line.startswith("#"):
+      continue
+    row = line.split("\t")
+    if len(row) != 3 or not all(row):
+      raise ValueError(f"{path.name} line {n}: expected <path> TAB <commit> TAB <url>, got {line!r}")
+    rows.append(row)
+  return rows
 
 
 def read_pins(path: Path = PINS_TSV) -> dict[str, str]:
@@ -216,7 +227,7 @@ def fork_problems(root: Path = ROOT, base_rev: str = BASE, pins: dict[str, str] 
       # a --depth 1 submodule clone has the pin but not its history back to v1.0's commit
       hint = f"shallow clone? git -C {sub} fetch --deepen <commits on top of v1.0, see pins.tsv>"
       raise ValueError(f"{sub}: cannot tell whether {sha} is built on v1.0's {stock} ({hint}): {os.fsdecode(done.stderr).strip()}")
-    hits, _ = name_hits(sub_root, stock, tokens)
+    hits, _ = name_hits(sub_root, stock, tokens, rev=sha)  # the pinned commit, not whatever is checked out
     problems += [f"{sub}/{h}" for h in hits]
   return problems
 

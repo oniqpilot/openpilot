@@ -3,9 +3,16 @@
 The route is packed here (no drive data): stock CAN-FD frames, front-radar tracks and body frames, plus fork-style
 carState / liveTracks records built from a reference replay of the same frames, with known differences injected.
 """
+import json
 import os
+import pickle
+import subprocess
+import sys
 import tempfile
 import unittest
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import zstandard
@@ -20,6 +27,7 @@ except ImportError as e:
   raise ImportError("opendbc has no Ioniq 9 port: opendbc_repo is not at its pin (git submodule update --init opendbc_repo; guard.py pins)") from e
 from opendbc.car.hyundai.values import CAR, DBC
 from openpilot.oniq.compat import ioniq9_replay as R
+from openpilot.oniq.compat.ioniq9_replay import RadarCompare
 
 E, A, CAM = 0, 1, 2
 DT_NS = 10_000_000  # 100 Hz
@@ -152,11 +160,101 @@ class TestCompareRoute(unittest.TestCase):
     assert self.report['carstate']['body:tires.fl']['fork_values'] == ['38.0']
 
   def test_radar_pairing(self):
-    radar = self.report['radar']
-    assert radar['frames']['paired'] == radar['frames']['stock_published'] == STEPS // 5
-    assert radar['fields']['front slot set']['mismatch'] == 0
-    assert radar['fields']['dRel']['mismatch'] == 1
-    assert radar['fields']['yRel']['mismatch'] == radar['fields']['vRel']['mismatch'] == 0
+    frames, fields = self.report['radar']['frames'], self.report['radar']['fields']
+    assert frames['fork'] == frames['stock_published'] == STEPS // 5
+    # the fork frame with one dRel off by 1 m: no dRel-keyed pair (its yRel / vRel go uncompared), a dRel mismatch under
+    # the (yRel, vRel) pairing
+    assert (frames['paired_by_dRel'], frames['unpaired_by_dRel']) == (STEPS // 5 - 1, 1)
+    assert (frames['paired_by_yRel+vRel'], frames.get('unpaired_by_yRel+vRel', 0)) == (STEPS // 5, 0)
+    assert fields['dRel']['mismatch'] == 1 and fields['dRel']['frames'] == 2 * STEPS // 5  # two tracks per frame
+    assert fields['yRel']['mismatch'] == fields['vRel']['mismatch'] == 0
+
+
+def snap(*d_rel, y_rel=0.5, v_rel=-1.0):
+  return {slot: {'dRel': d, 'yRel': y_rel, 'vRel': v_rel} for slot, d in enumerate(d_rel)}
+
+
+class TestRadarCompare(unittest.TestCase):
+  def test_compared_field_does_not_choose_the_pair(self):
+    # stock alternates 20 m / 21 m, the fork logs a fixed 20 m at the same cadence: half the frames differ in dRel
+    rc = RadarCompare()
+    for i in range(10):
+      rc.stock(snap(20.0 + i % 2))
+      rc.fork(snap(20.0))
+    d_rel = rc.stats.table()['dRel']
+    assert (d_rel['frames'], d_rel['mismatch'], d_rel['max_abs_diff']) == (10, 5, 1.0)
+
+  def test_a_snapshot_pairs_once(self):
+    # one stock snapshot, two fork frames that match it: the second has nothing left to pair with
+    rc = RadarCompare()
+    rc.stock(snap(20.0))
+    rc.fork(snap(20.0))
+    rc.fork(snap(20.0))
+    assert rc.frames['paired_by_dRel'] == rc.frames['unpaired_by_dRel'] == 1
+    assert rc.stats.table()['dRel']['frames'] == 1
+
+  def test_late_fork_pairs_in_order(self):
+    # the fork runs two snapshots behind: each frame still pairs with its own snapshot, oldest first
+    rc = RadarCompare()
+    rc.stock(snap(20.0))
+    rc.stock(snap(21.0))
+    for d in (20.0, 21.0):
+      rc.fork(snap(d))
+    assert rc.stats.table()['dRel']['mismatch'] == 0
+    assert rc.frames['paired_by_dRel'] == rc.frames['paired_by_yRel+vRel'] == 2
+
+  def test_other_slot_set_is_unpaired(self):
+    rc = RadarCompare()
+    rc.stock(snap(20.0, 30.0))
+    rc.fork(snap(20.0))
+    assert rc.frames['unpaired_by_dRel'] == rc.frames['unpaired_by_yRel+vRel'] == 1
+
+
+def stub_state(angle):
+  """The attributes compare_carstate reads, all zero / False except the steering angle."""
+  cs = SimpleNamespace(**dict.fromkeys(R.FIELD_CLASSES['must'], 0.0), standstill=False, steeringRateDeg=0.0,
+                       steerFaultTemporary=False, leftBlindspot=False, rightBlindspot=False, accFaulted=False,
+                       brakeHoldActive=False, cruiseState=SimpleNamespace(enabled=False, available=False, speed=0.0,
+                                                                          standstill=False, nonAdaptive=False))
+  cs.steeringAngleDeg = angle
+  body = SimpleNamespace(**dict.fromkeys(R.BODY_FIELDS.values()), tires=None, tcs_brake_light=False, stop_lamp=False)
+  return R.WithBody(cs, body)
+
+
+class TestCompareCarstate(unittest.TestCase):
+  def test_max_diff_is_from_the_matching_candidate(self):
+    # two candidates aligned on speed, 0.1 deg (newest) and 0 deg; the fork logged 0 deg: a match, 0 difference
+    fcs = dict.fromkeys(R.CS_FIELDS, 0.0) | {'standstill': False, 'steerFaultTemporary': False, 'brakeLights': False,
+                                           'leftBlindspot': False, 'rightBlindspot': False}
+    fcs |= dict.fromkeys(R.BODY_FIELDS)
+    st = R.Stats()
+    R.compare_carstate(st, [stub_state(0.1), stub_state(0.0)], [], fcs, 0, Counter())
+    angle = st.table()['steeringAngleDeg']
+    assert (angle['mismatch'], angle['max_abs_diff']) == (0, 0.0)
+    st = R.Stats()
+    R.compare_carstate(st, [stub_state(0.3), stub_state(0.2)], [], fcs, 0, Counter())
+    angle = st.table()['steeringAngleDeg']
+    assert (angle['mismatch'], angle['max_abs_diff']) == (1, 0.3)  # no match: against the newest
+
+
+class TestSegments(unittest.TestCase):
+  def make(self, root, *names):
+    for name in names:
+      os.makedirs(os.path.join(root, name))
+      Path(root, name, 'rlog.zst').write_bytes(b'')
+
+  def test_plain_path_and_numeric_suffix_only(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      logs = os.path.join(tmp, 'Logs [December]')
+      self.make(logs, 'route--0', 'route--1', 'route--3', 'route--backup', 'route--2x', 'route--x--4', 'route2--2')
+      found = R.segments(os.path.join(logs, 'route'), 0)
+      assert [os.path.basename(os.path.dirname(p)) for p in found] == ['route--0', 'route--1']  # stops at the gap
+      assert len(R.segments(os.path.join(logs, 'route'), 1)) == 1
+
+  def test_no_segment_zero(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      self.make(tmp, 'route--1')
+      assert R.segments(os.path.join(tmp, 'route'), 0) == []
 
 
 class TestReadLogBytes(unittest.TestCase):
@@ -236,8 +334,81 @@ class TestFingerprint(unittest.TestCase):
     assert finger[CAM] == {}  # echo of a sent frame
     assert fork_cp == {'carFingerprint': 'X'}
 
+  def test_source_past_the_preallocated_buses(self):
+    finger, _ = R.fingerprint_from([('can', 1, [(0x100, b'\x00' * 8, 8), (0x101, b'\x00' * 8, 8 | 128)])])
+    assert finger[8] == {0x100: 8}
+
+
+FORK_SCHEMA = str(Path(R.__file__).resolve().parents[1] / 'schema' / 'fork')
+
+# Runs in a child: the fork schema shares capnp ids with the stock one (opendbc structs) loaded here.
+FORK_LOG_WRITER = r"""
+import os, pickle, sys
+import capnp
+root = sys.argv[1]
+log = capnp.load(os.path.join(root, 'cereal/log.capnp'), imports=[os.path.join(root, 'car'), os.path.join(root, 'cereal')])
+for path, records in pickle.load(sys.stdin.buffer):
+  out = []
+  for kind, t, rec in records:  # file order as given
+    ev = log.Event.new_message(logMonoTime=t, valid=True)
+    if kind == 'can':
+      for m, (addr, dat, src) in zip(ev.init('can', len(rec)), rec):
+        m.address, m.dat, m.src = addr, dat, src
+    elif kind == 'cs':
+      cs = ev.init('carState')
+      for key, value in rec.items():
+        *parents, leaf = key.split('.')
+        obj = cs
+        for part in parents:
+          obj = getattr(obj, part)
+        setattr(obj, leaf, value)
+    elif kind == 'lt':
+      for p, d in zip(ev.init('liveTracks').init('points', len(rec)), rec):
+        for k, v in d.items():
+          setattr(p, k, v)
+    elif kind == 'cp':
+      ev.init('carParams').carFingerprint = rec['carFingerprint']
+    out.append(ev.to_bytes())
+  with open(path, 'wb') as f:
+    f.write(b''.join(out))
+"""
+
 
 class TestCli(unittest.TestCase):
+  def test_replay_of_a_fork_log(self):
+    """The whole CLI on synthetic fork rlogs: the extract child decodes carState, liveTracks, carParams and CAN with the
+    fork schema, segment 0 (only its checksum cut) is read once, and the report is written."""
+    segs, _ = build_route()
+    segs[0].append(('cp', 1, {'carFingerprint': 'HYUNDAI_IONIQ_9'}))
+    with tempfile.TemporaryDirectory() as tmp:
+      logs = os.path.join(tmp, 'Logs [December]')
+      raw = []
+      for n, name in enumerate(('route--0', 'route--1', 'route--backup')):
+        os.makedirs(os.path.join(logs, name))
+        raw.append((os.path.join(logs, name, 'rlog'), segs[n] if n < 2 else segs[1]))
+      subprocess.run([sys.executable, '-c', FORK_LOG_WRITER, FORK_SCHEMA], input=pickle.dumps(raw), check=True)
+      zc = zstandard.ZstdCompressor(write_checksum=True)
+      for n, (path, _) in enumerate(raw):
+        data = zc.compress(Path(path).read_bytes())
+        Path(path + '.zst').write_bytes(data[:-4] if n == 0 else data)  # segment 0: checksum cut, events complete
+      out = os.path.join(tmp, 'report.json')
+      with mock.patch('sys.argv', ['ioniq9_replay.py', '--fork-schema', FORK_SCHEMA, '--out', out, os.path.join(logs, 'route')]), \
+           mock.patch.object(R, 'STARTUP_S', STARTUP_S), mock.patch('builtins.print'):
+        R.main()
+      with open(out) as f:
+        report = json.load(f)
+
+    assert report['route_segments'] == 2
+    assert report['truncated_segments'] == ['route--0']
+    assert report['fork_carparams']['carFingerprint'] == 'HYUNDAI_IONIQ_9'
+    drive_steps = STEPS - int(STARTUP_S * 1e9 / DT_NS)
+    assert report['pairing']['drive_aligned'] == drive_steps - 1
+    gear = report['carstate']['gearShifter']
+    assert (gear['mismatch'], gear['decode_diff']) == (len(GEAR_DIFF_STEPS), len(GEAR_DIFF_STEPS))
+    assert report['carstate']['body:tires.fl']['fork_values'] == ['38.0']
+    assert report['radar']['frames']['fork'] == STEPS // 5
+    assert report['radar']['fields']['dRel']['mismatch'] == 1
+
   def test_replay_needs_out(self):
     with mock.patch('sys.argv', ['ioniq9_replay.py', '--fork-schema', 'schema', 'route']), \
          mock.patch.object(R, 'segments', side_effect=AssertionError('replay started')), \

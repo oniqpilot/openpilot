@@ -22,10 +22,11 @@ Field classes are fixed here BEFORE looking at any result (see FIELD_CLASSES):
   fork_only   the fork fills it, stock CarState has no such field or stock never fills it: availability only
 """
 import argparse
-import glob
+import itertools
 import json
 import math
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 
@@ -175,27 +176,34 @@ TRUNCATED = []
 def read_events(schema_root, path):
   proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), '--extract', path, '--fork-schema', schema_root],
                           stdout=subprocess.PIPE)
-  while True:
-    try:
-      rec = pickle.load(proc.stdout)
-    except EOFError:
-      break
-    if rec[0] == 'truncated':
-      TRUNCATED.append(os.path.basename(os.path.dirname(rec[2])))
-    else:
-      yield rec
+  with proc.stdout:
+    while True:
+      try:
+        rec = pickle.load(proc.stdout)
+      except EOFError:
+        break
+      if rec[0] == 'truncated':
+        TRUNCATED.append(os.path.basename(os.path.dirname(rec[2])))
+      else:
+        yield rec
   assert proc.wait() == 0, f'extract failed: {path}'
 
 
 def segments(prefix, max_segments):
-  paths = glob.glob(prefix + '--*/rlog.zst')
-  paths.sort(key=lambda p: int(os.path.basename(os.path.dirname(p)).rsplit('--', 1)[1]))
-  # replay must start at segment 0 and stay contiguous so filters and latches match the fork's
+  """<prefix>--<n>/rlog.zst for n = 0, 1, ... while contiguous: replay must start at segment 0 and not skip one, so
+  filters and latches match the fork's. The prefix is a plain path (no glob: a directory may be named "Logs [Dec]"), and
+  only directories named exactly <route>--<digits> count (route--backup or a longer route name are not segments)."""
+  parent, route = os.path.split(prefix)
+  name = re.compile(re.escape(route) + r'--([0-9]+)')
+  found = {}
+  for entry in os.listdir(parent or '.'):
+    m = name.fullmatch(entry)
+    path = os.path.join(parent, entry, 'rlog.zst')
+    if m and os.path.isfile(path):
+      found[int(m.group(1))] = path
   out = []
-  for i, p in enumerate(paths):
-    if int(os.path.basename(os.path.dirname(p)).rsplit('--', 1)[1]) != i:
-      break
-    out.append(p)
+  while len(out) in found:
+    out.append(found[len(out)])
   return out[:max_segments] if max_segments else out
 
 
@@ -278,9 +286,10 @@ def compare_carstate(st, cands, history, fcs, frame, fork_only):
   """One logged fork carState against its stock candidates (see PAIR_LAGS) and the recent stock history."""
   def cmp(name, fn, fork_value):
     vals = [fn(c) for c in cands]
-    ok = any(equal(v, fork_value) for v in vals)
-    st.add(name, ok, vals[0], fork_value, frame)
-    if not ok and any(equal(fn(c), fork_value) for c in history):
+    # the candidate that matched is the stock value of this comparison (also for max_abs_diff); with none, the newest
+    match = next((i for i, v in enumerate(vals) if equal(v, fork_value)), None)
+    st.add(name, match is not None, vals[0 if match is None else match], fork_value, frame)
+    if match is None and any(equal(fn(c), fork_value) for c in history):
       st.timing[name] += 1
 
   for name in FIELD_CLASSES['must']:
@@ -326,8 +335,61 @@ def fingerprint_from(records):
         continue
       for addr, dat, src in rec:
         if src < 128:
-          finger[src][addr] = len(dat)
+          finger.setdefault(src, {})[addr] = len(dat)  # like card: a source past the preallocated buses gets its own entry
   return finger, fork_cp
+
+
+RADAR_PENDING = 4  # stock RadarData snapshots a fork liveTracks frame may still pair with
+
+
+class RadarPairer:
+  """Pairs fork liveTracks frames with stock RadarData snapshots by KEY fields, so that the other fields are compared
+  under a pairing they did not choose (as vEgoRaw aligns carState). In order and one to one: a snapshot pairs at most
+  once and the snapshots before it are dropped (the fork skipped them). The oldest pending snapshot with the fork's
+  slot set and equal key fields is taken."""
+
+  def __init__(self, key_fields):
+    self.key_fields = key_fields
+    self.pending = []
+
+  def push(self, snap):
+    self.pending = (self.pending + [snap])[-RADAR_PENDING:]
+
+  def pair(self, fork_front):
+    for i, snap in enumerate(self.pending):
+      if set(snap) == set(fork_front) and all(equal(snap[k][f], fork_front[k][f]) for k in snap for f in self.key_fields):
+        self.pending = self.pending[i + 1:]
+        return snap
+    return None
+
+
+class RadarCompare:
+  """dRel is compared under the pairing by (yRel, vRel); yRel and vRel under the pairing by dRel. A fork frame that no
+  pending snapshot matches on the key (other slot set, or a key field that differs) is counted unpaired for that key."""
+  PASSES = ((('dRel',), ('yRel', 'vRel')), (('yRel', 'vRel'), ('dRel',)))
+
+  def __init__(self):
+    self.stats = Stats()
+    self.frames = Counter()
+    self.pairers = [(RadarPairer(key), compared) for key, compared in self.PASSES]
+
+  def stock(self, snap):
+    for pairer, _ in self.pairers:
+      pairer.push(snap)
+
+  def fork(self, fork_front, frame=None):
+    self.frames['fork'] += 1
+    for pairer, compared in self.pairers:
+      label = '+'.join(pairer.key_fields)
+      snap = pairer.pair(fork_front)
+      if snap is None:
+        self.frames['unpaired_by_' + label] += 1
+        continue
+      self.frames['paired_by_' + label] += 1
+      for slot in sorted(fork_front):
+        for f in compared:
+          sv, fv = snap[slot][f], fork_front[slot][f]
+          self.stats.add(f, equal(sv, fv), sv, fv, frame)
 
 
 def compare_route(segment_records, CI, RI, BD):
@@ -338,11 +400,9 @@ def compare_route(segment_records, CI, RI, BD):
 
   cs_stats, startup_stats, can_valid = Stats(), Stats(), Counter()
   fork_only = Counter()
-  radar = Stats()
-  radar_frames = Counter()
+  radar = RadarCompare()
   invalid_msgs = Counter()
   history = []  # stock CarState of the last CAN packets, newest last
-  pending_rd = []
   frame = 0
   t_start = None
   unaligned = Counter()
@@ -359,11 +419,9 @@ def compare_route(segment_records, CI, RI, BD):
         history = (history + [cs])[-TIMING_WINDOW:]
         rd = RI.update(pkt)
         if rd is not None:
-          radar_frames['stock_canError'] += int(rd.errors.canError)
-          radar_frames['stock_published'] += 1
-          pending_rd = pending_rd[-3:]
-          pending_rd.append({addr - RI.start_addr: {f: getattr(pt, f) for f in ('dRel', 'yRel', 'vRel')}
-                             for addr, pt in RI.pts.items()})
+          radar.frames['stock_canError'] += int(rd.errors.canError)
+          radar.frames['stock_published'] += 1
+          radar.stock({addr - RI.start_addr: {f: getattr(pt, f) for f in ('dRel', 'yRel', 'vRel')} for addr, pt in RI.pts.items()})
         frame += 1
         can_valid['valid' if cs.canValid else 'invalid'] += 1
         if not cs.canValid and frame > 300:
@@ -384,22 +442,8 @@ def compare_route(segment_records, CI, RI, BD):
 
         compare_carstate(st, cands, history, fcs, frame, fork_only)
       elif kind == 'lt':
-        # pair each logged fork RadarData with one of the last 4 stock RadarData snapshots: among those with the same
-        # slot set, the one with most equal dRel (newest first on ties), else the newest. The fork publishes on the same
-        # trigger message (0x3C4) but late, so the order alone does not pair them.
-        fork_front = {p['trackId'] - 32: p for p in rec if p['radarSource'] == 'frontRadar'}
-        if not pending_rd:
-          radar_frames['fork_without_stock'] += 1
-          continue
-        same = [snap for snap in reversed(pending_rd) if set(snap) == set(fork_front)]
-        srd = max(same, key=lambda snap: sum(equal(snap[k]['dRel'], fork_front[k]['dRel']) for k in snap)) if same else pending_rd[-1]
-        radar_frames['paired'] += 1
-        stock_front = srd
-        radar.add('front slot set', set(fork_front) == set(stock_front), sorted(stock_front), sorted(fork_front), frame)
-        for slot in set(fork_front) & set(stock_front):
-          for f in ('dRel', 'yRel', 'vRel'):
-            sv, fv = stock_front[slot][f], fork_front[slot][f]
-            radar.add(f, equal(sv, fv), sv, fv, frame)
+        # the fork publishes on the same trigger message (0x3C4) as stock, but late: see RadarCompare
+        radar.fork({p['trackId'] - 32: p for p in rec if p['radarSource'] == 'frontRadar'}, frame)
 
   report = {}
   report['pairing'] = dict(unaligned)
@@ -408,7 +452,7 @@ def compare_route(segment_records, CI, RI, BD):
   report['canValid'] = dict(can_valid)
   report['canValid_invalid_parsers'] = dict(invalid_msgs.most_common(20))
   report['fork_only_nonzero_frames'] = dict(fork_only)
-  report['radar'] = {'frames': dict(radar_frames), 'fields': radar.table()}
+  report['radar'] = {'frames': dict(radar.frames), 'fields': radar.stats.table()}
   return report
 
 
@@ -432,7 +476,9 @@ def main():
   segs = segments(args.route_prefix, args.max_segments)
   assert segs, 'no segment 0'
 
-  finger, fork_cp = fingerprint_from(read_events(args.fork_schema, segs[0]))
+  TRUNCATED.clear()
+  first = list(read_events(args.fork_schema, segs[0]))  # read once: fingerprint and comparison
+  finger, fork_cp = fingerprint_from(first)
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=False, is_release=False, docs=False)
   CI = CarInterface(CP)
   RI = CarInterface.RadarInterface(CP)
@@ -452,7 +498,7 @@ def main():
     'fingerprint_buses': {b: len(v) for b, v in finger.items() if v},
   }
 
-  report |= compare_route((read_events(args.fork_schema, path) for path in segs), CI, RI, BD)
+  report |= compare_route(itertools.chain([first], (read_events(args.fork_schema, path) for path in segs[1:])), CI, RI, BD)
   with open(args.out, 'w') as f:
     json.dump(report, f, indent=1, default=str)
   print(json.dumps({k: report[k] for k in ('stock_carparams', 'canValid')}, indent=1, default=str))

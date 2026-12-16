@@ -139,6 +139,14 @@ class TestPathsAndPins(unittest.TestCase):
     self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/cereal/log.capnp"], allowed),
                      ["openpilot/cereal/log.capnp"])
 
+  def test_single_file_entries_are_exact(self):
+    allowed = guard.read_allowed()
+    self.assertIn(".gitmodules", allowed)
+    self.assertIn("opendbc_repo", allowed)
+    self.assertEqual(guard.path_problems([".gitmodules", "opendbc_repo"], allowed), [])
+    extra = [".gitmodules.backup", "opendbc_repo_tools/example.py", "opendbc_repo/x.py"]
+    self.assertEqual(guard.path_problems(extra, allowed), extra)
+
   def test_paths_with_spaces(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
@@ -206,6 +214,25 @@ class TestPathsAndPins(unittest.TestCase):
     urls["panda"] = "https://github.com/oniqpilot/panda.git"
     self.assertEqual(guard.url_problems(urls=urls), ["panda: .gitmodules url ../../commaai/panda.git, pins.tsv https://github.com/oniqpilot/panda.git"])
 
+  def test_pins_row_without_url(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      pins = Path(tmp, "pins.tsv")
+      pins.write_text("# comment\nmsgq_repo\t" + "1" * 40 + "\t../../commaai/msgq.git\npanda\t" + "2" * 40 + "\n")
+      with self.assertRaisesRegex(ValueError, "line 3"):
+        guard.read_urls(pins)
+      with self.assertRaisesRegex(ValueError, "line 3"):
+        guard.read_pins(pins)
+      with mock.patch.object(guard, "PINS_TSV", pins), mock.patch.object(guard.read_pins, "__defaults__", (pins,)), \
+           mock.patch.object(guard.read_urls, "__defaults__", (pins,)), mock.patch("builtins.print"):
+        self.assertEqual(guard.main(["pins"]), 2)  # "cannot check", not a traceback
+
+  def test_cli_clean(self):
+    with mock.patch("builtins.print") as out:
+      self.assertEqual(guard.main(["pins"]), 0)
+      self.assertEqual(guard.main(["forks"]), 0)
+      self.assertEqual(guard.main(["paths"]), 0)
+    self.assertIn("oniq guard forks: clean", [c.args[0] for c in out.call_args_list])
+
   def test_cli_reports_urls_and_forks(self):
     with mock.patch.object(guard, "read_urls", return_value={"panda": "https://example.invalid/panda.git"}), \
          mock.patch("builtins.print"):
@@ -265,6 +292,18 @@ class TestForks(unittest.TestCase):
   def test_fork_name_inside_the_fork(self):
     (self.sub / "ioniq9.py").write_text("softHoldActive = 1\n")
     self.assertEqual(self.forks(self.commit(self.sub, "ours")), ["sub/ioniq9.py: softHoldActive (0 in v1.0, 1 now)"])
+
+  def test_scans_the_pinned_commit_not_the_checkout(self):
+    # the name is in the pinned commit; an unstaged edit removes it from the checkout: still a hit
+    (self.sub / "ioniq9.py").write_text("softHoldActive = 1\n")
+    pin = self.commit(self.sub, "ours")
+    (self.sub / "ioniq9.py").write_text("x = 1\n")
+    self.assertEqual(self.forks(pin), ["sub/ioniq9.py: softHoldActive (0 in v1.0, 1 now)"])
+    # and the other way: a name only in the checkout is not in the pin
+    (self.sub / "ioniq9.py").write_text("x = 1\n")
+    clean = self.commit(self.sub, "clean")
+    (self.sub / "ioniq9.py").write_text("softHoldActive = 1\n")
+    self.assertEqual(self.forks(clean), [])
 
   def test_fork_not_built_on_stock(self):
     run(self.sub, "checkout", "-q", "--orphan", "other")
