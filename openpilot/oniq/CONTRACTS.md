@@ -22,8 +22,12 @@ the core, what v1.0 actually offers, and the acceptance check. "test:" rows are 
 
 ## Ordinal collisions to avoid
 
-`schema/clash_fork_vs_stock.tsv` (170 rows, generated, test-checked). The ones that silently misread if fork bytes
-meet the stock schema, or if we were to re-add a fork field at its old number:
+`schema/clash_fork_vs_stock.tsv` (170 rows, generated, test-checked). Fork bytes read with the stock schema go wrong
+silently in two ways (both shown in `compat/tests/test_compat.py`): where the type is the same (CarParams @22-24,
+DriverMonitoringState @11/16, UIDebug, PandaState @33/40) stock reads the fork's value under its own name and unit;
+where the type differs (CarState @58-61) the bits land elsewhere and the fork's values simply vanish. And an Event
+member at a collided number is reported as the other service (@153 youtube index → chestnutGpuState). The rows that
+matter, also the numbers never to reuse for a fork field:
 
 | Where | @ | Fork (old logs) | Stock v1.0 |
 |---|---|---|---|

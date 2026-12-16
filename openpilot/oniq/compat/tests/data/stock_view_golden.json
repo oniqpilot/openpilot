@@ -1,0 +1,148 @@
+[
+ {
+  "stockWhich": "initData",
+  "which": "initData",
+  "logMonoTime": 1000,
+  "reads": {}
+ },
+ {
+  "stockWhich": "carState",
+  "which": "carState",
+  "logMonoTime": 2000,
+  "reads": {
+   "carState.vEgo": 12.5,
+   "carState.aEgo": -0.25,
+   "carState.gearShifter": "drive",
+   "carState.vCruiseCluster": 80.0,
+   "carState.fuelGauge": 0.0,
+   "carState.brakeLights": "<absent>",
+   "carState.parkingBrake": true,
+   "carState.brakeHoldActive": false,
+   "carState.leftBlinker": false,
+   "carState.rightBlinker": false,
+   "carState.leftBlindspot": false,
+   "carState.rightBlindspot": false,
+   "carState.doorOpen": false,
+   "carState.seatbeltUnlatched": false,
+   "carState.steeringAngleDeg": 0.0,
+   "carState.tpms": "<absent>",
+   "carState.bodyState": "<absent>",
+   "carState.laneLineInfoMonoTime": "<absent>",
+   "carState.leftLaneLine": "<absent>",
+   "carState.rightLaneLine": "<absent>",
+   "carState.speedLimit": "<absent>",
+   "carState.softHoldActive": "<absent>",
+   "carState.vEgoRaw": 0.0,
+   "carState.standstill": false,
+   "carState.brakePressed": false,
+   "carState.gasPressed": false,
+   "carState.steeringPressed": false
+  }
+ },
+ {
+  "stockWhich": "radarState",
+  "which": "radarState",
+  "logMonoTime": 4000,
+  "reads": {
+   "radarState.leadOne": "<struct>",
+   "radarState.leadTwo": "<struct>",
+   "radarState.leadOne.dRel": 31.5,
+   "radarState.leadOne.yRel": -0.5,
+   "radarState.leadOne.vRel": -2.0,
+   "radarState.leadOne.vLead": 0.0,
+   "radarState.leadOne.aLeadK": 0.0,
+   "radarState.leadOne.radarTrackId": 7,
+   "radarState.leadOne.status": true,
+   "radarState.leadOne.modelProb": 0.0,
+   "radarState.leadOne.radar": false,
+   "radarState.leadOne.aRel": "<absent>"
+  }
+ },
+ {
+  "stockWhich": "radarTracks",
+  "which": "liveTracks",
+  "logMonoTime": 5000,
+  "reads": {
+   "liveTracks": "<struct>",
+   "liveTracks.points": [
+    "<struct>"
+   ],
+   "liveTracks.points.dRel": 40.0,
+   "liveTracks.points.yRel": 3.5,
+   "liveTracks.points.vRel": -30.0,
+   "liveTracks.points.trackId": 33,
+   "liveTracks.points.aRel": "<absent>",
+   "liveTracks.points.radarSource": "<absent>"
+  }
+ },
+ {
+  "stockWhich": "modelV2",
+  "which": "modelV2",
+  "logMonoTime": 6000,
+  "reads": {
+   "modelV2.laneLines": [],
+   "modelV2.laneLineProbs": [],
+   "modelV2.roadEdges": [],
+   "modelV2.position": "<struct>",
+   "modelV2.position.x": [
+    0.0,
+    10.0
+   ],
+   "modelV2.meta": "<struct>",
+   "modelV2.meta.laneChangeState": "laneChangeStarting",
+   "modelV2.meta.laneChangeDirection": "right",
+   "modelV2.meta.desireState": [],
+   "modelV2.meta.overtakeState": "<absent>",
+   "modelV2.meta.overtakeReason": "<absent>",
+   "modelV2.meta.laneChangeProb": "<absent>"
+  }
+ },
+ {
+  "stockWhich": "selfdriveState",
+  "which": "selfdriveState",
+  "logMonoTime": 7000,
+  "reads": {
+   "selfdriveState.state": "enabled",
+   "selfdriveState.alertText1": "synthetic",
+   "selfdriveState.alertText2": "",
+   "selfdriveState.alertStatus": "normal",
+   "selfdriveState.enabled": false,
+   "selfdriveState.active": false,
+   "selfdriveState.alertType": "",
+   "selfdriveState.experimentalMode": "<absent>"
+  }
+ },
+ {
+  "stockWhich": "navInstruction",
+  "which": "navInstruction",
+  "logMonoTime": 8000,
+  "reads": {
+   "navInstruction.maneuverDistance": 300.0,
+   "navInstruction.maneuverType": "turn",
+   "navInstruction.maneuverModifier": "left",
+   "navInstruction.maneuverPrimaryText": "",
+   "navInstruction.speedLimit": 0.0,
+   "navInstruction.distanceRemaining": 0.0,
+   "navInstruction.timeRemaining": 0.0
+  }
+ },
+ {
+  "stockWhich": "extrinsicsCalibration",
+  "which": "liveCalibration",
+  "logMonoTime": 9000,
+  "reads": {
+   "liveCalibration": "<struct>",
+   "liveCalibration.calStatus": "calibrated",
+   "liveCalibration.calPerc": 100,
+   "liveCalibration.validBlocks": 0,
+   "liveCalibration.height": [],
+   "liveCalibration.rpyCalib": []
+  }
+ },
+ {
+  "stockWhich": "chestnutState",
+  "which": "chestnutState",
+  "logMonoTime": 10000,
+  "reads": {}
+ }
+]

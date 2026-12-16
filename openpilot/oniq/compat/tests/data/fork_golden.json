@@ -1,0 +1,149 @@
+[
+ {
+  "which": "initData",
+  "logMonoTime": 1000,
+  "fields": {
+   "version": "0.11.1",
+   "gitBranch": "synthetic"
+  }
+ },
+ {
+  "which": "carState",
+  "logMonoTime": 2000,
+  "fields": {
+   "vEgo": 12.5,
+   "aEgo": -0.25,
+   "vCruiseCluster": 80.0,
+   "gearShifter": "drive",
+   "leftBlinker": true,
+   "brakeLights": true,
+   "vCluRatio": 0.96875,
+   "logCarrot": "synthetic",
+   "softHoldActive": 1,
+   "activateCruise": 1,
+   "speedLimit": 60.0,
+   "laneLineInfoMonoTime": 1500,
+   "leftLaneLine": 12,
+   "rightLaneLine": 21,
+   "tpms": "<struct>",
+   "bodyState": "<struct>",
+   "tpms.fl": 2.5,
+   "bodyState.frontLeftDoorOpen": "yes",
+   "bodyState.locked": "no"
+  }
+ },
+ {
+  "which": "carState",
+  "logMonoTime": 3000,
+  "fields": {
+   "vEgo": 3.0,
+   "aEgo": 0.0,
+   "vCruiseCluster": 0.0,
+   "gearShifter": "unknown",
+   "leftBlinker": false,
+   "brakeLights": false,
+   "vCluRatio": 0.0,
+   "logCarrot": "",
+   "softHoldActive": 0,
+   "activateCruise": 0,
+   "speedLimit": 0.0,
+   "laneLineInfoMonoTime": 0,
+   "leftLaneLine": 0,
+   "rightLaneLine": 0,
+   "tpms": null,
+   "bodyState": null,
+   "tpms.fl": null,
+   "bodyState.frontLeftDoorOpen": null,
+   "bodyState.locked": null
+  }
+ },
+ {
+  "which": "radarState",
+  "logMonoTime": 4000,
+  "fields": {
+   "leadOne.status": true,
+   "leadOne.dRel": 31.5,
+   "leadOne.yRel": -0.5,
+   "leadOne.vRel": -2.0,
+   "leadOne.radarTrackId": 7,
+   "leadOne.aRel": 0.5,
+   "leadTwo.status": false
+  }
+ },
+ {
+  "which": "liveTracks",
+  "logMonoTime": 5000,
+  "fields": {
+   "points": [
+    {
+     "trackId": 33,
+     "dRel": 40.0,
+     "yRel": 3.5,
+     "vRel": -30.0,
+     "aRel": 0.25,
+     "radarSource": "frontRadar"
+    },
+    {
+     "trackId": 2,
+     "dRel": -12.0,
+     "yRel": -3.5,
+     "vRel": 1.0,
+     "aRel": 0.25,
+     "radarSource": "corner235"
+    }
+   ]
+  }
+ },
+ {
+  "which": "modelV2",
+  "logMonoTime": 6000,
+  "fields": {
+   "meta.laneChangeState": "preLaneChange",
+   "meta.laneChangeDirection": "left",
+   "meta.overtakeState": "signal",
+   "meta.overtakeReason": "none"
+  }
+ },
+ {
+  "which": "selfdriveState",
+  "logMonoTime": 7000,
+  "fields": {
+   "state": "enabled",
+   "experimentalMode": true,
+   "alertText1": "synthetic"
+  }
+ },
+ {
+  "which": "longitudinalPlan",
+  "logMonoTime": 8000,
+  "fields": {
+   "xState": 3,
+   "trafficState": 1,
+   "hasLead": true
+  }
+ },
+ {
+  "which": "carrotNavi",
+  "logMonoTime": 9000,
+  "fields": {
+   "connected": true,
+   "guidanceCurrent.meta.present": true,
+   "guidanceCurrent.turnType": 12,
+   "guidanceCurrent.distanceM": 300
+  }
+ },
+ {
+  "which": "youtubeRoadEncodeIdx",
+  "logMonoTime": 10000,
+  "fields": {
+   "segmentNum": 4
+  }
+ },
+ {
+  "which": "customReservedRawData1",
+  "logMonoTime": 11000,
+  "fields": {
+   "data": "0102"
+  }
+ }
+]
