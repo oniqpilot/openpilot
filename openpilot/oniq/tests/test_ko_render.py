@@ -21,6 +21,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+from openpilot.common.params import Params
 from openpilot.common.parameterized import parameterized
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.ko.render_check import SCREENS
@@ -137,3 +138,26 @@ class TestKoreanRender(OpenpilotTestCase):
     self.assertTrue(any(ord(ch) >= 0xAC00 for c in result["ko"] for d in c["drawn"] for ch in d["text"]),
                     f"{screen}: no Hangul drawn in Korean")
     self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean), [], screen)
+
+
+class TestRenderCheckIsolation(OpenpilotTestCase):
+  """The diagnostic reads none of this machine's params and leaves the importing process alone."""
+  # what the device, prime, developer and firehose screens would show or send: the device ID, the serial, the user name
+  IDENTIFIERS = {"DongleId": "0f1e2d3c4b5a6978", "HardwareSerial": "oniqserial7731", "GithubUsername": "oniq-sentinel-user"}
+
+  def test_screens_do_not_show_this_machines_identifiers(self):
+    params = Params()
+    for key, value in self.IDENTIFIERS.items():
+      params.put(key, value)
+    for screen in ("device", "developer", "prime", "firehose"):
+      dump = json.dumps(check(screen), ensure_ascii=False)
+      leaked = [value for value in self.IDENTIFIERS.values() if value in dump]
+      self.assertEqual(leaked, [], screen)
+    self.assertIsNone(params.get("ApiCache_FirehoseStats"), "the Firehose worker reached the API with these params")
+
+  def test_import_keeps_the_environment(self):
+    code = "\n".join(["import os", "os.environ['SCALE'] = '2'", "os.environ['OFFSCREEN'] = '0'",
+                       "import openpilot.oniq.ko.render_check", "print(os.environ['SCALE'], os.environ['OFFSCREEN'])"])
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ), timeout=120)
+    self.assertEqual(out.returncode, 0, out.stderr[-3000:])
+    self.assertEqual(out.stdout.split(), ["2", "0"])

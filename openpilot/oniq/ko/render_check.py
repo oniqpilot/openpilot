@@ -15,6 +15,7 @@ carries its measured box, whether it was drawn inside a scissor (a scrolling lab
 drawn with has no glyph for.
 """
 import argparse
+import atexit
 import importlib
 import json
 import os
@@ -22,8 +23,17 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-os.environ["SCALE"] = "1"
-os.environ["OFFSCREEN"] = "1"
+if __name__ == "__main__":
+  # Only in the diagnostic's own process: a test importing SCREENS keeps its environment.
+  os.environ["SCALE"] = "1"
+  os.environ["OFFSCREEN"] = "1"
+  # Throwaway params and sockets, set before the first openpilot import (multilang opens Params at import). The screens
+  # then read no DongleId, HardwareSerial or GithubUsername of this machine, and Firehose's worker, which calls the API
+  # only for a registered DongleId, stays offline.
+  from openpilot.common.prefix import OpenpilotPrefix
+  _prefix = OpenpilotPrefix()
+  _prefix.__enter__()
+  atexit.register(_prefix.__exit__, None, None, None)
 
 import raylib_nb as rl
 
