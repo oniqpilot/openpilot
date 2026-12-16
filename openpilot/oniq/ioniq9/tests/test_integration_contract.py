@@ -139,10 +139,12 @@ class TestMessageLayout(unittest.TestCase):
       self.assertEqual(to_signed(le(dat, 16, 2), 16), round(angle * 10))
 
   def test_lfa_on_an_angle_car(self):
-    # 0x12A from the host must request nothing: the panda refuses bit 52 (ActToiSta's low bit), bits 76-77 = 2 and any
-    # bit of byte 12 (FCA_ESA_CtrlSta lives there). ActToiSta = 2 (bit 53 alone) is not refused: send 0.
-    self.assertTrue(self.pack("LFA", {"ActToiSta": 1})[52 // 8] & (1 << (52 % 8)))
-    self.assertFalse(self.pack("LFA", {"ActToiSta": 2})[52 // 8] & (1 << (52 % 8)))
+    # 0x12A from the host must request nothing: the panda refuses any nonzero ActToiSta (bits 52-53: 1 activate TOI,
+    # 2 reserved, 3 error), bits 76-77 = 2 and any bit of byte 12 (FCA_ESA_CtrlSta lives there)
+    self.assertIn("const uint8_t act_toi_sta = (msg->data[6] >> 4) & 0x3U;", CANFD_H)
+    self.assertIn("(act_toi_sta != 0U)", CANFD_H)
+    for value in range(4):
+      self.assertEqual((self.pack("LFA", {"ActToiSta": value})[6] >> 4) & 0x3, value)
     self.assertNotEqual(self.pack("LFA", {"FCA_ESA_CtrlSta": 1})[12], 0)
     lfa = self.packer.dbc.name_to_msg["LFA"]
     self.assertEqual([s.name for s in lfa.sigs.values() if s.start_bit in (76, 77)], [])  # no DBC signal there
