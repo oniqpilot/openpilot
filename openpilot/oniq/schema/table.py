@@ -37,8 +37,7 @@ def _type_name(t, names: dict[int, str]) -> str:
 def load_modules(cereal_dir: Path, car_dir: Path) -> dict[str, object]:
   """{file name: module} of car.capnp, log.capnp, custom.capnp, deprecated.capnp, parsed with a private SchemaParser
   so a second schema (the fork's) can live in the same process as the stock one."""
-  import capnp
-  capnp.remove_import_hook()
+  import capnp  # SchemaParser needs no import hook: whatever the process set up for `import x_capnp` is left alone
   imports = [str(cereal_dir), str(cereal_dir / "include"), str(car_dir), str(car_dir / "include")]
   parser = capnp.SchemaParser()
   modules = {"car.capnp": parser.load(str(car_dir / "car.capnp"), "/car.capnp", imports=imports)}

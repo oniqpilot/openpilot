@@ -55,6 +55,14 @@ class TestForkLogs(unittest.TestCase):
       log = logs.read_log(packed)
       self.assertEqual(fixtures.fork_snapshot(log), json.loads(fixtures.FORK_GOLDEN.read_text()))
 
+  def test_zstd_skippable_frame_and_several_frames(self):
+    skippable = (0x184D2A50).to_bytes(4, "little") + (3).to_bytes(4, "little") + b"abc"
+    raw = fork_bytes()
+    zstd = zstandard.ZstdCompressor()
+    for packed in (skippable + zstd.compress(raw), zstd.compress(raw[:100]) + zstd.compress(raw[100:])):
+      self.assertEqual(logs.decompress(packed), raw)
+      self.assertEqual(logs.read_log(packed).dialect, "fork")
+
   def test_stock_names_would_misread_fork_bytes(self):
     # why read_log exists: the stock schema reads the fork's bytes without complaint, and wrongly
     with logs.stock_schema().Event.from_bytes(_nth(fork_bytes(), 9)) as e:
@@ -93,6 +101,16 @@ class TestDialect(unittest.TestCase):
     with self.assertRaises(logs.UnknownDialect):
       logs.read_log(data)
     self.assertEqual(logs.read_log(data, dialect="stock").dialect, "stock")  # the caller decides, explicitly
+
+  def test_unparseable_version_with_explicit_dialect(self):
+    for version in ("", "release"):
+      init = logs.stock_schema().Event.new_message()
+      init.init("initData").version = version
+      data = init.to_bytes() + without_init(stock_bytes(), "stock")
+      with self.assertRaises(logs.UnknownDialect):
+        logs.read_log(data)
+      log = logs.read_log(data, dialect="stock")  # the caller decides, as with no initData
+      self.assertEqual((log.dialect, log.version), ("stock", version))
 
   def test_contradicting_caller_fails(self):
     with self.assertRaises(logs.DialectMismatch):
@@ -178,9 +196,16 @@ class TestForkNamed(unittest.TestCase):
 
   def test_stock_only_services_are_left_out(self):
     _, events = view.fork_named(fixtures.STOCK_RLOG)
-    whiches = {e.which() for e in events}
-    self.assertNotIn("chestnutState", whiches)
-    self.assertIn("chestnutState", {e.which() for e in logs.read_log(fixtures.STOCK_RLOG).events})
+    whiches = [e.which() for e in events]
+    written = [e.which() for e in logs.read_log(fixtures.STOCK_RLOG).events]
+    for dropped in ("chestnutState", "sensorEventDEPRECATED"):  # stock-only, and a DEPRECATED slot the fork also names
+      self.assertIn(dropped, written)
+      self.assertNotIn(dropped, whiches)
+    # everything else is kept, renamed to fork names: wideRoadEncodeIdx is outside the bridge's services
+    expected = [view._STOCK_TO_FORK_SERVICE.get(w, w) for w in written if w not in ("chestnutState", "sensorEventDEPRECATED")]
+    self.assertEqual(whiches, expected)
+    wide = next(e for e in events if e.which() == "wideRoadEncodeIdx").wideRoadEncodeIdx
+    self.assertEqual((wide.frameId, wide.segmentId), (5, 1))
 
 
 class TestFieldMap(unittest.TestCase):

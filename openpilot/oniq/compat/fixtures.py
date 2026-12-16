@@ -159,6 +159,13 @@ def build_stock_log() -> bytes:
 
   e, _ = _event(log, 10_000, "chestnutState")  # Event @152: a fork reader would see youtubeRoadEncodeData
   out.append(e)
+
+  e, _ = _event(log, 11_000, "sensorEventDEPRECATED")  # a name the fork has too, never written by stock: dropped
+  out.append(e)
+
+  e, idx = _event(log, 12_000, "wideRoadEncodeIdx")  # mapped, and read by scarab_compare: kept
+  idx.frameId, idx.segmentId = 5, 1
+  out.append(e)
   return b"".join(m.to_bytes() for m in out)
 
 

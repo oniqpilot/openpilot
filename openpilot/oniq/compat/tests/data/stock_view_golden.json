@@ -155,5 +155,17 @@
   "which": "chestnutState",
   "logMonoTime": 10000,
   "reads": {}
+ },
+ {
+  "stockWhich": "sensorEventDEPRECATED",
+  "which": "sensorEventDEPRECATED",
+  "logMonoTime": 11000,
+  "reads": {}
+ },
+ {
+  "stockWhich": "wideRoadEncodeIdx",
+  "which": "wideRoadEncodeIdx",
+  "logMonoTime": 12000,
+  "reads": {}
  }
 ]

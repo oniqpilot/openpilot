@@ -39,31 +39,48 @@ def sha256(path: Path) -> str:
   return h.hexdigest()
 
 
-def materialize(root: Path, store: Path, skip: set[str]) -> list[str]:
-  lfs = stock_lfs(root)
+def fetch(lfs, store: Path, oid: str, size: int) -> Path:
+  """The verified object for oid in the store, downloading it if the cached copy is missing or wrong.
+
+  A cached file is hashed every time: a same-size file with other bytes (an interrupted or tampered store) is
+  replaced, never copied into the checkout."""
+  obj = store / oid
+  if obj.is_file() and obj.stat().st_size == size and sha256(obj) == oid:
+    return obj
+  store.mkdir(parents=True, exist_ok=True)
+  part = store / f"{oid}.part"
+  lfs.download_http(oid, size, part)
+  if sha256(part) != oid:
+    part.unlink()
+    raise SystemExit(f"sha256 mismatch for {oid}")
+  part.replace(obj)
+  return obj
+
+
+def materialize(root: Path, store: Path, skip: set[str], lfs=None) -> list[str]:
+  """Fill every LFS path's file with its object and mark it skip-worktree. Returns the paths now materialized.
+
+  The pointer comes from the index, not the file, so a rerun after a partial earlier run still finds the paths it
+  already filled. All objects are fetched and verified before any checkout file changes, and each file is marked
+  skip-worktree right after it is written: a failure leaves no filled file unmarked."""
+  lfs = stock_lfs(root) if lfs is None else lfs
   listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", ":(attr:filter=lfs)"], capture_output=True, check=True).stdout
-  done = []
+  wanted = []
   for name in filter(None, listed.decode().split("\0")):
+    if name in skip:
+      continue
+    blob = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f":{name}"], capture_output=True, check=True).stdout
+    parsed = lfs.parse_pointer(blob)
+    if parsed is not None:
+      wanted.append((name, *parsed))
+  objects = {oid: fetch(lfs, store, oid, size) for _, oid, size in wanted}
+  done = []
+  for name, oid, _ in wanted:
     path = root / name
-    if name in skip or not path.is_file() or path.stat().st_size > 1024:
-      continue
-    parsed = lfs.parse_pointer(path.read_bytes())
-    if parsed is None:
-      continue
-    oid, size = parsed
-    obj = store / oid
-    if not (obj.is_file() and obj.stat().st_size == size):
-      store.mkdir(parents=True, exist_ok=True)
-      part = store / f"{oid}.part"
-      lfs.download_http(oid, size, part)
-      if sha256(part) != oid:
-        part.unlink()
-        raise SystemExit(f"sha256 mismatch for {name}")
-      part.replace(obj)
-    shutil.copyfile(obj, path)
+    if not (path.is_file() and sha256(path) == oid):
+      shutil.copyfile(objects[oid], path)
+    subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", name], check=True)
     done.append(name)
-  if done:
-    subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", *done], check=True)
   return done
 
 

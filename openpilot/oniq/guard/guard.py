@@ -82,7 +82,11 @@ def _word_counts(tokens: list[str], rev: str | None, root: Path) -> dict[str, Co
     patterns.flush()
     args = ["grep", "-o", "-w", "-F", "-f", patterns.name]
     args += ["--untracked"] if rev is None else [rev]
-    out = git(*args, "--", *[f"*{s}" for s in SCANNED_SUFFIXES], root=root, check=False)
+    done = subprocess.run(["git", "-C", str(root), *args, "--", *[f"*{s}" for s in SCANNED_SUFFIXES]],
+                          capture_output=True, text=True)
+  if done.returncode not in (0, 1):  # git grep: 0 matches, 1 none, anything else failed (never "clean")
+    raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+  out = done.stdout
   counts: dict[str, Counter] = {}
   for line in out.splitlines():
     if rev is not None:
@@ -123,9 +127,10 @@ def read_allowed(path: Path = ALLOWED_PATHS) -> list[str]:
 
 
 def changed_paths(root: Path = ROOT, base_rev: str = BASE) -> list[str]:
-  tracked = git("diff", "--name-only", base_rev, root=root).split()
-  untracked = git("ls-files", "-o", "--exclude-standard", root=root).split()
-  return sorted(set(tracked) | set(untracked))
+  """Paths that differ from base_rev, tracked or untracked. NUL-separated, so names with spaces stay whole."""
+  tracked = git("-c", "core.quotePath=false", "diff", "--name-only", "-z", base_rev, root=root).split("\0")
+  untracked = git("ls-files", "-o", "--exclude-standard", "-z", root=root).split("\0")
+  return sorted((set(tracked) | set(untracked)) - {""})
 
 
 def path_problems(paths: list[str], allowed: list[str]) -> list[str]:
@@ -152,8 +157,14 @@ def pin_problems(root: Path = ROOT, pins: dict[str, str] | None = None) -> list[
       continue
     if entry[1] != sha:
       problems.append(f"{sub}: index pins {entry[1]}, baseline {sha}")
-    checked_out = git("-C", sub, "rev-parse", "HEAD", root=root, check=False).strip()
-    if checked_out and checked_out != sha:
+    sub_dir = root / sub
+    # an absent or uninitialised submodule directory is not a pass: rev-parse there finds nothing, or the superproject
+    top = git("-C", sub, "rev-parse", "--show-toplevel", root=root, check=False).strip() if sub_dir.is_dir() else ""
+    if not top or Path(top).resolve() != sub_dir.resolve():
+      problems.append(f"{sub}: not checked out (run git submodule update --init {sub})")
+      continue
+    checked_out = git("-C", sub, "rev-parse", "HEAD", root=root).strip()
+    if checked_out != sha:
       problems.append(f"{sub}: checked out at {checked_out}, baseline {sha}")
   return problems
 

@@ -8,7 +8,7 @@ per file, before any event is decoded, and an undecidable file is refused:
   1. The file's initData.version (initData has the same layout in both schemas). Fork builds say 0.x ("0.11.1" at the
      release), stock and our stock-based builds say 1.x or later.
   2. No initData among the first events, or a version that does not parse: UnknownDialect. Pass dialect= to read
-     such a file, and say why at the call site.
+     such a file, and say why at the call site (an explicit dialect is then taken as given).
   3. A caller's dialect that contradicts initData: DialectMismatch.
   4. Read as stock, an event whose union member stock does not have (the fork's Event @154): DialectMismatch.
 
@@ -66,12 +66,20 @@ def schema(dialect: str) -> Any:
   raise ValueError(f"dialect must be one of {DIALECTS}, not {dialect!r}")
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def is_zstd(data: bytes) -> bool:
+  """A Zstandard frame, or a skippable frame (magic 0x184D2A50-5F, little endian) that may precede one."""
+  return data.startswith(ZSTD_MAGIC) or (len(data) >= 4 and data[0] & 0xF0 == 0x50 and data[1:4] == b"\x2a\x4d\x18")
+
+
 def decompress(data: bytes) -> bytes:
   if data.startswith(b"BZh"):
     return bz2.decompress(data)
-  if data.startswith(b"\x28\xb5\x2f\xfd"):
+  if is_zstd(data):
     import zstandard
-    with zstandard.ZstdDecompressor().stream_reader(data) as reader:
+    with zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True) as reader:
       return reader.read()
   return data
 
@@ -127,8 +135,12 @@ def read_log(source: str | Path | bytes, dialect: str = "auto") -> Log:
     dialect = dialect_of_version(version)
   else:
     schema(dialect)  # validates the name
-    if version is not None and dialect_of_version(version) != dialect:
-      raise DialectMismatch(f"initData.version {version!r} is a {dialect_of_version(version)} log, not {dialect}")
+    try:
+      written = None if version is None else dialect_of_version(version)
+    except UnknownDialect:
+      written = None  # an empty or unparseable version: the caller's dialect decides, as with no initData
+    if written is not None and written != dialect:
+      raise DialectMismatch(f"initData.version {version!r} is a {written} log, not {dialect}")
   events = list(schema(dialect).Event.read_multiple_bytes(data))
   if dialect == STOCK:
     for i, event in enumerate(events):

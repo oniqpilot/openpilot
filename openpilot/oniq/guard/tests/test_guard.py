@@ -1,10 +1,13 @@
+import importlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from openpilot.oniq.guard import guard
-from openpilot.oniq.schema.table import FORK_DIRS, FORK_TSV, STOCK_DIRS, STOCK_TSV, dump, load_table, read_tsv
+from openpilot.oniq.schema.table import FORK_DIRS, FORK_TSV, STOCK_DIRS, STOCK_TSV, dump, load_modules, load_table, read_tsv
 
 
 def run(root: Path, *args: str) -> None:
@@ -19,6 +22,20 @@ class TestSchemaTables(unittest.TestCase):
   def test_vendored_fork_schema_is_release(self):
     # compat/ decodes old logs with this copy: it must be the release b5f3039c schema, ordinal for ordinal
     self.assertEqual(load_table(*FORK_DIRS)[0], read_tsv(FORK_TSV))
+
+  def test_loading_keeps_the_import_hook(self):
+    # loading a schema must not change process-wide pycapnp state another module relies on
+    import capnp
+    capnp.add_import_hook()
+    self.addCleanup(capnp.remove_import_hook)
+    load_modules(*STOCK_DIRS)
+    with tempfile.TemporaryDirectory() as tmp:
+      Path(tmp, "oniq_hook_probe.capnp").write_text("@0xd5b1a9c7e0f3a2b1;\nstruct Probe { x @0 :UInt8; }\n")
+      sys.path.insert(0, tmp)
+      self.addCleanup(sys.path.remove, tmp)
+      self.addCleanup(sys.modules.pop, "oniq_hook_probe_capnp", None)
+      probe = importlib.import_module("oniq_hook_probe_capnp")
+      self.assertEqual(probe.Probe.new_message(x=7).x, 7)
 
   def test_dump_round_trip(self):
     table = read_tsv(STOCK_TSV)
@@ -98,6 +115,19 @@ class TestNameGuard(unittest.TestCase):
       self.assertEqual(hits, ["a.py: softHoldActive (0 in v1.0, 1 now)", "b.cc: liveTracks (0 in v1.0, 1 now)"])
       self.assertEqual(generic, ["route"])
 
+  def test_git_errors_are_not_clean(self):
+    real = subprocess.run
+
+    def failing_grep(args, *a, **k):
+      if "grep" in args:
+        return subprocess.CompletedProcess(args, 128, "", "fatal: synthetic")
+      return real(args, *a, **k)
+
+    with mock.patch.object(guard.subprocess, "run", failing_grep):
+      with self.assertRaises(subprocess.CalledProcessError):
+        guard.name_hits()
+      self.assertEqual(guard.main(["names"]), 2)  # "cannot check", never "clean"
+
 
 class TestPathsAndPins(unittest.TestCase):
   def test_real_tree_paths_clean(self):
@@ -107,6 +137,35 @@ class TestPathsAndPins(unittest.TestCase):
     allowed = guard.read_allowed()
     self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/cereal/log.capnp"], allowed),
                      ["openpilot/cereal/log.capnp"])
+
+  def test_paths_with_spaces(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      run(root, "init", "-q")
+      run(root, "config", "user.email", "t@t")
+      run(root, "config", "user.name", "t")
+      (root / "openpilot/oniq").mkdir(parents=True)
+      (root / "openpilot/oniq/old name.py").write_text("x = 1\n")
+      (root / "stock file.py").write_text("x = 1\n")
+      run(root, "add", ".")
+      run(root, "commit", "-q", "-m", "base")
+      base = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+      (root / "openpilot/oniq/old name.py").write_text("x = 2\n")
+      (root / "openpilot/oniq/notes file.py").write_text("x = 1\n")  # untracked
+      (root / "stock file.py").write_text("x = 2\n")
+      paths = guard.changed_paths(root, base)
+      self.assertEqual(paths, ["openpilot/oniq/notes file.py", "openpilot/oniq/old name.py", "stock file.py"])
+      self.assertEqual(guard.path_problems(paths, ["openpilot/oniq/"]), ["stock file.py"])
+
+  def test_pin_without_checkout_fails(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      run(root, "init", "-q")
+      sha = "1" * 40
+      run(root, "update-index", "--add", "--cacheinfo", f"160000,{sha},sub")  # the gitlink, no checkout
+      self.assertEqual(guard.pin_problems(root, {"sub": sha}), ["sub: not checked out (run git submodule update --init sub)"])
+      (root / "sub").mkdir()  # an uninitialised submodule directory: rev-parse there finds the superproject
+      self.assertEqual(guard.pin_problems(root, {"sub": sha}), ["sub: not checked out (run git submodule update --init sub)"])
 
   def test_pins(self):
     self.assertEqual(guard.pin_problems(), [])

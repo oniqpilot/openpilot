@@ -1,0 +1,105 @@
+import hashlib
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpilot.oniq.baseline import lfs_materialize as lm
+
+
+def git(root: Path, *args: str) -> str:
+  return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+
+
+class FakeLfs:
+  """Stock lfs.py's pointer parser, with downloads served from a dict (and failing for oids in `fail`)."""
+
+  def __init__(self, objects: dict[str, bytes]):
+    self.parse_pointer = lm.stock_lfs(lm.ROOT).parse_pointer
+    self.objects = objects
+    self.fail: set[str] = set()
+    self.downloads: list[str] = []
+
+  def download_http(self, oid: str, size: int, path: Path) -> None:
+    self.downloads.append(oid)
+    if oid in self.fail:
+      raise OSError(f"download of {oid} failed")
+    path.write_bytes(self.objects[oid])
+
+
+def pointer(data: bytes) -> bytes:
+  return f"version https://git-lfs.github.com/spec/v1\noid sha256:{hashlib.sha256(data).hexdigest()}\nsize {len(data)}\n".encode()
+
+
+class TestMaterialize(unittest.TestCase):
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.root = Path(self.tmp.name) / "repo"
+    self.store = Path(self.tmp.name) / "store"
+    self.root.mkdir()
+    self.data = {"a.bin": b"first object " * 10, "b.bin": b"second object " * 10}
+    self.oid = {name: hashlib.sha256(d).hexdigest() for name, d in self.data.items()}
+    git(self.root, "init", "-q")
+    git(self.root, "config", "user.email", "t@t")
+    git(self.root, "config", "user.name", "t")
+    for name, d in self.data.items():  # pointers committed before the attribute, so no lfs filter ever runs
+      (self.root / name).write_bytes(pointer(d))
+    git(self.root, "add", ".")
+    (self.root / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+    git(self.root, "add", ".gitattributes")
+    git(self.root, "commit", "-q", "-m", "pointers")
+    self.lfs = FakeLfs({self.oid[n]: d for n, d in self.data.items()})
+
+  def skipped(self) -> set[str]:
+    return {line[2:] for line in git(self.root, "ls-files", "-v").splitlines() if line.startswith("S ")}
+
+  def test_fills_files_and_marks_them(self):
+    done = lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual(sorted(done), ["a.bin", "b.bin"])
+    for name, d in self.data.items():
+      self.assertEqual((self.root / name).read_bytes(), d)
+      self.assertEqual((self.store / self.oid[name]).read_bytes(), d)
+    self.assertEqual(self.skipped(), {"a.bin", "b.bin"})
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+  def test_skip_list(self):
+    self.assertEqual(lm.materialize(self.root, self.store, {"b.bin"}, self.lfs), ["a.bin"])
+    self.assertEqual((self.root / "b.bin").read_bytes(), pointer(self.data["b.bin"]))
+    self.assertEqual(self.skipped(), {"a.bin"})
+
+  def test_wrong_cached_bytes_of_the_right_size_are_refetched(self):
+    self.store.mkdir()
+    bad = b"x" * len(self.data["a.bin"])
+    (self.store / self.oid["a.bin"]).write_bytes(bad)
+    lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertIn(self.oid["a.bin"], self.lfs.downloads)
+    self.assertEqual((self.root / "a.bin").read_bytes(), self.data["a.bin"])
+
+  def test_bad_download_fails_before_any_file_changes(self):
+    self.lfs.objects[self.oid["b.bin"]] = b"y" * len(self.data["b.bin"])
+    with self.assertRaises(SystemExit):
+      lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual((self.root / "a.bin").read_bytes(), pointer(self.data["a.bin"]))
+    self.assertEqual(self.skipped(), set())
+
+  def test_failed_download_then_retry_leaves_a_clean_checkout(self):
+    self.lfs.fail = {self.oid["b.bin"]}
+    with self.assertRaises(OSError):
+      lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")  # nothing written yet
+    self.lfs.fail = set()
+    self.assertEqual(sorted(lm.materialize(self.root, self.store, set(), self.lfs)), ["a.bin", "b.bin"])
+    self.assertEqual(self.skipped(), {"a.bin", "b.bin"})
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+  def test_rerun_after_unmarked_fill_marks_it(self):
+    # a file already filled (an older run that died before update-index) is found by its index pointer and marked
+    (self.root / "a.bin").write_bytes(self.data["a.bin"])
+    self.assertEqual(sorted(lm.materialize(self.root, self.store, set(), self.lfs)), ["a.bin", "b.bin"])
+    self.assertEqual(self.skipped(), {"a.bin", "b.bin"})
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+
+if __name__ == "__main__":
+  unittest.main()

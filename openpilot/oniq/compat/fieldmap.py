@@ -201,15 +201,21 @@ EVAL = (
   Read("sendcan.address", "mapped:address"),
 )
 
-# openpilot-lab tools/scarab_compare/logdata.py parse_messages on a stock log: no try/except, so an absent field raises.
+# openpilot-lab tools/scarab_compare/logdata.py parse_messages on a stock log: every read it makes, in its order (no
+# try/except, so an absent field raises).
 SCARAB = (
   Read("roadEncodeIdx", "mapped:narrowRoadEncodeIdx"),
   Read("roadEncodeIdx.frameId", "mapped:frameId"),
   Read("roadEncodeIdx.segmentId", "mapped:segmentId"),
   Read("roadEncodeIdx.timestampSof", "mapped:timestampSof"),
   Read("wideRoadEncodeIdx.frameId", "mapped:frameId"),
+  Read("wideRoadEncodeIdx.segmentId", "mapped:segmentId"),
   Read("modelV2.frameId", "mapped:frameId"),
   Read("modelV2.frameIdExtra", "mapped:frameIdExtra"),
+  Read("modelV2.position.x", "mapped:x"),
+  Read("modelV2.position.y", "mapped:y"),
+  Read("modelV2.velocity.x", "mapped:x"),
+  Read("modelV2.acceleration.x", "mapped:x"),
   Read("modelV2.orientation.z", "mapped:z"),
   Read("modelV2.orientationRate.z", "mapped:z"),
   Read("modelV2.leadsV3.x", "mapped:x"),
@@ -222,10 +228,18 @@ SCARAB = (
   Read("modelV2.meta.desire", "absent", "crash", "logdata.py 'desire': mv.meta.desire.raw (stock keeps only desireState)"),
   Read("modelV2.modelExecutionTime", "mapped:modelExecutionTime"),
   Read("liveCalibration.rpyCalib", "mapped:rpyCalib"),
+  Read("carState.vEgo", "mapped:vEgo"),
+  Read("carState.aEgo", "mapped:aEgo"),
   Read("carState.steeringAngleDeg", "mapped:steeringAngleDeg"),
+  Read("carState.brakePressed", "mapped:brakePressed"),
+  Read("carState.gasPressed", "mapped:gasPressed"),
   Read("radarState.leadOne.status", "mapped:present"),
+  Read("radarState.leadOne.dRel", "mapped:dRel"),
   Read("radarState.leadOne.vLead", "mapped:vLead"),
+  Read("radarState.leadOne.yRel", "mapped:yRel"),
   Read("longitudinalPlan.aTarget", "mapped:aTarget"),
+  Read("longitudinalPlan.shouldStop", "mapped:shouldStop"),
+  Read("carControl.longActive", "mapped:longActive"),
   Read("carControl.latActive", "mapped:latActive"),
   Read("livePose.angularVelocityDevice.z", "mapped:z"),
   Read("liveDelay", "mapped:lateralDelay"),
@@ -235,6 +249,9 @@ SCARAB = (
   Read("carParams.carFingerprint", "mapped:carFingerprint"),
   Read("initData.params.entries.key", "mapped:key"),
   Read("initData.params.entries.value", "mapped:value"),
+  Read("initData.gitCommit", "mapped:gitCommit"),
+  Read("initData.deviceType", "mapped:deviceType"),
+  Read("driverMonitoringState.isRHD", "mapped:isRHD"),
 )
 
 
