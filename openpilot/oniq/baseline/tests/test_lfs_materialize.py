@@ -217,6 +217,29 @@ class TestMaterialize(unittest.TestCase):
     self.assertEqual(self.staging_files(), [])
     self.assertEqual(self.skipped(), {"b.bin"})
 
+  def test_restored_pointer_whose_object_fails_fails_the_run(self):
+    (self.root / "a.bin").write_bytes(b"a local binary")  # needs no object at the start
+    self.lfs.during[self.oid["b.bin"]] = lambda: (self.root / "a.bin").write_bytes(pointer(self.data["a.bin"]))
+    self.lfs.fail = {self.oid["a.bin"]}
+    with self.assertRaises(OSError):  # never a clean exit with a.bin quietly left a pointer
+      lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual((self.root / "a.bin").read_bytes(), pointer(self.data["a.bin"]))
+    # a.bin comes first, so nothing was installed yet; had a later path failed, the earlier ones would be filled and
+    # marked. Either way no filled file is left unmarked
+    self.assertEqual((self.root / "b.bin").read_bytes(), pointer(self.data["b.bin"]))
+    self.assertEqual(self.skipped(), set())
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+  def test_copy_error_cleans_up(self):
+    def broken(obj, out):
+      out.write(b"partial")
+      raise OSError("disk full")
+    with mock.patch.object(lm, "_stage_copy", broken), self.assertRaisesRegex(OSError, "disk full"):
+      lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual((self.root / "a.bin").read_bytes(), pointer(self.data["a.bin"]))
+    self.assertEqual(self.staging_files(), [])
+    self.assertEqual(self.skipped(), set())
+
   def test_no_staging_file_is_left(self):
     lm.materialize(self.root, self.store, set(), self.lfs)
     self.assertEqual(self.staging_files(), [])

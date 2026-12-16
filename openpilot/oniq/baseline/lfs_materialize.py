@@ -96,16 +96,12 @@ def materialize(root: Path, store: Path, skip: set[str], lfs=None, kept: list[st
 
 def _place(root: Path, name: str, oid: str, pointer: bytes, get_object: Callable[[], Path]) -> bool:
   """Fill one path if its file is still the committed pointer, and mark it skip-worktree if it then is (or already
-  was) the object. Anything else (a local edit, a missing file, an object that cannot be had for a file that turned
-  back into its pointer during the downloads) is left as it is and unmarked: False."""
+  was) the object. Anything else (a local edit, a missing file) is left as it is and unmarked: False. An object that
+  cannot be had for a file that turned back into its pointer during the downloads raises: the run fails, with every
+  file filled so far already marked and this one still its pointer."""
   path = root / name
-  if _is(path, pointer):
-    try:
-      obj = get_object()
-    except (OSError, SystemExit):
-      return False
-    if not _fill(path, pointer, obj):
-      return False
+  if _is(path, pointer) and not _fill(path, pointer, get_object()):
+    return False
   if not (path.is_file() and sha256(path) == oid):
     return False
   subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", name], check=True)
