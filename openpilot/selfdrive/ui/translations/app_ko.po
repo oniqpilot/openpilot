@@ -129,6 +129,7 @@ msgid "BRAKE!"
 msgstr "브레이크!"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 #: openpilot/system/ui/widgets/network.py
 msgid "Back"
 msgstr "뒤로"
@@ -386,6 +387,7 @@ msgid "Drive to Calibrate"
 msgstr "주행하면 보정됩니다"
 
 #: openpilot/oniq/ko/event_texts.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 msgid "Driver Distracted"
 msgstr "운전자 주의 분산"
 
@@ -663,6 +665,7 @@ msgstr "차선 이탈 감지"
 msgid "Lateral Maneuver Mode"
 msgstr "조향 시험 모드"
 
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Longitudinal Maneuver Mode"
 msgstr "가감속 시험 모드"
@@ -675,6 +678,8 @@ msgstr "프로세스 간 통신 느림"
 msgid "Low Memory: Reboot Your Device"
 msgstr "메모리 부족: 기기를 재부팅하세요"
 
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "MAX"
 msgstr "최대"
@@ -816,6 +821,7 @@ msgid "Parking Brake Engaged"
 msgstr "주차 브레이크 걸림"
 
 #: openpilot/oniq/ko/event_texts.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 msgid "Pay Attention"
 msgstr "전방을 주시하세요"
 
@@ -875,6 +881,7 @@ msgstr "실내 카메라 화면으로 운전자가 잘 보이는지 확인합니
 msgid "Preview the cabin camera to ensure that driver monitoring has good visibility. (vehicle must be off)"
 msgstr ""
 
+#: openpilot/selfdrive/ui/mici/widgets/qr.py
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "QR Code Error"
 msgstr "QR 코드 오류"
@@ -1179,6 +1186,7 @@ msgstr "시스템 응답 없음"
 msgid "TAKE CONTROL"
 msgstr "직접 운전하세요"
 
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "TAKE CONTROL IMMEDIATELY"
 msgstr "즉시 수동 조작하세요"
@@ -1316,6 +1324,7 @@ msgstr ""
 "50 km/h 이상에서 방향지시등을 켜지 않았을 때만 경고합니다."
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 msgid "Welcome to openpilot"
 msgstr "openpilot에 오신 것을 환영합니다"
 
@@ -1364,6 +1373,7 @@ msgid "account"
 msgstr "계정"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
 msgid "active"
 msgstr "작동 중"
 
@@ -1403,6 +1413,9 @@ msgstr "브랜치"
 msgid "cabin camera data"
 msgstr "실내 카메라 데이터"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+#: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
 #: openpilot/selfdrive/ui/onroad/cabin_camera_dialog.py
 msgid "camera starting"
 msgstr "카메라 시작 중"
@@ -1480,6 +1493,7 @@ msgstr ""
 "거부하고\n"
 "제거"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "default"
 msgstr "기본값"
@@ -1540,6 +1554,7 @@ msgstr ""
 msgid "driving"
 msgstr "주행"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 #: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 msgid "driving personality"
 msgstr "주행 성향"
@@ -1670,6 +1685,7 @@ msgstr ""
 "디버그 모드"
 
 #: openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "km/h"
 msgstr "km/h"
@@ -1695,6 +1711,7 @@ msgid "left"
 msgstr "왼쪽"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
 msgid "loading..."
 msgstr "불러오는 중..."
 
@@ -1706,6 +1723,7 @@ msgstr "locationd 일시 오류"
 msgid "longitudinal maneuver mode"
 msgstr "가감속 테스트"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 #: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
 msgid "looking for driver"
 msgstr "운전자를 찾는 중"
@@ -1722,11 +1740,15 @@ msgstr ""
 msgid "manage prime"
 msgstr "prime 관리"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "metered"
 msgstr "종량제"
 
 #: openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "mph"
 msgstr "mph"
@@ -1811,6 +1833,7 @@ msgstr "openpilot 취소됨"
 msgid "openpilot Longitudinal Control (Alpha)"
 msgstr "openpilot 롱컨 제어(알파)"
 
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "openpilot Unavailable"
 msgstr "openpilot 사용 불가"
@@ -1887,6 +1910,7 @@ msgstr "잠시 기다려 주세요"
 msgid "please wait..."
 msgstr "잠시 기다려 주세요..."
 
+#: openpilot/oniq/ko/render_check.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "power off"
 msgstr "전원 끄기"
@@ -1917,6 +1941,7 @@ msgstr "prime lite"
 msgid "read more about openpilot limitations"
 msgstr "openpilot의 한계 자세히 보기"
 
+#: openpilot/oniq/ko/render_check.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "reboot"
 msgstr "재부팅"
@@ -1937,6 +1962,7 @@ msgstr "인증 정보"
 msgid "relaxed"
 msgstr "여유롭게"
 
+#: openpilot/oniq/ko/render_check.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "reset"
 msgstr "초기화"
@@ -1989,6 +2015,7 @@ msgstr ""
 msgid "scroll for details"
 msgstr "밀어서 자세히 보기"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "scroll to continue"
 msgstr "밀어서 계속"
@@ -2025,10 +2052,12 @@ msgstr ""
 "밀어서\n"
 "{}"
 
+#: openpilot/oniq/ko/render_check.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
 msgid "slide to delete"
 msgstr "밀어서 삭제"
 
+#: openpilot/oniq/ko/render_check.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
 msgid "slide to forget"
 msgstr "밀어서 삭제"
@@ -2077,6 +2106,7 @@ msgstr "시스템 부팅 중"
 msgid "target branch"
 msgstr "대상 브랜치"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid ""
 "terms &\n"
@@ -2117,6 +2147,7 @@ msgstr "제거"
 msgid "uninstall openpilot"
 msgstr "openpilot 제거"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "unmetered"
 msgstr "비종량제"

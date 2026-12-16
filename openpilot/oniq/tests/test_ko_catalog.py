@@ -54,6 +54,23 @@ class TestKoreanCatalog(unittest.TestCase):
         missing.append(entry.msgid)
     self.assertEqual(missing, [], f"{len(missing)} mici strings without Korean")
 
+  def test_catalog_names_the_files_that_translate_each_string(self):
+    # A string put back as a plain literal (its tr() dropped) still has its file in the catalog's "#:" lines, so this
+    # fails until the catalog is regenerated; a render check sees only the screens it draws.
+    sources = set(mici_sources())
+    used: dict[str, set[str]] = {}
+    for entry in extract_strings(sorted(sources), BASEDIR):
+      used[entry.msgid] = {ref.rsplit(":", 1)[0] for ref in entry.source_refs}
+    listed = {msgid: {ref for line in e.source_refs for ref in line.split() if ref in sources} for msgid, e in korean().items()}
+    differ = {msgid: (sorted(listed.get(msgid, set())), sorted(used.get(msgid, set())))
+              for msgid in set(listed) | set(used) if listed.get(msgid, set()) != used.get(msgid, set())}
+    self.assertEqual(differ, {}, "catalog files (left) differ from the files calling tr() (right)")
+
+  def test_korean_keeps_each_placeholder(self):
+    # str.format() fills "{}" in order: a Korean text with fewer drops a value, with more raises at draw time
+    differ = [msgid for msgid, e in korean().items() if e.msgstr and msgid.count("{}") != e.msgstr.count("{}")]
+    self.assertEqual(differ, [])
+
   def test_korean_does_not_rename_the_product(self):
     # 0.2 is translation only: the stock catalog keeps "openpilot" as is; branding is roadmap 0.4
     renamed = [e.msgid for e in korean().values() if "openpilot" in e.msgid and e.msgstr and "openpilot" not in e.msgstr]
