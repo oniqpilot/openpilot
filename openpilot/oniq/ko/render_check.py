@@ -213,6 +213,17 @@ def _network_states() -> list:
   from openpilot.system.ui.lib.application import gui_app
   from openpilot.system.ui.lib.wifi_manager import ConnectStatus, Network, SecurityType, WifiState
 
+  class Installing(InstallingProfileDialog):
+    """The whole dialog: its own render writes "please wait" and the moving dots. Shown just now each frame, so both
+    languages draw it with the same dots (none), not with as many as the time between them happens to give."""
+    def __init__(self):
+      super().__init__()
+      self.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
+
+    def _render(self, rect):
+      self._show_time = rl.get_time()
+      super()._render(rect)
+
   cards: list = []
   ssid = "home"
   for change in ("forgetting", "connecting", "connecting tethering", "connected", "connected tethering", "missing",
@@ -245,9 +256,7 @@ def _network_states() -> list:
   for enabled in (True, False):
     cards.append(EsimProfileButton(Profile(iccid="8901260000001234", nickname="travel", enabled=enabled, provider="x"),
                                    cellular, lambda: True))
-  installing = InstallingProfileDialog()  # the whole dialog: its own render writes the "please wait" with moving dots
-  installing.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
-  cards.append(installing)
+  cards.append(Installing())
 
   icon = gui_app.texture("icons_mici/settings/network/new/trash.png", 54, 64)
   cards += [BigConfirmationDialog(title, icon, lambda: None, red=True)._slider for title in (tr("slide to forget"), tr("slide to delete"))]
@@ -483,7 +492,7 @@ def _download_button() -> dict:
   from openpilot.selfdrive.ui.ui_state import ui_state
   from openpilot.system.ui.lib.application import MousePos
 
-  ui_state.params.put_bool("UpdaterFetchAvailable", True)
+  ui_state.params.put_bool("UpdaterFetchAvailable", True, block=True)  # written before the button reads it
   button = software.CheckUpdateButton()
   button._update_state()
   label = button.get_value()
