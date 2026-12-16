@@ -2,7 +2,8 @@
 # Runs: `tools/test_runner.py -j8` (1173 passed, 2 failed, 14 error) and a -j1 rerun of the failing files
 # (4 failed, 21 error; 262 passed). The set moves between runs, so this is the union.
 # A third full -j8 run with slices 0-1 (1321 collected: 1216 passed, 5 failed, 21 error) added test_record_front_0,
-# which passes on rerun.
+# which passes on rerun. The integration branch's second full run (2026-12-16, with a replay running beside it) added
+# test_raylib_ui (ui process stopped early under load; 3 of 3 passes alone).
 # Upstream CI only builds on macOS and runs tests on Linux, so none of these is expected to pass here. A later slice diffs its Mac run against this list:
 # a failure not listed is ours to explain.
 # cause: spawn = macOS multiprocessing start method is spawn, the test passes unpicklable objects (verified from the
@@ -38,3 +39,4 @@ openpilot.system.loggerd.tests.test_loggerd.TestLoggerd.test_rotation	timing	-j1
 openpilot.selfdrive.ui.tests.test_soundd.TestSoundd.test_check_selfdrive_timeout_alert	timing	both
 openpilot.system.athena.tests.test_athenad.TestAthenadMethods.test_start_local_proxy	timing	both
 openpilot.system.loggerd.tests.test_loggerd.TestLoggerd.test_record_front_0	timing	run 3 only
+openpilot.selfdrive.ui.tests.test_raylib_ui.TestRaylibUi.test_raylib_ui	timing	integration run 2 only (load)
