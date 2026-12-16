@@ -66,6 +66,26 @@ class TestKoreanCatalog(unittest.TestCase):
               for msgid in set(listed) | set(used) if listed.get(msgid, set()) != used.get(msgid, set())}
     self.assertEqual(differ, {}, "catalog files (left) differ from the files calling tr() (right)")
 
+  def test_no_catalog_string_is_left_as_a_plain_literal(self):
+    # The "#:" check above is per file: a file that still calls tr() on a string once keeps its line even when a second
+    # use of the same string lost its tr(). So no literal outside tr()/trn()/tr_noop() may equal a string the catalog
+    # lists for that file, except data the file compares against.
+    data = {("openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py", "dismiss")}  # the notification menu's button key
+    listed: dict[str, set[str]] = {}
+    for msgid, e in korean().items():
+      for line in e.source_refs:
+        for ref in line.split():
+          listed.setdefault(ref, set()).add(msgid)
+    bare = []
+    for source in mici_sources():
+      tree = ast.parse((Path(BASEDIR) / source).read_text(encoding="utf-8"))
+      translated = {id(arg) for node in ast.walk(tree) if isinstance(node, ast.Call)
+                    and getattr(node.func, "id", getattr(node.func, "attr", None)) in ("tr", "trn", "tr_noop") for arg in node.args}
+      bare += [f"{source}:{node.lineno} {node.value!r}" for node in ast.walk(tree)
+               if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in translated
+               and node.value in listed.get(source, ()) and (source, node.value) not in data]
+    self.assertEqual(bare, [])
+
   def test_korean_keeps_each_placeholder(self):
     # str.format() fills "{}" in order: a Korean text with fewer drops a value, with more raises at draw time
     differ = [msgid for msgid, e in korean().items() if e.msgstr and msgid.count("{}") != e.msgstr.count("{}")]

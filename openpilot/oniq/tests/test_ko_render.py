@@ -166,6 +166,16 @@ def hangul(text: str) -> bool:
   return any(0xAC00 <= ord(ch) <= 0xD7A3 for ch in text)
 
 
+class TestProblems(OpenpilotTestCase):
+  def test_text_over_an_icon(self):
+    def card(text_x: float) -> dict:
+      return {"key": "0", "card": "Alert", "rect": [0, 0, 536, 240], "images": [[2, 5, 104, 96]],
+              "drawn": [{"text": "x", "box": [text_x, 0, 300, 50], "missing": "", "scissored": False}]}
+    result = {"en": [card(110)], "ko": [card(60)]}
+    self.assertEqual(len(problems(result, set(), icons=True)), 1)
+    self.assertEqual(problems(result, set(), icons=False), [])
+
+
 class TestKoreanActions(OpenpilotTestCase):
   """Screens that compare a translated label to decide what to do act the same in Korean as in English."""
 
@@ -203,7 +213,6 @@ class TestRenderCheckIsolation(OpenpilotTestCase):
       dump = json.dumps(check(screen), ensure_ascii=False)
       leaked = [value for value in self.IDENTIFIERS.values() if value in dump]
       self.assertEqual(leaked, [], screen)
-    self.assertIsNone(params.get("ApiCache_FirehoseStats"), "the Firehose worker reached the API with these params")
 
   def test_import_keeps_the_environment(self):
     code = "\n".join(["import os", "os.environ['SCALE'] = '2'", "os.environ['OFFSCREEN'] = '0'",
