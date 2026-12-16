@@ -411,6 +411,17 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
       self._rx(self._scc(0, acc_mode=1, bus=2))
       self.assertTrue(self.safety.get_controls_allowed())
 
+  def test_alt_button_frame_length_decides_the_restart_block(self):
+    # 0x1AA (CRUISE_BUTTONS_ALT, 16 bytes): a 12-byte CANCEL or MAIN is not the driver's input, the real one blocks
+    for dlc, blocked in ((9, False), (10, True)):
+      for values in ({"CRUISE_BUTTONS": Buttons.CANCEL}, {"ADAPTIVE_CRUISE_MAIN_BTN": 1}):
+        self.safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, self.PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+        self.safety.init_tests()
+        self._rx(self._short("CRUISE_BUTTONS_ALT", values, dlc=dlc))
+        self._rx(self.packer.make_can_msg_panda("CRUISE_BUTTONS_ALT", 0, {"CRUISE_BUTTONS": Buttons.NONE}))
+        self._rx(self._scc(0, acc_mode=1, bus=2))
+        self.assertEqual(not blocked, self.safety.get_controls_allowed(), (dlc, values))
+
   def test_driver_off_input_before_the_first_camera_frame_blocks_the_restart_grant(self):
     offs = (
       self._button(Buttons.CANCEL, 0),

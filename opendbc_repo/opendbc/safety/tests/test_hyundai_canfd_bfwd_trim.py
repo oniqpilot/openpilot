@@ -383,6 +383,31 @@ def test_refused_command_that_keeps_the_baseline_keeps_the_queue(native):
   assert sent == [1, 2, 3]
 
 
+@pytest.mark.parametrize("fault", ["length", "relay"])
+def test_unlisted_angle_command_changes_no_queue_or_baseline(native, fault):
+  # the tx hook returns before any check for a frame the outer hook rejects (unlisted length, relay fault): a
+  # violating 20-byte or relay-fault LFA_ALT must not reset the baseline or drop the queued steering
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytes(24)
+  now = 1000
+  for n in (1, 2, 3):
+    assert h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0) == 3
+    now += 1000
+  bad = bytearray(lfa_alt_inactive(9))
+  bad[4] = 50  # 5.0 deg while not steering, measured 0: a violation if checked
+  if fault == "length":
+    bad = bad[:20]
+  assert h.tx(0x0CB, bytes(bad), now, bus=0, relay=fault == "relay") == 0
+  now += 1000
+  assert h.tx(0x0CB, lfa_alt(4, angle=4), now, bus=0) == 3
+  sent = []
+  for _ in range(4):
+    now += 10000
+    sent.append(marker(h.rx(0x0CB, stock, now, bus=2)))
+  assert sent == [1, 2, 3, 4]
+
+
 def test_handback_is_sent_before_queued_steering(native):
   # not full: the inactive command also replaces queued active ones (disengage does not wait ~60 ms)
   h = Hooks(native, PARAM | ANGLE)
