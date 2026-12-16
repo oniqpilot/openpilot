@@ -588,7 +588,7 @@ msgstr "숨겨진 네트워크"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
 msgid "INACTIVE: connect to an unmetered network"
-msgstr "대기 중: 데이터 제한 없는 네트워크에 연결하세요"
+msgstr "대기 중: 비종량제 네트워크에 연결하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "INSTALL"
@@ -1460,7 +1460,7 @@ msgid ""
 "connect to an\n"
 "unmetered network"
 msgstr ""
-"데이터 제한 없는\n"
+"비종량제\n"
 "네트워크에 연결하세요"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
