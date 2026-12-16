@@ -25,6 +25,9 @@ from openpilot.oniq.ko.render_check import SCREENS
 from openpilot.system.ui.lib.multilang import UI_DIR
 
 BOUNDS_SLACK = 2  # px: antialiasing and rounding at the box edge
+# px a screen draws above its top edge by design. The alert renderer lifts a title 11 px when its font is 70 px or
+# more (text1_y_offset), 4 px below that; Korean titles are short, so they get the big font and the full lift.
+TOP_LIFT = {"alerts": 11}
 ELLIPSIS = "..."
 MICI_DIR = Path(UI_DIR) / "mici"
 KEEP_ENGLISH = {"connect.comma.ai", "openpilot"}  # an address, and the product name (kept as is until roadmap 0.4)
@@ -53,15 +56,15 @@ def check(screen: str) -> dict:
     return json.loads(result.read_text(encoding="utf-8"))
 
 
-def overflow(card: dict) -> float:
-  """How far, in px, the furthest unscissored text box reaches outside its card."""
+def overflow(card: dict, top_lift: float = 0) -> float:
+  """How far, in px, the furthest unscissored text box reaches outside its card (above it, beyond top_lift)."""
   x, y, w, h = card["rect"]
   worst = 0.0
   for d in card["drawn"]:
     if d["scissored"]:
       continue
     bx, by, bw, bh = d["box"]
-    worst = max(worst, x - bx, bx + bw - (x + w), y - by, by + bh - (y + h))
+    worst = max(worst, x - bx, bx + bw - (x + w), y - by - top_lift, by + bh - (y + h))
   return worst
 
 
@@ -76,7 +79,7 @@ def texts(cards: list[dict]) -> list[str]:
   return [d["text"] for c in cards for d in c["drawn"]]
 
 
-def problems(result: dict, literals: set[str]) -> list[str]:
+def problems(result: dict, literals: set[str], top_lift: float = 0) -> list[str]:
   bad = []
   for card in result["ko"]:
     bad += [f"ko {card['key']} {card['card']}: English label {d['text']!r}" for d in card["drawn"]
@@ -89,8 +92,8 @@ def problems(result: dict, literals: set[str]) -> list[str]:
   if set(en) != set(ko):
     bad.append(f"the two languages built different cards: {sorted(set(en) ^ set(ko))}")
   for key in sorted(set(en) & set(ko)):
-    en_over = max(overflow(c) for c in en[key])
-    ko_over = max(overflow(c) for c in ko[key])
+    en_over = max(overflow(c, top_lift) for c in en[key])
+    ko_over = max(overflow(c, top_lift) for c in ko[key])
     if ko_over > max(en_over, 0) + BOUNDS_SLACK:
       bad.append(f"ko {key} {ko[key][0]['card']}: text {ko_over:.0f} px outside the card (English {en_over:.0f}): {texts(ko[key])}")
     if any(t.endswith(ELLIPSIS) for t in texts(ko[key])) and not any(t.endswith(ELLIPSIS) for t in texts(en[key])):
@@ -109,4 +112,4 @@ class TestKoreanRender(OpenpilotTestCase):
     result = check(screen)
     self.assertTrue(any(ord(ch) >= 0xAC00 for c in result["ko"] for d in c["drawn"] for ch in d["text"]),
                     f"{screen}: no Hangul drawn in Korean")
-    self.assertEqual(problems(result, self.literals), [], screen)
+    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0)), [], screen)

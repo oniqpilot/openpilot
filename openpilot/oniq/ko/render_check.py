@@ -299,6 +299,28 @@ def _onroad() -> list:
   return cards
 
 
+def _alerts() -> list:
+  """The UI's own onroad alerts (stock translates them; selfdrived's event alerts stay English, as on stock) drawn by
+  the comma four alert renderer over the whole screen. Built here per language: stock calls tr() on them at import."""
+  from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+  from openpilot.selfdrive.ui.onroad import alert_renderer as stock
+  from openpilot.system.ui.widgets import Widget
+
+  class Screen(Widget):
+    def __init__(self, alert):
+      super().__init__()
+      self._renderer = AlertRenderer(alert_source=lambda: alert)
+      self.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
+
+    def _render(self, rect):
+      self._renderer.render(rect)
+
+  alerts = ((stock.ALERT_STARTUP_PENDING, "openpilot Unavailable", "Waiting to start"),
+            (stock.ALERT_CRITICAL_TIMEOUT, "TAKE CONTROL IMMEDIATELY", "System Unresponsive"),
+            (stock.ALERT_CRITICAL_REBOOT, "System Unresponsive", "Reboot Device"))
+  return [Screen(stock.Alert(text1=tr(text1), text2=tr(text2), size=alert.size, status=alert.status)) for alert, text1, text2 in alerts]
+
+
 SCREENS: dict[str, Callable[[], list]] = {
   "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
@@ -313,6 +335,7 @@ SCREENS: dict[str, Callable[[], list]] = {
   "onboarding": _onboarding,
   "offroad-alerts": _offroad_alerts,
   "onroad": _onroad,
+  "alerts": _alerts,
 }
 
 
