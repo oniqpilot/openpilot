@@ -170,7 +170,9 @@ class CarInterface(CarInterfaceBase):
           ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_LKA_STEERING_ALT.value
       if ret.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_ALT_BUTTONS.value
-      if ret.flags & HyundaiFlags.ANGLE_CONTROL:
+      # only the camera-SCC path steers on LFA_ALT (create_steering_messages_camera_scc); the other path sends
+      # its angle request on LFA, which keeps the torque checks
+      if ret.flags & HyundaiFlags.ANGLE_CONTROL and ret.flags & HyundaiFlags.CAMERA_SCC:
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_ANGLE_STEERING.value
       if ret.flags & HyundaiFlags.CANFD_CAMERA_SCC:
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CAMERA_SCC.value

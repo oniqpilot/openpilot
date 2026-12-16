@@ -45,6 +45,7 @@ def load_native(output):
   lib.cluster_test_packet.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
                                     ctypes.c_uint32, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
   lib.cluster_test_packet.restype = ctypes.c_int
+  lib.cluster_test_set_steering_ready.argtypes = [ctypes.c_bool]
   return lib
 
 

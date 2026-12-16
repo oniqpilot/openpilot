@@ -1,4 +1,5 @@
 from collections import deque
+import math
 
 import numpy as np
 from opendbc.car.hyundai.scalar import clip_float
@@ -16,6 +17,7 @@ from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CAR, CAN_GEARS, HyundaiExtFlags, HyundaiSafetyFlags
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
+from opendbc.car.lateral import AVERAGE_ROAD_ROLL, ISO_LATERAL_ACCEL
 from opendbc.car.hyundai.values import get_pedal_interceptor_params
 from opendbc.car.pedal_interceptor import PedalInterceptor
 from openpilot.common.filter_simple import MyMovingAverage
@@ -216,6 +218,30 @@ def apply_steer_angle_limits_physics(desired_sw_deg: float,
 
   cmd_sw = cmd_rw * steer_ratio
   return clip_float(cmd_sw, -steer_sw_max_deg, steer_sw_max_deg)
+
+# The panda refuses LFA_ALT beyond ISO 11270 lateral accel and jerk plus average road roll, ~3.6 m/s^2 and
+# m/s^3 (safety_hyundai_canfd.h). A refused frame hands steering back to the camera's stock frame, so the
+# host stays inside the same envelope, as upstream's apply_vm_steer_angle_limits does. The panda uses one fixed
+# vehicle model (HYUNDAI_IONIQ_9's) for every angle car, so the host uses the same numbers. The panda computes
+# the limits at (min wheel speed - 1 m/s), which leaves margin for vEgoRaw and rounding.
+PANDA_ANGLE_LATERAL_LIMIT = ISO_LATERAL_ACCEL + 9.81 * AVERAGE_ROAD_ROLL
+PANDA_ANGLE_SLIP_FACTOR = -0.0005358728631328634
+PANDA_ANGLE_STEER_RATIO = 16.02
+PANDA_ANGLE_WHEELBASE = 3.13
+
+
+def panda_angle_from_curvature(curvature: float, v: float) -> float:
+  """VehicleModel.get_steer_from_curvature with the panda's constants, in degrees"""
+  return math.degrees(curvature * PANDA_ANGLE_STEER_RATIO * (1.0 - PANDA_ANGLE_SLIP_FACTOR * v * v) * PANDA_ANGLE_WHEELBASE)
+
+
+def clip_to_panda_angle_envelope(apply_angle: float, apply_angle_last: float, v_ego_raw: float, steer_angle_max: float) -> float:
+  v = max(v_ego_raw, 1.0)
+  max_delta = panda_angle_from_curvature(PANDA_ANGLE_LATERAL_LIMIT / (v * v), v) * DT_CTRL
+  apply_angle = rate_limit(apply_angle, apply_angle_last, -max_delta, max_delta)
+  max_angle = min(panda_angle_from_curvature(PANDA_ANGLE_LATERAL_LIMIT / (v * v), v), steer_angle_max)
+  return clip_float(apply_angle, -max_angle, max_angle)
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -482,6 +508,9 @@ class CarController(CarControllerBase):
       self.params.ANGLE_LIMITS.STEER_ANGLE_MAX,
       CS.modelV2,
     )
+    if angle_control and self.CP.flags & HyundaiFlags.CAMERA_SCC and CC.latActive:
+      apply_angle = clip_to_panda_angle_envelope(apply_angle, self.apply_angle_last, CS.out.vEgoRaw,
+                                                 self.params.ANGLE_LIMITS.STEER_ANGLE_MAX)
 
 
     if angle_control:

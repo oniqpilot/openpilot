@@ -229,18 +229,26 @@ def test_rejected_host_frame_cannot_overflow_or_reset_a_pending_trim(native, fau
   assert marker(s.stock()) == 101
 
 
-def lfa_alt(marker, gain=100):
+def lfa_alt(marker, gain=100, angle=0):
   d = bytearray(24)
-  d[3] = 0x20  # LKAS_ANGLE_ACTIVE 2, angle 0
+  d[3] = 0x20  # LKAS_ANGLE_ACTIVE 2
+  d[4] = angle & 0xFF  # LKAS_ANGLE_CMD, 14-bit, 0.1 deg
+  d[5] = (angle >> 8) & 0x3F
   d[6] = gain
   d[10:14] = marker.to_bytes(4, "little")
   return bytes(d)
+
+
+def lfa_alt_angle(data):
+  raw = data[4] | ((data[5] & 0x3F) << 8)
+  return raw - (1 << 14) if raw >= (1 << 13) else raw
 
 
 def test_rejected_angle_command_hands_back_to_stock_within_the_reuse_bound(native):
   # A refused LFA_ALT never enters the queue: the camera's own frames come back after the queued
   # commands and at most CANFD_BFWD_REUSE_MAX (2) repeats of the last one.
   h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
   assert h.tx(0x0CB, lfa_alt(1), 1000, bus=0) == 3
   assert h.tx(0x0CB, lfa_alt(2), 2000, bus=0) == 3
   assert h.tx(0x0CB, lfa_alt(3, gain=251), 3000, bus=0) == 0
@@ -248,3 +256,51 @@ def test_rejected_angle_command_hands_back_to_stock_within_the_reuse_bound(nativ
   stock[10:14] = (777).to_bytes(4, "little")
   sent = [marker(h.rx(0x0CB, bytes(stock), 10000 * (i + 1), bus=2)) for i in range(6)]
   assert sent == [1, 2, 2, 2, 777, 777]
+
+
+def test_camera_rx_gap_refuses_angle_commands_instead_of_skipping_queued_ones(native):
+  # A full LFA_ALT queue must not drop its oldest entry: the forwarded angles would jump several checked steps.
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytearray(24)
+  stock[10:14] = (777).to_bytes(4, "little")
+  now = 1000
+  # establish an active output: angle steps of 0.1 deg
+  for n in (1, 2):
+    assert h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0) == 3
+    now += 1000
+  sent = []
+  for _ in range(2):
+    now += 10000
+    sent.append(lfa_alt_angle(h.rx(0x0CB, bytes(stock), now, bus=2)[1]))
+  # the camera's frames stop; the host keeps queueing one step at a time
+  results = []
+  for n in range(3, 11):
+    now += 10000
+    results.append(h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0))
+  assert results == [3] * 6 + [0, 0]
+  for _ in range(6):
+    now += 10000
+    sent.append(lfa_alt_angle(h.rx(0x0CB, bytes(stock), now, bus=2)[1]))
+  assert sent == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def test_active_angle_message_rate_ceiling(native):
+  # upstream rt_angle_rate_limit_check: 100 Hz * 250 ms * 1.2 + 1 = 31 messages counted per 250 ms interval.
+  # Each command is followed by a camera frame, so the queue never fills and only the count limits.
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytes(24)
+  now, accepted = 1000, 0
+  while accepted < 100:
+    now += 1000  # 1 ms apart
+    if h.tx(0x0CB, lfa_alt(accepted, angle=1), now, bus=0) != 3:
+      break
+    h.rx(0x0CB, stock, now + 1, bus=2)
+    accepted += 1
+  assert accepted == 32
+  # as upstream, the first frame after the interval is still checked against the old count and closes it
+  now += 250_000
+  assert h.tx(0x0CB, lfa_alt(500, angle=1), now, bus=0) == 0
+  h.rx(0x0CB, stock, now + 1, bus=2)
+  assert h.tx(0x0CB, lfa_alt(501, angle=1), now + 1000, bus=0) == 3

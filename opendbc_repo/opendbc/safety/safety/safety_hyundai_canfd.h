@@ -599,6 +599,20 @@ static const float HYUNDAI_CANFD_WHEELBASE = 3.13f;
 static uint32_t hyundai_canfd_angle_rt_msgs = 0U;
 static uint32_t hyundai_canfd_ts_angle_check_last = 0U;
 static int hyundai_canfd_rx_cruise_button = 0;
+// last RX of WHEEL_SPEEDS (0xA0) and MDPS (0xEA), both 100 Hz, for steering without controls_allowed
+#define HYUNDAI_CANFD_LAT_RX_TIMEOUT 100000U  // 100 ms, 10 missed frames
+static bool hyundai_canfd_speed_seen = false;
+static bool hyundai_canfd_mdps_seen = false;
+static uint32_t hyundai_canfd_ts_speed_last = 0U;
+static uint32_t hyundai_canfd_ts_mdps_last = 0U;
+// last RX of the driver's cruise buttons (0x1CF or 0x1AA, 50 Hz) and the camera's own SCC state (LONG + CAMERA_SCC)
+static bool hyundai_canfd_button_seen = false;
+static uint32_t hyundai_canfd_ts_button_last = 0U;
+static bool hyundai_canfd_stock_cruise_prev = false;
+
+static bool hyundai_canfd_rx_fresh(bool seen, uint32_t ts_last) {
+  return seen && (get_ts_elapsed(microsecond_timer_get(), ts_last) <= HYUNDAI_CANFD_LAT_RX_TIMEOUT);
+}
 
 // VehicleModel.curvature_factor() and get_steer_from_curvature()
 static float hyundai_canfd_angle_from_curvature(float curvature, float speed) {
@@ -613,10 +627,14 @@ static int hyundai_canfd_angle_to_can(float angle) {
 
 // Lateral authority. Upstream requires controls_allowed. This fork steers without engagement when AlwaysLateral
 // is on (default 1, about 15% of steering time on the 2026-12-13 drives), the Carrot always-on-lateral design
-// that safety.h also keeps (aol_allowed). Panda cannot see that setting, so it only requires fresh RX data
-// (speed, driver torque, angle) for the limits below. Driver torque always overrides on the MDPS.
+// that safety.h also keeps (aol_allowed). Panda cannot see that setting, so engaged or not it requires the inputs
+// of the limits below to be current: valid RX checks, and speed and measured angle received within 100 ms (the
+// 1 Hz safety_tick alone starts valid and notices a stall only after 1-2 s). Driver torque always overrides on
+// the MDPS.
 static bool hyundai_canfd_lat_allowed(void) {
-  return controls_allowed || !safety_rx_checks_invalid;
+  return !safety_rx_checks_invalid &&
+         hyundai_canfd_rx_fresh(hyundai_canfd_speed_seen, hyundai_canfd_ts_speed_last) &&
+         hyundai_canfd_rx_fresh(hyundai_canfd_mdps_seen, hyundai_canfd_ts_mdps_last);
 }
 
 // upstream steer_angle_cmd_checks_vm and steer_angle_cmd_common_checks, lat_allowed in place of controls_allowed
@@ -677,17 +695,13 @@ static bool hyundai_canfd_lfa_alt_violation(const CANPacket_t *to_send) {
   const int desired_angle = to_signed(((GET_BYTE(to_send, 5) & 0x3FU) << 8) | GET_BYTE(to_send, 4), 14);
   const uint8_t gain = GET_BYTE(to_send, 6);
 
-  bool violation = false;
   // the MDPS also acts on the level 1 interface and the emergency steering boost, which openpilot never requests
-  if (((GET_BYTE(to_send, 3) & 0xFU) != 0U) || ((GET_BYTE(to_send, 7) & 0x3U) != 0U) || (GET_BYTE(to_send, 8) != 0U)) {
-    violation = true;
-  }
-  if ((gain > HYUNDAI_CANFD_ANGLE_MAX_GAIN) || (!steer_angle_req && (gain != 0U))) {
-    violation = true;
-  }
-  // always run the angle check so its state follows every frame
-  violation |= hyundai_canfd_angle_cmd_checks(desired_angle, steer_angle_req, hyundai_canfd_lat_allowed());
-  return violation;
+  const bool unrequested = ((GET_BYTE(to_send, 3) & 0xFU) != 0U) || ((GET_BYTE(to_send, 7) & 0x3U) != 0U) ||
+                           (GET_BYTE(to_send, 8) != 0U);
+  const bool bad_gain = (gain > HYUNDAI_CANFD_ANGLE_MAX_GAIN) || (!steer_angle_req && (gain != 0U));
+  // such a frame is never sent, so it must not move the angle baseline or the message count
+  return unrequested || bad_gain ||
+         hyundai_canfd_angle_cmd_checks(desired_angle, steer_angle_req, hyundai_canfd_lat_allowed());
 }
 
 // upstream longitudinal_accel_checks: in range while longitudinal is allowed, or inactive. Never grants controls.
@@ -699,11 +713,14 @@ static bool hyundai_canfd_accel_violation(int desired_accel) {
 
 // Upstream allows cancel with cruise engaged and resume with controls allowed. On CAMERA_SCC the host sends a
 // camera-bound copy of the driver's button stream that replaces the stock one, so a rejected copy lets the
-// driver's own frame through. Cancel only disengages. While controls are allowed the host may send any value
-// (it consumes some presses for its own set speed, so it may also send NONE over a press). Otherwise the value
-// must be what the driver is pressing now: the host can neither invent an engage press nor hide one.
+// driver's own frame through. Cancel only disengages. While controls are allowed the host may send any value:
+// it adds its own SET/RES and its copy can lag the driver's frame (the 2026-12 replay saw NONE over a fresh
+// press). Otherwise the value must be what the driver is pressing now: the host can neither invent an engage
+// press nor hide one.
 static bool hyundai_canfd_button_allowed(int button) {
-  const bool driver_same = button == hyundai_canfd_rx_cruise_button;
+  // a stale driver frame counts as no press: an old SET authorizes nothing
+  const bool driver_fresh = hyundai_canfd_rx_fresh(hyundai_canfd_button_seen, hyundai_canfd_ts_button_last);
+  const bool driver_same = button == (driver_fresh ? hyundai_canfd_rx_cruise_button : HYUNDAI_BTN_NONE);
   return (button == HYUNDAI_BTN_CANCEL) || driver_same || controls_allowed;
 }
 
@@ -727,6 +744,8 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       // MDPS STEERING_ANGLE_2 (bit 128, 0.1 deg), the angle carstate uses for angle control cars
       int angle_meas_new = to_signed((GET_BYTE(to_push, 17) << 8) | GET_BYTE(to_push, 16), 16);
       update_sample(&angle_meas, angle_meas_new);
+      hyundai_canfd_mdps_seen = true;
+      hyundai_canfd_ts_mdps_last = microsecond_timer_get();
     }
 
     // cruise buttons
@@ -743,6 +762,8 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       }
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
       hyundai_canfd_rx_cruise_button = cruise_button;
+      hyundai_canfd_button_seen = true;
+      hyundai_canfd_ts_button_last = microsecond_timer_get();
     }
 
     // gas press, different for EV, hybrid, and ICE models
@@ -771,6 +792,8 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
 
       // average of all 4 wheel speeds. Conversion: raw * 0.03125 / 3.6 = m/s
       UPDATE_VEHICLE_SPEED((fr + rr + rl + fl) / 4.0 * 0.03125 / 3.6);
+      hyundai_canfd_speed_seen = true;
+      hyundai_canfd_ts_speed_last = microsecond_timer_get();
     }
   }
 
@@ -781,6 +804,18 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       int cruise_status = ((GET_BYTE(to_push, 8) >> 4) & 0x7U);
       bool cruise_engaged = (cruise_status == 1) || (cruise_status == 2);
       hyundai_common_cruise_state_check(cruise_engaged);
+    }
+    // LONG on the camera-SCC harness: the camera's own SCC_CONTROL (RX here, never the host's) starting to cruise
+    // (ACCMode 1 enabled, 2 gas override) is a driver engagement, like upstream's non-LONG rule. This lets the
+    // host take over a stock cruise after an openpilot restart (carstate._update_stock_adopt) without a new
+    // SET/RES press. Only the rising edge grants; brake, cancel and stale RX still clear controls_allowed.
+    if ((addr == 0x1a0) && hyundai_longitudinal && hyundai_camera_scc) {
+      const int stock_mode = (GET_BYTE(to_push, 8) >> 4) & 0x7U;
+      const bool stock_cruise = (stock_mode == 1) || (stock_mode == 2);
+      if (stock_cruise && !hyundai_canfd_stock_cruise_prev) {
+        controls_allowed = true;
+      }
+      hyundai_canfd_stock_cruise_prev = stock_cruise;
     }
   }
 
@@ -862,9 +897,14 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
-  // angle steering, only on angle cars
-  if ((addr == 0xcb) && (!hyundai_canfd_angle_steering || hyundai_canfd_lfa_alt_violation(to_send))) {
-    tx = false;
+  // angle steering, only on angle cars. On the camera-SCC harness a full LFA_ALT queue (camera RX gap) refuses the
+  // new command instead of dropping the oldest, so the forwarded angles stay one checked step apart.
+  if (addr == 0xcb) {
+    const CanfdBufferedFwd* cb_fifo = hyundai_canfd_buffered_fwd ? canfd_bfwd_find(addr, GET_BUS(to_send)) : NULL;
+    const bool cb_fifo_full = (cb_fifo != NULL) && (cb_fifo->count >= CANFD_BFWD_MAX_QUEUE);
+    if (!hyundai_canfd_angle_steering || cb_fifo_full || hyundai_canfd_lfa_alt_violation(to_send)) {
+      tx = false;
+    }
   }
 
   // cruise buttons check
@@ -1099,6 +1139,13 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_canfd_angle_rt_msgs = 0U;
   hyundai_canfd_ts_angle_check_last = 0U;
   hyundai_canfd_rx_cruise_button = 0;
+  hyundai_canfd_speed_seen = false;
+  hyundai_canfd_mdps_seen = false;
+  hyundai_canfd_ts_speed_last = 0U;
+  hyundai_canfd_ts_mdps_last = 0U;
+  hyundai_canfd_button_seen = false;
+  hyundai_canfd_ts_button_last = 0U;
+  hyundai_canfd_stock_cruise_prev = false;
 
   for (int i = 0; canfd_tx_states[i].addr > 0; i++) {
     canfd_tx_states[i].timeout_us = (uint32_t)(1000000.0 / canfd_tx_states[i].hz) + 20000U;

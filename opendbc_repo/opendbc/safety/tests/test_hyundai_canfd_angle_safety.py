@@ -54,6 +54,8 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.safety.init_tests()
     self.now = 1000
     self.safety.set_timer(self.now)
+    self.speed_ms = 0.0
+    self.meas_deg = 0.0
 
   # --- messages (camera-SCC harness: ECAN bus 0, camera bus 2) ---
   def _rx(self, msg):
@@ -66,14 +68,16 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.now += us
     self.safety.set_timer(self.now)
 
-  def _speed(self, ms):
+  def _speed(self, ms, frames=6):
+    self.speed_ms = ms
     values = {f"WHEEL_SPEED_{i}": ms * 3.6 for i in range(1, 5)}
-    for _ in range(6):
+    for _ in range(frames):
       self._rx(self.packer.make_can_msg_panda("WHEEL_SPEEDS", 0, values))
 
-  def _measured(self, deg):
+  def _measured(self, deg, frames=6):
     # carstate: steeringAngleDeg = MDPS.STEERING_ANGLE_2 * -1
-    for _ in range(6):
+    self.meas_deg = deg
+    for _ in range(frames):
       self._rx(self.packer.make_can_msg_panda("MDPS", 0, {"STEERING_ANGLE_2": -deg}))
 
   def _lfa_alt(self, deg, active=True, gain=None, bus=0):
@@ -89,13 +93,18 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     msg[0].data[8] = byte8
     return msg
 
-  def _steer(self, deg, **kwargs):
+  def _steer(self, deg, rx=True, **kwargs):
+    # both 100 Hz inputs keep arriving between commands, as on the car. This harness never pops the camera-SCC
+    # queue, so a test sends at most six accepted frames (test_hyundai_canfd_bfwd_trim.py covers the queue).
     self._tick()
+    if rx:
+      self._speed(self.speed_ms, frames=1)
+      self._measured(self.meas_deg, frames=1)
     return self._tx(self._lfa_alt(deg, **kwargs))
 
-  def _scc(self, accel, acc_mode=1):
+  def _scc(self, accel, acc_mode=1, bus=0):
     values = {"aReqRaw": accel, "aReqValue": accel, "ACCMode": acc_mode, "MainMode_ACC": 1}
-    return self.packer.make_can_msg_panda("SCC_CONTROL", 0, values)
+    return self.packer.make_can_msg_panda("SCC_CONTROL", bus, values)
 
   def _button(self, button, bus):
     return self.packer.make_can_msg_panda("CRUISE_BUTTONS", bus, {"CRUISE_BUTTONS": button})
@@ -119,13 +128,17 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
 
   def test_reserved_gain_and_unrequested_interfaces(self):
     self._speed(10)
-    self.assertTrue(self._steer(0, gain=250))
-    self.assertFalse(self._steer(0, gain=251))
+    self.assertTrue(self._steer(0.2, gain=250))
+    # refused frames are never sent: an in-range angle on them must not move the baseline
+    self.assertFalse(self._steer(0.3, gain=251))
+    self.assertEqual(2, self.safety.get_desired_angle_last())
     for fields in ({"byte3": 0x21}, {"byte7": 1}, {"byte7": 2}, {"byte8": 1}):
       self._tick()
-      self.assertFalse(self._tx(self._lfa_alt_raw(0, **fields)), fields)
+      self.assertFalse(self._tx(self._lfa_alt_raw(0.3, **fields)), fields)
+      self.assertEqual(2, self.safety.get_desired_angle_last(), fields)
     self._tick()
-    self.assertTrue(self._tx(self._lfa_alt_raw(0)))
+    self.assertTrue(self._tx(self._lfa_alt_raw(0.3)))
+    self.assertEqual(3, self.safety.get_desired_angle_last())
 
   def test_angle_rate_follows_iso_jerk(self):
     for speed in (5, 10, 20, 30):
@@ -177,6 +190,31 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.safety.safety_tick_current_safety_config()
     self.assertFalse(self._steer(0.1))
     self.assertTrue(self._steer(0, active=False))
+
+  def test_steering_without_controls_needs_current_speed_and_angle(self):
+    # nothing received yet: safety_tick has not run, so only the panda's own timestamps catch this
+    self.assertFalse(self._steer(0.1, rx=False))
+    self._speed(10)
+    self.assertFalse(self._steer(0.1, rx=False))
+    self._measured(0)
+    self.assertTrue(self._steer(0.1, rx=False))
+    # 100 ms without either input
+    self._tick(100_000)
+    self.assertFalse(self._steer(0.1, rx=False))
+    self._speed(10, frames=1)
+    self.assertFalse(self._steer(0.1, rx=False))
+    self._measured(0, frames=1)
+    self.assertTrue(self._steer(0.1, rx=False))
+    # engaged or not: controls_allowed does not stand in for stale inputs
+    self._tick(200_000)
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._steer(0.1, rx=False))
+
+  def test_engaged_steering_before_any_rx_is_refused(self):
+    # the mode reset clears safety_rx_checks_invalid and the samples read zero (175 deg allowed at 0 m/s)
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._steer(30, rx=False))
+    self.assertFalse(self._steer(0.1, rx=False))
 
   def test_rejected_tuple_keeps_angle_state(self):
     self._speed(10)
@@ -243,9 +281,42 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._button(Buttons.SET, 2)))
     self.assertTrue(self._tx(self._button(Buttons.RESUME, 2)))
-    # engaged, the host may consume a press for its own set speed
+    # engaged, the host may send NONE over a fresh press (its copy can lag the driver's frame)
     self._rx(self._button(Buttons.SET, 0))
     self.assertTrue(self._tx(self._button(Buttons.NONE, 2)))
+
+  def test_stale_driver_press_authorizes_nothing(self):
+    self._rx(self._button(Buttons.SET, 0))
+    self.assertTrue(self._tx(self._button(Buttons.SET, 2)))
+    # the button stream stops while SET was held
+    self._tick(110_000)
+    self.assertFalse(self._tx(self._button(Buttons.SET, 2)))
+    self._tick(2_000_000)
+    self.safety.safety_tick_current_safety_config()
+    self.assertFalse(self._tx(self._button(Buttons.SET, 2)))
+    self.assertTrue(self._tx(self._button(Buttons.CANCEL, 2)))
+
+  def test_stock_cruise_engagement_after_restart(self):
+    # an openpilot restart re-inits the mode while the camera's SCC is cruising (carstate._update_stock_adopt)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._scc(0, acc_mode=1, bus=2))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._scc(-0.5)))
+    # only the rising edge grants: after a brake the still-cruising state does not re-engage
+    self.safety.set_controls_allowed(False)
+    self._rx(self._scc(0, acc_mode=2, bus=2))
+    self.assertFalse(self.safety.get_controls_allowed())
+    # the camera leaving cruise does not clear controls (the host's SCC replaces it), a new cruise start grants again
+    self.safety.set_controls_allowed(True)
+    self._rx(self._scc(0, acc_mode=0, bus=2))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.safety.set_controls_allowed(False)
+    self._rx(self._scc(0, acc_mode=1, bus=2))
+    self.assertTrue(self.safety.get_controls_allowed())
+    # the host's own SCC_CONTROL never grants
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._scc(0.5, acc_mode=1)))
+    self.assertFalse(self.safety.get_controls_allowed())
 
 
 class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
@@ -269,6 +340,7 @@ class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
   test_reserved_gain_and_unrequested_interfaces = test_angle_rate_follows_iso_jerk = None
   test_lateral_accel_limit = test_never_beyond_175_deg = test_low_speed_allows_parking_rates = None
   test_steering_needs_fresh_rx = test_rejected_tuple_keeps_angle_state = None
+  test_steering_without_controls_needs_current_speed_and_angle = test_engaged_steering_before_any_rx_is_refused = None
   test_lfa_requests_nothing_on_angle_car = test_relay_malfunction_on_camera_angle_message = None
 
 
