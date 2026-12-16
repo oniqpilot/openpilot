@@ -1,0 +1,194 @@
+"""The Ioniq 9 replay comparator on a synthetic route: what it counts, pairs and classifies, log truncation, CLI.
+
+The route is packed here (no drive data): stock CAN-FD frames, front-radar tracks and body frames, plus fork-style
+carState / liveTracks records built from a reference replay of the same frames, with known differences injected.
+"""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import zstandard
+
+from opendbc.can import CANPacker
+from opendbc.car import Bus
+from opendbc.car.hyundai.interface import CarInterface
+try:
+  from opendbc.car.hyundai.ioniq9_body import BODY_DBC, Ioniq9BodyDecoder
+  from opendbc.car.hyundai.radar_interface import RADAR_CANFD_MSG_COUNT, RADAR_CANFD_START_ADDR
+except ImportError as e:
+  raise ImportError("opendbc has no Ioniq 9 port: apply openpilot/oniq/patches/opendbc (see its README)") from e
+from opendbc.car.hyundai.values import CAR, DBC
+from openpilot.oniq.compat import ioniq9_replay as R
+
+E, A, CAM = 0, 1, 2
+DT_NS = 10_000_000  # 100 Hz
+STEPS = 300
+SEGMENT_SPLIT = 150
+STARTUP_S = 1.0  # shorter than the real 10 s so the synthetic route is mostly "drive"
+
+GEAR_DIFF_STEPS = {200, 210, 220, 230, 240}  # fork logged another gear: decode differences
+ANGLE_LAG_STEPS = {205, 215, 225}  # fork logged the angle of 5 packets earlier: timing
+UNPAIRED_STEP = 250  # fork vEgoRaw matches no recent stock packet
+RADAR_DIFF_STEP = 264  # a radar step (i % 5 == 4): one fork track dRel off by 1 m
+
+
+class Route:
+  """Synthetic Ioniq 9 harness frames, one CAN packet per 10 ms."""
+
+  def __init__(self):
+    self.pt = CANPacker(DBC[CAR.HYUNDAI_IONIQ_9][Bus.pt])
+    self.radar = CANPacker(DBC[CAR.HYUNDAI_IONIQ_9][Bus.radar])
+    self.body = CANPacker(BODY_DBC)
+
+  def packet(self, i):
+    pt = {
+      # wheel speed steps by one DBC unit per packet, so each packet has its own vEgoRaw (the pairing key)
+      'WHEEL_SPEEDS': {f'WHL_Spd{w}Val': 30.0 + 0.03125 * i for w in ('FL', 'FR', 'RL', 'RR')},
+      'ACCELERATOR': {'GEAR': 5, 'ACCELERATOR_PEDAL': 0},
+      'TCS': {'DriverBraking': 0, 'ACCEnable': 0, 'ESC_PrkBrkActvSta': 0},
+      'DOORS_SEATBELTS': {'DRIVER_DOOR': 0, 'DRIVER_SEATBELT': 1},
+      'STEERING_SENSORS': {'STEERING_ANGLE': 1.0, 'STEERING_RATE': 8.0},
+      'MDPS': {'MDPS_EstStrAnglVal': 0.1 * i, 'MDPS_StrTqSnsrVal': 0, 'MDPS_OutTqVal': 0},
+      'BLINKERS': {'USE_ALT_LAMP': 1, 'LEFT_LAMP_ALT': int(i % 100 < 50), 'RIGHT_LAMP_ALT': 0},
+      'CRUISE_BUTTONS_ALT': {'DISTANCE_UNIT': 0},
+      'CRUISE_BUTTONS': {'CRUISE_BUTTONS': 0},
+      'MANUAL_SPEED_LIMIT_ASSIST': {'MSLA_ENABLED': 0},
+    }
+    out = [self.pt.make_can_msg(name, E, v) for name, v in pt.items()]
+    out += [self.pt.make_can_msg('SCC_CONTROL', CAM, {'ACCMode': 0, 'VSetDis': 0}),
+            self.pt.make_can_msg('ADAS_CMD_50_50ms', CAM, {'BCW_LtIndSta': 0, 'BCW_RtIndSta': 0})]
+    out += [self.body.make_can_msg('TPMS', E, {'PRESSURE_FL': 38, 'PRESSURE_FR': 38, 'PRESSURE_RL': 37, 'PRESSURE_RR': 37,
+                                                'UNIT': 0, 'STATUS_TPMS': 0}),
+            self.body.make_can_msg('DOORS_LOCKS', E, {'UNLOCKED_1': 0, 'UNLOCKED_2': 0, 'UNLOCKED_3': 0})]
+    if i % 5 == 4:  # radar at 20 Hz; the last slot triggers the RadarData
+      for slot in range(RADAR_CANFD_MSG_COUNT):
+        track = {'VALID_CNT': 20, 'LONG_DIST': 20.0 + slot + 0.05 * i, 'LAT_DIST': 0.5, 'REL_SPEED': -1.0} if slot < 2 else {'VALID_CNT': 0}
+        out.append(self.radar.make_can_msg(f'RADAR_TRACK_{RADAR_CANFD_START_ADDR + slot:x}', A, track))
+    return [(addr, bytes(dat), bus) for addr, dat, bus in out]
+
+
+def fork_view(cs, body):
+  """A fork carState record as extract() emits it, holding what the stock replay decoded."""
+  rec = {name: R.norm(R.get(cs, name)) for name in R.FIELD_CLASSES['must'] + R.FIELD_CLASSES['config']}
+  rec |= {name: R.norm(R.get(cs, name)) for name in R.FIELD_CLASSES['rule']}
+  rec['vEgoRaw'] = cs.vEgoRaw
+  for name in R.FIELD_CLASSES['fork_only']:
+    rec[name] = 0
+  for fork_name, attr in R.BODY_FIELDS.items():
+    rec[fork_name] = {True: 'yes', False: 'no'}.get(getattr(body, attr), 'unknown')
+  for w in ('fl', 'fr', 'rl', 'rr'):
+    rec['tpms.' + w] = getattr(body.tires, w)
+  rec['brakeLights'] = bool(cs.brakePressed or body.tcs_brake_light or body.stop_lamp or cs.aEgo < -0.5)
+  return rec
+
+
+def build_route():
+  """(segments of records in reversed file order, CarParams) with the injected differences."""
+  route = Route()
+  packets = [route.packet(i) for i in range(STEPS)]
+  finger, _ = R.fingerprint_from([('can', (i + 1) * DT_NS, frames) for i, frames in enumerate(packets)])
+  CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=False, is_release=False, docs=False)
+  assert not CP.radarUnavailable
+  CI, RI, BD = CarInterface(CP), CarInterface.RadarInterface(CP), Ioniq9BodyDecoder(CP)
+  from opendbc.car.can_definitions import CanData
+
+  records, views = [], []
+  for i, frames in enumerate(packets):
+    t = (i + 1) * DT_NS
+    pkt = [(t, [CanData(*f) for f in frames])]
+    cs, body = CI.update(pkt), BD.update(pkt)
+    rd = RI.update(pkt)
+    views.append(fork_view(cs, body))
+    rec = dict(views[-1])
+    if i in GEAR_DIFF_STEPS:
+      rec['gearShifter'] = 'reverse'
+    if i in ANGLE_LAG_STEPS:
+      rec['steeringAngleDeg'] = views[i - 5]['steeringAngleDeg']
+    if i == UNPAIRED_STEP:
+      rec['vEgoRaw'] = -1.0
+    records += [('can', t, frames), ('cs', t + 1, rec)]
+    if rd is not None:
+      points = [{'trackId': addr - RI.start_addr + 32, 'dRel': pt.dRel, 'yRel': pt.yRel, 'vRel': pt.vRel,
+                 'aRel': 0.0, 'yvRel': 0.0, 'radarSource': 'frontRadar'} for addr, pt in RI.pts.items()]
+      if i == RADAR_DIFF_STEP:
+        assert points
+        points[0]['dRel'] += 1.0
+      records.append(('lt', t + 2, points))
+  cut = SEGMENT_SPLIT * DT_NS + DT_NS // 2
+  return [[r for r in reversed(records) if r[1] < cut], [r for r in reversed(records) if r[1] >= cut]], CP
+
+
+class TestCompareRoute(unittest.TestCase):
+  @classmethod
+  def setUpClass(cls):
+    segments, CP = build_route()
+    with mock.patch.object(R, 'STARTUP_S', STARTUP_S):
+      cls.report = R.compare_route(segments, CarInterface(CP), CarInterface.RadarInterface(CP), Ioniq9BodyDecoder(CP))
+    cls.drive_steps = STEPS - int(STARTUP_S * 1e9 / DT_NS)
+
+  def test_every_drive_carstate_is_paired_and_compared(self):
+    pairing = self.report['pairing']
+    assert pairing['drive'] == 1  # the unpaired one
+    assert pairing['drive_aligned'] == self.drive_steps - 1
+    for name in R.FIELD_CLASSES['must']:
+      assert self.report['carstate'][name]['frames'] == self.drive_steps - 1, name
+
+  def test_decode_difference_is_not_timing(self):
+    gear = self.report['carstate']['gearShifter']
+    assert (gear['mismatch'], gear['decode_diff'], gear['of_which_timing']) == (len(GEAR_DIFF_STEPS), len(GEAR_DIFF_STEPS), 0)
+    assert gear['first_mismatch']['fork'] == 'reverse'
+
+  def test_late_value_is_timing(self):
+    angle = self.report['carstate']['steeringAngleDeg']
+    assert (angle['mismatch'], angle['of_which_timing'], angle['decode_diff']) == (len(ANGLE_LAG_STEPS), len(ANGLE_LAG_STEPS), 0)
+
+  def test_other_fields_equal_and_exercised(self):
+    for name, row in self.report['carstate'].items():
+      if name in ('gearShifter', 'steeringAngleDeg') or name.startswith('config:') or 'report' in name:
+        continue
+      assert row['mismatch'] == 0, (name, row)
+    assert self.report['carstate']['leftBlinker']['fork_values'] == ['False', 'True']
+    assert self.report['carstate']['body:tires.fl']['fork_values'] == ['38.0']
+
+  def test_radar_pairing(self):
+    radar = self.report['radar']
+    assert radar['frames']['paired'] == radar['frames']['stock_published'] == STEPS // 5
+    assert radar['fields']['front slot set']['mismatch'] == 0
+    assert radar['fields']['dRel']['mismatch'] == 1
+    assert radar['fields']['yRel']['mismatch'] == radar['fields']['vRel']['mismatch'] == 0
+
+
+class TestReadLogBytes(unittest.TestCase):
+  def write(self, data):
+    f = tempfile.NamedTemporaryFile(suffix='.zst', delete=False)
+    f.write(data)
+    f.close()
+    self.addCleanup(os.unlink, f.name)
+    return f.name
+
+  def test_complete_frames(self):
+    zc = zstandard.ZstdCompressor(write_checksum=True)
+    assert R.read_log_bytes(self.write(zc.compress(b'a' * 5000) + zc.compress(b'b' * 7))) == (b'a' * 5000 + b'b' * 7, False)
+
+  def test_cut_checksum_is_truncated(self):
+    # every event byte decompresses, only the frame epilogue is missing: a stream reader reports nothing
+    data = zstandard.ZstdCompressor(write_checksum=True).compress(b'a' * 5000)
+    assert R.read_log_bytes(self.write(data[:-1])) == (b'a' * 5000, True)
+
+  def test_cut_body_is_truncated(self):
+    data = zstandard.ZstdCompressor().compress(os.urandom(50000))
+    assert R.read_log_bytes(self.write(data[:len(data) // 2]))[1]
+
+
+class TestCli(unittest.TestCase):
+  def test_replay_needs_out(self):
+    with mock.patch('sys.argv', ['ioniq9_replay.py', '--fork-schema', 'schema', 'route']), \
+         mock.patch.object(R, 'segments', side_effect=AssertionError('replay started')), \
+         self.assertRaises(SystemExit) as ctx:
+      R.main()
+    assert ctx.exception.code == 2
+
+
+if __name__ == '__main__':
+  unittest.main()

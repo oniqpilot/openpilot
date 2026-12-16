@@ -4,11 +4,16 @@
 opendbc changes (our remote fork, patches, or vendoring: CONTRACTS.md "Where slices 2-3 cannot stay stock untouched"),
 the port lives here as `git format-patch` output against that pin.
 
-Apply in a checkout of this branch:
+Apply in a checkout of this branch (the Ioniq 9 tests and `compat/ioniq9_replay.py` need it; check the submodule out
+at `66b40028` again afterwards, so the outer worktree stays clean):
 
     git -C opendbc_repo am "$PWD"/openpilot/oniq/patches/opendbc/*.patch
 
-`0001-hyundai-ioniq9-receive-only.patch` applied to `66b40028` gives tree `8036830c2320642de8214b639cf98ee9ffd20e8e`.
+The patches applied in order to `66b40028` give tree `77ed68726b5a5895c090d896592c38742d2be6bb`:
+
+- `0001-hyundai-ioniq9-receive-only.patch`: the port.
+- `0002-hyundai-ioniq9-raw-layout-tests.patch`: review r1, raw-frame tests that pin the bit layout of what 0001 added.
+
 If the decision is a fork, push these commits there and move the pin in `pins.tsv` with the reason; then delete this
 directory.
 

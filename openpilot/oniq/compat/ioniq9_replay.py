@@ -124,15 +124,23 @@ def extract(schema_root, path):
 
 
 def read_log_bytes(path):
-  """Whole log, or as much as decompresses when the device stopped writing mid-segment (zstd 'premature end')."""
-  raw = open(path, 'rb').read()
+  """(bytes, truncated): the whole log, or as much as decompresses when the device stopped writing mid-segment.
+
+  A zstd stream is complete only when every frame reached its end (frame epilogue, checksum included): a reader that
+  just hits end of input on a cut frame returns what it has without an error, so the frame end is checked, not errors.
+  """
+  with open(path, 'rb') as f:
+    rest = f.read()
   if not path.endswith('.zst'):
-    return raw, False
+    return rest, False
   chunks = []
-  reader = zstandard.ZstdDecompressor().stream_reader(raw)
   try:
-    while chunk := reader.read(1 << 20):
-      chunks.append(chunk)
+    while rest:
+      frame = zstandard.ZstdDecompressor().decompressobj()
+      chunks.append(frame.decompress(rest))
+      if not frame.eof:
+        return b''.join(chunks), True
+      rest = frame.unused_data
   except zstandard.ZstdError:
     return b''.join(chunks), True
   return b''.join(chunks), False
@@ -278,31 +286,15 @@ def compare_carstate(st, cands, history, fcs, frame, fork_only):
   fork_only['frames'] += 1
 
 
-def main():
-  ap = argparse.ArgumentParser()
-  ap.add_argument('route_prefix', nargs='?', help='path prefix of the route segments: <logs>/<route> for <logs>/<route>--<n>/rlog.zst')
-  ap.add_argument('--fork-schema', required=True)
-  ap.add_argument('--max-segments', type=int, default=0)
-  ap.add_argument('--out')
-  ap.add_argument('--extract', help=argparse.SUPPRESS)
-  args = ap.parse_args()
-  if args.extract:
-    return extract(args.fork_schema, args.extract)
-
+def fingerprint_from(records):
+  """(fingerprint, fork CarParams record) of the first segment: like card, every non-echo frame of the first 2 s,
+  address -> length per bus."""
   from opendbc.car import gen_empty_fingerprint
-  from opendbc.car.can_definitions import CanData
-  from opendbc.car.hyundai.interface import CarInterface
-  from opendbc.car.hyundai.values import CAR, HyundaiFlags
-  from opendbc.car.hyundai.ioniq9_body import Ioniq9BodyDecoder
 
-  segs = segments(args.route_prefix, args.max_segments)
-  assert segs, 'no segment 0'
-
-  # 1. fingerprint like card.py: every non-echo frame of the first 2 s, address -> length per bus
   finger = gen_empty_fingerprint()
   fork_cp = None
   t0 = None
-  for kind, t, rec in read_events(args.fork_schema, segs[0]):
+  for kind, t, rec in sorted(records, key=lambda r: r[1]):
     if kind == 'cp' and fork_cp is None:
       fork_cp = rec
     if kind == 'can':
@@ -312,25 +304,14 @@ def main():
       for addr, dat, src in rec:
         if src < 128:
           finger[src][addr] = len(dat)
+  return finger, fork_cp
 
-  CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=False, is_release=False, docs=False)
-  CI = CarInterface(CP)
-  RI = CarInterface.RadarInterface(CP)
-  BD = Ioniq9BodyDecoder(CP)
 
-  report = {
-    'route_segments': len(segs),
-    'truncated_segments': TRUNCATED,
-    'stock_carparams': {
-      'carFingerprint': CP.carFingerprint, 'flags': [f.name for f in HyundaiFlags if CP.flags & f],
-      'steerControlType': str(CP.steerControlType), 'dashcamOnly': CP.dashcamOnly,
-      'alphaLongitudinalAvailable': CP.alphaLongitudinalAvailable, 'openpilotLongitudinalControl': CP.openpilotLongitudinalControl,
-      'pcmCruise': CP.pcmCruise, 'radarUnavailable': CP.radarUnavailable, 'wheelbase': CP.wheelbase,
-      'steerRatio': CP.steerRatio, 'safetyConfigs': [(str(s.safetyModel), s.safetyParam) for s in CP.safetyConfigs],
-    },
-    'fork_carparams': fork_cp,
-    'fingerprint_buses': {b: len(v) for b, v in finger.items() if v},
-  }
+def compare_route(segment_records, CI, RI, BD):
+  """Replay the CAN records of each segment (in order) through stock CI / RI / the body decoder and compare with the
+  fork's carState / liveTracks records of the same segment. Records are (kind, logMonoTime, payload) as extract() emits
+  them; each segment's records may come in file order. Returns the comparison part of the report."""
+  from opendbc.car.can_definitions import CanData
 
   cs_stats, startup_stats, can_valid = Stats(), Stats(), Counter()
   fork_only = Counter()
@@ -343,10 +324,10 @@ def main():
   t_start = None
   unaligned = Counter()
   order = {'can': 0, 'cp': 1, 'cs': 2, 'lt': 3}
-  for path in segs:
+  for records in segment_records:
     # loggerd writes each socket in arrival order, so the file is not time ordered (12/13 segment 0: 1289 carStates
     # before an earlier CAN packet). Replay in logMonoTime order: a carState only sees CAN packets logged before it.
-    records = sorted(read_events(args.fork_schema, path), key=lambda r: (r[1], order[r[0]]))
+    records = sorted(records, key=lambda r: (r[1], order[r[0]]))
     for kind, t, rec in records:
       if kind == 'can':
         t_start = t_start or t
@@ -397,6 +378,7 @@ def main():
             sv, fv = stock_front[slot][f], fork_front[slot][f]
             radar.add(f, equal(sv, fv), sv, fv, frame)
 
+  report = {}
   report['pairing'] = dict(unaligned)
   report['carstate'] = cs_stats.table()
   report['carstate_startup'] = startup_stats.table()
@@ -404,7 +386,52 @@ def main():
   report['canValid_invalid_parsers'] = dict(invalid_msgs.most_common(20))
   report['fork_only_nonzero_frames'] = dict(fork_only)
   report['radar'] = {'frames': dict(radar_frames), 'fields': radar.table()}
-  json.dump(report, open(args.out, 'w'), indent=1, default=str)
+  return report
+
+
+def main():
+  ap = argparse.ArgumentParser()
+  ap.add_argument('route_prefix', nargs='?', help='path prefix of the route segments: <logs>/<route> for <logs>/<route>--<n>/rlog.zst')
+  ap.add_argument('--fork-schema', required=True)
+  ap.add_argument('--max-segments', type=int, default=0)
+  ap.add_argument('--out')
+  ap.add_argument('--extract', help=argparse.SUPPRESS)
+  args = ap.parse_args()
+  if args.extract:
+    return extract(args.fork_schema, args.extract)
+  if not args.route_prefix or not args.out:
+    ap.error('a replay needs route_prefix and --out')
+
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.values import CAR, HyundaiFlags
+  from opendbc.car.hyundai.ioniq9_body import Ioniq9BodyDecoder
+
+  segs = segments(args.route_prefix, args.max_segments)
+  assert segs, 'no segment 0'
+
+  finger, fork_cp = fingerprint_from(read_events(args.fork_schema, segs[0]))
+  CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=False, is_release=False, docs=False)
+  CI = CarInterface(CP)
+  RI = CarInterface.RadarInterface(CP)
+  BD = Ioniq9BodyDecoder(CP)
+
+  report = {
+    'route_segments': len(segs),
+    'truncated_segments': TRUNCATED,
+    'stock_carparams': {
+      'carFingerprint': CP.carFingerprint, 'flags': [f.name for f in HyundaiFlags if CP.flags & f],
+      'steerControlType': str(CP.steerControlType), 'dashcamOnly': CP.dashcamOnly,
+      'alphaLongitudinalAvailable': CP.alphaLongitudinalAvailable, 'openpilotLongitudinalControl': CP.openpilotLongitudinalControl,
+      'pcmCruise': CP.pcmCruise, 'radarUnavailable': CP.radarUnavailable, 'wheelbase': CP.wheelbase,
+      'steerRatio': CP.steerRatio, 'safetyConfigs': [(str(s.safetyModel), s.safetyParam) for s in CP.safetyConfigs],
+    },
+    'fork_carparams': fork_cp,
+    'fingerprint_buses': {b: len(v) for b, v in finger.items() if v},
+  }
+
+  report |= compare_route((read_events(args.fork_schema, path) for path in segs), CI, RI, BD)
+  with open(args.out, 'w') as f:
+    json.dump(report, f, indent=1, default=str)
   print(json.dumps({k: report[k] for k in ('stock_carparams', 'canValid')}, indent=1, default=str))
 
 
