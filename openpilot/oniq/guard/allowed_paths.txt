@@ -8,7 +8,7 @@ openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf   # 0.2 Korean: stock
 openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also walk selfdrive/ui/mici and oniq/ko (selfdrived alert texts), so regenerating the catalog keeps those entries
 openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
-openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change); hide the "pair to connect" button on an unregistered device (oniq/tests/test_registration_alerts.py)
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/firehose.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
@@ -27,3 +27,5 @@ openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # 0.2 Korean: wrap t
 openpilot/selfdrive/ui/mici/onroad/navigation.py   # 0.2 Korean: wrap the navigation panel's status and ETA text in tr()
 openpilot/selfdrive/ui/mici/onroad/alert_renderer.py   # 0.2 Korean: translate an alert's text as it is drawn (selfdrived stays English)
 openpilot/system/hardware/hardwared.py   # go onroad unregistered: drop the registered_device startup condition (registration stays blocked by policy, see oniq/tests/test_startup_gate.py)
+openpilot/system/athena/registration.py   # no "Device not registered" alert: our device is unregistered by policy (oniq/tests/test_registration_alerts.py)
+openpilot/selfdrive/ui/lib/prime_state.py   # "Finish setup" pairing alert only on a registered device; ours is unregistered by policy (oniq/tests/test_registration_alerts.py)
