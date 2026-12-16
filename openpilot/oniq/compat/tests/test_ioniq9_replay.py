@@ -176,9 +176,35 @@ class TestReadLogBytes(unittest.TestCase):
     data = zstandard.ZstdCompressor(write_checksum=True).compress(b'a' * 5000)
     assert R.read_log_bytes(self.write(data[:-1])) == (b'a' * 5000, True)
 
+  def test_bad_checksum_keeps_the_decoded_bytes(self):
+    events = os.urandom(1024) * 3072  # 3 MiB in one checksummed frame
+    data = bytearray(zstandard.ZstdCompressor(write_checksum=True).compress(events))
+    data[-1] ^= 0xff
+    assert R.read_log_bytes(self.write(bytes(data))) == (events, True)
+
+  def test_many_small_chunks_and_frames(self):
+    zc = zstandard.ZstdCompressor(write_checksum=True)
+    parts = [os.urandom(200_000), b'c' * 10, os.urandom(70_000)]
+    with mock.patch.object(R, 'ZSTD_CHUNK', 1000):
+      assert R.read_log_bytes(self.write(b''.join(zc.compress(p) for p in parts))) == (b''.join(parts), False)
+
   def test_cut_body_is_truncated(self):
     data = zstandard.ZstdCompressor().compress(os.urandom(50000))
     assert R.read_log_bytes(self.write(data[:len(data) // 2]))[1]
+
+
+class TestFingerprint(unittest.TestCase):
+  def test_first_two_seconds_by_time_not_file_order(self):
+    # loggerd writes in arrival order per socket: a CAN record from 4 s can come before one from 1 s in the file
+    records = [('can', 4_000_000_000, [(0x500, b'\x00' * 16, A)]),
+               ('cp', 1_500_000_000, {'carFingerprint': 'X'}),
+               ('can', 1_000_000_000, [(0x3a5, b'\x00' * 24, A), (0x1a0, b'\x00' * 32, CAM | 128)]),
+               ('can', 2_900_000_000, [(0x1cf, b'\x00' * 8, E)])]
+    finger, fork_cp = R.fingerprint_from(records)
+    assert finger[A] == {0x3a5: 24}  # 0x500 at 4 s is past the first 2 s of the route
+    assert finger[E] == {0x1cf: 8}  # 1.9 s after the first frame
+    assert finger[CAM] == {}  # echo of a sent frame
+    assert fork_cp == {'carFingerprint': 'X'}
 
 
 class TestCli(unittest.TestCase):

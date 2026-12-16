@@ -9,10 +9,11 @@ at `66b40028` again afterwards, so the outer worktree stays clean):
 
     git -C opendbc_repo am "$PWD"/openpilot/oniq/patches/opendbc/*.patch
 
-The patches applied in order to `66b40028` give tree `77ed68726b5a5895c090d896592c38742d2be6bb`:
+The patches applied in order to `66b40028` give tree `36a14ecf743cd8cf4727c5e8a7d105ae82df8206`:
 
 - `0001-hyundai-ioniq9-receive-only.patch`: the port.
 - `0002-hyundai-ioniq9-raw-layout-tests.patch`: review r1, raw-frame tests that pin the bit layout of what 0001 added.
+- `0003-hyundai-ioniq9-radar-raw-layout-test.patch`: review r2, the same for the front-radar tracks.
 
 If the decision is a fork, push these commits there and move the pin in `pins.tsv` with the reason; then delete this
 directory.

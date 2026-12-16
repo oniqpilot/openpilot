@@ -123,11 +123,17 @@ def extract(schema_root, path):
   out.flush()
 
 
+ZSTD_CHUNK = 1 << 16  # compressed bytes fed per call: a frame that fails loses at most this much input's output
+ZSTD_CHECKSUM = 4  # a frame's checksum is its last 4 bytes
+
+
 def read_log_bytes(path):
-  """(bytes, truncated): the whole log, or as much as decompresses when the device stopped writing mid-segment.
+  """(bytes, truncated): the whole log, or every byte that decompresses when the device stopped writing mid-segment.
 
   A zstd stream is complete only when every frame reached its end (frame epilogue, checksum included): a reader that
   just hits end of input on a cut frame returns what it has without an error, so the frame end is checked, not errors.
+  Input goes in chunks and the stream's last 4 bytes in a call of their own: a decompress call that raises loses its
+  own output, so a bad or cut checksum of the last frame (the one a stopped writer leaves) costs no decoded bytes.
   """
   with open(path, 'rb') as f:
     rest = f.read()
@@ -137,10 +143,14 @@ def read_log_bytes(path):
   try:
     while rest:
       frame = zstandard.ZstdDecompressor().decompressobj()
-      chunks.append(frame.decompress(rest))
+      pos, last = 0, max(len(rest) - ZSTD_CHECKSUM, 0)
+      while pos < len(rest) and not frame.eof:
+        end = min(pos + ZSTD_CHUNK, last) if pos < last else len(rest)
+        chunks.append(frame.decompress(rest[pos:end]))
+        pos = end
       if not frame.eof:
         return b''.join(chunks), True
-      rest = frame.unused_data
+      rest = frame.unused_data + rest[pos:]
   except zstandard.ZstdError:
     return b''.join(chunks), True
   return b''.join(chunks), False
