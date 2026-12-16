@@ -214,6 +214,17 @@ class TestRenderCheckIsolation(OpenpilotTestCase):
       leaked = [value for value in self.IDENTIFIERS.values() if value in dump]
       self.assertEqual(leaked, [], screen)
 
+  def test_imported_main_refuses_to_run(self):
+    # run from an import, an action would write to the importing process's params (the updater's fetch flag)
+    code = "\n".join(["import sys", "from openpilot.oniq.ko import render_check",
+                       "render_check.main(['download-button', '--out', sys.argv[1]])"])
+    with tempfile.TemporaryDirectory() as tmp:
+      out = subprocess.run([sys.executable, "-c", code, str(Path(tmp) / "r.json")], capture_output=True, text=True,
+                           env=dict(os.environ), timeout=120)
+    self.assertNotEqual(out.returncode, 0)
+    self.assertIn("own process", out.stderr)
+    self.assertFalse(Params().get_bool("UpdaterFetchAvailable"))
+
   def test_import_keeps_the_environment(self):
     code = "\n".join(["import os", "os.environ['SCALE'] = '2'", "os.environ['OFFSCREEN'] = '0'",
                        "import openpilot.oniq.ko.render_check", "print(os.environ['SCALE'], os.environ['OFFSCREEN'])"])

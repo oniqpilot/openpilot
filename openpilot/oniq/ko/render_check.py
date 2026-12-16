@@ -24,6 +24,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+_prefix = None
 if __name__ == "__main__":
   # Only in the diagnostic's own process: a test importing SCREENS keeps its environment.
   os.environ["SCALE"] = "1"
@@ -546,6 +547,8 @@ def run(screen: str, png_dir: Path | None) -> dict:
 
 
 def main(argv: list[str]) -> None:
+  if _prefix is None:  # imported: Params already point at this machine's store, which an action writes to
+    raise SystemExit("run it as its own process: python -m openpilot.oniq.ko.render_check")
   parser = argparse.ArgumentParser()
   parser.add_argument("screen", choices=sorted(SCREENS) + sorted(ACTIONS), help="a screen to render, or an action to run")
   parser.add_argument("--out", type=Path, required=True, help="write the result here as JSON")
