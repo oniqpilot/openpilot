@@ -8,7 +8,8 @@ opens, in both languages (in a fresh process, see there why) and reports each dr
     above their rect in English too; scrolling labels draw through a scissor and are skipped)
   - elision: Korean may not cut a card's text with "..." where English shows it whole
   - untranslated: Korean draws no English text written in the mici sources or sent by selfdrived (a string left outside
-    tr()), compared without case or spacing, per drawn string and per card (a description card draws one sentence in
+    tr()), or an English mici format string with its values filled in, compared without case or spacing, per drawn
+    string and per card (a description card draws one sentence in
     several lines, a slider one character at a time, an alert lowercased)
 """
 import ast
@@ -62,6 +63,23 @@ def english_texts() -> set[str]:
       if isinstance(node, ast.Constant) and isinstance(node.value, str):
         found.add(node.value)
   return {piece for text in found for piece in pieces(text)}
+
+
+PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+
+
+def english_templates() -> list[re.Pattern]:
+  """The mici format strings ("{} min / {}") as patterns over a squashed drawn string, the values in place of their "{}":
+  a formatted text has no literal of its own to compare with. Only those with an English word outside the placeholders."""
+  found = set()
+  for path in MICI_DIR.rglob("*.py"):
+    if "tests" in path.relative_to(MICI_DIR).parts:
+      continue
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+      if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLACEHOLDER.search(node.value):
+        found.add(node.value)
+  return [re.compile(".+?".join(map(re.escape, PLACEHOLDER.split(squash(text))))) for text in sorted(found)
+          if ENGLISH_LABEL.search(PLACEHOLDER.sub(" ", text))]
 
 
 def korean_entries() -> set[str]:
@@ -118,12 +136,18 @@ def texts(cards: list[dict]) -> list[str]:
 
 
 def problems(result: dict, literals: set[str], top_lift: float = 0, korean: frozenset[str] = frozenset(),
-             icons: bool = False) -> list[str]:
+             icons: bool = False, templates: tuple[re.Pattern, ...] = ()) -> list[str]:
+  # a Korean text written in Latin letters ("SIM (...{})" for "sim (...{})") is the translation, filled in or not
+  korean_formats = [re.compile(".+?".join(map(re.escape, PLACEHOLDER.split(k)))) for k in korean if PLACEHOLDER.search(k)]
+
+  def translated(text: str) -> bool:
+    return text.strip() in korean or any(k.fullmatch(text.strip()) for k in korean_formats)
+
   bad = []
   for card in result["ko"]:
     drawn = [d["text"] for d in card["drawn"]] + ["".join(d["text"] for d in card["drawn"])]
     bad += [f"ko {card['key']} {card['card']}: English {text!r}" for text in dict.fromkeys(drawn)
-            if squash(text) in literals and text.strip() not in korean]
+            if (squash(text) in literals or any(t.fullmatch(squash(text)) for t in templates)) and not translated(text)]
   for language, cards in result.items():
     for card in cards:
       bad += [f"{language} {card['key']} {card['card']}: no glyph for {d['missing']!r} in {d['text']!r}"
@@ -151,13 +175,15 @@ class TestKoreanRender(OpenpilotTestCase):
     super().setUpClass()
     cls.literals = english_texts()
     cls.korean = frozenset(korean_entries())
+    cls.templates = tuple(english_templates())
 
   @parameterized.expand(sorted(SCREENS))
   def test_screen(self, screen: str):
     result = check(screen)
     self.assertTrue(any(ord(ch) >= 0xAC00 for c in result["ko"] for d in c["drawn"] for ch in d["text"]),
                     f"{screen}: no Hangul drawn in Korean")
-    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean, screen in ICON_SCREENS), [], screen)
+    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean, screen in ICON_SCREENS,
+                              self.templates), [], screen)
     if screen in ICON_SCREENS:
       self.assertTrue(any(c["images"] for c in result["ko"]), f"{screen}: no icon drawn")
 

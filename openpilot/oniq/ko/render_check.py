@@ -285,6 +285,25 @@ def _confirmations() -> list:
   return [getattr(dialog, "_slider", None) or dialog._card for dialog in cards]
 
 
+def _prime_management() -> list:
+  """The prime screen a paired account opens, for an account that can claim the trial, one that cannot, and a prime
+  subscriber (each shows different cards)."""
+  from openpilot.selfdrive.ui.mici.layouts.settings.device.prime import PrimeManagementScroller
+  from openpilot.selfdrive.ui.ui_state import ui_state
+
+  state = ui_state.prime_state
+  cards: list = []
+  original = state.can_claim_prime_trial, state.is_prime
+  try:
+    for trial, prime in ((True, False), (False, False), (False, True)):
+      state.can_claim_prime_trial = lambda trial=trial: trial
+      state.is_prime = lambda prime=prime: prime
+      cards += scroller_cards(PrimeManagementScroller())
+  finally:
+    state.can_claim_prime_trial, state.is_prime = original
+  return cards
+
+
 def _onboarding() -> list:
   """Every card of the training guide pages and the terms page (the live driver-monitoring step aside)."""
   from openpilot.selfdrive.ui.mici.layouts import onboarding as ob
@@ -296,8 +315,9 @@ def _onboarding() -> list:
 
 
 def _offroad_alerts() -> list:
-  """The update-available alert as the alerts screen builds it, and the slide-to-uninstall slider."""
-  from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import AlertItem, MiciOffroadAlerts
+  """The update-available alert as the alerts screen builds it, the slide-to-uninstall slider, and the menu a notification
+  opens (its dismiss button)."""
+  from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import AlertItem, MiciOffroadAlerts, NotificationItem
   from openpilot.system.ui.lib.application import gui_app
 
   layout = MiciOffroadAlerts()
@@ -309,14 +329,17 @@ def _offroad_alerts() -> list:
   gui_app.push_widget = pushed.append
   try:
     layout._confirm_uninstall()
+    # a notification's menu, opened by tapping it: its dismiss button
+    NotificationItem({"id": "x", "icon": "icons_mici/settings/device/phone.png", "image": "icons_mici/settings/device/phone.png",
+                      "menu": [{"button": "dismiss"}]})._show_menu()
   finally:
     gui_app.push_widget = original
-  return cards + [dialog._slider for dialog in pushed]
+  return cards + [dialog._slider for dialog in pushed[:1]] + scroller_cards(pushed[1])
 
 
 def _onroad() -> list:
   """The driving view's notice beside the side panel, in each of its three states, and the navigation panel waiting
-  for a route (its status lines, since no map frames come on a PC)."""
+  for a route (its status lines, since no map frames come on a PC) and on a live route."""
   from openpilot.cereal import log
   from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
@@ -347,6 +370,24 @@ def _onroad() -> list:
     ui_state.panda_type, ui_state.ignition, ui_state.started = saved
   panel = NavigationPanel()
   cards.append(Region(PANEL_WIDTH, panel._render))
+
+  def routed(rect):
+    """The same panel on a live route: the next turn's distance and the time and distance left (the ETA line)."""
+    from openpilot.cereal import messaging
+    msg = messaging.new_message("navInstruction")
+    msg.navInstruction.maneuverDistance, msg.navInstruction.maneuverModifier = 350, "left"
+    msg.navInstruction.timeRemaining, msg.navInstruction.distanceRemaining = 1260, 18400
+    sm = ui_state.sm
+    saved = sm.valid["navInstruction"], sm.alive["navInstruction"], sm.data["navInstruction"]
+    sm.valid["navInstruction"] = sm.alive["navInstruction"] = True
+    sm.data["navInstruction"] = msg.navInstruction
+    try:
+      routed_panel._render(rect)
+    finally:
+      sm.valid["navInstruction"], sm.alive["navInstruction"], sm.data["navInstruction"] = saved
+
+  routed_panel = NavigationPanel()
+  cards.append(Region(PANEL_WIDTH, routed))
   return cards
 
 
@@ -453,6 +494,7 @@ SCREENS: dict[str, Callable[[], list]] = {
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
   "device": _layout(f"{SETTINGS}.device.device_layout", "DeviceLayoutMici"),
   "prime": _layout(f"{SETTINGS}.device.prime", "PrimeScroller"),
+  "prime-management": _prime_management,
   "developer": _layout(f"{SETTINGS}.developer", "DeveloperLayoutMici"),
   "software": _layout(f"{SETTINGS}.software", "SoftwareLayoutMici"),
   "firehose": _layout(f"{SETTINGS}.firehose", "FirehoseLayout"),
