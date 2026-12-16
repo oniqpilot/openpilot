@@ -161,6 +161,21 @@ class TestForkNamed(unittest.TestCase):
       for e in events:
         getattr(e, e.which())
 
+  def test_every_kept_stock_service_reads(self):
+    # all stock Event members, not only the fixture's: fork_named keeps exactly those whose own member read works
+    stock = read_tsv(STOCK_TSV)
+    fork_name = {stock_name: fork for fork, stock_name in view.SERVICE_RENAMES.items()}
+    kept = []
+    for (space, _), (name, _) in stock.items():
+      if space != "Event" or name.startswith("deprecated"):
+        continue
+      status, detail = view.resolve("Event", fork_name.get(name, name))
+      if status == "mapped":
+        self.assertEqual(detail, name)
+        kept.append(name)
+    self.assertIn("radarTracks", kept)
+    self.assertNotIn("chestnutState", kept)
+
   def test_stock_only_services_are_left_out(self):
     _, events = view.fork_named(fixtures.STOCK_RLOG)
     whiches = {e.which() for e in events}

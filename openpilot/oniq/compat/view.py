@@ -200,13 +200,12 @@ def fork_named(source: Any, dialect: str = "auto") -> tuple[str, list[Any]]:
   events through fork_view (absent fields raise AbsentField). For code written against the fork (tools/eval,
   tools/scarab_compare, the bridge's replay source) that must read both kinds of logs.
 
-  A stock log's events whose service has no fork name (chestnutState, ...) are left out: fork code has no reader for
-  them, and the bridge's FrameClock.feed reads getattr(event, event.which()) for every event it is given. Code that
+  A stock log's events whose service does not map to a fork one (stock-only chestnutState, DEPRECATED slots) are left
+  out: fork code has no reader for them, and the bridge's FrameClock.feed reads getattr(event, event.which()) for every event it is given. Code that
   wants them reads logs.read_log instead. This is not a drop-in: fieldmap.to_fix() lists the reads that still fail."""
   from openpilot.oniq.compat.logs import FORK, read_log
   log = read_log(source, dialect)
   if log.dialect == FORK:
     return log.dialect, log.events
-  fork_services = _members()[0]["Event"]
   views = (fork_view(e) for e in log.events)
-  return log.dialect, [v for v in views if v.which() in fork_services]
+  return log.dialect, [v for v in views if resolve("Event", v.which())[0] == "mapped"]

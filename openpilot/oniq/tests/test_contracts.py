@@ -115,7 +115,8 @@ class TestSlice56Bridge(unittest.TestCase):
     self.assertNotIn("bridge", process_config.managed_processes)  # stock 1.0 dropped the ZMQ bridge
 
 
-# Params keys the release b5f3039c bridge, frame log and updater read or write (openpilot/selfdrive/hioniq, not tests).
+# Params keys the release b5f3039c hioniq code reads or writes (openpilot/selfdrive/hioniq, not tests): a subset of the
+# fork registry (schema/fork/common/params_keys.h), which has 336 keys stock v1.0 does not.
 FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus",
                    "HioniqBridgeToken", "HioniqBridgeTripped", "HioniqFrameLog", "IonpilotAutoFetch", "IonpilotNewRelease",
                    "IonpilotParkedUpdate", "IonpilotTargetBranch", "IonpilotUpdateApplyRequest")
@@ -127,7 +128,16 @@ class TestSlice69Params(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
     import openpilot.common
-    cls.registry = set(re.findall(r'\{"([A-Za-z0-9_]+)", \{', (Path(openpilot.common.__file__).parent / "params_keys.h").read_text()))
+    from openpilot.oniq.schema.table import HERE
+    keys = re.compile(r'\{"([A-Za-z0-9_]+)", \{')
+    cls.registry = set(keys.findall((Path(openpilot.common.__file__).parent / "params_keys.h").read_text()))
+    cls.fork_registry = set(keys.findall((HERE / "fork" / "common" / "params_keys.h").read_text()))
+
+  def test_fork_registry(self):
+    # what the slices choose from: each fork key they keep is added to params_keys.h on purpose
+    self.assertEqual(len(self.fork_registry - self.registry), 336)
+    self.assertLessEqual(set(FORK_PARAM_KEYS), self.fork_registry - self.registry)
+    self.assertIn("ExperimentalMode", self.fork_registry)
 
   def test_stock_keys_we_read(self):
     for key in ("CarParams", "CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute", "DoReboot", "UpdaterState",
