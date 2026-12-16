@@ -8,7 +8,7 @@ from openpilot.common.api import Api, api_get
 from openpilot.common.params import Params
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID, is_registered_device
 from openpilot.selfdrive.ui.lib.api_helpers import get_token
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 
@@ -46,7 +46,8 @@ class PrimeState:
     self._commacare = False
     self._onroad_fetch_window_start = float('-inf')
 
-    set_offroad_alert("Offroad_Pairing", self.prime_type <= PrimeType.UNPAIRED)
+    # oniqpilot: an unregistered device cannot pair, and ours stays unregistered by policy, so no "Finish setup" alert
+    set_offroad_alert("Offroad_Pairing", self.prime_type <= PrimeType.UNPAIRED and is_registered_device())
 
     self._running = False
     self._thread = None
@@ -121,7 +122,7 @@ class PrimeState:
         self.prime_type = prime_type
         self._params.put("PrimeType", int(prime_type))
         cloudlog.info(f"Prime type updated to {prime_type}")
-        set_offroad_alert("Offroad_Pairing", self.prime_type <= PrimeType.UNPAIRED)
+        set_offroad_alert("Offroad_Pairing", self.prime_type <= PrimeType.UNPAIRED and is_registered_device())
 
   def set_provider(self, provider: Provider | None, email: str | None):
     with self._lock:

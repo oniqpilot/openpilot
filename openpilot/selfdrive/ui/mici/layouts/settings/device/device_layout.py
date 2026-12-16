@@ -151,6 +151,9 @@ class DeviceLayoutMici(NavScroller):
 
     self._fcc_dialog: MiciFccModal | None = None
     self._pairing_button = PairBigButton()
+    # oniqpilot: no "pair to connect" button on an unregistered device (ours, by policy): it can only say pairing needs registration.
+    # The manager registers before the UI starts, so the DongleId is read once.
+    self._pairing_button.set_visible(ui_state.params.get("DongleId") not in (None, UNREGISTERED_DONGLE_ID))
     self._pending_pairing_grow_animation = False
 
     def power_off_callback():
