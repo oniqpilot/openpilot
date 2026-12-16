@@ -140,6 +140,34 @@ class TestKoreanRender(OpenpilotTestCase):
     self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean), [], screen)
 
 
+def hangul(text: str) -> bool:
+  return any(0xAC00 <= ord(ch) <= 0xD7A3 for ch in text)
+
+
+class TestKoreanActions(OpenpilotTestCase):
+  """Screens that compare a translated label to decide what to do act the same in Korean as in English."""
+
+  def test_metered_selector_sets_what_its_label_says(self):
+    result = check("metered-selector")
+    expected = None
+    for language, r in result.items():
+      chosen = dict(r["taps"])
+      types = [chosen[option] for option in r["options"]]
+      expected = expected or types
+      self.assertEqual(types, expected, f"{language}: each label in order selects {types}, English {expected}")
+      self.assertEqual(sorted(types), [0, 1, 2], language)
+      self.assertEqual([[metered, chosen[label]] for metered, label in r["shown"]], [[m, m] for m, _ in r["shown"]],
+                       f"{language}: the label shown for a type does not select it")
+    self.assertEqual(expected, [0, 1, 2])  # default, metered, unmetered: MeteredType.UNKNOWN, YES, NO
+    self.assertTrue(all(map(hangul, result["ko"]["options"])), result["ko"]["options"])
+
+  def test_download_button_downloads(self):
+    result = check("download-button")
+    for language, r in result.items():
+      self.assertEqual(r["signals"], [r["download"]], f"{language}: tapping {r['label']!r} did not ask for the download")
+    self.assertTrue(hangul(result["ko"]["label"]), result["ko"]["label"])
+
+
 class TestRenderCheckIsolation(OpenpilotTestCase):
   """The diagnostic reads none of this machine's params and leaves the importing process alone."""
   # what the device, prime, developer and firehose screens would show or send: the device ID, the serial, the user name

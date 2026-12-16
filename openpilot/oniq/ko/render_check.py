@@ -2,6 +2,7 @@
 """Render comma four (mici) screens in English and Korean at 536x240 and report every string drawn.
 
   python -m openpilot.oniq.ko.render_check <screen> --out result.json [--png DIR]
+  python -m openpilot.oniq.ko.render_check <action> --out result.json
 
 Run it in a fresh process (tests/test_ko_render.py does): on a PC, stock's GuiApplication opens and closes a probe window
 at import to pick a scale, and on macOS creating the real window after that crashes about one run in three. SCALE=1
@@ -433,6 +434,69 @@ SCREENS: dict[str, Callable[[], list]] = {
 }
 
 
+def _metered_selector() -> dict:
+  """The Wi-Fi network-usage selector, driven as a user does: each tap shows the next label, and the label tapped to must
+  reach the Wi-Fi manager as its metering type. Then each type the manager reports must show a label that selects it."""
+  from openpilot.selfdrive.ui.mici.layouts.settings.network.network_layout import NetworkLayoutMici
+  from openpilot.system.ui.lib.application import MousePos
+  from openpilot.system.ui.lib.wifi_manager import MeteredType
+
+  layout = NetworkLayoutMici()
+  manager, button = layout._wifi_manager, layout._network_metered_btn
+  sent: list[MeteredType] = []
+  manager.set_current_network_metered = sent.append
+  taps = []
+  for _ in button._options:
+    button._handle_mouse_release(MousePos(0, 0))
+    taps.append([button.value, int(sent[-1])])
+  shown = []
+  for metered in MeteredType:
+    manager._current_network_metered = metered
+    layout._on_network_updated([])
+    shown.append([int(metered), button.value])
+  return {"options": list(button._options), "taps": taps, "shown": shown}
+
+
+def _download_button() -> dict:
+  """The software screen's update button once the updater has found an update: its label, and the updater signal a tap
+  sends (download, not another check)."""
+  from openpilot.selfdrive.ui.mici.layouts.settings import software
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MousePos
+
+  ui_state.params.put_bool("UpdaterFetchAvailable", True)
+  button = software.CheckUpdateButton()
+  button._update_state()
+  label = button.get_value()
+  signals: list[str] = []
+  button._signal_updater = signals.append
+  original = software.system_time_valid
+  software.system_time_valid = lambda: True
+  try:
+    button._handle_mouse_release(MousePos(0, 0))
+  finally:
+    software.system_time_valid = original
+  return {"label": label, "signals": signals, "download": button.DOWNLOAD_UPDATE}
+
+
+# What a user's taps do on a translated screen: {language: result}.
+ACTIONS: dict[str, Callable[[], dict]] = {
+  "metered-selector": _metered_selector,
+  "download-button": _download_button,
+}
+
+
+def act(action: str) -> dict:
+  from openpilot.system.ui.lib.application import gui_app
+  rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+  gui_app.init_window("oniq ko action check")
+  out = {}
+  for language in LANGUAGES:
+    use_language(language)
+    out[language] = ACTIONS[action]()
+  return out
+
+
 def run(screen: str, png_dir: Path | None) -> dict:
   from openpilot.system.ui.lib.application import gui_app
   rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
@@ -454,13 +518,13 @@ def run(screen: str, png_dir: Path | None) -> dict:
 
 def main(argv: list[str]) -> None:
   parser = argparse.ArgumentParser()
-  parser.add_argument("screen", choices=sorted(SCREENS))
+  parser.add_argument("screen", choices=sorted(SCREENS) + sorted(ACTIONS), help="a screen to render, or an action to run")
   parser.add_argument("--out", type=Path, required=True, help="write the result here as JSON")
   parser.add_argument("--png", type=Path, help="also save each rendered card as a PNG here")
   args = parser.parse_args(argv)
   if args.png:
     args.png.mkdir(parents=True, exist_ok=True)
-  result = run(args.screen, args.png)
+  result = act(args.screen) if args.screen in ACTIONS else run(args.screen, args.png)
   args.out.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
