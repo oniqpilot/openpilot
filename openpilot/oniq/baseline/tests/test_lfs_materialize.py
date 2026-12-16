@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 from openpilot.oniq.baseline import lfs_materialize as lm
 
@@ -152,6 +153,73 @@ class TestMaterialize(unittest.TestCase):
     kept: list[str] = []
     self.assertEqual(sorted(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept)), ["a.bin", "b.bin"])
     self.assertEqual([os.fsencode(k) for k in kept], [name])
+
+  def staging_files(self) -> list[str]:
+    return sorted(p.name for p in self.root.iterdir() if p.name.startswith(".oniq-lfs-"))
+
+  def test_unavailable_object_for_an_edited_file_does_not_stop_the_run(self):
+    edited = b"a local binary"
+    (self.root / "a.bin").write_bytes(edited)
+    self.lfs.fail = {self.oid["a.bin"]}
+    kept: list[str] = []
+    self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["b.bin"])
+    self.assertEqual(kept, ["a.bin"])
+    self.assertNotIn(self.oid["a.bin"], self.lfs.downloads)  # a file that needs no object fetches none
+    self.assertEqual((self.root / "a.bin").read_bytes(), edited)
+
+  def test_existing_files_next_to_the_path_are_untouched(self):
+    mine = self.root / ".a.bin.oniq-lfs"  # the old fixed staging name
+    mine.write_bytes(b"someone's file")
+    target = self.root / "target.txt"
+    target.write_bytes(b"symlink target")
+    (self.root / ".oniq-lfs-a.bin").symlink_to(target)
+    lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual(mine.read_bytes(), b"someone's file")
+    self.assertEqual(target.read_bytes(), b"symlink target")
+    self.assertEqual((self.root / "a.bin").read_bytes(), self.data["a.bin"])
+    self.assertEqual(self.staging_files(), [".oniq-lfs-a.bin"])  # only the symlink that was already there
+
+  def test_longest_basename(self):
+    name = "m" * 251 + ".bin"  # 255 bytes: the APFS / ext4 limit, so no suffix fits beside it
+    data = b"long name object"
+    (self.root / name).write_bytes(pointer(data))
+    git(self.root, "add", "--", name)
+    git(self.root, "commit", "-q", "-m", "long")
+    self.lfs.objects[hashlib.sha256(data).hexdigest()] = data
+    self.assertIn(name, lm.materialize(self.root, self.store, set(), self.lfs))
+    self.assertEqual((self.root / name).read_bytes(), data)
+
+  def during_staging(self, action: Callable[[], None]):
+    real = lm._stage_copy
+
+    def copy_then(obj, out):
+      real(obj, out)
+      if obj.name == self.oid["a.bin"]:
+        action()
+    return mock.patch.object(lm, "_stage_copy", copy_then)
+
+  def test_delete_during_staging(self):
+    kept: list[str] = []
+    with self.during_staging(lambda: (self.root / "a.bin").unlink()):
+      self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["b.bin"])
+    self.assertEqual(kept, ["a.bin"])
+    self.assertFalse((self.root / "a.bin").exists())
+    self.assertEqual(self.staging_files(), [])
+    self.assertEqual(self.skipped(), {"b.bin"})
+
+  def test_edit_during_staging(self):
+    edited = b"edited while the object was staged"
+    kept: list[str] = []
+    with self.during_staging(lambda: (self.root / "a.bin").write_bytes(edited)):
+      self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["b.bin"])
+    self.assertEqual(kept, ["a.bin"])
+    self.assertEqual((self.root / "a.bin").read_bytes(), edited)
+    self.assertEqual(self.staging_files(), [])
+    self.assertEqual(self.skipped(), {"b.bin"})
+
+  def test_no_staging_file_is_left(self):
+    lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual(self.staging_files(), [])
 
   def test_rerun_after_unmarked_fill_marks_it(self):
     # a file already filled (an older run that died before update-index) is found by its index pointer and marked
