@@ -5,3 +5,5 @@ openpilot/oniq/   # our layer: baseline, schema tables, guard, compat (slice 0-1
 .gitmodules       # opendbc from our fork oniqpilot/opendbc (integration of slices 2-3); pins.tsv holds every URL
 opendbc_repo      # gitlink to the fork commit in pins.tsv (Ioniq 9 platform, CAN-FD angle safety); guard.py forks checks it
 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf   # 0.2 Korean: stock cut it to its own catalog (272 syllables); rebuilt from the same face with every syllable (oniq/ko/font_subset.py). Plain blob, not an LFS pointer
+openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also walk selfdrive/ui/mici, so regenerating the catalog keeps the mici entries
+openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
