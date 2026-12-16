@@ -1,7 +1,9 @@
 import hashlib
+import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 from openpilot.oniq.baseline import lfs_materialize as lm
@@ -19,9 +21,12 @@ class FakeLfs:
     self.objects = objects
     self.fail: set[str] = set()
     self.downloads: list[str] = []
+    self.during: dict[str, Callable[[], None]] = {}  # oid -> what happens in the checkout while it downloads
 
   def download_http(self, oid: str, size: int, path: Path) -> None:
     self.downloads.append(oid)
+    if oid in self.during:
+      self.during[oid]()
     if oid in self.fail:
       raise OSError(f"download of {oid} failed")
     path.write_bytes(self.objects[oid])
@@ -111,6 +116,42 @@ class TestMaterialize(unittest.TestCase):
     self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["a.bin"])
     self.assertEqual(kept, ["b.bin"])
     self.assertFalse((self.root / "b.bin").exists())
+
+  def test_edit_during_download_is_kept(self):
+    edited = b"edited while the object was downloading"
+    self.lfs.during[self.oid["a.bin"]] = lambda: (self.root / "a.bin").write_bytes(edited)
+    kept: list[str] = []
+    self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["b.bin"])
+    self.assertEqual(kept, ["a.bin"])
+    self.assertEqual((self.root / "a.bin").read_bytes(), edited)
+    self.assertEqual(self.skipped(), {"b.bin"})
+
+  def test_restored_pointer_during_download_is_filled(self):
+    # a.bin was filled by an earlier run (unmarked), then put back to its pointer while b.bin downloads
+    (self.root / "a.bin").write_bytes(self.data["a.bin"])
+    self.lfs.during[self.oid["b.bin"]] = lambda: (self.root / "a.bin").write_bytes(pointer(self.data["a.bin"]))
+    self.assertEqual(sorted(lm.materialize(self.root, self.store, set(), self.lfs)), ["a.bin", "b.bin"])
+    self.assertEqual((self.root / "a.bin").read_bytes(), self.data["a.bin"])  # filled, never a hidden pointer
+    self.assertEqual(self.skipped(), {"a.bin", "b.bin"})
+    self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+  def test_mode_is_kept(self):
+    (self.root / "a.bin").chmod(0o755)
+    lm.materialize(self.root, self.store, set(), self.lfs)
+    self.assertEqual((self.root / "a.bin").stat().st_mode & 0o777, 0o755)
+
+  def test_non_utf8_path(self):
+    # an LFS path whose name is not UTF-8 (git keeps it; APFS cannot hold it, so the file is missing here)
+    name = b"model-\xff.bin"
+    data = b"third object"
+    ptr = subprocess.run(["git", "-C", str(self.root), "hash-object", "-w", "--stdin"], input=pointer(data),
+                         capture_output=True, check=True).stdout.decode().strip()
+    subprocess.run([b"git", b"-C", bytes(self.root), b"update-index", b"--add", b"--cacheinfo", f"100644,{ptr},".encode() + name],
+                   check=True, capture_output=True)
+    self.lfs.objects[hashlib.sha256(data).hexdigest()] = data
+    kept: list[str] = []
+    self.assertEqual(sorted(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept)), ["a.bin", "b.bin"])
+    self.assertEqual([os.fsencode(k) for k in kept], [name])
 
   def test_rerun_after_unmarked_fill_marks_it(self):
     # a file already filled (an older run that died before update-index) is found by its index pointer and marked

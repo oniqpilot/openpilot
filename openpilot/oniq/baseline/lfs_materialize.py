@@ -64,7 +64,8 @@ def materialize(root: Path, store: Path, skip: set[str], lfs=None, kept: list[st
   The pointer comes from the index, not the file, so a rerun after a partial earlier run still finds the paths it
   already filled. A file that is neither its committed pointer nor the object (a local edit, a missing file) is never
   overwritten or hidden: its path goes to `kept`. All objects are fetched and verified before any checkout file
-  changes, and each file is marked skip-worktree right after it is written: a failure leaves no filled file unmarked."""
+  changes; each file is then judged as it is at that moment (a file edited or restored during the downloads is seen
+  as it is now), written by rename, and marked skip-worktree only once its bytes are the object."""
   lfs = stock_lfs(root) if lfs is None else lfs
   kept = [] if kept is None else kept  # paths left alone because the file is neither the pointer nor the object
   listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", ":(attr:filter=lfs)"], capture_output=True, check=True).stdout
@@ -76,25 +77,38 @@ def materialize(root: Path, store: Path, skip: set[str], lfs=None, kept: list[st
     parsed = lfs.parse_pointer(blob)
     if parsed is not None:
       wanted.append((name, *parsed, blob))
-  # only a file that is still the committed pointer, or already the object, is ours to fill and hide: anything else
-  # is someone's edit, left in place and visible
-  ours = []
-  for name, oid, size, pointer in wanted:
-    path = root / name
-    if path.is_file() and path.stat().st_size == len(pointer) and path.read_bytes() == pointer:
-      ours.append((name, oid, size, False))
-    elif path.is_file() and path.stat().st_size == size and sha256(path) == oid:
-      ours.append((name, oid, size, True))
+  # Objects first: every wanted object is fetched and verified (cached ones are re-hashed) before any file changes.
+  objects = {oid: fetch(lfs, store, oid, size) for _, oid, size, _ in wanted}
+  # Then each file is judged as it is now, not as it was before the downloads, right before it is written.
+  done = []
+  for name, oid, _, pointer in wanted:
+    if _place(root, name, oid, pointer, objects[oid]):
+      done.append(name)
     else:
       kept.append(name)
-  objects = {oid: fetch(lfs, store, oid, size) for _, oid, size, filled in ours if not filled}
-  done = []
-  for name, oid, _, filled in ours:
-    if not filled:
-      shutil.copyfile(objects[oid], root / name)
-    subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", name], check=True)
-    done.append(name)
   return done
+
+
+def _place(root: Path, name: str, oid: str, pointer: bytes, obj: Path) -> bool:
+  """Fill one path if its file is still the committed pointer, and mark it skip-worktree if it then is (or already
+  was) the object. Anything else (a local edit, a missing file) is left as it is and unmarked: False."""
+  path = root / name
+  if _is(path, pointer):
+    tmp = path.with_name(f".{path.name}.oniq-lfs")
+    shutil.copyfile(obj, tmp)
+    shutil.copymode(path, tmp)  # keep the checkout's mode (the updater binary is executable)
+    if not _is(path, pointer):  # changed while the copy was written: leave the new bytes alone
+      tmp.unlink()
+      return False
+    os.replace(tmp, path)  # an edit landing between this check and the rename is the one window left
+  if not (path.is_file() and sha256(path) == oid):
+    return False
+  subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", name], check=True)
+  return True
+
+
+def _is(path: Path, content: bytes) -> bool:
+  return path.is_file() and path.stat().st_size == len(content) and path.read_bytes() == content
 
 
 def main() -> None:
