@@ -17,7 +17,7 @@ try:
   from opendbc.car.hyundai.ioniq9_body import BODY_DBC, Ioniq9BodyDecoder
   from opendbc.car.hyundai.radar_interface import RADAR_CANFD_MSG_COUNT, RADAR_CANFD_START_ADDR
 except ImportError as e:
-  raise ImportError("opendbc has no Ioniq 9 port: apply openpilot/oniq/patches/opendbc (see its README)") from e
+  raise ImportError("opendbc has no Ioniq 9 port: opendbc_repo is not at its pin (git submodule update --init opendbc_repo; guard.py pins)") from e
 from opendbc.car.hyundai.values import CAR, DBC
 from openpilot.oniq.compat import ioniq9_replay as R
 

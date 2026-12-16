@@ -7,7 +7,9 @@
   names     A name that only the fork schema has (fork_b5f3039c.tsv: softHoldActive, liveTracks, carrotMan, ...) must
             not appear in a file more often than it does in v1.0. Fork-log decoding lives in the exempt paths below.
   paths     Every file that differs from v1.0 is under a prefix in allowed_paths.txt (each with its reason).
-  pins      The six submodules sit at the commits in pins.tsv.
+  pins      The six submodules sit at the commits in pins.tsv, fetched from the URLs there (.gitmodules).
+  forks     A submodule pinned off its v1.0 commit (our fork) is that commit plus ours: v1.0's commit is an ancestor of
+            the pin, and the names check runs inside it against v1.0's commit (git grep does not enter submodules).
 
 The reverse of stage 1a's rename_guard.py (feature/inherit-1-0), which kept the fork names and failed on 1.0 ones.
 Exit 0 clean, 1 violations, 2 cannot check.
@@ -140,14 +142,29 @@ def path_problems(paths: list[str], allowed: list[str]) -> list[str]:
   return [p for p in paths if not any(p == a or p.startswith(a) for a in allowed)]
 
 
+def _pin_rows(path: Path) -> list[list[str]]:
+  return [line.split("\t") for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+
+
 def read_pins(path: Path = PINS_TSV) -> dict[str, str]:
-  pins = {}
-  for line in path.read_text().splitlines():
-    if line.startswith("#") or not line.strip():
-      continue
-    sub, sha = line.split("\t")[:2]
-    pins[sub] = sha
-  return pins
+  """{submodule path: pinned commit}"""
+  return {row[0]: row[1] for row in _pin_rows(path)}
+
+
+def read_urls(path: Path = PINS_TSV) -> dict[str, str]:
+  """{submodule path: the URL .gitmodules must give it}"""
+  return {row[0]: row[2] for row in _pin_rows(path)}
+
+
+def gitmodules_urls(root: Path = ROOT) -> dict[str, str]:
+  """{submodule path: url} as .gitmodules declares them (keys are submodule names, not paths: opendbc -> opendbc_repo)."""
+  out = git("config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$", root=root, check=False)
+  paths, urls = {}, {}
+  for line in out.splitlines():
+    key, _, value = line.partition(" ")
+    name, _, field = key[len("submodule."):].rpartition(".")
+    (paths if field == "path" else urls)[name] = value
+  return {paths[name]: urls.get(name, "") for name in paths}
 
 
 def pin_problems(root: Path = ROOT, pins: dict[str, str] | None = None) -> list[str]:
@@ -172,11 +189,41 @@ def pin_problems(root: Path = ROOT, pins: dict[str, str] | None = None) -> list[
   return problems
 
 
+def url_problems(root: Path = ROOT, urls: dict[str, str] | None = None) -> list[str]:
+  """A pinned commit only helps a fresh clone if .gitmodules points at a remote that has it."""
+  urls = read_urls() if urls is None else urls
+  declared = gitmodules_urls(root)
+  return [f"{sub}: .gitmodules url {declared.get(sub, '<none>')}, pins.tsv {url}"
+          for sub, url in sorted(urls.items()) if declared.get(sub) != url]
+
+
+def fork_problems(root: Path = ROOT, base_rev: str = BASE, pins: dict[str, str] | None = None,
+                  tokens: list[str] | None = None) -> list[str]:
+  """For each submodule pinned off its v1.0 commit: v1.0's commit must be an ancestor of the pin, and no fork-only
+  name may grow inside it. A base commit missing from the clone (shallow) raises: it is "cannot check", not clean."""
+  pins = read_pins() if pins is None else pins
+  problems = []
+  for sub, sha in sorted(pins.items()):
+    entry = git("ls-tree", base_rev, "--", sub, root=root).split()
+    stock = entry[2] if len(entry) >= 3 and entry[0] == "160000" else None
+    if stock is None or stock == sha:
+      continue
+    sub_root = root / sub
+    done = subprocess.run(["git", "-C", str(sub_root), "merge-base", "--is-ancestor", stock, sha], capture_output=True)
+    if done.returncode == 1:
+      problems.append(f"{sub}: pin {sha} is not built on the v1.0 commit {stock}")
+    elif done.returncode != 0:
+      raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    hits, _ = name_hits(sub_root, stock, tokens)
+    problems += [f"{sub}/{h}" for h in hits]
+  return problems
+
+
 # ---------------------------------------------------------------- cli
 
 def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  ap.add_argument("check", nargs="?", default="all", choices=("all", "ordinals", "names", "paths", "pins", "gaps"))
+  ap.add_argument("check", nargs="?", default="all", choices=("all", "ordinals", "names", "paths", "pins", "forks", "gaps"))
   args = ap.parse_args(argv)
   bad = 0
   try:
@@ -191,8 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         print("fork-only names not searched (already common in v1.0): " + ", ".join(generic))
         print(f"also not searched: fork-only names shorter than {MIN_TOKEN} characters, and fork names that stock also uses "
               + "elsewhere (LeadData.status, CarState.brakeLights as deprecated.brakeLights): the ordinal check and the "
-              + "compat field map cover those; and the opendbc / panda submodules, which git grep does not enter (a slice "
-              + "that forks one runs name_hits with that submodule as root and its pin as base)")
+              + "compat field map cover those; and submodules still at their v1.0 commit, which git grep does not enter "
+              + "(a forked one, pinned off v1.0, is scanned by the forks check)")
         return 0
       for h in hits:
         print(f"names: {h}")
@@ -203,9 +250,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"paths: {p} differs from v1.0 and is not in allowed_paths.txt")
       bad += len(problems)
     if args.check in ("all", "pins"):
-      problems = pin_problems()
+      problems = pin_problems() + url_problems()
       for p in problems:
         print(f"pins: {p}")
+      bad += len(problems)
+    if args.check in ("all", "forks"):
+      problems = fork_problems()
+      for p in problems:
+        print(f"forks: {p}")
       bad += len(problems)
   except (OSError, subprocess.CalledProcessError, ValueError) as e:
     print(f"cannot check: {e}", file=sys.stderr)

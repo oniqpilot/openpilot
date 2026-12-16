@@ -113,7 +113,7 @@ class TestIoniq9ReceiveOnly(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
     if not hasattr(CAR, "HYUNDAI_IONIQ_9"):
-      raise RuntimeError("opendbc has no Ioniq 9 port: apply openpilot/oniq/patches/opendbc (see its README)")
+      raise RuntimeError("opendbc has no Ioniq 9 port: opendbc_repo is not at its pin (git submodule update --init opendbc_repo; guard.py pins)")
     # Car writes CarParams* and we set OpenpilotEnabledToggle: do it in a throwaway store and msgq namespace, never in
     # the default one of the machine running the tests.
     cls.default_store = Params().get_param_path()

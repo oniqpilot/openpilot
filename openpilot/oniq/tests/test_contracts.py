@@ -63,7 +63,11 @@ class TestSlice2ReceivePath(unittest.TestCase):
     from opendbc.car.hyundai.values import CAR, HyundaiFlags
     self.assertEqual(HyundaiFlags.CANFD, 1 << 13)  # hioniq_bridge/frame.py _HYUNDAI_CANFD
     self.assertFalse(hasattr(HyundaiFlags, "RADAR_GROUP1"))  # fork HyundaiExtFlags: CarParams.extFlags is fork-only
-    self.assertFalse([c for c in CAR if "IONIQ_9" in c.name])  # no stock Ioniq 9: slice 2 adds the platform
+    # v1.0's opendbc has no Ioniq 9; slice 2 added it in our fork (pins.tsv). The fork's ANGLE_CONTROL was 1 << 24, which
+    # is HAS_LDA_BUTTON in stock: ours is 1 << 28, so raw CarParams.flags never compare across fork and stock logs.
+    self.assertEqual([c for c in CAR if "IONIQ_9" in c.name], [CAR.HYUNDAI_IONIQ_9])
+    self.assertEqual(HyundaiFlags.ANGLE_CONTROL, 1 << 28)
+    self.assertEqual(HyundaiFlags.HAS_LDA_BUTTON, 1 << 24)
 
   def test_car_structs_come_from_opendbc(self):
     import openpilot.cereal
@@ -80,6 +84,8 @@ class TestSlice3Safety(unittest.TestCase):
     modes = Path(opendbc.__file__).parent / "safety" / "modes"
     self.assertTrue((modes / "hyundai_canfd.h").is_file())
     self.assertTrue((modes / "hyundai_common.h").is_file())
+    # slice 3 added the CAN-FD angle mode (LFA_ALT 0xCB) under safety param 1024 in our fork
+    self.assertIn("HYUNDAI_PARAM_CANFD_ANGLE_STEERING = 1024", (modes / "hyundai_canfd.h").read_text())
 
 
 class TestSlice4Longitudinal(unittest.TestCase):

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Replay recorded Ioniq 9 CAN (fork rlogs) through the STOCK opendbc Hyundai port and compare with what the fork logged.
 
-Run with the python of a stock openpilot v1.0 checkout whose opendbc carries the Ioniq 9 receive-path patch:
+Run with the python of a checkout whose opendbc_repo is at the pin in openpilot/oniq/baseline/pins.tsv (our fork, which
+carries the Ioniq 9 receive path):
 
   <stock>/.venv/bin/python openpilot/oniq/compat/ioniq9_replay.py --fork-schema <dir> --out report.json <route_dir_prefix> [--max-segments N]
 

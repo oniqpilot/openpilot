@@ -196,6 +196,100 @@ class TestPathsAndPins(unittest.TestCase):
     pins["opendbc_repo"] = "0" * 40
     self.assertEqual(len(guard.pin_problems(pins=pins)), 2)  # index and checkout both differ
 
+  def test_urls(self):
+    self.assertEqual(guard.url_problems(), [])
+    urls = guard.read_urls()
+    self.assertEqual(set(urls), set(guard.read_pins()))
+    # opendbc comes from our fork by absolute URL (a clone of any remote must reach it); the rest stay as v1.0 has them
+    self.assertEqual(urls["opendbc_repo"], "https://github.com/oniqpilot/opendbc.git")
+    self.assertEqual(urls["panda"], "../../commaai/panda.git")
+    urls["panda"] = "https://github.com/oniqpilot/panda.git"
+    self.assertEqual(guard.url_problems(urls=urls), ["panda: .gitmodules url ../../commaai/panda.git, pins.tsv https://github.com/oniqpilot/panda.git"])
+
+  def test_cli_reports_urls_and_forks(self):
+    with mock.patch.object(guard, "read_urls", return_value={"panda": "https://example.invalid/panda.git"}), \
+         mock.patch("builtins.print"):
+      self.assertEqual(guard.main(["pins"]), 1)
+    with mock.patch.object(guard, "fork_problems", return_value=["opendbc_repo: pin x is not built on the v1.0 commit y"]), \
+         mock.patch("builtins.print"):
+      self.assertEqual(guard.main(["forks"]), 1)
+    with mock.patch.object(guard, "fork_problems", side_effect=subprocess.CalledProcessError(128, ["git"])), \
+         mock.patch("builtins.print"):
+      self.assertEqual(guard.main(["forks"]), 2)  # a missing base commit is "cannot check", never clean
+
+  def test_only_opendbc_is_forked(self):
+    # the pins that moved off v1.0 are exactly the forks the slices decided on; the rest are v1.0's commits
+    base = {sub: guard.git("ls-tree", guard.BASE, "--", sub).split()[2] for sub in guard.read_pins()}
+    moved = {sub for sub, sha in guard.read_pins().items() if base[sub] != sha}
+    self.assertEqual(moved, {"opendbc_repo"})
+    self.assertEqual(base["opendbc_repo"], "66b4002800e30b0ca28f91f73e7dd872da147c76")
+    self.assertEqual(guard.fork_problems(), [])
+
+
+class TestForks(unittest.TestCase):
+  """A scratch superproject whose submodule moves from a "stock" commit to one of ours."""
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.root = Path(self.tmp.name)
+    self.sub = self.root / "sub"
+    self.sub.mkdir()
+    for repo in (self.root, self.sub):
+      run(repo, "init", "-q")
+      run(repo, "config", "user.email", "t@t")
+      run(repo, "config", "user.name", "t")
+    (self.sub / "car.py").write_text("x = 1\n")
+    self.stock = self.commit(self.sub, "stock")
+    (self.root / ".gitmodules").write_text('[submodule "s"]\n  path = sub\n  url = ../../up/sub.git\n')
+    run(self.root, "add", ".gitmodules")
+    run(self.root, "update-index", "--add", "--cacheinfo", f"160000,{self.stock},sub")
+    self.base = self.commit(self.root, "v1.0")
+
+  def commit(self, repo: Path, msg: str) -> str:
+    run(repo, "add", "-A")
+    run(repo, "commit", "-q", "--allow-empty", "-m", msg)
+    return guard.git("rev-parse", "HEAD", root=repo).strip()
+
+  def forks(self, pin: str) -> list[str]:
+    return guard.fork_problems(self.root, self.base, {"sub": pin}, tokens=["softHoldActive"])
+
+  def test_stock_pin_is_not_scanned(self):
+    (self.sub / "car.py").write_text("softHoldActive = 1\n")  # not committed, but the pin is v1.0's: no fork to check
+    self.assertEqual(self.forks(self.stock), [])
+
+  def test_fork_on_stock(self):
+    (self.sub / "ioniq9.py").write_text("x = 2\n")
+    self.assertEqual(self.forks(self.commit(self.sub, "ours")), [])
+
+  def test_fork_name_inside_the_fork(self):
+    (self.sub / "ioniq9.py").write_text("softHoldActive = 1\n")
+    self.assertEqual(self.forks(self.commit(self.sub, "ours")), ["sub/ioniq9.py: softHoldActive (0 in v1.0, 1 now)"])
+
+  def test_fork_not_built_on_stock(self):
+    run(self.sub, "checkout", "-q", "--orphan", "other")
+    (self.sub / "car.py").write_text("x = 3\n")
+    pin = self.commit(self.sub, "unrelated")
+    self.assertEqual(self.forks(pin), [f"sub: pin {pin} is not built on the v1.0 commit {self.stock}"])
+
+  def test_missing_stock_commit_cannot_be_checked(self):
+    # e.g. a shallow clone that never fetched v1.0's commit: an error (exit 2), never "clean"
+    run(self.root, "update-index", "--cacheinfo", f"160000,{'1' * 40},sub")
+    run(self.root, "commit", "-q", "-m", "v1.0 with an unknown sub commit")  # no add -A: it would restage sub's HEAD
+    base = guard.git("rev-parse", "HEAD", root=self.root).strip()
+    self.assertEqual(guard.git("ls-tree", base, "--", "sub", root=self.root).split()[2], "1" * 40)
+    (self.sub / "ioniq9.py").write_text("x = 2\n")
+    pin = self.commit(self.sub, "ours")
+    with self.assertRaises(subprocess.CalledProcessError):
+      guard.fork_problems(self.root, base, {"sub": pin}, tokens=["softHoldActive"])
+
+  def test_url(self):
+    self.assertEqual(guard.gitmodules_urls(self.root), {"sub": "../../up/sub.git"})
+    self.assertEqual(guard.url_problems(self.root, {"sub": "https://example.invalid/sub.git"}),
+                     ["sub: .gitmodules url ../../up/sub.git, pins.tsv https://example.invalid/sub.git"])
+    self.assertEqual(guard.url_problems(self.root, {"sub": "../../up/sub.git", "gone": "x"}),
+                     ["gone: .gitmodules url <none>, pins.tsv x"])
+
 
 if __name__ == "__main__":
   unittest.main()

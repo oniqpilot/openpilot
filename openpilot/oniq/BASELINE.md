@@ -9,13 +9,15 @@ Everything outside `openpilot/oniq/` is byte-identical to that commit (`guard.py
 | Submodule | Commit | Note |
 |---|---|---|
 | msgq_repo | `42554d0a` | no `addr`/Context: loopback only, see CONTRACTS.md slice 6 |
-| opendbc_repo | `66b40028` | holds `car.capnp`, Hyundai port, safety (`opendbc/safety`) |
+| opendbc_repo | `eaccd5e7` | **our fork** (`oniqpilot/opendbc` `oniq/stock-v1.0`): v1.0's `66b40028` + Ioniq 9 receive path + CAN-FD angle safety. Holds `car.capnp` (unchanged), Hyundai port, safety (`opendbc/safety`) |
 | panda | `2ac5253d` | board firmware |
 | rednose_repo | `b0113ffe` | |
 | teleoprtc_repo | `f19ceb45` | |
 | tinygrad_repo | `9ae5c0bd` | `.gitmodules` tracks `master`; the gitlink is what counts |
 
-Full SHAs: `baseline/pins.tsv` (`guard.py pins` checks index and checkout).
+Full SHAs and URLs: `baseline/pins.tsv` (`guard.py pins` checks index, checkout and `.gitmodules`; `guard.py forks`
+checks that a forked pin is built on v1.0's commit and scans it for fork names). The numbers below were measured with
+opendbc at v1.0's `66b40028` (slice 0); the integration run with the fork is in the integration report.
 
 LFS: 251 files are LFS-tracked (`.gitattributes`), `.lfsconfig` sets `fetchexclude = *`. 5 qrcode fixtures are
 stored as real blobs. `baseline/lfs_materialize.py` fills the other 244 (about 105 MB) without touching the shared
@@ -27,7 +29,7 @@ stored as real blobs. `baseline/lfs_materialize.py` fills the other 244 (about 1
 ```sh
 git worktree add .worktrees/s-base feature/s-base
 cd .worktrees/s-base
-git submodule update --init --depth 1 --jobs 6
+git submodule update --init --depth 1 --jobs 6         # opendbc from the URL in .gitmodules (our fork)
 uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
 .venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
 source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models

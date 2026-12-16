@@ -15,11 +15,13 @@ the core, what v1.0 actually offers, and the acceptance check. "test:" rows are 
    may appear only in `openpilot/oniq/{schema,compat,guard}/`. `guard.py names` (`gaps` lists what it cannot search).
    Code brought over from the fork unchanged and pinned by hash (the bridge, slice 5) reads fork names by design: its
    path joins `NAME_EXEMPT` in `guard.py`, in the commit that brings it, and it reads stock logs only through
-   `compat/view.py`. The guard does not look inside the opendbc / panda submodules (`git grep` stops at them); a slice
-   that forks one runs the same check there.
+   `compat/view.py`. `git grep` does not enter submodules: a submodule pinned off its v1.0 commit (our fork, today
+   opendbc) is scanned by `guard.py forks` against that v1.0 commit.
 3. **Stock files are touched on purpose.** Any file that differs from v1.0 must be under a prefix in
    `guard/allowed_paths.txt`, added with its reason in the commit that first touches it. `guard.py paths`.
-4. **Pins are decisions.** A submodule moving off `baseline/pins.tsv` is recorded there with the reason. `guard.py pins`.
+4. **Pins are decisions.** A submodule moving off `baseline/pins.tsv`, or a `.gitmodules` URL changing, is recorded
+   there with the reason. `guard.py pins` (commit and URL). A forked submodule stays v1.0's commit plus ours: v1.0's
+   commit is an ancestor of the pin (`guard.py forks`). Push the pinned commit to the fork before the gitlink moves.
 5. **Old logs are read as old logs.** Fork logs decode only through `compat/` with the vendored fork schema; nothing
    reads fork bytes with the stock schema (slice 1).
 6. **Absent is not zero.** A value stock does not produce is None / unavailable at our edge, never capnp's default.
@@ -59,8 +61,8 @@ streams. compat/ maps these by ordinal, not by name.
 | Slice | Needs from the core | Stock v1.0 today | Acceptance |
 |---|---|---|---|
 | 1 Message boundary | Event custom slots; services.py entry per custom service; a way to tell fork logs from stock ones | 20 `customReserved` + 3 raw slots; services.py registers only `customReservedRawData0`; `initData.version` "1.0" vs fork "0.11.1" | test: `TestSlice1MessageBoundary`. check: compat/ tests (fork bytes never through stock names, dialect fails closed, golden frames incl. absent fields) |
-| 2 Ioniq 9 receive | `CarInterfaceBase.get_params(candidate, fingerprint, car_fw, alpha_long, is_release, ...)`, `CarStateBase.update`, fingerprints / FW tables, HyundaiFlags | no Ioniq 9 platform; `HyundaiFlags.CANFD == 1<<13`; no `extFlags` / RADAR_GROUP*; car structs from `opendbc.car.structs` (not `openpilot.cereal.car`) | test: `TestSlice2ReceivePath`. check: identity, units, validity and radar vs release-log CAN fixtures, output disabled |
-| 3 Safety + controller | `opendbc/safety/modes/hyundai_canfd.h` + `hyundai_common.h`, panda board, pandad | safety lives in the opendbc submodule (pinned to commaai) | test: `TestSlice3Safety`. check: opendbc safety tests incl. negative cases, repeated calls, disengage; review against stock double evaluation |
+| 2 Ioniq 9 receive | `CarInterfaceBase.get_params(candidate, fingerprint, car_fw, alpha_long, is_release, ...)`, `CarStateBase.update`, fingerprints / FW tables, HyundaiFlags | v1.0 has no Ioniq 9 platform: our opendbc fork adds `HYUNDAI_IONIQ_9` (`ANGLE_CONTROL = 1<<28`, receive-only via dashcamOnly); `HyundaiFlags.CANFD == 1<<13`; no `extFlags` / RADAR_GROUP*; car structs from `opendbc.car.structs` (not `openpilot.cereal.car`) | test: `TestSlice2ReceivePath`, `ioniq9/tests/test_receive_only.py`. check: identity, units, validity and radar vs release-log CAN fixtures (`compat/ioniq9_replay.py`), output disabled |
+| 3 Safety + controller | `opendbc/safety/modes/hyundai_canfd.h` + `hyundai_common.h`, panda board, pandad | safety lives in the opendbc submodule (our fork): CAN-FD angle mode under safety param 1024 (LFA_ALT 0xCB on the vehicle model); panda stays commaai | test: `TestSlice3Safety`, `ioniq9/tests/test_integration_contract.py` (param, vehicle model and bit layout shared by host and panda). check: opendbc safety tests incl. negative cases, repeated calls, disengage; review against stock double evaluation |
 | 4 Long / SmoothStop | `LongitudinalPlanner`, `LongControl`, carcontroller stop path | no `xState` / `trafficState` / signal fields in LongitudinalPlan | test: `TestSlice4Longitudinal`. check: replay metrics with SmoothStop off == stock |
 | 5 App messages | the services the bridge reads (field map in compat/) | `radarTracks`, `extrinsicsCalibration`; no `carrotNavi` / `carrotMan`; CarState lacks bodyState, tpms, lane-line codes, speedLimit, softHold | test: `TestSlice56Bridge.test_services_the_bridge_subscribes`. check: compat field map, absent fields hidden on the wire |
 | 6 Bridge runtime | msgq subscription, manager process registration, Params | `sub_sock(endpoint, poller, conflate, timeout)`: no `addr`, loopback only; no `bridge` process; manager hooks `always_run` / `only_onroad` / `and_` / `or_`. Params is a fixed registry (`common/params_keys.h`): the fork's registry (`schema/fork/common/params_keys.h`) has 336 keys stock lacks, among them the 12 the hioniq code uses (`HioniqBridge*`, `HioniqFrameLog`, `Ionpilot*`) and `ExperimentalMode` | test: `TestSlice56Bridge`, `TestSlice69Params`. check: bridge runs on-device only via loopback; CPU guard; reconnect; each fork key kept is added to `params_keys.h` (an `allowed_paths.txt` line), the rest are dropped on purpose |
@@ -70,12 +72,11 @@ streams. compat/ maps these by ordinal, not by name.
 
 ## Where slices 2-3 cannot stay "stock untouched"
 
-`car.capnp`, the Hyundai port and the safety code live in the **opendbc** and **panda** submodules, pinned to commaai
-commits. Our CarState extras (bodyState, lane-line codes, side zones, softHold, tpms) cannot go into stock CarState
-(rule 1): they need a new message of ours (e.g. a renamed `CustomReserved` struct on a `customReserved` Event slot)
-published beside carState. Porting the Ioniq 9 platform and the CAN-FD safety changes needs a decision: fork the
-opendbc/panda submodules (our remote, pins.tsv records it), carry patches on top of the commaai pins, or vendor them
-in-tree as the fork does today. That is a PM decision, not a slice one.
+`car.capnp`, the Hyundai port and the safety code live in the **opendbc** and **panda** submodules. Decided
+(2026-12-16): opendbc comes from our public fork `github.com/oniqpilot/opendbc` (absolute URL in `.gitmodules`), branch
+`oniq/stock-v1.0` = v1.0's `66b40028` + slice 2 + slice 3; panda stays commaai until we change it. Our CarState extras
+(bodyState, lane-line codes, side zones, softHold, tpms) still cannot go into stock CarState (rule 1): they need a new
+message of ours (e.g. a renamed `CustomReserved` struct on a `customReserved` Event slot) published beside carState.
 
 ## What these checks cannot see
 
