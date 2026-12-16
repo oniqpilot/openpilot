@@ -9,7 +9,8 @@ skips the probe, and is also the device's own pixel size.
 
 Per language it builds the real stock screen after switching the catalog (tr() runs at construction), then renders
 each card on its own at the card's real size, plus every card of the long-press description dialog a card opens.
-It writes one JSON object to --out: {language: [{"card": name, "rect": [x, y, w, h], "drawn": [...]}]} where each drawn string
+It writes one JSON object to --out: {language: [{"key", "card": name, "rect": [x, y, w, h], "drawn": [...]}]} where each
+drawn string
 carries its measured box, whether it was drawn inside a scissor (a scrolling label) and the characters the font it was
 drawn with has no glyph for.
 """
@@ -141,14 +142,15 @@ def scroller_cards(layout) -> list:
   return list(layout._scroller.items)
 
 
-def expand(cards: list) -> list:
-  """The cards plus every card of their description dialogs."""
+def expand(cards: list) -> list[tuple[str, object]]:
+  """(key, card) for the cards and every card of their description dialogs. The key names the top-level card, so the
+  two languages can be matched even when a translated description splits into a different number of cards."""
   out = []
-  for card in cards:
-    out.append(card)
+  for i, card in enumerate(cards):
+    out.append((f"{i}", card))
     dialog = description_dialog(card)
     if dialog is not None:
-      out.extend(scroller_cards(dialog))
+      out.extend((f"{i}/description", c) for c in scroller_cards(dialog))
   return out
 
 
@@ -160,6 +162,12 @@ def _layout(module: str, cls: str) -> Callable[[], list]:
 
 SETTINGS = "openpilot.selfdrive.ui.mici.layouts.settings"
 SCREENS: dict[str, Callable[[], list]] = {
+  "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
+  "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
+  "device": _layout(f"{SETTINGS}.device.device_layout", "DeviceLayoutMici"),
+  "prime": _layout(f"{SETTINGS}.device.prime", "PrimeScroller"),
+  "developer": _layout(f"{SETTINGS}.developer", "DeveloperLayoutMici"),
+  "software": _layout(f"{SETTINGS}.software", "SoftwareLayoutMici"),
   "firehose": _layout(f"{SETTINGS}.firehose", "FirehoseLayout"),
 }
 
@@ -172,12 +180,12 @@ def run(screen: str, png_dir: Path | None) -> dict:
   for language in LANGUAGES:
     use_language(language)
     cards = []
-    for i, card in enumerate(expand(SCREENS[screen]())):
+    for i, (key, card) in enumerate(expand(SCREENS[screen]())):
       if not card.is_visible:
         continue
       rect = card_rect(card)
       png = png_dir / f"{screen}-{i:02d}-{language}.png" if png_dir else None
-      cards.append({"card": type(card).__name__, "rect": [rect.x, rect.y, rect.width, rect.height],
+      cards.append({"key": key, "card": type(card).__name__, "rect": [rect.x, rect.y, rect.width, rect.height],
                     "drawn": render(card, rect, png)})
     out[language] = cards
   return out

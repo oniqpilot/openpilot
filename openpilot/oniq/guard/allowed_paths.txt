@@ -7,3 +7,5 @@ opendbc_repo      # gitlink to the fork commit in pins.tsv (Ioniq 9 platform, CA
 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf   # 0.2 Korean: stock cut it to its own catalog (272 syllables); rebuilt from the same face with every syllable (oniq/ko/font_subset.py). Plain blob, not an LFS pointer
 openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also walk selfdrive/ui/mici, so regenerating the catalog keeps the mici entries
 openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
+openpilot/selfdrive/ui/mici/layouts/settings/   # 0.2 Korean: wrap the settings screens' hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/widgets/dialog.py   # 0.2 Korean: wrap "scroll for details" in tr()
