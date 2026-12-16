@@ -32,7 +32,7 @@ def c_number(field: str) -> float:
 
 
 def ioniq9_fingerprint():
-  # as test_receive_only: E-CAN bus 0, front radar on A-CAN, camera (SCC, BSM, LFA_ALT) on bus 2
+  # as test_output_gate: E-CAN bus 0, front radar on A-CAN, camera (SCC, BSM, LFA_ALT) on bus 2
   fp = gen_empty_fingerprint()
   fp[0].update({0x1cf: 8, 0x130: 16, 0x40: 32})
   fp[1].update({0x3a5: 24, 0x3c4: 24})
@@ -73,7 +73,7 @@ class TestSafetyParam(unittest.TestCase):
 
   def test_output_only_with_angle_safety(self):
     # The car hands the panda the angle mode, which hyundai_canfd_init honours only with camera SCC and without the LKA
-    # steering message. (While dashcamOnly holds, card runs noOutput and the param is not used.)
+    # steering message. Without it the car stays receive-only (test_output_gate).
     for alpha_long in (False, True):
       CP = ioniq9_params(alpha_long)
       self.assertTrue(CP.flags & HyundaiFlags.ANGLE_CONTROL)
