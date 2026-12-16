@@ -118,7 +118,7 @@ msgstr "정말 재시작하시겠습니까?"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Are you sure you want to reset calibration?"
-msgstr "정말 보정을 재설정하시겠습니까?"
+msgstr "정말 캘리브레이션을 재설정하시겠습니까?"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Are you sure you want to uninstall?"
@@ -193,15 +193,15 @@ msgstr ""
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Calibrating"
-msgstr "보정 중"
+msgstr "캘리브레이션 중"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Calibration Invalid: Remount Device & Recalibrate"
-msgstr "보정 오류: 기기를 다시 장착하고 다시 보정하세요"
+msgstr "캘리브레이션 오류: 기기를 다시 장착하고 다시 캘리브레이션하세요"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Calibration in Progress"
-msgstr "보정 중"
+msgstr "캘리브레이션 중"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Camera Frame Rate Low"
@@ -456,7 +456,7 @@ msgstr "다운로드"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Drive to Calibrate"
-msgstr "주행하면 보정됩니다"
+msgstr "주행하면 캘리브레이션됩니다"
 
 #: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/layouts/training_guide.py
@@ -804,7 +804,7 @@ msgstr "데이터가 많을수록 모델이 커지고 운전도 나아집니다.
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "Mount the device within 4° left or right and 5° up or 9° down. openpilot calibrates continuously; resetting is rarely needed. Resetting clears learned calibration."
-msgstr "기기를 좌우 4°, 위 5°, 아래 9° 안에 장착하세요. openpilot은 계속 보정하므로 초기화가 필요한 경우는 드뭅니다. 초기화하면 학습한 보정 값이 지워집니다."
+msgstr "기기를 좌우 4°, 위 5°, 아래 9° 안에 장착하세요. openpilot은 계속 캘리브레이션하므로 재설정이 필요한 경우는 드뭅니다. 재설정하면 학습한 캘리브레이션 값이 지워집니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "N/A"
@@ -1052,7 +1052,7 @@ msgstr "원격 스냅샷"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Remount Detected: Recalibrating"
-msgstr "재장착 감지: 다시 보정 중"
+msgstr "재장착 감지: 다시 캘리브레이션 중"
 
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "Remount if your face is blocked, or driver monitoring has difficulty tracking your face."
@@ -1405,7 +1405,7 @@ msgstr "보기"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Vehicle Sensors Calibrating"
-msgstr "차량 센서 보정 중"
+msgstr "차량 센서 캘리브레이션 중"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Vehicle Sensors Invalid"
@@ -2089,7 +2089,7 @@ msgstr "초기화"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "reset calibration"
-msgstr "보정 초기화"
+msgstr "캘리브레이션 재설정"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid ""

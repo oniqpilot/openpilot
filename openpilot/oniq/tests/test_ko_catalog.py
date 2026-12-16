@@ -7,6 +7,7 @@ generator reads the mici folder.
 """
 import ast
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -149,6 +150,15 @@ class TestKoreanCatalog(unittest.TestCase):
     # the offroad alerts screen fills "%1" with its extra after translating, so the Korean must keep it
     differ = [msgid for msgid, e in korean().items() if e.msgstr and msgid.count("%1") != e.msgstr.count("%1")]
     self.assertEqual(differ, [])
+
+  def test_calibration_is_one_word(self):
+    # user decision 2026-12-17: calibration reads 캘리브레이션 everywhere, never 보정. The steering lag and torque
+    # response estimates (tici device panel) are learned corrections, left as 보정.
+    learned = re.compile(r"steering (lag|torque response) calibration", re.IGNORECASE)
+    entries = [e for e in korean().values() if re.search(r"calibrat", e.msgid, re.IGNORECASE) and not learned.search(e.msgid)]
+    self.assertGreaterEqual(len(entries), 9)
+    wrong = [(e.msgid, e.msgstr) for e in entries if "보정" in e.msgstr or "캘리브레이션" not in e.msgstr]
+    self.assertEqual(wrong, [])
 
   def test_regeneration_reads_mici(self):
     seen = {}
