@@ -332,6 +332,57 @@ def test_handback_replaces_old_steering_queued_during_a_camera_gap(native):
   assert h.tx(0x0CB, lfa_alt(15, angle=0), now, bus=0) == 0
 
 
+def test_refused_command_that_resets_the_baseline_drops_queued_steering(native):
+  # r3: during a camera gap six active angles 0.4 .. 2.4 deg are queued (baseline 2.4). An inactive 1.0 deg command
+  # is refused (not at the measured 0 deg) and moves the baseline to the measured angle. A later active 0.1 deg
+  # command is checked against 0 deg, so it must not follow the queued 2.4 deg: the reset drops the queued steering.
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytearray(24)
+  stock[10:14] = (777).to_bytes(4, "little")
+  now = 1000
+  for n in (1, 2):
+    assert h.tx(0x0CB, lfa_alt(n, angle=0), now, bus=0) == 3
+    now += 1000
+  for _ in range(2):
+    now += 10000
+    h.rx(0x0CB, bytes(stock), now, bus=2)
+  for i in range(6):
+    now += 10000
+    assert h.tx(0x0CB, lfa_alt(10 + i, angle=4 * (i + 1)), now, bus=0) == 3
+  now += 10000
+  inactive = bytearray(lfa_alt_inactive(50))
+  inactive[4] = 10  # 1.0 deg
+  assert h.tx(0x0CB, bytes(inactive), now, bus=0) == 0
+  now += 10000
+  out = [h.rx(0x0CB, bytes(stock), now, bus=2)[1]]
+  now += 1000
+  assert h.tx(0x0CB, lfa_alt(60, angle=1), now, bus=0) == 3
+  for _ in range(4):
+    now += 10000
+    out.append(h.rx(0x0CB, bytes(stock), now, bus=2)[1])
+  markers = [marker((0, o)) for o in out]
+  assert not set(markers) & set(range(10, 16)), markers
+  assert 60 in markers
+
+
+def test_refused_command_that_keeps_the_baseline_keeps_the_queue(native):
+  # a refusal that does not move the baseline (reserved gain) leaves the queued, checked steering in place
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytes(24)
+  now = 1000
+  for n in (1, 2, 3):
+    assert h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0) == 3
+    now += 1000
+  assert h.tx(0x0CB, lfa_alt(4, angle=4, gain=251), now, bus=0) == 0
+  sent = []
+  for _ in range(3):
+    now += 10000
+    sent.append(marker(h.rx(0x0CB, stock, now, bus=2)))
+  assert sent == [1, 2, 3]
+
+
 def test_handback_is_sent_before_queued_steering(native):
   # not full: the inactive command also replaces queued active ones (disengage does not wait ~60 ms)
   h = Hooks(native, PARAM | ANGLE)

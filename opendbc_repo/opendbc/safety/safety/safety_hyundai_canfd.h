@@ -615,6 +615,7 @@ static const float HYUNDAI_CANFD_WHEELBASE = 3.13f;
 
 static uint32_t hyundai_canfd_angle_rt_msgs = 0U;
 static uint32_t hyundai_canfd_ts_angle_check_last = 0U;
+static bool hyundai_canfd_angle_baseline_reset = false;  // the last angle check moved the baseline to the measured angle
 static int hyundai_canfd_rx_cruise_button = 0;
 // last RX of WHEEL_SPEEDS (0xA0) and MDPS (0xEA), both 100 Hz, for steering without controls_allowed
 #define HYUNDAI_CANFD_LAT_RX_TIMEOUT 100000U  // 100 ms, 10 missed frames
@@ -702,7 +703,8 @@ static bool hyundai_canfd_angle_cmd_checks(int desired_angle, bool steer_control
   violation |= (desired_angle > max_angle) || (desired_angle < -max_angle);
 
   // reset to the measured angle on a violation or without authority
-  if (violation || !lat_allowed) {
+  hyundai_canfd_angle_baseline_reset = violation || !lat_allowed;
+  if (hyundai_canfd_angle_baseline_reset) {
     desired_angle_last = CLAMP(angle_meas.values[0], -max_angle, max_angle);
   }
   return violation;
@@ -780,12 +782,15 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
         main_button = GET_BIT(to_push, 34U);
       }
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
-      if ((cruise_button == HYUNDAI_BTN_CANCEL) || main_button) {
-        hyundai_canfd_stock_adopt_blocked = true;
+      // the RX checks skip other lengths (unmonitored), so only the real frame is the driver's current button
+      if (GET_LEN(to_push) == ((addr == 0x1cf) ? 8U : 16U)) {
+        if ((cruise_button == HYUNDAI_BTN_CANCEL) || main_button) {
+          hyundai_canfd_stock_adopt_blocked = true;
+        }
+        hyundai_canfd_rx_cruise_button = cruise_button;
+        hyundai_canfd_button_seen = true;
+        hyundai_canfd_ts_button_last = microsecond_timer_get();
       }
-      hyundai_canfd_rx_cruise_button = cruise_button;
-      hyundai_canfd_button_seen = true;
-      hyundai_canfd_ts_button_last = microsecond_timer_get();
     }
 
     // gas press, different for EV, hybrid, and ICE models
@@ -801,7 +806,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
     // brake press
     if (addr == 0x175) {
       brake_pressed = GET_BIT(to_push, 81U);
-      if (brake_pressed) {
+      if (brake_pressed && (GET_LEN(to_push) == 24U)) {
         hyundai_canfd_stock_adopt_blocked = true;
       }
     }
@@ -937,8 +942,14 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     const CanfdBufferedFwd* cb_fifo = hyundai_canfd_buffered_fwd ? canfd_bfwd_find(addr, GET_BUS(to_send)) : NULL;
     const bool cb_active = (GET_BYTE(to_send, 3) >> 4) == 2U;
     const bool cb_fifo_full = (cb_fifo != NULL) && (cb_fifo->count >= CANFD_BFWD_MAX_QUEUE);
+    hyundai_canfd_angle_baseline_reset = false;
     if (!hyundai_canfd_angle_steering || (cb_fifo_full && cb_active) || hyundai_canfd_lfa_alt_violation(to_send)) {
       tx = false;
+      // A refused command that moved the baseline to the measured angle also drops queued steering: the next accepted
+      // command is checked against the measured angle, so it must not be sent after older queued angles.
+      if ((cb_fifo != NULL) && hyundai_canfd_angle_baseline_reset && canfd_bfwd_has_active_angle(cb_fifo)) {
+        canfd_bfwd_flush(canfd_bfwd_find(addr, GET_BUS(to_send)));
+      }
     } else {
       cb_flush = (cb_fifo != NULL) && !cb_active && (cb_fifo_full || canfd_bfwd_has_active_angle(cb_fifo));
     }
@@ -1181,6 +1192,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_canfd_cluster_reset();
   hyundai_canfd_angle_rt_msgs = 0U;
   hyundai_canfd_ts_angle_check_last = 0U;
+  hyundai_canfd_angle_baseline_reset = false;
   hyundai_canfd_rx_cruise_button = 0;
   hyundai_canfd_speed_seen = false;
   hyundai_canfd_mdps_seen = false;

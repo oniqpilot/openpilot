@@ -4,6 +4,7 @@
 Every test here fails on release 0086f812 (2026.12.15), which accepted LFA_ALT (0xCB) unchecked, ignored
 torque violations, sent any cruise button and let a sent SCC_CONTROL (0x1A0) grant controls_allowed.
 """
+import binascii
 import math
 import unittest
 
@@ -218,19 +219,33 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.assertFalse(self._steer(30, rx=False))
     self.assertFalse(self._steer(0.1, rx=False))
 
-  def test_wrong_length_speed_and_mdps_frames_are_not_inputs(self):
-    # RX checks treat other lengths as unmonitored; such frames must not count as current speed or angle
-    for name, values in (("WHEEL_SPEEDS", {f"WHEEL_SPEED_{i}": 36.0 for i in range(1, 5)}), ("MDPS", {})):
-      msg = self.packer.make_can_msg_panda(name, 0, values)
-      msg[0].data_len_code = 13  # 20 bytes
-      self.assertTrue(self._rx(msg))
-    self.assertFalse(self._steer(0.1, rx=False))
-    self.safety.set_controls_allowed(True)
-    self.assertFalse(self._steer(0.1, rx=False))
-    # the real 24-byte frames do
-    self._speed(10)
-    self._measured(0)
-    self.assertTrue(self._steer(0.1, rx=False))
+  def _short(self, name, values, bus=0, dlc=11):
+    # RX checks treat other lengths as unmonitored (rx valid), so the mode hook still sees the frame; dlc 11 = 20 bytes
+    msg = self.packer.make_can_msg_panda(name, bus, values)
+    msg[0].data_len_code = dlc
+    return msg
+
+  def test_wrong_length_speed_frame_is_not_an_input(self):
+    # each guard on its own: real MDPS, only a 20-byte WHEEL_SPEEDS
+    for engaged in (False, True):
+      self.setUp()
+      self._measured(0)
+      self.assertTrue(self._rx(self._short("WHEEL_SPEEDS", {f"WHEEL_SPEED_{i}": 36.0 for i in range(1, 5)})))
+      self.safety.set_controls_allowed(engaged)
+      self.assertFalse(self._steer(0.1, rx=False))
+      self._speed(10)
+      self.assertTrue(self._steer(0.1, rx=False))
+
+  def test_wrong_length_mdps_frame_is_not_an_input(self):
+    # real WHEEL_SPEEDS, only a 20-byte MDPS
+    for engaged in (False, True):
+      self.setUp()
+      self._speed(10)
+      self.assertTrue(self._rx(self._short("MDPS", {})))
+      self.safety.set_controls_allowed(engaged)
+      self.assertFalse(self._steer(0.1, rx=False))
+      self._measured(0)
+      self.assertTrue(self._steer(0.1, rx=False))
 
   def test_rejected_tuple_keeps_angle_state(self):
     self._speed(10)
@@ -367,6 +382,35 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self._rx(bad)
     self.assertFalse(self.safety.get_controls_allowed())
 
+  def test_wrong_length_camera_frame_does_not_use_up_the_restart_decision(self):
+    # a 24-byte SCC_CONTROL whose checksum is right for 24 bytes: neither grants nor uses the one-shot decision
+    for first_mode in (0, 1):
+      self.setUp()
+      msg = self._scc(0, acc_mode=first_mode, bus=2)
+      msg[0].data_len_code = 12  # 24 bytes
+      data = bytes(msg[0].data[i] for i in range(24))
+      crc = binascii.crc_hqx(data[2:] + (0x1A0).to_bytes(2, "little"), 0) ^ 0x819D
+      msg[0].data[0], msg[0].data[1] = crc & 0xFF, crc >> 8
+      self._rx(msg)
+      self.assertFalse(self.safety.get_controls_allowed())
+      self._rx(self._scc(0, acc_mode=1, bus=2))
+      self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_wrong_length_driver_frames_do_not_block_the_restart_grant(self):
+    # unmonitored frames are not the driver's input; the valid frames that follow decide
+    shorts = (
+      self._short("TCS", {"DriverBraking": 1}),
+      self._short("CRUISE_BUTTONS", {"CRUISE_BUTTONS": Buttons.CANCEL}, dlc=7),
+      self._short("CRUISE_BUTTONS", {"ADAPTIVE_CRUISE_MAIN_BTN": 1}, dlc=7),
+    )
+    for short in shorts:
+      self.setUp()
+      self._rx(short)
+      self._rx(self._button(Buttons.NONE, 0))
+      self._rx(self.packer.make_can_msg_panda("TCS", 0, {"DriverBraking": 0}))
+      self._rx(self._scc(0, acc_mode=1, bus=2))
+      self.assertTrue(self.safety.get_controls_allowed())
+
   def test_driver_off_input_before_the_first_camera_frame_blocks_the_restart_grant(self):
     offs = (
       self._button(Buttons.CANCEL, 0),
@@ -406,7 +450,7 @@ class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
   test_steering_needs_fresh_rx = test_rejected_tuple_keeps_angle_state = None
   test_steering_without_controls_needs_current_speed_and_angle = test_engaged_steering_before_any_rx_is_refused = None
   test_lfa_requests_nothing_on_angle_car = test_relay_malfunction_on_camera_angle_message = None
-  test_wrong_length_speed_and_mdps_frames_are_not_inputs = None
+  test_wrong_length_speed_frame_is_not_an_input = test_wrong_length_mdps_frame_is_not_an_input = None
 
 
 if __name__ == "__main__":
