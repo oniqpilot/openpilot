@@ -263,7 +263,7 @@ class TestRadarCompare(unittest.TestCase):
     assert rc.frames['paired_by_both'] == 1
 
   def test_an_empty_snapshot_agrees_only_with_an_empty_frame(self):
-    # route 12/13: stock queued empty snapshots the fork skipped. A full fork frame passes them (no common slot
+    # 12/13 drive, route 13: stock queued empty snapshots the fork skipped. A full fork frame passes them (no common slot
     # is no agreement), an empty one pairs with one.
     rc = RadarCompare()
     rc.stock({})

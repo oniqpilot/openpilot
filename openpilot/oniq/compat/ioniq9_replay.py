@@ -347,7 +347,7 @@ class RadarCompare:
   slot set and every field of the slots both have.
 
   The pair is the oldest pending snapshot that agrees with the fork frame on one KEY: dRel of every common slot, or
-  (yRel, vRel) of every common slot. Frames with no slot in common agree only when both are empty (route 12/13: stock
+  (yRel, vRel) of every common slot. Frames with no slot in common agree only when both are empty (12/13 drive, route 13: stock
   queued empty snapshots the fork skipped, and a full fork frame must not pair with them). A field can only differ
   under a pair the other key chose, so no field picks the snapshot it is scored against (as vEgoRaw aligns carState),
   and one decode difference in a key field neither skips the frame nor leaves its snapshot behind to shift later
@@ -355,7 +355,10 @@ class RadarCompare:
 
   Consumption: the paired snapshot and the ones before it go (the fork skipped those). A fork frame no snapshot agrees
   with on either key is counted unpaired and takes the oldest pending snapshot with it: the fork publishes after stock
-  on the same trigger (0x3C4), so its own snapshot is pending and no later fork frame can belong to an older one."""
+  on the same trigger (0x3C4), so its own snapshot is pending and no later fork frame can belong to an older one.
+
+  Known limit (review r3): with yRel / vRel constant, an older snapshot whose fork frame was skipped and that has an
+  extra slot can win on (yRel, vRel) and show false slot-set / dRel mismatches; 0 on the 12/13 drive, routes 11 and 13."""
   KEYS = {'dRel': ('dRel',), 'yRel+vRel': ('yRel', 'vRel')}
   FIELDS = ('dRel', 'yRel', 'vRel')
 
