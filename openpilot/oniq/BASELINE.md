@@ -46,13 +46,15 @@ Without `lfs_materialize` the build fails only at the two model compiles (`drivi
 
 `tools/test_runner.py -j8`: **1268 collected, 1173 passed, 51 skipped, 1 xfailed, 2 failed, 14 error** (102 s).
 Rerunning the failing files with `-j1`: 262 passed, 4 failed, 21 error. The failing set moves between runs.
-All 25 IDs seen failing are in `baseline/known_fail_mac.tsv` with a cause:
+With slices 0-1 in the tree, `-j8`: 1321 collected, 1216 passed, 51 skipped, 1 xfailed, 5 failed, 21 error; the one
+ID not seen before (`test_loggerd.test_record_front_0`, encoder timing) passes on rerun.
+All 26 IDs seen failing are in `baseline/known_fail_mac.tsv` with a cause:
 
 - spawn (2): macOS multiprocessing pickles the target; tests pass sockets / local functions.
 - getpgid (14): `system/manager/process.py` calls `os.getpgid` on an exited child; macOS raises ESRCH for a zombie,
   Linux does not. Every process-replay based test (locationd scenarios, fuzzy replay, `test_leads`) dies in `stop()`.
 - xattr (5): no `os.getxattr` on macOS.
-- timing (4): not root-caused, intermittent. Linux unverified.
+- timing (5): not root-caused, intermittent (loggerd encoder, soundd, athena proxy). Linux unverified.
 
 Upstream CI builds on macOS but runs tests only on Linux. What this Mac cannot show: process replay (`test_processes`,
 `model_replay`), on-device tests (`system/hardware/tici`, camerad, sensord), the UI screenshot jobs, panda/opendbc
