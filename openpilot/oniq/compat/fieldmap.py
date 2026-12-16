@@ -1,12 +1,18 @@
 """Every message field the hioniq bridge and the lab's tools/eval read, and what each becomes on stock v1.0.
 
-Inventory taken by hand from the fork release b5f3039c (openpilot/selfdrive/hioniq/{hioniq_bridge/*,diagnostics,
-frame_log,ignition}.py) and openpilot-lab tools/eval/reader.py. Paths use fork names, as that code does.
+Inventory taken from the fork release b5f3039c (openpilot/selfdrive/hioniq/{hioniq_bridge/*,diagnostics,frame_log,
+ignition}.py), openpilot-lab tools/eval/reader.py and tools/scarab_compare/logdata.py. Paths use fork names, as that
+code does.
 
-Each bridge row says how the code reads the field and what happens on stock when view.py reports it absent:
-  hidden   the code's own fallback leaves the value out of the frame (getattr(x, f, None), a 0 timestamp, _pick)
-  crash    a direct read: AbsentField is raised. Slice 5 must read it some other way before the bridge runs on stock.
-  default  getattr's fallback yields a value that looks real. Slice 5 must change the read; until then the frame lies.
+Each absent row says what the reading code does on stock when view.py reports the field absent:
+  hidden       the code's own fallback leaves the value out (getattr(x, f, None), a 0 timestamp, _pick)
+  crash        a direct read: AbsentField is raised. Fix the read before the code runs on stock.
+  default      getattr's fallback yields a value that looks real. Fix the read; until then the output lies.
+  row dropped  tools/eval's per-message try/except swallows the AbsentField with the whole message row.
+Rows under an absent parent (bodyState.*, carrotNavi.*) are absent with it. Coverage was cross-checked by grepping every
+fork-only name (guard.fork_only_names) in the release bridge and in the lab's tools/eval, scarab_compare and replay:
+each hit is a row here, under an absent parent, a Python name of its own (overtake reasons in frame.py), or ordinary
+English (route, mode). Names stock also uses elsewhere (aRel, speedLimit) were checked by reading the code.
 `expect` is what view.resolve must say ("mapped:<stock name>" or "absent"); tests/test_fieldmap.py holds it to that,
 so a stock or fork schema change that moves a field shows up as a failing row.
 """
@@ -44,6 +50,9 @@ BRIDGE = (
   Read("carState.steeringAngleDeg", "mapped:steeringAngleDeg"),
   Read("carState.tpms", "absent", "hidden", "frame.py _tpms getattr None"),
   Read("carState.bodyState", "absent", "hidden", "frame.py body_status / body_doors getattr None"),
+  *(Read(f"carState.bodyState.{f}", "absent", "hidden", "under bodyState") for f in (
+    "lowBeam", "highBeam", "locked", "windowsKnown", "windowOpenFlags", "seatPosition", "frontLeftDoorOpen",
+    "frontRightDoorOpen", "rearLeftDoorOpen", "rearRightDoorOpen", "trunkOpen")),
   Read("carState.laneLineInfoMonoTime", "absent", "hidden", "frame.py _lane_line_codes getattr 0 -> no lane-line codes"),
   Read("carState.leftLaneLine", "absent", "hidden", "read only after a nonzero laneLineInfoMonoTime"),
   Read("carState.rightLaneLine", "absent", "hidden", "read only after a nonzero laneLineInfoMonoTime"),
@@ -114,7 +123,14 @@ BRIDGE = (
   Read("navInstruction.timeRemaining", "mapped:timeRemaining"),
   # carrotNavi / carrotMan: services stock does not have; nav.py falls back to navInstruction
   Read("carrotNavi", "absent", "hidden", "nav.py build_nav: carrotNavi never arrives"),
+  *(Read(f"carrotNavi.{f}", "absent", "hidden", "under carrotNavi") for f in (
+    "connected", "guidanceCurrent.meta.present", "guidanceCurrent.distanceM", "guidanceCurrent.turnType",
+    "guidanceCurrent.roadName", "guidanceCurrent.mainText", "speed.meta.present", "speed.roadLimitValid",
+    "speed.roadLimitKph", "route.meta.present", "route.remainingDistanceM", "route.remainingTimeSec",
+    "route.movedDistanceM", "navigationStatus.routePresent", "navigationStatus.offRoute")),
   Read("carrotMan", "absent", "hidden", "diagnostics.py: carrotMan never arrives"),
+  Read("carrotMan.desiredSpeed", "absent", "hidden", "under carrotMan"),
+  Read("carrotMan.desiredSource", "absent", "hidden", "under carrotMan"),
   # can: can.py keep_latest
   Read("can.address", "mapped:address"),
   Read("can.dat", "mapped:dat"),
@@ -140,31 +156,85 @@ BRIDGE = (
   Read("pandaStates.ignitionCan", "mapped:ignitionCan"),
 )
 
-# openpilot-lab tools/eval/reader.py on a stock log (old fork logs go through logs.read_log(dialect fork) instead)
+# openpilot-lab tools/eval/reader.py on a stock log (old fork logs go through logs.read_log(dialect fork) instead).
+# reader.read_segment wraps each message in one try/except: one absent field drops that message's whole row and only
+# leaves a decode_errors note, so "row dropped" empties the table on stock (lp, ss, co, mv, cm here).
+_DROP = "row dropped"
 EVAL = (
+  Read("carState.vEgo", "mapped:vEgo"),
   Read("carState.vCruise", "mapped:vCruise"),
   Read("carState.yawRate", "mapped:yawRate"),
-  Read("carState.vCluRatio", "absent"),
+  Read("carState.standstill", "mapped:standstill"),
+  Read("carState.vCluRatio", "absent", "default", "reader.py getattr 1.0: looks like a real cluster ratio"),
+  Read("carControl.longActive", "mapped:longActive"),
   Read("carControl.actuators.accel", "mapped:accel"),
   Read("carControl.actuators.longControlState", "mapped:longControlState"),
+  Read("clocks.wallTimeNanos", "mapped:wallTimeNanos"),
   Read("longitudinalPlan.aTarget", "mapped:aTarget"),
   Read("longitudinalPlan.shouldStop", "mapped:shouldStop"),
+  Read("longitudinalPlan.hasLead", "mapped:hasLead"),
   Read("longitudinalPlan.fcw", "mapped:fcw"),
   Read("longitudinalPlan.longitudinalPlanSource", "mapped:longitudinalPlanSource"),
-  Read("longitudinalPlan.aTargetBase", "absent"),
-  Read("longitudinalPlan.vTargetNow", "absent"),
-  Read("radarState.leadsCutIn", "absent"),
-  Read("radarState.leadOne.dPath", "absent"),
-  Read("selfdriveState.experimentalMode", "absent"),
+  *(Read(f"longitudinalPlan.{f}", "absent", _DROP, "reader.py lp row") for f in (
+    "aTargetBase", "xState", "trafficState", "signalAssistAction", "vTargetNow", "cruiseTarget", "desiredDistance",
+    "leadPreviewSeconds", "cruiseCoastingTarget")),
+  Read("radarState.leadOne.status", "mapped:present"),
+  Read("radarState.leadOne.modelProb", "mapped:modelProb"),
+  Read("radarState.leadOne.dPath", "absent", "hidden", "reader.py getattr nan"),
+  Read("radarState.leadsCutIn", "absent", _DROP, "reader.py rs1/rsx row"),
+  Read("radarState.leadCutInRisk", "absent", _DROP, "reader.py rs1/rsx row"),
+  *(Read(f"carrotMan.{f}", "absent", _DROP, "reader.py cm row: carrotMan never arrives") for f in (
+    "desiredSpeed", "desiredSource", "xTurnInfo", "xDistToTurn", "atcType", "activeCarrot")),
+  Read("selfdriveState.enabled", "mapped:enabled"),
+  Read("selfdriveState.alertStatus", "mapped:alertStatus"),
+  Read("selfdriveState.experimentalMode", "absent", _DROP, "reader.py ss row and its alerts"),
   Read("onroadEvents.name", "mapped:name"),
-  Read("carOutput.actuatorsOutput.stopObjectActive", "absent"),
-  Read("modelV2.action.desiredVelocity", "absent"),
+  Read("carOutput.actuatorsOutput.stopObjectActive", "absent", _DROP, "reader.py co row"),
+  Read("modelV2.action.desiredVelocity", "absent", _DROP, "reader.py mv row"),
   Read("livePose", "mapped:deviceMotion"),
   Read("livePose.angularVelocityDevice.z", "mapped:z"),
+  Read("gpsLocationExternal.hasFix", "mapped:hasFix"),
   Read("gpsLocationExternal.speed", "mapped:speed"),
   Read("gpsLocationExternal.bearingDeg", "mapped:bearingDeg"),
   Read("initData.gitCommit", "mapped:gitCommit"),
+  Read("initData.gitBranch", "mapped:gitBranch"),
   Read("sendcan.address", "mapped:address"),
+)
+
+# openpilot-lab tools/scarab_compare/logdata.py parse_messages on a stock log: no try/except, so an absent field raises.
+SCARAB = (
+  Read("roadEncodeIdx", "mapped:narrowRoadEncodeIdx"),
+  Read("roadEncodeIdx.frameId", "mapped:frameId"),
+  Read("roadEncodeIdx.segmentId", "mapped:segmentId"),
+  Read("roadEncodeIdx.timestampSof", "mapped:timestampSof"),
+  Read("wideRoadEncodeIdx.frameId", "mapped:frameId"),
+  Read("modelV2.frameId", "mapped:frameId"),
+  Read("modelV2.frameIdExtra", "mapped:frameIdExtra"),
+  Read("modelV2.orientation.z", "mapped:z"),
+  Read("modelV2.orientationRate.z", "mapped:z"),
+  Read("modelV2.leadsV3.x", "mapped:x"),
+  Read("modelV2.leadsV3.v", "mapped:v"),
+  Read("modelV2.leadsV3.prob", "mapped:prob"),
+  Read("modelV2.laneLines.y", "mapped:y"),
+  Read("modelV2.action.desiredAcceleration", "mapped:desiredAcceleration"),
+  Read("modelV2.action.desiredCurvature", "mapped:desiredCurvature"),
+  Read("modelV2.action.shouldStop", "mapped:shouldStop"),
+  Read("modelV2.meta.desire", "absent", "crash", "logdata.py 'desire': mv.meta.desire.raw (stock keeps only desireState)"),
+  Read("modelV2.modelExecutionTime", "mapped:modelExecutionTime"),
+  Read("liveCalibration.rpyCalib", "mapped:rpyCalib"),
+  Read("carState.steeringAngleDeg", "mapped:steeringAngleDeg"),
+  Read("radarState.leadOne.status", "mapped:present"),
+  Read("radarState.leadOne.vLead", "mapped:vLead"),
+  Read("longitudinalPlan.aTarget", "mapped:aTarget"),
+  Read("carControl.latActive", "mapped:latActive"),
+  Read("livePose.angularVelocityDevice.z", "mapped:z"),
+  Read("liveDelay", "mapped:lateralDelay"),
+  Read("liveDelay.lateralDelay", "mapped:lateralDelay"),
+  Read("carParams.steerActuatorDelay", "mapped:steerActuatorDelay"),
+  Read("carParams.longitudinalActuatorDelay", "mapped:longitudinalActuatorDelay"),
+  Read("carParams.carFingerprint", "mapped:carFingerprint"),
+  Read("initData.params.entries.key", "mapped:key"),
+  Read("initData.params.entries.value", "mapped:value"),
 )
 
 
@@ -184,6 +254,37 @@ def resolve_path(path: str) -> str:
   return f"mapped:{detail}"
 
 
+def _leaf_space(path: str) -> str:
+  fork_members, _ = view._members()
+  space = "Event"
+  for hop in path.split("."):
+    typ = fork_members[space][hop]
+    space = typ[5:-1] if typ.startswith("List(") else typ
+  return space
+
+
+def enum_gaps(rows: tuple[Read, ...]) -> dict[str, tuple[list[str], list[str]]]:
+  """{fork enum: (fork-only enumerants, stock-only enumerants)} for the mapped rows that end in an enum.
+
+  resolve() maps an enum field by its type name alone. A stock reader returns stock enumerant names, so a fork-only
+  name (trafficSignGreen) never compares equal on stock, and a stock-only name (bigModelLoading) is one fork code
+  has never seen. Ordinals do not matter here: the value is read through the stock schema, never across dialects."""
+  fork_members, stock_members = view._members()
+  out: dict[str, tuple[list[str], list[str]]] = {}
+  for row in rows:
+    if not row.expect.startswith("mapped:"):
+      continue
+    space = _leaf_space(row.path)
+    members = fork_members.get(space, {})
+    if not members or any(t != "enumerant" for t in members.values()) or space in out:
+      continue
+    fork_names, stock_names = set(members), set(stock_members[view.stock_space(space)])
+    if fork_names != stock_names:
+      out[space] = (sorted(fork_names - stock_names), sorted(stock_names - fork_names))
+  return out
+
+
 def to_fix(rows: tuple[Read, ...] = BRIDGE) -> list[Read]:
-  """Bridge reads that break (crash) or lie (default) on stock: slice 5's list."""
-  return [r for r in rows if r.if_absent in ("crash", "default")]
+  """Reads that break (crash, row dropped) or lie (default) on stock: slice 5's list for the bridge, the lab's for EVAL
+  and SCARAB."""
+  return [r for r in rows if r.if_absent in ("crash", "default", "row dropped")]

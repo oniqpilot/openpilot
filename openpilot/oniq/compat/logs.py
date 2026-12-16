@@ -13,7 +13,9 @@ per file, before any event is decoded, and an undecidable file is refused:
   4. Read as stock, an event whose union member stock does not have (the fork's Event @154): DialectMismatch.
 
 Every segment's rlog / qlog starts with initData (loggerd writes it at each rotation), so detection is per file.
-Upstream comma logs from before 1.0 would also read as "fork"; we never read those.
+Upstream comma logs from before 1.0 also read as "fork" (the bridge's DEMO_ROUTE is one). The fork schema is upstream's
+of its time plus our fields, so such a log reads right except where a later upstream field took an ordinal the fork
+had used: best effort, never an acceptance input.
 """
 from __future__ import annotations
 

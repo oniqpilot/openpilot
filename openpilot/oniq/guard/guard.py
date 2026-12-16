@@ -177,7 +177,8 @@ def main(argv: list[str] | None = None) -> int:
         print("fork-only names not searched (already common in v1.0): " + ", ".join(generic))
         print(f"also not searched: fork-only names shorter than {MIN_TOKEN} characters, and fork names that stock also uses "
               + "elsewhere (LeadData.status, CarState.brakeLights as deprecated.brakeLights): the ordinal check and the "
-              + "compat field map cover those")
+              + "compat field map cover those; and the opendbc / panda submodules, which git grep does not enter (a slice "
+              + "that forks one runs name_hits with that submodule as root and its pin as base)")
         return 0
       for h in hits:
         print(f"names: {h}")

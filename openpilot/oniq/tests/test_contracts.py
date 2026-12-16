@@ -4,7 +4,10 @@ These are acceptance checks for porting: they pin the stock interfaces each slic
 breaks one, the slice that owns the row adapts first. Nothing here touches a car, a device or drive data.
 """
 import inspect
+import re
+import tempfile
 import unittest
+from pathlib import Path
 
 from openpilot.oniq.schema.table import FORK_TSV, STOCK_TSV, clash, read_tsv
 
@@ -110,6 +113,42 @@ class TestSlice56Bridge(unittest.TestCase):
     for hook in ("always_run", "only_onroad", "only_offroad", "and_", "or_"):
       self.assertTrue(callable(getattr(process_config, hook)))
     self.assertNotIn("bridge", process_config.managed_processes)  # stock 1.0 dropped the ZMQ bridge
+
+
+# Params keys the release b5f3039c bridge, frame log and updater read or write (openpilot/selfdrive/hioniq, not tests).
+FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus",
+                   "HioniqBridgeToken", "HioniqBridgeTripped", "HioniqFrameLog", "IonpilotAutoFetch", "IonpilotNewRelease",
+                   "IonpilotParkedUpdate", "IonpilotTargetBranch", "IonpilotUpdateApplyRequest")
+
+
+class TestSlice69Params(unittest.TestCase):
+  """Params is a fixed registry: a key not in common/params_keys.h raises UnknownKeyName on get and put."""
+
+  @classmethod
+  def setUpClass(cls):
+    import openpilot.common
+    cls.registry = set(re.findall(r'\{"([A-Za-z0-9_]+)", \{', (Path(openpilot.common.__file__).parent / "params_keys.h").read_text()))
+
+  def test_stock_keys_we_read(self):
+    for key in ("CarParams", "CarParamsCache", "CarParamsPersistent", "CarParamsPrevRoute", "DoReboot", "UpdaterState",
+                "UpdaterTargetBranch", "OpenpilotEnabledToggle", "IsMetric", "LongitudinalPersonality"):
+      self.assertIn(key, self.registry)
+
+  def test_our_keys_are_not_registered(self):
+    # each one needs a params_keys.h entry: a stock file, so an allowed_paths.txt line in the slice that adds it
+    for key in FORK_PARAM_KEYS:
+      self.assertNotIn(key, self.registry)
+
+  def test_experimental_mode_param_is_gone(self):
+    self.assertEqual([k for k in self.registry if "Experimental" in k], [])
+
+  def test_unregistered_key_raises(self):
+    from openpilot.common.params import Params, UnknownKeyName
+    with tempfile.TemporaryDirectory() as d:
+      params = Params(d)
+      params.check_key("CarParams")
+      with self.assertRaises(UnknownKeyName):
+        params.check_key(FORK_PARAM_KEYS[0])
 
 
 class TestSlice7Guidance(unittest.TestCase):

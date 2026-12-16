@@ -157,22 +157,45 @@ class TestForkNamed(unittest.TestCase):
       cs = next(e for e in events if e.which() == "carState").carState
       # a fork log has the value; a stock log says it has none (never 0)
       self.assertEqual(getattr(cs, "speedLimit", None), 60.0 if dialect == "fork" else None)
+      # every event's own member reads, as the bridge's FrameClock.feed does for each event it is given
+      for e in events:
+        getattr(e, e.which())
+
+  def test_stock_only_services_are_left_out(self):
+    _, events = view.fork_named(fixtures.STOCK_RLOG)
+    whiches = {e.which() for e in events}
+    self.assertNotIn("chestnutState", whiches)
+    self.assertIn("chestnutState", {e.which() for e in logs.read_log(fixtures.STOCK_RLOG).events})
 
 
 class TestFieldMap(unittest.TestCase):
   def test_every_read_resolves_as_recorded(self):
-    for row in fieldmap.BRIDGE + fieldmap.EVAL:
+    for row in fieldmap.BRIDGE + fieldmap.EVAL + fieldmap.SCARAB:
       with self.subTest(path=row.path):
         self.assertEqual(fieldmap.resolve_path(row.path), row.expect)
 
   def test_bridge_absent_rows_say_what_happens(self):
-    for row in fieldmap.BRIDGE:
+    for row in fieldmap.BRIDGE + fieldmap.EVAL + fieldmap.SCARAB:
       with self.subTest(path=row.path):
         if row.expect == "absent":
-          self.assertIn(row.if_absent, ("hidden", "crash", "default"))
+          self.assertIn(row.if_absent, ("hidden", "crash", "default", "row dropped"))
           self.assertTrue(row.where)
         else:
           self.assertEqual(row.if_absent, "")
+
+  def test_enum_gaps(self):
+    # every enum the bridge and the lab read has the same names in both schemas, except onroad event names
+    gaps = fieldmap.enum_gaps(fieldmap.BRIDGE + fieldmap.EVAL + fieldmap.SCARAB)
+    self.assertEqual(list(gaps), ["OnroadEvent.EventName"])
+    fork_only, stock_only = gaps["OnroadEvent.EventName"]
+    self.assertEqual(len(fork_only), 45)
+    self.assertIn("trafficSignGreen", fork_only)
+    self.assertIn("bigModelLoading", stock_only)
+
+  def test_lab_lists(self):
+    self.assertEqual([r.path for r in fieldmap.to_fix(fieldmap.SCARAB)], ["modelV2.meta.desire"])
+    self.assertEqual(fieldmap.to_fix(fieldmap.EVAL)[0].path, "carState.vCluRatio")
+    self.assertEqual(len(fieldmap.to_fix(fieldmap.EVAL)), 21)
 
   def test_slice5_list(self):
     self.assertEqual([r.path for r in fieldmap.to_fix()], [
