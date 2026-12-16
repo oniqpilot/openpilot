@@ -77,6 +77,7 @@ class TestRegistrationAlerts(OpenpilotTestCase):
   def test_no_pairing_alert_while_unregistered(self, mocker):
     from openpilot.selfdrive.ui.lib.prime_state import PrimeType
     self.params.put("DongleId", POLICY_DONGLE_ID, block=True)
+    set_offroad_alert("Offroad_Pairing", True)  # a stale one from before this change
     state = _prime_state(mocker)
     assert state.prime_type == PrimeType.UNKNOWN  # never fetched on our device
     assert self.params.get("Offroad_Pairing") is None
@@ -87,6 +88,15 @@ class TestRegistrationAlerts(OpenpilotTestCase):
     # stock behaviour where pairing is possible: the condition is registration, not a blanket mute
     self.params.put("DongleId", REGISTERED_DONGLE_ID, block=True)
     _prime_state(mocker)
+    assert self.params.get("Offroad_Pairing") is not None
+
+  def test_registered_device_that_becomes_unpaired_gets_the_pairing_alert(self, mocker):
+    from openpilot.selfdrive.ui.lib.prime_state import PrimeType
+    self.params.put("DongleId", REGISTERED_DONGLE_ID, block=True)
+    self.params.put("PrimeType", int(PrimeType.NONE), block=True)  # paired, no prime
+    state = _prime_state(mocker)
+    assert self.params.get("Offroad_Pairing") is None
+    state.set_type(PrimeType.UNPAIRED)
     assert self.params.get("Offroad_Pairing") is not None
 
   def test_other_offroad_alerts_still_show(self, mocker):
