@@ -192,6 +192,10 @@ msgid "Cabin Camera"
 msgstr ""
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Calibrating"
+msgstr "보정 중"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Calibration Invalid: Remount Device & Recalibrate"
 msgstr "보정 오류: 기기를 다시 장착하고 다시 보정하세요"
 
@@ -234,6 +238,10 @@ msgstr "차량 준비 안 됨"
 msgid "Car Unrecognized"
 msgstr "인식되지 않은 차량"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Car in Blindspot"
+msgstr "사각지대에 차량"
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Cellular Metered"
 msgstr "종량제 셀룰러"
@@ -261,6 +269,10 @@ msgstr "\"add new device\"를 눌러 오른쪽의 QR 코드를 스캔하세요"
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Close"
 msgstr "닫기"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Confirm Lane Change"
+msgstr "차선 변경 확인"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
 msgid "Connect it to a good USB-C adapter and Wi-Fi."
@@ -850,6 +862,10 @@ msgid "Power Off"
 msgstr "전원 끄기"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Press Resume"
+msgstr "Resume을 누르세요"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Press Resume to Exit Brake Hold"
 msgstr "Resume을 눌러 브레이크 홀드 해제"
 
@@ -999,6 +1015,10 @@ msgid "Resume Driving Manually"
 msgstr "직접 운전을 이어 가세요"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Reverse"
+msgstr "후진"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid ""
 "Reverse\n"
 "Gear"
@@ -1143,8 +1163,16 @@ msgstr ""
 "지원 차량은 핸들의 차간 거리 버튼으로 바꿀 수 있습니다."
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Steer Left"
+msgstr "핸들을 왼쪽으로"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Steer Left to Start Lane Change Once Safe"
 msgstr "안전하면 핸들을 왼쪽으로 밀어 차선 변경"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steer Right"
+msgstr "핸들을 오른쪽으로"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Steer Right to Start Lane Change Once Safe"
@@ -2102,6 +2130,10 @@ msgstr "전환"
 msgid "system booting"
 msgstr "시스템 부팅 중"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "take control"
+msgstr "직접 운전하세요"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "target branch"
 msgstr "대상 브랜치"
@@ -2134,6 +2166,10 @@ msgid ""
 msgstr ""
 "prime 30일\n"
 "무료 체험"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "turn exceeds limit"
+msgstr "조향 한계 초과"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "ui debug mode"

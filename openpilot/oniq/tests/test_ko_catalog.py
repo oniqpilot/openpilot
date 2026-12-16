@@ -27,10 +27,11 @@ def mici_sources() -> list[str]:
                 for f in files if f.endswith(".py") and "/tests" not in root)
 
 
-def event_alert_texts() -> set[str]:
-  """Every static text selfdrived can put in an onroad alert."""
-  from openpilot.selfdrive.selfdrived.events import EVENTS, Alert
-  return {text for alerts in EVENTS.values() for alert in alerts.values() if isinstance(alert, Alert)
+def event_alert_texts(device_type: str) -> set[str]:
+  """Every static text selfdrived can put in an onroad alert on this device type."""
+  from openpilot.oniq.ko.event_texts import events_on
+  events = events_on(device_type)
+  return {text for alerts in events.EVENTS.values() for alert in alerts.values() if isinstance(alert, events.Alert)
           for text in (alert.alert_text_1, alert.alert_text_2) if text}
 
 
@@ -116,9 +117,12 @@ class TestKoreanCatalog(unittest.TestCase):
     self.assertEqual(broken, [])
 
   def test_event_text_list_follows_selfdrived(self):
-    # the list the catalog reads must be exactly selfdrived's static alert texts, so an upstream rewording shows up here
-    from openpilot.oniq.ko.event_texts import EVENT_TEXTS
-    self.assertEqual(set(EVENT_TEXTS), event_alert_texts())
+    # the list the catalog reads must be exactly selfdrived's static alert texts on a PC and on a comma four, so an
+  # upstream rewording shows up here
+    from openpilot.oniq.ko.event_texts import DEVICE_TYPES, EVENT_TEXTS
+    tables = {device: event_alert_texts(device) for device in DEVICE_TYPES}
+    self.assertNotEqual(tables["pc"], tables["mici"], "the comma four table is read as the PC one")
+    self.assertEqual(set(EVENT_TEXTS), set().union(*tables.values()))
     self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
 
   def test_regeneration_reads_mici(self):

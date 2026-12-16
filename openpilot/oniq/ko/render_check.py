@@ -375,16 +375,21 @@ def _alerts() -> list:
   # selfdrived's alerts arrive in English with their "event/type"; the renderer translates the text as it draws, and for a
   # lane change draws a turn signal or blind spot icon beside it, which narrows the text. One card per distinct text
   # pair, and per side for the lane change events that draw an icon.
+  # Both tables: the comma four's (events.py replaces some alerts there) first, then the PC's.
   from openpilot.cereal import log
-  from openpilot.selfdrive.selfdrived.events import EVENT_NAME, EVENTS, Alert
+  from openpilot.oniq.ko.event_texts import DEVICE_TYPES, events_on
   sides = {"preLaneChangeLeft": (None,), "preLaneChangeRight": (None,),
            "laneChange": (IconSide.left, IconSide.right), "laneChangeBlocked": (IconSide.left, IconSide.right)}
   seen = set()
-  for alert_type, alert in sorted((f"{EVENT_NAME[event]}/{kind}", alert) for event, kinds in EVENTS.items()
-                                  for kind, alert in kinds.items()):
+  table = []
+  for device in sorted(DEVICE_TYPES, key=lambda d: d != "mici"):
+    events = events_on(device)
+    table += sorted((f"{events.EVENT_NAME[event]}/{kind}", alert) for event, kinds in events.EVENTS.items()
+                    for kind, alert in kinds.items() if isinstance(alert, events.Alert))
+  for alert_type, alert in table:
     name = alert_type.split("/")[0]
-    key = (alert.alert_text_1, alert.alert_text_2, name if name in sides else None) if isinstance(alert, Alert) else None
-    if key is None or key in seen or alert.alert_size == log.SelfdriveState.AlertSize.none:
+    key = (alert.alert_text_1, alert.alert_text_2, name if name in sides else None)
+    if key in seen or alert.alert_size == log.SelfdriveState.AlertSize.none:
       continue
     seen.add(key)
     for side in sides.get(name, (None,)):

@@ -1,10 +1,15 @@
 """Roadmap 0.2: the onroad alert texts selfdrived sends (selfdrived/events.py, static ones), listed for the catalog.
 
 The comma four alert renderer translates an alert's text when it draws it; selfdrived itself stays untouched and English.
-update_translations.py reads this file, so regenerating the catalog keeps these entries. tests/test_ko_catalog.py fails
-when events.py gains, loses or rewords a static text, so this list follows upstream. Texts built at runtime from values
-(speeds, percentages, process names) are not here and stay English.
+update_translations.py reads this file, so regenerating the catalog keeps these entries. events.py builds its table at
+import and, on a comma four (device type "mici"), replaces some alerts with shorter texts; the list holds both tables'
+texts, and tests/test_ko_catalog.py fails when either gains, loses or rewords a static text, so this list follows
+upstream. Texts built at runtime from values (speeds, percentages, process names) are not here and stay English.
 """
+import importlib.util
+from types import ModuleType
+from unittest import mock
+
 from openpilot.system.ui.lib.multilang import tr_noop
 
 EVENT_TEXTS = (
@@ -19,6 +24,7 @@ EVENT_TEXTS = (
   tr_noop("CAN Bus Disconnected"),
   tr_noop("CAN Bus Disconnected: Check Connections"),
   tr_noop("CAN Bus Disconnected: Likely Faulty Cable"),
+  tr_noop("Calibrating"),
   tr_noop("Calibration Invalid: Remount Device & Recalibrate"),
   tr_noop("Calibration in Progress"),
   tr_noop("Camera Frame Rate Low"),
@@ -28,7 +34,9 @@ EVENT_TEXTS = (
   tr_noop("Car Detected in Blindspot"),
   tr_noop("Car Not Ready"),
   tr_noop("Car Unrecognized"),
+  tr_noop("Car in Blindspot"),
   tr_noop("Changing Lanes"),
+  tr_noop("Confirm Lane Change"),
   tr_noop("Contact comma.ai/support"),
   tr_noop("Controls Mismatch"),
   tr_noop("Cruise Canceled"),
@@ -68,6 +76,7 @@ EVENT_TEXTS = (
   tr_noop("Parking Brake Engaged"),
   tr_noop("Pay Attention"),
   tr_noop("Pedal Pressed"),
+  tr_noop("Press Resume"),
   tr_noop("Press Resume to Exit Brake Hold"),
   tr_noop("Press Resume to Exit Standstill"),
   tr_noop("Press Set to Engage"),
@@ -78,6 +87,7 @@ EVENT_TEXTS = (
   tr_noop("Remount Detected: Recalibrating"),
   tr_noop("Restart the car to retry,\nsmall model is still available"),
   tr_noop("Resume Driving Manually"),
+  tr_noop("Reverse"),
   tr_noop("Reverse\nGear"),
   tr_noop("Reverse Gear"),
   tr_noop("Risk of Collision"),
@@ -89,7 +99,9 @@ EVENT_TEXTS = (
   tr_noop("Slow down to engage"),
   tr_noop("Speed Too High"),
   tr_noop("Speed too low"),
+  tr_noop("Steer Left"),
   tr_noop("Steer Left to Start Lane Change Once Safe"),
+  tr_noop("Steer Right"),
   tr_noop("Steer Right to Start Lane Change Once Safe"),
   tr_noop("Steering Assist Temporarily Unavailable"),
   tr_noop("Steering Pressed"),
@@ -112,4 +124,20 @@ EVENT_TEXTS = (
   tr_noop("openpilot Canceled"),
   tr_noop("openpilot Unavailable"),
   tr_noop("pair to connect\nto view"),
+  tr_noop("take control"),
+  tr_noop("turn exceeds limit"),
 )
+
+
+def events_on(device_type: str) -> ModuleType:
+  """selfdrived's events module as built on a device type: a fresh copy, so the table the process uses is untouched."""
+  from openpilot.common.hardware import HARDWARE
+  spec = importlib.util.find_spec("openpilot.selfdrive.selfdrived.events")
+  assert spec is not None and spec.loader is not None
+  module = importlib.util.module_from_spec(spec)
+  with mock.patch.object(HARDWARE, "get_device_type", return_value=device_type):
+    spec.loader.exec_module(module)
+  return module
+
+
+DEVICE_TYPES = ("pc", "mici")  # every other device builds the same table as a PC
