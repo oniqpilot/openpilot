@@ -72,8 +72,8 @@ class TestSafetyParam(unittest.TestCase):
     self.assertEqual([c for c in CAR if c.config.flags & HyundaiFlags.ANGLE_CONTROL], [CAR.HYUNDAI_IONIQ_9])
 
   def test_output_only_with_angle_safety(self):
-    # Today the car is receive-only (dashcamOnly -> noOutput). Whoever lifts that gate must hand the panda the angle
-    # mode, which hyundai_canfd_init honours only with camera SCC and without the LKA steering message.
+    # The car hands the panda the angle mode, which hyundai_canfd_init honours only with camera SCC and without the LKA
+    # steering message. (While dashcamOnly holds, card runs noOutput and the param is not used.)
     for alpha_long in (False, True):
       CP = ioniq9_params(alpha_long)
       self.assertTrue(CP.flags & HyundaiFlags.ANGLE_CONTROL)
@@ -82,9 +82,8 @@ class TestSafetyParam(unittest.TestCase):
       self.assertEqual(cfg.safetyModel, structs.CarParams.SafetyModel.hyundaiCanfd)
       self.assertTrue(cfg.safetyParam & HyundaiSafetyFlags.CAMERA_SCC, "the angle mode needs the camera-SCC harness")
       self.assertFalse(cfg.safetyParam & (HyundaiSafetyFlags.CANFD_LKA_STEER_MSG | HyundaiSafetyFlags.CANFD_LKA_STEER_MSG_ALT))
-      if CP.dashcamOnly:
-        continue
-      self.assertTrue(cfg.safetyParam & ANGLE_PARAM, "output enabled without the CAN-FD angle safety mode")
+      self.assertEqual(HyundaiSafetyFlags.CANFD_ANGLE_STEERING, ANGLE_PARAM)
+      self.assertTrue(cfg.safetyParam & ANGLE_PARAM, "an angle car without the CAN-FD angle safety mode")
 
 
 class TestVehicleModel(unittest.TestCase):
