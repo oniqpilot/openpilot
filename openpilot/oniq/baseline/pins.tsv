@@ -1,7 +1,7 @@
 # Submodule pins: path, commit, the URL .gitmodules gives it. Started as upstream v1.0 (8773a6b3); changing a pin or a URL
 # is a slice decision: record it here with the reason. guard.py pins checks all three, guard.py forks checks a moved pin.
 # opendbc_repo: oniqpilot/opendbc branch oniq/stock-v1.0 = v1.0's 66b40028 + S2 Ioniq 9 receive path (47c84d9 6a23ac0
-#   1a5c4e4) + S3 CAN-FD angle safety (12278d1 8e0bc69) + ty fix (eaccd5e), integration 2026-12-16. Absolute URL so a
+#   1a5c4e4) + S3 CAN-FD angle safety (12278d1 8e0bc69) + ty fix (eaccd5e): 6 commits, integration 2026-12-16. Absolute URL so a
 #   clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	eaccd5e76a51839158980d4e6d5a369059c0c11e	https://github.com/oniqpilot/opendbc.git

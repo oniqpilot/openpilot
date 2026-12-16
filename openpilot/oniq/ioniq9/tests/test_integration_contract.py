@@ -58,8 +58,8 @@ class TestSafetyParam(unittest.TestCase):
 
   def test_angle_param_is_free(self):
     # no other Hyundai safety param, in C or in python, uses the bit
-    c_params = {int(v) for v in re.findall(r"HYUNDAI_PARAM_\w+\s*=\s*(\d+)\s*;", CANFD_H + COMMON_H)}
-    self.assertEqual(sorted(c_params).count(ANGLE_PARAM), 1)
+    c_params = [int(v) for v in re.findall(r"HYUNDAI_PARAM_\w+\s*=\s*(\d+)\s*;", CANFD_H + COMMON_H)]
+    self.assertEqual(c_params.count(ANGLE_PARAM), 1)
     for flag in HyundaiSafetyFlags:
       if flag.value == ANGLE_PARAM:
         self.assertEqual(flag.name, "CANFD_ANGLE_STEERING")  # the controller slice adds it under this name

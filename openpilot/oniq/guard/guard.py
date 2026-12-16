@@ -200,7 +200,7 @@ def url_problems(root: Path = ROOT, urls: dict[str, str] | None = None) -> list[
 def fork_problems(root: Path = ROOT, base_rev: str = BASE, pins: dict[str, str] | None = None,
                   tokens: list[str] | None = None) -> list[str]:
   """For each submodule pinned off its v1.0 commit: v1.0's commit must be an ancestor of the pin, and no fork-only
-  name may grow inside it. A base commit missing from the clone (shallow) raises: it is "cannot check", not clean."""
+  name may grow inside it. A base commit missing from the clone (shallow) raises ValueError: "cannot check", not clean."""
   pins = read_pins() if pins is None else pins
   problems = []
   for sub, sha in sorted(pins.items()):
@@ -213,7 +213,9 @@ def fork_problems(root: Path = ROOT, base_rev: str = BASE, pins: dict[str, str] 
     if done.returncode == 1:
       problems.append(f"{sub}: pin {sha} is not built on the v1.0 commit {stock}")
     elif done.returncode != 0:
-      raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+      # a --depth 1 submodule clone has the pin but not its history back to v1.0's commit
+      hint = f"shallow clone? git -C {sub} fetch --deepen <commits on top of v1.0, see pins.tsv>"
+      raise ValueError(f"{sub}: cannot tell whether {sha} is built on v1.0's {stock} ({hint}): {os.fsdecode(done.stderr).strip()}")
     hits, _ = name_hits(sub_root, stock, tokens)
     problems += [f"{sub}/{h}" for h in hits]
   return problems

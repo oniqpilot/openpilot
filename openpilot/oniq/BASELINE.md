@@ -30,6 +30,7 @@ stored as real blobs. `baseline/lfs_materialize.py` fills the other 244 (about 1
 git worktree add .worktrees/s-base feature/s-base
 cd .worktrees/s-base
 git submodule update --init --depth 1 --jobs 6         # opendbc from the URL in .gitmodules (our fork)
+git -C opendbc_repo fetch --deepen 6 origin            # the 6 fork commits down to v1.0's 66b40028, for guard.py forks
 uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
 .venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
 source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models

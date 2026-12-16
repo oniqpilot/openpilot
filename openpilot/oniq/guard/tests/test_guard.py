@@ -213,7 +213,7 @@ class TestPathsAndPins(unittest.TestCase):
     with mock.patch.object(guard, "fork_problems", return_value=["opendbc_repo: pin x is not built on the v1.0 commit y"]), \
          mock.patch("builtins.print"):
       self.assertEqual(guard.main(["forks"]), 1)
-    with mock.patch.object(guard, "fork_problems", side_effect=subprocess.CalledProcessError(128, ["git"])), \
+    with mock.patch.object(guard, "fork_problems", side_effect=ValueError("opendbc_repo: cannot tell")), \
          mock.patch("builtins.print"):
       self.assertEqual(guard.main(["forks"]), 2)  # a missing base commit is "cannot check", never clean
 
@@ -280,7 +280,7 @@ class TestForks(unittest.TestCase):
     self.assertEqual(guard.git("ls-tree", base, "--", "sub", root=self.root).split()[2], "1" * 40)
     (self.sub / "ioniq9.py").write_text("x = 2\n")
     pin = self.commit(self.sub, "ours")
-    with self.assertRaises(subprocess.CalledProcessError):
+    with self.assertRaisesRegex(ValueError, "shallow clone"):
       guard.fork_problems(self.root, base, {"sub": pin}, tokens=["softHoldActive"])
 
   def test_url(self):
