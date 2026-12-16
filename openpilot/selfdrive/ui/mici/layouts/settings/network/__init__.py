@@ -7,6 +7,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.cellular_manager import CellularManager
 from openpilot.system.ui.lib.wifi_manager import WifiManager, ConnectStatus, SecurityType, normalize_ssid
+from openpilot.system.ui.lib.multilang import tr
 
 NetworkStrength = log.DeviceState.NetworkStrength
 NetworkType = log.DeviceState.NetworkType
@@ -22,7 +23,7 @@ class EsimNetworkButton(BigButton):
       NetworkStrength.good: gui_app.texture("icons_mici/settings/network/cell_strength_high.png", 64, 47),
       NetworkStrength.great: gui_app.texture("icons_mici/settings/network/cell_strength_full.png", 64, 47),
     }
-    super().__init__("esim", "loading...", self._cell_icons[NetworkStrength.unknown], scroll=True, description=description)
+    super().__init__(tr("esim"), tr("loading..."), self._cell_icons[NetworkStrength.unknown], scroll=True, description=description)
 
   def _update_state(self):
     super()._update_state()
@@ -35,16 +36,16 @@ class EsimNetworkButton(BigButton):
   def _compute_state(self):
     cm = self._cellular_manager
     none_icon = self._cell_icons[NetworkStrength.unknown]
-    ip = cm.modem_state.get("ip_address") or "connecting..."
+    ip = cm.modem_state.get("ip_address") or tr("connecting...")
     if cm.is_euicc is False:
       iccid = cm.modem_state.get("iccid") or ""
       if not iccid:
-        return "sim", "no sim", none_icon
-      return f"sim (...{iccid[-4:]})", ip, self._cell_icon()
+        return tr("sim"), tr("no sim"), none_icon
+      return tr("sim (...{})").format(iccid[-4:]), ip, self._cell_icon()
 
     active = cm.active_profile
     if active is None:
-      return "esim", "loading...", none_icon
+      return tr("esim"), tr("loading..."), none_icon
     return active.display_name, ip, self._cell_icon()
 
   def _cell_icon(self):
@@ -64,7 +65,7 @@ class WifiNetworkButton(BigButton):
     self._wifi_medium_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_medium.png", 64, 47)
     self._wifi_full_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 64, 47)
 
-    super().__init__("wi-fi", "not connected", self._wifi_slash_txt, scroll=True, description=description)
+    super().__init__(tr("wi-fi"), tr("not connected"), self._wifi_slash_txt, scroll=True, description=description)
 
   def _update_state(self):
     super()._update_state()
@@ -74,15 +75,15 @@ class WifiNetworkButton(BigButton):
     wifi_state = self._wifi_manager.wifi_state
     display_network = next((n for n in self._wifi_manager.networks if n.ssid == wifi_state.ssid), None)
     if wifi_state.status == ConnectStatus.CONNECTING:
-      self.set_text(normalize_ssid(wifi_state.ssid or "wi-fi"))
-      self.set_value("starting" if self._wifi_manager.is_tethering_active() else "connecting...")
+      self.set_text(normalize_ssid(wifi_state.ssid or tr("wi-fi")))
+      self.set_value(tr("starting") if self._wifi_manager.is_tethering_active() else tr("connecting..."))
     elif wifi_state.status == ConnectStatus.CONNECTED:
-      self.set_text(normalize_ssid(wifi_state.ssid or "wi-fi"))
-      self.set_value(self._wifi_manager.ipv4_address or "obtaining IP...")
+      self.set_text(normalize_ssid(wifi_state.ssid or tr("wi-fi")))
+      self.set_value(self._wifi_manager.ipv4_address or tr("obtaining IP..."))
     else:
       display_network = None
-      self.set_text("wi-fi")
-      self.set_value("not connected")
+      self.set_text(tr("wi-fi"))
+      self.set_value(tr("not connected"))
 
     if display_network is not None:
       strength = WifiIcon.get_strength_icon_idx(display_network.strength)

@@ -80,6 +80,10 @@ msgstr "공격적"
 msgid "Agree"
 msgstr "동의"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Allow cellular data roaming."
+msgstr "셀룰러 데이터 로밍을 허용합니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Always-On Driver Monitoring"
 msgstr "운전자 모니터링 항상 켜짐"
@@ -444,6 +448,10 @@ msgstr ""
 msgid "Maximize your training data uploads to improve openpilot's driving models."
 msgstr "학습 데이터 업로드를 최대화하여 openpilot의 주행 모델을 개선하세요."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Metered prevents large uploads on this Wi-Fi connection. Default uses the network's detected setting."
+msgstr "종량제로 두면 이 Wi‑Fi에서 대용량 업로드를 하지 않습니다. 기본값은 네트워크가 알려 주는 설정을 따릅니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Monitor the driver even when openpilot is not engaged."
 msgstr "openpilot이 작동하지 않을 때도 운전자를 감시합니다."
@@ -557,6 +565,10 @@ msgstr "종량제 Wi‑Fi 연결 시 대용량 업로드 방지"
 #: openpilot/system/ui/widgets/network.py
 msgid "Prevent large data uploads when on a metered cellular connection"
 msgstr "종량제 셀룰러 연결 시 대용량 업로드 방지"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Prevent large uploads over the cellular connection."
+msgstr "셀룰러 연결에서는 대용량 업로드를 하지 않습니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "Preview the cabin camera to check driver monitoring visibility. The vehicle must be off."
@@ -693,6 +705,14 @@ msgstr "다음 업데이트 확인 때 받을 소프트웨어 브랜치를 고�
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Serial"
 msgstr "시리얼"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Set the access point name required by your cellular carrier. Leave blank for automatic configuration."
+msgstr "통신사가 요구하는 APN을 설정합니다. 비워 두면 자동으로 설정합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Share the device's internet connection through a Wi-Fi hotspot."
+msgstr "기기의 인터넷 연결을 Wi‑Fi 핫스팟으로 공유합니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Show touch locations and the UI frame rate."
@@ -858,6 +878,10 @@ msgstr "계정"
 msgid "active"
 msgstr "작동 중"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "add profile"
+msgstr "프로필 추가"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "aggressive"
 msgstr "적극적"
@@ -870,6 +894,10 @@ msgstr "알파 가감속 제어"
 msgid "always-on driver monitor"
 msgstr "운전자 상시 감시"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "apn settings"
+msgstr "APN 설정"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "branch"
 msgstr "브랜치"
@@ -877,6 +905,10 @@ msgstr "브랜치"
 #: openpilot/selfdrive/ui/onroad/cabin_camera_dialog.py
 msgid "camera starting"
 msgstr "카메라 시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "cellular metered"
+msgstr "종량제 셀룰러"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "check for update"
@@ -902,6 +934,10 @@ msgstr "prime 체험 받기"
 msgid "comma prime"
 msgstr "comma 프라임"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connect"
+msgstr "연결"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid "connect lets you review recent driving footage and bookmark events."
 msgstr "connect에서 최근 주행 영상을 보고 장면을 북마크할 수 있습니다."
@@ -913,6 +949,15 @@ msgid ""
 msgstr ""
 "데이터 제한 없는\n"
 "네트워크에 연결하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connected"
+msgstr "연결됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connecting..."
+msgstr "연결 중..."
 
 #: openpilot/system/ui/widgets/network.py
 msgid "default"
@@ -962,6 +1007,10 @@ msgstr "주행"
 msgid "driving personality"
 msgstr "주행 성향"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "edit"
+msgstr "수정"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "enable ADB"
 msgstr "ADB 켜기"
@@ -982,13 +1031,42 @@ msgstr ""
 msgid "enable openpilot"
 msgstr "openpilot 사용"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enable roaming"
+msgstr "로밍 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enable tethering"
+msgstr "테더링 사용"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "enabling alpha longitudinal"
 msgstr "알파 가감속 켜기"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enter APN..."
+msgstr "APN 입력..."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "enter GitHub username..."
 msgstr "GitHub 사용자 이름 입력"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "enter a nickname..."
+msgstr "별명 입력..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "enter password..."
+msgstr "비밀번호 입력..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "esim"
+msgstr "eSIM"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "esim error"
+msgstr "eSIM 오류"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "failed to check for update"
@@ -1018,6 +1096,14 @@ msgstr "파이어호스 모드"
 msgid "for \"{}\""
 msgstr "\"{}\"용"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "forgetting..."
+msgstr "삭제 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "hold QR code to camera"
+msgstr "QR 코드를 카메라에 비추세요"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid "initial max speed"
 msgstr "시작 최고 속도"
@@ -1025,6 +1111,10 @@ msgstr "시작 최고 속도"
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "install now"
 msgstr "지금 설치"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "installing profile"
+msgstr "프로필 설치 중"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid ""
@@ -1092,13 +1182,37 @@ msgstr "내비게이션(알파)"
 msgid "network"
 msgstr "네트워크"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "network usage"
+msgstr "네트워크 사용"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "never"
 msgstr "없음"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "nickname"
+msgstr "별명"
+
 #: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
 msgid "no alerts"
 msgstr "알림 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "no sim"
+msgstr "SIM 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "not an LPA code"
+msgstr "LPA 코드가 아닙니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "not connected"
+msgstr "연결 안 됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "not in range"
+msgstr "범위 밖"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "not set"
@@ -1111,6 +1225,10 @@ msgstr "가입 안 함"
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "now"
 msgstr "지금"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "obtaining IP..."
+msgstr "IP 받는 중..."
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "openpilot Longitudinal Control (Alpha)"
@@ -1135,6 +1253,14 @@ msgstr "계정 연결"
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "paired"
 msgstr "연결됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "please wait"
+msgstr "잠시 기다려 주세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "please wait..."
+msgstr "잠시 기다려 주세요..."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "power off"
@@ -1202,6 +1328,10 @@ msgstr ""
 msgid "right"
 msgstr "오른쪽"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "scan QR code"
+msgstr "QR 코드 스캔"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid "scan QR code or visit connect.comma.ai"
 msgstr "QR 코드를 스캔하거나 connect.comma.ai에 접속하세요"
@@ -1234,9 +1364,21 @@ msgstr "밀어서 자세히 보기"
 msgid "scroll to continue"
 msgstr "밀어서 계속"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "searching for networks"
+msgstr "네트워크 검색 중"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "serial"
 msgstr "일련번호"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "sim"
+msgstr "SIM"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "sim (...{})"
+msgstr "SIM (...{})"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid ""
@@ -1245,6 +1387,14 @@ msgid ""
 msgstr ""
 "밀어서\n"
 "{}"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "slide to delete"
+msgstr "밀어서 삭제"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "slide to forget"
+msgstr "밀어서 삭제"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "software"
@@ -1258,9 +1408,21 @@ msgstr "SSH 키"
 msgid "standard"
 msgstr "표준"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "starting"
+msgstr "시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "starting..."
+msgstr "시작 중..."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid "status"
 msgstr "상태"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "switch"
+msgstr "전환"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "target branch"
@@ -1271,6 +1433,14 @@ msgid ""
 "terms &\n"
 "conditions"
 msgstr "이용 약관"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "tethering"
+msgstr "테더링 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "tethering password"
+msgstr "테더링 비밀번호"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid ""
@@ -1295,6 +1465,10 @@ msgstr "openpilot 제거"
 #: openpilot/system/ui/widgets/network.py
 msgid "unmetered"
 msgstr "비종량제"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "unsupported"
+msgstr "지원 안 됨"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "up"
@@ -1348,6 +1522,14 @@ msgstr "미터법 사용"
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "version"
 msgstr "버전"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "wi-fi"
+msgstr "Wi‑Fi"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "wrong password"
+msgstr "비밀번호 오류"
 
 #: openpilot/selfdrive/ui/layouts/home.py
 msgid "{} ALERT"

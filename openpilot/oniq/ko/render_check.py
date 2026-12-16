@@ -27,6 +27,8 @@ os.environ["OFFSCREEN"] = "1"
 
 import raylib_nb as rl
 
+from openpilot.system.ui.lib.multilang import tr
+
 WIDTH, HEIGHT = 536, 240
 LANGUAGES = ("en", "ko")
 
@@ -161,6 +163,77 @@ def _layout(module: str, cls: str) -> Callable[[], list]:
 
 
 SETTINGS = "openpilot.selfdrive.ui.mici.layouts.settings"
+def _network_states() -> list:
+  """The Wi-Fi and eSIM cards in each state they can show, built from the real stock widgets over fake managers."""
+  from types import SimpleNamespace as NS
+  from openpilot.common.esim.base import Profile
+  from openpilot.selfdrive.ui.mici.layouts.settings.network import EsimNetworkButton, WifiNetworkButton
+  from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimProfileButton, InstallingProfileDialog
+  from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import ScanningButton, WifiButton
+  from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.system.ui.lib.wifi_manager import ConnectStatus, Network, SecurityType, WifiState
+
+  cards: list = []
+  ssid = "home"
+  for change in ("forgetting", "connecting", "connecting tethering", "connected", "connected tethering", "missing",
+                 "unsupported", "wrong password", "saved"):
+    tethering = change.endswith("tethering")
+    network = Network(ssid=ssid, strength=80, is_tethering=tethering,
+                      security_type=SecurityType.UNSUPPORTED if change == "unsupported" else SecurityType.WPA2)
+    manager = NS(connecting_to_ssid=ssid if change.startswith("connecting") else None,
+                 connected_ssid=ssid if change.startswith("connected") else None,
+                 is_connection_saved=lambda _: True, forget_connection=lambda _: None)
+    button = WifiButton(network, manager)
+    if change == "forgetting":
+      button._forget_network()
+    elif change == "missing":
+      button.set_network_missing(True)
+    elif change == "wrong password":
+      button.set_wrong_password()
+    cards.append(button)
+  cards.append(ScanningButton())
+
+  for status, tethering, ip in ((ConnectStatus.CONNECTING, True, None), (ConnectStatus.CONNECTING, False, None),
+                                (ConnectStatus.CONNECTED, False, None), (ConnectStatus.DISCONNECTED, False, None)):
+    manager = NS(wifi_state=WifiState(ssid=None, status=status), networks=[], ipv4_address=ip,
+                 is_tethering_active=lambda tethering=tethering: tethering)
+    cards.append(WifiNetworkButton(manager))
+
+  for euicc, iccid, active in ((False, "", None), (False, "8901260000001234", None), (True, "", None)):
+    cards.append(EsimNetworkButton(NS(is_euicc=euicc, modem_state={"iccid": iccid}, active_profile=active)))
+  cellular = NS(busy=False)
+  for enabled in (True, False):
+    cards.append(EsimProfileButton(Profile(iccid="8901260000001234", nickname="travel", enabled=enabled, provider="x"),
+                                   cellular, lambda: True))
+  cards.append(InstallingProfileDialog()._card)
+
+  icon = gui_app.texture("icons_mici/settings/network/new/trash.png", 54, 64)
+  cards += [BigConfirmationDialog(title, icon, lambda: None, red=True)._slider for title in (tr("slide to forget"), tr("slide to delete"))]
+  return cards
+
+
+def _confirmations() -> list:
+  """The device screen's slide-to-confirm sliders and the dialog shown instead while engaged."""
+  from openpilot.selfdrive.ui.mici.layouts.settings.device import device_layout
+  from openpilot.system.ui.lib.application import gui_app
+  from openpilot.selfdrive.ui.ui_state import ui_state
+
+  icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70)
+  cards: list = []
+  original_push, original_engaged = gui_app.push_widget, type(ui_state).engaged
+  gui_app.push_widget = cards.append
+  try:
+    for engaged in (False, True):
+      type(ui_state).engaged = property(lambda _self, engaged=engaged: engaged)
+      for action in (tr("reboot"), tr("power off"), tr("reset")):
+        device_layout._engaged_confirmation_click(lambda: None, action, icon, red=True)
+  finally:
+    gui_app.push_widget = original_push
+    type(ui_state).engaged = original_engaged
+  return [getattr(dialog, "_slider", None) or dialog._card for dialog in cards]
+
+
 SCREENS: dict[str, Callable[[], list]] = {
   "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
@@ -169,6 +242,9 @@ SCREENS: dict[str, Callable[[], list]] = {
   "developer": _layout(f"{SETTINGS}.developer", "DeveloperLayoutMici"),
   "software": _layout(f"{SETTINGS}.software", "SoftwareLayoutMici"),
   "firehose": _layout(f"{SETTINGS}.firehose", "FirehoseLayout"),
+  "network": _layout(f"{SETTINGS}.network.network_layout", "NetworkLayoutMici"),
+  "network-states": _network_states,
+  "confirmations": _confirmations,
 }
 
 
