@@ -70,3 +70,18 @@ def test_sustained_curve_at_20_ms_saturates_instead_of_being_refused():
     assert abs(round(cmd * 10)) <= max_angle_can
     last = cmd
   assert last == pytest.approx(host_max_angle(speed))
+
+
+def test_engaging_above_the_host_max_angle_slews_down_instead_of_jumping():
+  # Lateral was inactive holding 33.0 deg at 20 m/s (inside the panda's limit, above the host's 31.3 deg). The panda's
+  # baseline is the measured 33.0 deg, so the first active command must stay within one step of it.
+  speed, last = 20.0, 33.0
+  max_delta_can, max_angle_can = panda_limits_can(speed)
+  assert host_max_angle(speed) < last < max_angle_can / 10
+  for _ in range(100):
+    cmd = clip_to_panda_angle_envelope(33.0, last, speed, STEER_ANGLE_MAX)
+    assert abs(round(cmd * 10) - round(last * 10)) <= max_delta_can
+    assert abs(round(cmd * 10)) <= max_angle_can
+    assert cmd <= last
+    last = cmd
+  assert last == pytest.approx(host_max_angle(speed))

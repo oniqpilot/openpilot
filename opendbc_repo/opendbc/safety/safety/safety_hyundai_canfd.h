@@ -561,6 +561,23 @@ static bool canfd_bfwd_pop(CanfdBufferedFwd* st, CANPacket_t* pkt) {
 
   return true;
 }
+// LFA_ALT: LKAS_ANGLE_ACTIVE (byte 3 upper nibble) 2 = steering
+static bool canfd_bfwd_has_active_angle(const CanfdBufferedFwd* st) {
+  bool active = false;
+  for (uint8_t i = 0U; i < st->count; i++) {
+    const CANPacket_t* q = &st->q[(st->head + i) % CANFD_BFWD_MAX_QUEUE];
+    active = active || ((GET_BYTE(q, 3) >> 4) == 2U);
+  }
+  return active;
+}
+
+// Drop every queued command; the next push is sent on the next stock frame (no prefill wait, no reuse of an older one).
+static void canfd_bfwd_flush(CanfdBufferedFwd* st) {
+  st->head = st->tail;
+  st->count = 0U;
+  st->deep_pops = 0U;
+}
+
 static bool canfd_bfwd_reuse_last(CanfdBufferedFwd* st, CANPacket_t* pkt) {
   if ((st == NULL) || !st->enabled) {
     return false;
@@ -609,6 +626,7 @@ static uint32_t hyundai_canfd_ts_mdps_last = 0U;
 static bool hyundai_canfd_button_seen = false;
 static uint32_t hyundai_canfd_ts_button_last = 0U;
 static bool hyundai_canfd_stock_cruise_seen = false;  // first camera SCC_CONTROL since init handled
+static bool hyundai_canfd_stock_adopt_blocked = false;  // driver CANCEL / MAIN / brake seen since init
 
 static bool hyundai_canfd_rx_fresh(bool seen, uint32_t ts_last) {
   return seen && (get_ts_elapsed(microsecond_timer_get(), ts_last) <= HYUNDAI_CANFD_LAT_RX_TIMEOUT);
@@ -736,7 +754,8 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
 
   if (bus == pt_bus) {
     // driver torque
-    if (addr == 0xea) {
+    // RX checks treat other lengths as unmonitored, so only a 24-byte frame may update the samples and freshness
+    if ((addr == 0xea) && (GET_LEN(to_push) == 24U)) {
       int torque_driver_new = ((GET_BYTE(to_push, 11) & 0x1fU) << 8U) | GET_BYTE(to_push, 10);
       torque_driver_new -= 4095;
       update_sample(&torque_driver, torque_driver_new);
@@ -761,6 +780,9 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
         main_button = GET_BIT(to_push, 34U);
       }
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
+      if ((cruise_button == HYUNDAI_BTN_CANCEL) || main_button) {
+        hyundai_canfd_stock_adopt_blocked = true;
+      }
       hyundai_canfd_rx_cruise_button = cruise_button;
       hyundai_canfd_button_seen = true;
       hyundai_canfd_ts_button_last = microsecond_timer_get();
@@ -779,10 +801,13 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
     // brake press
     if (addr == 0x175) {
       brake_pressed = GET_BIT(to_push, 81U);
+      if (brake_pressed) {
+        hyundai_canfd_stock_adopt_blocked = true;
+      }
     }
 
     // vehicle moving
-    if (addr == 0xa0) {
+    if ((addr == 0xa0) && (GET_LEN(to_push) == 24U)) {
       uint32_t fl = (GET_BYTES(to_push, 8, 2)) & 0x3FFFU;
       uint32_t fr = (GET_BYTES(to_push, 10, 2)) & 0x3FFFU;
       uint32_t rl = (GET_BYTES(to_push, 12, 2)) & 0x3FFFU;
@@ -811,10 +836,14 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
     // ACCMode 1 enabled or 2 gas override, the same test as the host's hand-over. Later camera state changes grant
     // nothing: with openpilot longitudinal the camera's ACCMode is not a driver action (the 2026-12-13 drive shows it
     // going to 1 while the driver had MAIN off). Brake, cancel and stale RX still clear controls_allowed.
-    if ((addr == 0x1a0) && hyundai_longitudinal && hyundai_camera_scc && !hyundai_canfd_stock_cruise_seen) {
+    // These configs do not RX-check the camera's SCC_CONTROL, so the frame's length and checksum are checked here: a
+    // corrupt frame neither grants nor uses up the decision. A driver CANCEL, MAIN press or brake seen since init means
+    // the driver wants cruise off (the host's hand-over ends on the same inputs), so the first frame then grants nothing.
+    if ((addr == 0x1a0) && hyundai_longitudinal && hyundai_camera_scc && !hyundai_canfd_stock_cruise_seen &&
+        (GET_LEN(to_push) == 32U) && (hyundai_canfd_get_checksum(to_push) == hyundai_common_canfd_compute_checksum(to_push))) {
       const int stock_mode = (GET_BYTE(to_push, 8) >> 4) & 0x7U;
       const bool stock_main = ((GET_BYTE(to_push, 8) >> 2) & 0x1U) != 0U;
-      if (stock_main && ((stock_mode == 1) || (stock_mode == 2))) {
+      if (stock_main && ((stock_mode == 1) || (stock_mode == 2)) && !hyundai_canfd_stock_adopt_blocked) {
         controls_allowed = true;
       }
       hyundai_canfd_stock_cruise_seen = true;
@@ -899,13 +928,19 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
-  // angle steering, only on angle cars. On the camera-SCC harness a full LFA_ALT queue (camera RX gap) refuses the
-  // new command instead of dropping the oldest, so the forwarded angles stay one checked step apart.
+  // angle steering, only on angle cars. On the camera-SCC harness a full LFA_ALT queue (camera RX gap) refuses a new
+  // active command instead of dropping the oldest, so the forwarded angles stay one checked step apart. An inactive
+  // command needs no step from the last one: it replaces every queued active command (full queue or not), so a
+  // handback is never sent after old steering.
+  bool cb_flush = false;
   if (addr == 0xcb) {
     const CanfdBufferedFwd* cb_fifo = hyundai_canfd_buffered_fwd ? canfd_bfwd_find(addr, GET_BUS(to_send)) : NULL;
+    const bool cb_active = (GET_BYTE(to_send, 3) >> 4) == 2U;
     const bool cb_fifo_full = (cb_fifo != NULL) && (cb_fifo->count >= CANFD_BFWD_MAX_QUEUE);
-    if (!hyundai_canfd_angle_steering || cb_fifo_full || hyundai_canfd_lfa_alt_violation(to_send)) {
+    if (!hyundai_canfd_angle_steering || (cb_fifo_full && cb_active) || hyundai_canfd_lfa_alt_violation(to_send)) {
       tx = false;
+    } else {
+      cb_flush = (cb_fifo != NULL) && !cb_active && (cb_fifo_full || canfd_bfwd_has_active_angle(cb_fifo));
     }
   }
 
@@ -981,7 +1016,13 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   if (accepted && hyundai_canfd_buffered_fwd) {
     CanfdBufferedFwd* bfwd = canfd_bfwd_find(addr, GET_BUS(to_send));
     if (bfwd != NULL) {
+      if (cb_flush) {
+        canfd_bfwd_flush(bfwd);
+      }
       canfd_bfwd_push(bfwd, to_send);
+      if (cb_flush) {
+        bfwd->started = true;
+      }
       extern bool safety_tx_buffered_for_fwd;
       safety_tx_buffered_for_fwd = true;
       //tx = false;
@@ -1148,6 +1189,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_canfd_button_seen = false;
   hyundai_canfd_ts_button_last = 0U;
   hyundai_canfd_stock_cruise_seen = false;
+  hyundai_canfd_stock_adopt_blocked = false;
 
   for (int i = 0; canfd_tx_states[i].addr > 0; i++) {
     canfd_tx_states[i].timeout_us = (uint32_t)(1000000.0 / canfd_tx_states[i].hz) + 20000U;

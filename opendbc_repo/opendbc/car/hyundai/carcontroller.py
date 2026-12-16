@@ -236,11 +236,13 @@ def panda_angle_from_curvature(curvature: float, v: float) -> float:
 
 
 def clip_to_panda_angle_envelope(apply_angle: float, apply_angle_last: float, v_ego_raw: float, steer_angle_max: float) -> float:
+  # Clip the target first and slew last: the panda checks every step against its last accepted angle, so a
+  # command never moves more than max_delta from apply_angle_last, even when engaging above the host's max angle.
   v = max(v_ego_raw, 1.0)
-  max_delta = panda_angle_from_curvature(PANDA_ANGLE_LATERAL_LIMIT / (v * v), v) * DT_CTRL
-  apply_angle = rate_limit(apply_angle, apply_angle_last, -max_delta, max_delta)
   max_angle = min(panda_angle_from_curvature(PANDA_ANGLE_LATERAL_LIMIT / (v * v), v), steer_angle_max)
-  return clip_float(apply_angle, -max_angle, max_angle)
+  max_delta = panda_angle_from_curvature(PANDA_ANGLE_LATERAL_LIMIT / (v * v), v) * DT_CTRL
+  apply_angle = clip_float(apply_angle, -max_angle, max_angle)
+  return rate_limit(apply_angle, apply_angle_last, -max_delta, max_delta)
 
 
 class CarController(CarControllerBase):

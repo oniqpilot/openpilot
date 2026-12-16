@@ -218,6 +218,20 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.assertFalse(self._steer(30, rx=False))
     self.assertFalse(self._steer(0.1, rx=False))
 
+  def test_wrong_length_speed_and_mdps_frames_are_not_inputs(self):
+    # RX checks treat other lengths as unmonitored; such frames must not count as current speed or angle
+    for name, values in (("WHEEL_SPEEDS", {f"WHEEL_SPEED_{i}": 36.0 for i in range(1, 5)}), ("MDPS", {})):
+      msg = self.packer.make_can_msg_panda(name, 0, values)
+      msg[0].data_len_code = 13  # 20 bytes
+      self.assertTrue(self._rx(msg))
+    self.assertFalse(self._steer(0.1, rx=False))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._steer(0.1, rx=False))
+    # the real 24-byte frames do
+    self._speed(10)
+    self._measured(0)
+    self.assertTrue(self._steer(0.1, rx=False))
+
   def test_rejected_tuple_keeps_angle_state(self):
     self._speed(10)
     self.assertTrue(self._steer(0.2))
@@ -339,6 +353,36 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self.assertFalse(self.safety.get_controls_allowed())
 
 
+  def test_corrupt_camera_frame_does_not_use_up_the_restart_decision(self):
+    bad = self._scc(0, acc_mode=0, bus=2)
+    bad[0].data[0] ^= 0xFF  # checksum
+    self._rx(bad)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._scc(0, acc_mode=1, bus=2))
+    self.assertTrue(self.safety.get_controls_allowed())
+    # and a corrupt cruising frame grants nothing
+    self.setUp()
+    bad = self._scc(0, acc_mode=1, bus=2)
+    bad[0].data[0] ^= 0xFF
+    self._rx(bad)
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_driver_off_input_before_the_first_camera_frame_blocks_the_restart_grant(self):
+    offs = (
+      self._button(Buttons.CANCEL, 0),
+      self.packer.make_can_msg_panda("CRUISE_BUTTONS", 0, {"ADAPTIVE_CRUISE_MAIN_BTN": 1}),
+      self.packer.make_can_msg_panda("TCS", 0, {"DriverBraking": 1}),
+    )
+    for off in offs:
+      self.setUp()
+      self._rx(off)
+      self._rx(self._button(Buttons.NONE, 0))
+      self._rx(self.packer.make_can_msg_panda("TCS", 0, {"DriverBraking": 0}))
+      self._rx(self._scc(0, acc_mode=1, bus=2))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertFalse(self._tx(self._scc(0.5)))
+
+
 class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
   """Without the angle flag LFA_ALT is refused and LFA's torque limits apply."""
   PARAM = TORQUE_PARAM
@@ -362,6 +406,7 @@ class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
   test_steering_needs_fresh_rx = test_rejected_tuple_keeps_angle_state = None
   test_steering_without_controls_needs_current_speed_and_angle = test_engaged_steering_before_any_rx_is_refused = None
   test_lfa_requests_nothing_on_angle_car = test_relay_malfunction_on_camera_angle_message = None
+  test_wrong_length_speed_and_mdps_frames_are_not_inputs = None
 
 
 if __name__ == "__main__":

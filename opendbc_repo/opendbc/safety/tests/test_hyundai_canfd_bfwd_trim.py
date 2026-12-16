@@ -285,6 +285,77 @@ def test_camera_rx_gap_refuses_angle_commands_instead_of_skipping_queued_ones(na
   assert sent == [1, 2, 3, 4, 5, 6, 7, 8]
 
 
+def lfa_alt_inactive(marker):
+  d = bytearray(lfa_alt(marker, gain=0, angle=0))
+  d[3] = 0x10  # LKAS_ANGLE_ACTIVE 1, at the measured angle (0 here)
+  return bytes(d)
+
+
+def lfa_alt_active(data):
+  return (data[3] >> 4) == 2
+
+
+def test_handback_replaces_old_steering_queued_during_a_camera_gap(native):
+  # r2: the camera's LFA_ALT pauses while speed, MDPS and host TX continue, and the host hands back meanwhile.
+  # The inactive command must not wait behind the six active ones queued before it.
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytearray(24)
+  stock[10:14] = (777).to_bytes(4, "little")
+  now = 1000
+  for n in (1, 2):
+    assert h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0) == 3
+    now += 1000
+  for _ in range(2):
+    now += 10000
+    h.rx(0x0CB, bytes(stock), now, bus=2)
+  results = []
+  for n in range(3, 9):
+    now += 10000
+    results.append(h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0))
+  assert results == [3] * 6
+  # the host goes inactive while the queue is full: accepted, and it replaces the queued steering
+  for n in (100, 101):
+    now += 10000
+    assert h.tx(0x0CB, lfa_alt_inactive(n), now, bus=0) == 3
+  out = []
+  for _ in range(3):
+    now += 10000
+    out.append(h.rx(0x0CB, bytes(stock), now, bus=2)[1])
+  assert [marker((0, o)) for o in out] == [100, 101, 101]
+  assert not any(lfa_alt_active(o) for o in out)
+  # a full queue still refuses a new active command
+  for n in range(9, 15):
+    now += 10000
+    h.tx(0x0CB, lfa_alt(n, angle=0), now, bus=0)
+  now += 10000
+  assert h.tx(0x0CB, lfa_alt(15, angle=0), now, bus=0) == 0
+
+
+def test_handback_is_sent_before_queued_steering(native):
+  # not full: the inactive command also replaces queued active ones (disengage does not wait ~60 ms)
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytes(24)
+  now = 1000
+  for n in (1, 2, 3):
+    assert h.tx(0x0CB, lfa_alt(n, angle=n), now, bus=0) == 3
+    now += 1000
+  assert h.tx(0x0CB, lfa_alt_inactive(50), now, bus=0) == 3
+  now += 10000
+  first = h.rx(0x0CB, stock, now, bus=2)[1]
+  assert marker((0, first)) == 50 and not lfa_alt_active(first)
+  # inactive frames that follow inactive ones queue normally
+  for n in (51, 52):
+    now += 1000
+    assert h.tx(0x0CB, lfa_alt_inactive(n), now, bus=0) == 3
+  sent = []
+  for _ in range(2):
+    now += 10000
+    sent.append(marker(h.rx(0x0CB, stock, now, bus=2)))
+  assert sent == [51, 52]
+
+
 def test_active_angle_message_rate_ceiling(native):
   # upstream rt_angle_rate_limit_check: 100 Hz * 250 ms * 1.2 + 1 = 31 messages counted per 250 ms interval.
   # Each command is followed by a camera frame, so the queue never fills and only the count limits.
