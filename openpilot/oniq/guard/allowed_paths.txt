@@ -4,3 +4,25 @@
 openpilot/oniq/   # our layer: baseline, schema tables, guard, compat (slice 0-1), Ioniq 9 tests (slice 2)
 .gitmodules       # opendbc from our fork oniqpilot/opendbc (integration of slices 2-3); pins.tsv holds every URL
 opendbc_repo      # gitlink to the fork commit in pins.tsv (Ioniq 9 platform, CAN-FD angle safety); guard.py forks checks it
+openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf   # 0.2 Korean: stock cut it to its own catalog (272 syllables); rebuilt from the same face with every syllable (oniq/ko/font_subset.py). Plain blob, not an LFS pointer
+openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also walk selfdrive/ui/mici and oniq/ko (selfdrived alert texts), so regenerating the catalog keeps those entries
+openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/firehose.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/settings.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/layouts/settings/software.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
+openpilot/selfdrive/ui/mici/widgets/dialog.py   # 0.2 Korean: wrap "scroll for details" in tr()
+openpilot/selfdrive/ui/mici/layouts/onboarding.py   # 0.2 Korean: wrap the training guide and terms strings in tr()
+openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py   # 0.2 Korean: wrap "dismiss", the uninstall slider and the update-available text in tr()
+openpilot/selfdrive/ui/mici/widgets/qr.py   # 0.2 Korean: wrap "QR Code Error" in tr()
+openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # 0.2 Korean: wrap the driving view's offroad notice in tr()
+openpilot/selfdrive/ui/mici/onroad/navigation.py   # 0.2 Korean: wrap the navigation panel's status and ETA text in tr()
+openpilot/selfdrive/ui/mici/onroad/alert_renderer.py   # 0.2 Korean: translate an alert's text as it is drawn (selfdrived stays English)

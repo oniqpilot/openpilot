@@ -1,0 +1,138 @@
+"""Roadmap 0.2: the comma four (mici) screens have Korean text in the stock catalog, and stay that way.
+
+Stock v1.0 keeps one catalog per language (selfdrive/ui/translations/app_<lang>.po). Its generator walked only the tici
+folders, and merge_po keeps only what the generated template lists, so Korean entries for mici strings would be wiped by
+the next stock regeneration. These tests pin: every string mici passes to tr()/trn()/tr_noop() has Korean, and the
+generator reads the mici folder.
+"""
+import ast
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from openpilot.common.basedir import BASEDIR
+from openpilot.selfdrive.ui.translations import update_translations
+from openpilot.selfdrive.ui.translations.potools import extract_strings, parse_po
+
+MICI_DIR = Path(BASEDIR) / "openpilot/selfdrive/ui/mici"
+ONIQ_KO_DIR = Path(BASEDIR) / "openpilot/oniq/ko"
+KO_PO = Path(BASEDIR) / "openpilot/selfdrive/ui/translations/app_ko.po"
+
+
+def mici_sources() -> list[str]:
+  """The mici UI and our list of selfdrived alert texts (oniq/ko/event_texts.py), which the mici alert renderer draws."""
+  return sorted(os.path.relpath(os.path.join(root, f), BASEDIR)
+                for folder in (MICI_DIR, ONIQ_KO_DIR) for root, _, files in os.walk(folder)
+                for f in files if f.endswith(".py") and "/tests" not in root)
+
+
+def event_alert_texts(device_type: str) -> set[str]:
+  """Every static text selfdrived can put in an onroad alert on this device type."""
+  from openpilot.oniq.ko.event_texts import events_on
+  events = events_on(device_type)
+  return {text for alerts in events.EVENTS.values() for alert in alerts.values() if isinstance(alert, events.Alert)
+          for text in (alert.alert_text_1, alert.alert_text_2) if text}
+
+
+def korean() -> dict:
+  _, entries = parse_po(KO_PO)
+  return {e.msgid: e for e in entries}
+
+
+class TestKoreanCatalog(unittest.TestCase):
+  def test_every_mici_string_has_korean(self):
+    ko = korean()
+    missing = []
+    for entry in extract_strings(mici_sources(), BASEDIR):
+      found = ko.get(entry.msgid)
+      if found is None:
+        missing.append(entry.msgid)
+      elif entry.is_plural:
+        if not found.msgstr_plural or not all(found.msgstr_plural.values()):
+          missing.append(entry.msgid)
+      elif not found.msgstr.strip():
+        missing.append(entry.msgid)
+    self.assertEqual(missing, [], f"{len(missing)} mici strings without Korean")
+
+  def test_catalog_names_the_files_that_translate_each_string(self):
+    # A string put back as a plain literal (its tr() dropped) still has its file in the catalog's "#:" lines, so this
+    # fails until the catalog is regenerated; a render check sees only the screens it draws.
+    sources = set(mici_sources())
+    used: dict[str, set[str]] = {}
+    for entry in extract_strings(sorted(sources), BASEDIR):
+      used[entry.msgid] = {ref.rsplit(":", 1)[0] for ref in entry.source_refs}
+    listed = {msgid: {ref for line in e.source_refs for ref in line.split() if ref in sources} for msgid, e in korean().items()}
+    differ = {msgid: (sorted(listed.get(msgid, set())), sorted(used.get(msgid, set())))
+              for msgid in set(listed) | set(used) if listed.get(msgid, set()) != used.get(msgid, set())}
+    self.assertEqual(differ, {}, "catalog files (left) differ from the files calling tr() (right)")
+
+  def test_no_catalog_string_is_left_as_a_plain_literal(self):
+    # The "#:" check above is per file: a file that still calls tr() on a string once keeps its line even when a second
+    # use of the same string lost its tr(). So no literal outside tr()/trn()/tr_noop() may equal a string the catalog
+    # lists for that file, except data the file compares against.
+    data = {("openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py", "dismiss")}  # the notification menu's button key
+    listed: dict[str, set[str]] = {}
+    for msgid, e in korean().items():
+      for line in e.source_refs:
+        for ref in line.split():
+          listed.setdefault(ref, set()).add(msgid)
+    bare = []
+    for source in mici_sources():
+      tree = ast.parse((Path(BASEDIR) / source).read_text(encoding="utf-8"))
+      translated = {id(arg) for node in ast.walk(tree) if isinstance(node, ast.Call)
+                    and getattr(node.func, "id", getattr(node.func, "attr", None)) in ("tr", "trn", "tr_noop") for arg in node.args}
+      bare += [f"{source}:{node.lineno} {node.value!r}" for node in ast.walk(tree)
+               if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in translated
+               and node.value in listed.get(source, ()) and (source, node.value) not in data]
+    self.assertEqual(bare, [])
+
+  def test_korean_keeps_each_placeholder(self):
+    # str.format() fills "{}" in order: a Korean text with fewer drops a value, with more raises at draw time
+    differ = [msgid for msgid, e in korean().items() if e.msgstr and msgid.count("{}") != e.msgstr.count("{}")]
+    self.assertEqual(differ, [])
+
+  def test_korean_does_not_rename_the_product(self):
+    # 0.2 is translation only: the stock catalog keeps "openpilot" as is; branding is roadmap 0.4
+    renamed = [e.msgid for e in korean().values() if "openpilot" in e.msgid and e.msgstr and "openpilot" not in e.msgstr]
+    self.assertEqual(renamed, [])
+
+  def test_underlined_phrase_is_inside_its_korean_sentence(self):
+    # a label underlines its phrase by finding it in the text, so the Korean phrase must be part of the Korean sentence
+    def tr_value(node):
+      if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "tr" and node.args and isinstance(node.args[0], ast.Constant):
+        return node.args[0].value
+      return None
+
+    ko, pairs = korean(), []
+    for source in mici_sources():
+      for node in ast.walk(ast.parse((Path(BASEDIR) / source).read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call):
+          continue
+        phrase = next((tr_value(k.value) for k in node.keywords if k.arg == "underline"), None)
+        if phrase is not None:
+          pairs += [(phrase, text) for text in map(tr_value, node.args) if text and phrase in text]
+    self.assertTrue(pairs, "no underlined phrase found in mici")
+    broken = [(phrase, text) for phrase, text in pairs if ko[phrase].msgstr not in ko[text].msgstr]
+    self.assertEqual(broken, [])
+
+  def test_event_text_list_follows_selfdrived(self):
+    # the list the catalog reads must be exactly selfdrived's static alert texts on a PC and on a comma four, so an
+  # upstream rewording shows up here
+    from openpilot.oniq.ko.event_texts import DEVICE_TYPES, EVENT_TEXTS
+    tables = {device: event_alert_texts(device) for device in DEVICE_TYPES}
+    self.assertNotEqual(tables["pc"], tables["mici"], "the comma four table is read as the PC one")
+    self.assertEqual(set(EVENT_TEXTS), set().union(*tables.values()))
+    self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
+
+  def test_regeneration_reads_mici(self):
+    seen = {}
+
+    def capture(files, basedir):
+      seen["files"] = list(files)
+      raise StopIteration
+
+    with mock.patch.object(update_translations, "extract_strings", side_effect=capture), self.assertRaises(StopIteration):
+      update_translations.update_translations()
+    mici = set(mici_sources())
+    self.assertTrue(mici and mici <= set(seen["files"]), "update_translations does not walk selfdrive/ui/mici and oniq/ko")

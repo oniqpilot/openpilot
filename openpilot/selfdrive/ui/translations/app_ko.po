@@ -48,17 +48,41 @@ msgstr "<br><br>스티어링 지연 보정이 완료되었습니다."
 msgid "<br><br>Steering lag calibration is {}% complete."
 msgstr "<br><br>스티어링 지연 보정이 {}% 완료되었습니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "ACTIVE"
+msgstr "작동 중"
+
 #: openpilot/selfdrive/ui/widgets/ssh_key.py
 msgid "ADD"
 msgstr "추가"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "AEB: Risk of Collision"
+msgstr "AEB: 충돌 위험"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "APN Setting"
 msgstr "APN 설정"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Above 20 mph (32 km/h), signal and nudge the wheel to initiate."
+msgstr "시속 32km(20mph) 이상에서 방향지시등을 켜고 핸들을 살짝 밀면 시작합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Access the device remotely using your SSH keys."
+msgstr "SSH 키로 기기에 원격 접속합니다."
+
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Acknowledge Excessive Actuation"
 msgstr "과도한 작동을 확인"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Adaptive Cruise Disabled"
+msgstr "어댑티브 크루즈 꺼짐"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Adjust the max speed using your cruise control buttons."
+msgstr "최고 속도는 크루즈 컨트롤 버튼으로 조절합니다."
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Advanced"
@@ -71,6 +95,14 @@ msgstr "공격적"
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "Agree"
 msgstr "동의"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Allow cellular data roaming."
+msgstr "셀룰러 데이터 로밍을 허용합니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Always keep hands on wheel and eyes on road"
+msgstr "항상 핸들을 잡고 도로를 주시하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Always-On Driver Monitoring"
@@ -92,18 +124,51 @@ msgstr "정말 보정을 재설정하시겠습니까?"
 msgid "Are you sure you want to uninstall?"
 msgstr "정말 제거하시겠습니까?"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "BRAKE!"
+msgstr "브레이크!"
+
 #: openpilot/selfdrive/ui/layouts/onboarding.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 #: openpilot/system/ui/widgets/network.py
 msgid "Back"
 msgstr "뒤로"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Be ready to take over at any time"
+msgstr "언제든 직접 운전할 준비를 하세요"
 
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "Become a comma prime member at connect.comma.ai"
 msgstr "connect.comma.ai에서 comma prime 회원이 되세요"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Big Model Failed "
+msgstr "큰 모델 실패"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Big Model Loading"
+msgstr "큰 모델 불러오는 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Bookmark Saved"
+msgstr "북마크 저장됨"
+
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Bookmark connect.comma.ai to your home screen to use it like an app"
 msgstr "connect.comma.ai를 홈 화면에 추가하여 앱처럼 사용하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "CAN Bus Disconnected"
+msgstr "CAN 버스 연결 끊김"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "CAN Bus Disconnected: Check Connections"
+msgstr "CAN 버스 연결 끊김: 연결을 확인하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "CAN Bus Disconnected: Likely Faulty Cable"
+msgstr "CAN 버스 연결 끊김: 케이블 불량일 수 있음"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "CHANGE"
@@ -126,12 +191,56 @@ msgstr "연결 중..."
 msgid "Cabin Camera"
 msgstr ""
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Calibrating"
+msgstr "보정 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Calibration Invalid: Remount Device & Recalibrate"
+msgstr "보정 오류: 기기를 다시 장착하고 다시 보정하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Calibration in Progress"
+msgstr "보정 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Camera Frame Rate Low"
+msgstr "카메라 프레임 속도 낮음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Camera Frame Rate Low: Reboot Your Device"
+msgstr "카메라 프레임 속도 낮음: 기기를 재부팅하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Camera Malfunction: Reboot Your Device"
+msgstr "카메라 오작동: 기기를 재부팅하세요"
+
 #: openpilot/system/ui/widgets/confirm_dialog.py
 #: openpilot/system/ui/widgets/keyboard.py
 #: openpilot/system/ui/widgets/network.py
 #: openpilot/system/ui/widgets/option_dialog.py
 msgid "Cancel"
 msgstr "취소"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cancel Pressed"
+msgstr "취소 버튼 눌림"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Car Detected in Blindspot"
+msgstr "사각지대에 차량 있음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Car Not Ready"
+msgstr "차량 준비 안 됨"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Car Unrecognized"
+msgstr "인식되지 않은 차량"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Car in Blindspot"
+msgstr "사각지대에 차량"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Cellular Metered"
@@ -141,9 +250,17 @@ msgstr "종량제 셀룰러"
 msgid "Change Language"
 msgstr "언어 변경"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Changing Lanes"
+msgstr "차선 변경 중"
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Changing this setting will restart openpilot if the car is powered on."
 msgstr "차량 전원이 켜져 있으면 이 설정을 변경할 때 openpilot이 재시작됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Check the lane is clear. Once started, openpilot won't stop for other cars."
+msgstr "차선이 비어 있는지 확인하세요. 일단 시작하면 openpilot은 다른 차 때문에 멈추지 않습니다."
 
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Click \"add new device\" and scan the QR code on the right"
@@ -153,13 +270,69 @@ msgstr "\"add new device\"를 눌러 오른쪽의 QR 코드를 스캔하세요"
 msgid "Close"
 msgstr "닫기"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Confirm Lane Change"
+msgstr "차선 변경 확인"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Connect it to a good USB-C adapter and Wi-Fi."
+msgstr "좋은 USB-C 어댑터와 Wi-Fi에 연결하세요."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Contact comma.ai/support"
+msgstr "comma.ai/support에 문의하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Control the car with a joystick for debugging."
+msgstr "디버깅용으로 조이스틱으로 차를 제어합니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Controls Mismatch"
+msgstr "제어 불일치"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cruise Canceled"
+msgstr "크루즈 취소됨"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cruise Fault: Restart the Car"
+msgstr "크루즈 오류: 다시 시동하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cruise Fault: Restart the car to engage"
+msgstr "크루즈 오류: 다시 시동해야 켤 수 있음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cruise Is Off"
+msgstr "크루즈 꺼짐"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Cruise was on at startup"
+msgstr "시동 때 크루즈가 켜져 있었음"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Current Version"
 msgstr "현재 버전"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "DISENGAGE IMMEDIATELY"
+msgstr "즉시 해제하세요"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "DOWNLOAD"
 msgstr "다운로드"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Dashcam Mode"
+msgstr "대시캠 모드"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Dashcam mode"
+msgstr "대시캠 모드"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Dashcam mode for unsupported car"
+msgstr "지원하지 않는 차량: 대시캠 모드"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "Decline"
@@ -177,6 +350,14 @@ msgstr "개발자"
 msgid "Device"
 msgstr "장치"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Device must be registered with the comma.ai backend to pair."
+msgstr "comma.ai에 등록된 기기만 계정에 연결할 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Disengage at any time by pressing the brake or your car's cancel button."
+msgstr "브레이크를 밟거나 차량의 취소 버튼을 누르면 언제든 해제됩니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Disengage on Accelerator Pedal"
 msgstr "가속 페달로 해제"
@@ -193,6 +374,10 @@ msgstr "해제 후 재시작"
 msgid "Disengage to Reset Calibration"
 msgstr "해제 후 캘리브레이션 재설정"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Disengage to {}"
+msgstr "{} 전에 openpilot을 해제하세요"
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Display speed in km/h instead of mph."
 msgstr "속도를 mph 대신 km/h로 표시합니다."
@@ -201,9 +386,30 @@ msgstr "속도를 mph 대신 km/h로 표시합니다."
 msgid "Dongle ID"
 msgstr "동글 ID"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Door Open"
+msgstr "문 열림"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Download"
 msgstr "다운로드"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Drive to Calibrate"
+msgstr "주행하면 보정됩니다"
+
+#: openpilot/oniq/ko/event_texts.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+msgid "Driver Distracted"
+msgstr "운전자 주의 분산"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Driver Unresponsive"
+msgstr "운전자 반응 없음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Driving Model Lagging"
+msgstr "주행 모델 지연"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Driving Personality"
@@ -220,6 +426,18 @@ msgstr "오류"
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "ETH"
 msgstr "ETH"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Electronic Stability Control Active"
+msgstr "차체 자세 제어(ESC) 작동 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Electronic Stability Control Disabled"
+msgstr "차체 자세 제어(ESC) 꺼짐"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Emergency Braking: Risk of Collision"
+msgstr "긴급 제동: 충돌 위험"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Enable"
@@ -253,6 +471,30 @@ msgstr "openpilot이 작동 중이 아닐 때도 운전자 모니터링을 사�
 msgid "Enable openpilot"
 msgstr "openpilot 사용"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Enable to use openpilot driver assistance.\n"
+"Disable to use your car's stock driver assistance."
+msgstr ""
+"켜면 openpilot 운전 보조를 사용합니다.\n"
+"끄면 차량 순정 운전 보조를 사용합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Enabling this will switch to openpilot longitudinal control."
+msgstr "켜면 openpilot 가감속 제어로 바뀝니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Engage openpilot with your cruise control buttons."
+msgstr "크루즈 컨트롤 버튼으로 openpilot을 켭니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Ensure road ahead is clear"
+msgstr "전방 도로가 비어 있는지 확인하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "Ensure you're connected to the internet and try again."
+msgstr "인터넷 연결을 확인하고 다시 시도하세요."
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Enter APN"
 msgstr "APN 입력"
@@ -277,9 +519,21 @@ msgstr "GitHub 사용자 이름 입력"
 msgid "Error"
 msgstr "오류"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Excessive Actuation"
+msgstr "과도한 작동"
+
 #: openpilot/system/ui/widgets/network.py
 msgid "FORGETTING..."
 msgstr "삭제 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "Failed to get available branches. Ensure you're connected to the internet and try again."
+msgstr "브랜치 목록을 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Fan Malfunction"
+msgstr "팬 오작동"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Finish Setup"
@@ -294,6 +548,18 @@ msgstr "파이어호스"
 msgid "Firehose Mode"
 msgstr "파이어호스 모드"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Firehose Mode can also work while you're driving if connected to a hotspot or unlimited SIM card."
+msgstr "핫스팟이나 무제한 SIM에 연결하면 주행 중에도 파이어호스 모드가 동작합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Firehose Mode maximizes your training data uploads to improve openpilot."
+msgstr "파이어호스 모드는 openpilot을 개선하도록 학습 데이터를 최대한 많이 올립니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "For maximum effectiveness, bring your device inside weekly."
+msgstr "효과를 높이려면 매주 기기를 실내로 가져오세요."
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Forget"
 msgstr "삭제"
@@ -306,17 +572,37 @@ msgstr "Wi‑Fi 네트워크 \"{}\"를 삭제하시겠습니까?"
 msgid "GOOD"
 msgstr "양호"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "GPS fix"
+msgstr "GPS 수신"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Gear not D"
+msgstr "기어가 D가 아님"
+
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Go to https://connect.comma.ai on your phone"
 msgstr "휴대폰에서 https://connect.comma.ai 에 접속하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Grant SSH access to all public keys in your GitHub settings. Only enter your own username."
+msgstr "GitHub 설정의 모든 공개 키에 SSH 접속을 허용합니다. 본인의 사용자 이름만 입력하세요."
 
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "HIGH"
 msgstr "높음"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Harness Relay Malfunction"
+msgstr "하네스 릴레이 오작동"
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Hidden Network"
 msgstr "숨겨진 네트워크"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "INACTIVE: connect to an unmetered network"
+msgstr "대기 중: 비종량제 네트워크에 연결하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "INSTALL"
@@ -326,6 +612,10 @@ msgstr "설치"
 msgid "IP Address"
 msgstr "IP 주소"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "If it does not have a clear view of the driver, unplug and remount."
+msgstr "운전자가 잘 보이지 않으면 기기를 뽑아 다시 장착하세요."
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Initial Max Speed"
 msgstr ""
@@ -334,9 +624,41 @@ msgstr ""
 msgid "Install Update"
 msgstr "업데이트 설치"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Invalid LKAS setting"
+msgstr "LKAS 설정이 맞지 않음"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "It can assist with steering, accelerating, and braking."
+msgstr "조향, 가속, 제동을 보조할 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "It can slow for curves, stop for stop signs, stop for red lights, and more."
+msgstr "커브에서 감속하고, 정지 표지판과 빨간불에서 멈추는 등의 일을 합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "It works with an attentive driver, not without one. You must be ready to take over at all times."
+msgstr "주의를 기울이는 운전자가 있어야만 동작합니다. 언제든 직접 운전할 준비가 되어 있어야 합니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Joystick Debug Mode"
 msgstr "조이스틱 디버그 모드"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Joystick Mode"
+msgstr "조이스틱 모드"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+msgid "KPH"
+msgstr "km/h"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "LKAS Fault: Restart the Car"
+msgstr "LKAS 오류: 다시 시동하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "LKAS Fault: Restart the car to engage"
+msgstr "LKAS 오류: 다시 시동해야 켤 수 있음"
 
 #: openpilot/selfdrive/ui/widgets/ssh_key.py
 msgid "LOADING"
@@ -346,21 +668,75 @@ msgstr "로딩 중"
 msgid "LTE"
 msgstr "LTE"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Lane Departure Detected"
+msgstr "차선 이탈 감지"
+
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Lateral Maneuver Mode"
-msgstr ""
+msgstr "조향 시험 모드"
 
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Longitudinal Maneuver Mode"
-msgstr "롱컨 기동 모드"
+msgstr "가감속 시험 모드"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Low Communication Rate Between Processes"
+msgstr "프로세스 간 통신 느림"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Low Memory: Reboot Your Device"
+msgstr "메모리 부족: 기기를 재부팅하세요"
+
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "MAX"
 msgstr "최대"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+msgid "MPH"
+msgstr "mph"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Map frames"
+msgstr "지도 화면"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+msgid ""
+"Max speed when engaging openpilot.\n"
+"If you are already driving faster, your current speed is used.\n"
+"Resume restores the previous max speed."
+msgstr ""
+"openpilot을 켤 때의 최고 속도입니다.\n"
+"이미 더 빠르게 달리고 있으면 현재 속도를 씁니다.\n"
+"재개 버튼은 이전 최고 속도로 돌아갑니다."
+
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Maximize your training data uploads to improve openpilot's driving models."
 msgstr "학습 데이터 업로드를 최대화하여 openpilot의 주행 모델을 개선하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Metered prevents large uploads on this Wi-Fi connection. Default uses the network's detected setting."
+msgstr "종량제로 두면 이 Wi‑Fi에서 대용량 업로드를 하지 않습니다. 기본값은 네트워크가 알려 주는 설정을 따릅니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Model uncertain at this speed"
+msgstr "이 속도에서는 모델이 불확실함"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Monitor the driver even when openpilot is not engaged."
+msgstr "openpilot이 작동하지 않을 때도 운전자를 감시합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "More data means bigger models, which means better driving."
+msgstr "데이터가 많을수록 모델이 커지고 운전도 나아집니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Mount the device within 4° left or right and 5° up or 9° down. openpilot calibrates continuously; resetting is rarely needed. Resetting clears learned calibration."
+msgstr "기기를 좌우 4°, 위 5°, 아래 9° 안에 장착하세요. openpilot은 계속 보정하므로 초기화가 필요한 경우는 드뭅니다. 초기화하면 학습한 보정 값이 지워집니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "N/A"
@@ -373,6 +749,10 @@ msgstr "아니오"
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Network"
 msgstr "네트워크"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Next, we'll confirm comma four can see you."
+msgstr "이제 comma four가 운전자를 볼 수 있는지 확인합니다."
 
 #: openpilot/selfdrive/ui/widgets/ssh_key.py
 msgid "No SSH keys found for user '{}'"
@@ -395,9 +775,21 @@ msgstr "확인"
 msgid "ONLINE"
 msgstr "온라인"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "On certain supported cars, openpilot controls your speed."
+msgstr "지원되는 일부 차량에서는 openpilot이 속도를 제어합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "On this car, openpilot defaults to the stock system's built-in ACC."
+msgstr "이 차에서 openpilot은 기본으로 차량 순정 ACC를 씁니다."
+
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Open"
 msgstr "열기"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Out of Storage"
+msgstr "저장 공간 부족"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "PAIR"
@@ -406,6 +798,10 @@ msgstr "페어링"
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "PANDA"
 msgstr "PANDA"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "PAY ATTENTION"
+msgstr "전방을 주시하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "PREVIEW"
@@ -432,13 +828,54 @@ msgstr "장치를 귀하의 comma 계정에 페어링하세요"
 msgid "Pair your device with comma connect (connect.comma.ai) and claim your comma prime offer."
 msgstr "장치를 comma connect(connect.comma.ai)와 페어링하고 comma 프라임 혜택을 받으세요."
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Parking Brake Engaged"
+msgstr "주차 브레이크 걸림"
+
+#: openpilot/oniq/ko/event_texts.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+msgid "Pay Attention"
+msgstr "전방을 주시하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Pedal Pressed"
+msgstr "페달 밟힘"
+
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Please connect to Wi-Fi to complete initial pairing"
 msgstr "초기 페어링을 완료하려면 Wi‑Fi에 연결하세요"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Please connect to Wi-Fi to complete initial pairing."
+msgstr "처음 연결하려면 Wi-Fi에 접속하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Please connect to Wi-Fi to fetch your key."
+msgstr "키를 받으려면 Wi-Fi에 연결하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "Please connect to Wi-Fi to update."
+msgstr "업데이트하려면 Wi-Fi에 연결하세요."
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Power Off"
 msgstr "전원 끄기"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Press Resume"
+msgstr "Resume을 누르세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Press Resume to Exit Brake Hold"
+msgstr "Resume을 눌러 브레이크 홀드 해제"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Press Resume to Exit Standstill"
+msgstr "Resume을 눌러 정차 상태 해제"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Press Set to Engage"
+msgstr "Set을 눌러 켜세요"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Prevent large data uploads when on a metered Wi-Fi connection"
@@ -448,10 +885,19 @@ msgstr "종량제 Wi‑Fi 연결 시 대용량 업로드 방지"
 msgid "Prevent large data uploads when on a metered cellular connection"
 msgstr "종량제 셀룰러 연결 시 대용량 업로드 방지"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Prevent large uploads over the cellular connection."
+msgstr "셀룰러 연결에서는 대용량 업로드를 하지 않습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Preview the cabin camera to check driver monitoring visibility. The vehicle must be off."
+msgstr "실내 카메라 화면으로 운전자가 잘 보이는지 확인합니다. 차량 시동이 꺼져 있어야 합니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Preview the cabin camera to ensure that driver monitoring has good visibility. (vehicle must be off)"
 msgstr ""
 
+#: openpilot/selfdrive/ui/mici/widgets/qr.py
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "QR Code Error"
 msgstr "QR 코드 오류"
@@ -468,6 +914,14 @@ msgstr "재설정"
 msgid "REVIEW"
 msgstr "검토"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Radar Error: Restart the Car"
+msgstr "레이더 오류: 다시 시동하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Radar Temporarily Unavailable"
+msgstr "레이더 일시적으로 사용 불가"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Reboot"
 msgstr "재시작"
@@ -479,6 +933,10 @@ msgstr "장치 재시작"
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Reboot and Update"
 msgstr "재시작 및 업데이트"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Reboot your Device"
+msgstr "기기를 재부팅하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Record and Upload Cabin Camera"
@@ -492,6 +950,14 @@ msgstr "마이크 오디오 기록 및 업로드"
 msgid "Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."
 msgstr "주행 중 마이크 오디오를 기록하고 저장합니다. 오디오는 comma connect의 대시캠 영상에 포함됩니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid ""
+"Record microphone audio while driving.\n"
+"Audio is included in dashcam videos in comma connect."
+msgstr ""
+"주행 중 마이크 소리를 기록합니다.\n"
+"comma connect의 블랙박스 영상에 소리가 함께 담깁니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Regulatory"
 msgstr "규제 정보"
@@ -500,6 +966,10 @@ msgstr "규제 정보"
 msgid "Relaxed"
 msgstr "편안한"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Release Brake to Engage"
+msgstr "브레이크를 떼야 켤 수 있음"
+
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "Remote access"
 msgstr "원격 액세스"
@@ -507,6 +977,18 @@ msgstr "원격 액세스"
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "Remote snapshots"
 msgstr "원격 스냅샷"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Remount Detected: Recalibrating"
+msgstr "재장착 감지: 다시 보정 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Remount if your face is blocked, or driver monitoring has difficulty tracking your face."
+msgstr "얼굴이 가려지거나 운전자 모니터링이 얼굴을 잘 따라가지 못하면 다시 장착하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "Remove openpilot from this device."
+msgstr "이 기기에서 openpilot을 제거합니다."
 
 #: openpilot/selfdrive/ui/widgets/ssh_key.py
 msgid "Request timed out"
@@ -520,6 +1002,34 @@ msgstr "재설정"
 msgid "Reset Calibration"
 msgstr "캘리브레이션 재설정"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid ""
+"Restart the car to retry,\n"
+"small model is still available"
+msgstr ""
+"다시 시동하면 재시도합니다,\n"
+"작은 모델은 계속 쓸 수 있습니다"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Resume Driving Manually"
+msgstr "직접 운전을 이어 가세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Reverse"
+msgstr "후진"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid ""
+"Reverse\n"
+"Gear"
+msgstr ""
+"후진\n"
+"기어"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Reverse Gear"
+msgstr "후진 기어"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Review Training Guide"
 msgstr "학습 가이드 검토"
@@ -527,6 +1037,22 @@ msgstr "학습 가이드 검토"
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Review the rules, features, and limitations of openpilot"
 msgstr "openpilot의 규칙, 기능 및 제한을 검토"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Risk of Collision"
+msgstr "충돌 위험"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Route"
+msgstr "경로"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Run lateral maneuvers for testing steering control."
+msgstr "조향 제어를 시험하는 조향 동작을 실행합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Run longitudinal maneuvers for testing gas and brake control."
+msgstr "가속과 제동 제어를 시험하는 가감속 동작을 실행합니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "SELECT"
@@ -540,6 +1066,18 @@ msgstr "SSH 키"
 msgid "Scanning Wi-Fi networks..."
 msgstr "Wi‑Fi 네트워크 검색 중..."
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Seatbelt Unlatched"
+msgstr "안전벨트 풀림"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Security Key Not Available"
+msgstr "보안 키 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "See your car's manual for info and limits that may apply."
+msgstr "적용될 수 있는 정보와 제한은 차량 설명서를 확인하세요."
+
 #: openpilot/system/ui/widgets/option_dialog.py
 msgid "Select"
 msgstr "선택"
@@ -552,9 +1090,45 @@ msgstr "브랜치 선택"
 msgid "Select a language"
 msgstr "언어 선택"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "Select the software branch to download on the next update check."
+msgstr "다음 업데이트 확인 때 받을 소프트웨어 브랜치를 고릅니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Selfdrive Process Lagging: Reboot Your Device"
+msgstr "selfdrive 프로세스 지연: 기기를 재부팅하세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Sensor Data Invalid"
+msgstr "센서 데이터 오류"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Serial"
 msgstr "시리얼"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Set the access point name required by your cellular carrier. Leave blank for automatic configuration."
+msgstr "통신사가 요구하는 APN을 설정합니다. 비워 두면 자동으로 설정합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "Share the device's internet connection through a Wi-Fi hotspot."
+msgstr "기기의 인터넷 연결을 Wi‑Fi 핫스팟으로 공유합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "Sharing your data with comma helps improve openpilot for everyone."
+msgstr "데이터를 comma와 공유하면 모두를 위한 openpilot 개선에 도움이 됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Show touch locations and the UI frame rate."
+msgstr "터치 위치와 화면 프레임 수를 표시합니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Sleep Detected"
+msgstr "졸음 감지"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Slow down to engage"
+msgstr "속도를 줄여야 켤 수 있음"
 
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Snooze Update"
@@ -564,14 +1138,83 @@ msgstr "업데이트 나중에 알림"
 msgid "Software"
 msgstr "소프트웨어"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Speed Too High"
+msgstr "속도가 너무 높음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Speed too low"
+msgstr "속도가 너무 낮음"
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Standard"
 msgstr "표준"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Standard is recommended.\n"
+"Aggressive follows closer, with firmer gas and braking.\n"
+"Relaxed follows at the same distance as Standard, with gentler acceleration.\n"
+"Use the steering wheel distance button on supported cars."
+msgstr ""
+"표준을 권장합니다.\n"
+"적극적은 더 가깝게 따라가며 가속과 제동이 단단합니다.\n"
+"여유롭게는 표준과 같은 거리를 두고 더 부드럽게 가속합니다.\n"
+"지원 차량은 핸들의 차간 거리 버튼으로 바꿀 수 있습니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steer Left"
+msgstr "핸들을 왼쪽으로"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steer Left to Start Lane Change Once Safe"
+msgstr "안전하면 핸들을 왼쪽으로 밀어 차선 변경"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steer Right"
+msgstr "핸들을 오른쪽으로"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steer Right to Start Lane Change Once Safe"
+msgstr "안전하면 핸들을 오른쪽으로 밀어 차선 변경"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steering Assist Temporarily Unavailable"
+msgstr "조향 보조 일시적으로 사용 불가"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steering Pressed"
+msgstr "핸들 조작 감지"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Steering Temporarily Unavailable"
+msgstr "조향 일시적으로 사용 불가"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Stock AEB: Risk of Collision"
+msgstr "순정 AEB: 충돌 위험"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Stock LKAS: Lane Departure Detected"
+msgstr "순정 LKAS: 차선 이탈 감지"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "System Initializing"
+msgstr "시스템 초기화 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "System Overheated"
+msgstr "시스템 과열"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "System Unresponsive"
 msgstr "시스템 응답 없음"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "TAKE CONTROL"
+msgstr "직접 운전하세요"
+
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "TAKE CONTROL IMMEDIATELY"
 msgstr "즉시 수동 조작하세요"
@@ -579,6 +1222,10 @@ msgstr "즉시 수동 조작하세요"
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "TEMP"
 msgstr "온도"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Take Control"
+msgstr "직접 운전하세요"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Target Branch"
@@ -591,6 +1238,22 @@ msgstr "테더링 비밀번호"
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Toggles"
 msgstr "토글"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Touch Steering Wheel"
+msgstr "핸들을 잡으세요"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Touch Steering Wheel: No Face Detected"
+msgstr "핸들을 잡으세요: 얼굴 인식 안 됨"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Turn Exceeds Steering Limit"
+msgstr "조향 한계를 넘는 회전"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Turn-by-turn navigation with a route map. Set a destination from comma connect."
+msgstr "경로 지도와 함께 길 안내를 합니다. 목적지는 comma connect에서 정하세요."
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "UI Debug Mode"
@@ -612,6 +1275,14 @@ msgstr "제거"
 msgid "Unknown"
 msgstr "알수없음"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Unknown Vehicle Variant"
+msgstr "알 수 없는 차량 사양"
+
+#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid "Update available. {}Tap to update. Read the release notes at blog.comma.ai."
+msgstr "업데이트가 있습니다. {}눌러서 업데이트하세요. 릴리스 노트는 blog.comma.ai에서 볼 수 있습니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Updates are only downloaded while the car is off."
 msgstr "업데이트는 차량 전원이 꺼져 있을 때만 다운로드됩니다."
@@ -620,13 +1291,25 @@ msgstr "업데이트는 차량 전원이 꺼져 있을 때만 다운로드됩니
 msgid "Upgrade Now"
 msgstr "지금 업그레이드"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Upload cabin camera data to help improve driver monitoring."
+msgstr "실내 카메라 영상을 올려 운전자 감시 개선을 돕습니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Upload data from the cabin camera and help improve the driver monitoring algorithm."
 msgstr ""
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Use Android Debug Bridge (ADB) over USB or the network."
+msgstr "USB나 네트워크로 ADB(Android Debug Bridge)를 사용합니다."
+
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Use Metric System"
 msgstr "미터법 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "Use alpha openpilot longitudinal control instead of stock ACC. This may disable Automatic Emergency Braking (AEB)."
+msgstr "순정 ACC 대신 알파 단계의 openpilot 가감속 제어를 씁니다. 자동 긴급 제동(AEB)이 꺼질 수 있습니다."
 
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "VEHICLE"
@@ -636,17 +1319,50 @@ msgstr "차량"
 msgid "VIEW"
 msgstr "보기"
 
+#: openpilot/oniq/ko/event_texts.py
+msgid "Vehicle Sensors Calibrating"
+msgstr "차량 센서 보정 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Vehicle Sensors Invalid"
+msgstr "차량 센서 오류"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Vehicle Steering Time Limit"
+msgstr "차량 조향 시간 제한"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "WARNING: alpha longitudinal control may disable Automatic Emergency Braking (AEB)"
+msgstr "경고: 알파 가감속 제어를 켜면 자동 긴급 제동(AEB)이 꺼질 수 있습니다"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Waiting for route"
+msgstr "경로 기다리는 중"
+
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "Waiting to start"
 msgstr "시작 대기 중"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Warn when you drift across a detected lane line.\n"
+"Only above 31 mph (50 km/h), with no turn signal."
+msgstr ""
+"인식한 차선을 넘어가면 경고합니다.\n"
+"50 km/h 이상에서 방향지시등을 켜지 않았을 때만 경고합니다."
+
 #: openpilot/selfdrive/ui/layouts/onboarding.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
 msgid "Welcome to openpilot"
 msgstr "openpilot에 오신 것을 환영합니다"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "When enabled, pressing the accelerator pedal will disengage openpilot."
 msgstr "이 옵션을 켜면 가속 페달을 밟을 때 openpilot이 해제됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "While engaged, you can override the accelerator and steering at any time."
+msgstr "켜져 있어도 언제든 가속 페달과 핸들로 직접 조작할 수 있습니다."
 
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "Wi-Fi"
@@ -660,6 +1376,10 @@ msgstr "Wi‑Fi 네트워크 종량제"
 msgid "Wrong password"
 msgstr "비밀번호가 올바르지 않습니다"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "You must accept the Terms & Conditions to use openpilot."
+msgstr "openpilot을 사용하려면 이용 약관에 동의해야 합니다."
+
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "You must accept the Terms and Conditions in order to use openpilot."
 msgstr "openpilot을 사용하려면 약관에 동의해야 합니다."
@@ -668,46 +1388,347 @@ msgstr "openpilot을 사용하려면 약관에 동의해야 합니다."
 msgid "You must accept the Terms and Conditions to use openpilot. Read the latest terms at https://comma.ai/terms before continuing."
 msgstr "openpilot을 사용하려면 약관에 동의해야 합니다. 계속하기 전에 https://comma.ai/terms 에서 최신 약관을 읽어주세요."
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"accept\n"
+"terms"
+msgstr ""
+"약관\n"
+"동의"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "account"
+msgstr "계정"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "active"
+msgstr "작동 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "add profile"
+msgstr "프로필 추가"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "aggressive"
+msgstr "적극적"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "allow data uploading"
+msgstr "데이터 업로드 허용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "alpha longitudinal"
+msgstr "알파 가감속 제어"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "always-on driver monitor"
+msgstr "운전자 상시 감시"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "apn settings"
+msgstr "APN 설정"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "back"
+msgstr "뒤로"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "branch"
+msgstr "브랜치"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "cabin camera data"
+msgstr "실내 카메라 데이터"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+#: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
 #: openpilot/selfdrive/ui/onroad/cabin_camera_dialog.py
 msgid "camera starting"
 msgstr "카메라 시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "cellular metered"
+msgstr "종량제 셀룰러"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"changing\n"
+"lanes"
+msgstr ""
+"차선\n"
+"변경"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "check alerts"
+msgstr "알림을 확인하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "check for update"
+msgstr "업데이트 확인"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "checking..."
 msgstr "확인 중..."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid ""
+"claim\n"
+"prime trial"
+msgstr ""
+"prime\n"
+"체험 받기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "claim prime trial"
+msgstr "prime 체험 받기"
+
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "comma prime"
 msgstr "comma 프라임"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connect"
+msgstr "연결"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "connect lets you review recent driving footage and bookmark events."
+msgstr "connect에서 최근 주행 영상을 보고 장면을 북마크할 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid ""
+"connect to an\n"
+"unmetered network"
+msgstr ""
+"비종량제\n"
+"네트워크에 연결하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connected"
+msgstr "연결됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "connecting..."
+msgstr "연결 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"decline &\n"
+"uninstall"
+msgstr ""
+"거부하고\n"
+"제거"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "default"
 msgstr "기본값"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "developer"
+msgstr "개발자"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "device"
+msgstr "기기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "device ID"
+msgstr "기기 ID"
+
+#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid "dismiss"
+msgstr "닫기"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "do you want to share video data for training?"
+msgstr "학습용 영상 데이터를 공유할까요?"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "down"
 msgstr "아래"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "download update"
+msgstr "업데이트 다운로드"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "downloading..."
 msgstr "다운로드 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid ""
+"driver\n"
+"camera preview"
+msgstr ""
+"운전자 카메라\n"
+"미리보기"
+
+#: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
+msgid "driver detected"
+msgstr "운전자 인식됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"driver monitoring\n"
+"check"
+msgstr ""
+"운전자 모니터링\n"
+"확인"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "driving"
+msgstr "주행"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
+msgid "driving personality"
+msgstr "주행 성향"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "edit"
+msgstr "수정"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "enable ADB"
+msgstr "ADB 켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "enable SSH"
+msgstr "SSH 켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid ""
+"enable alpha\n"
+"longitudinal"
+msgstr ""
+"알파 가감속\n"
+"켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "enable openpilot"
+msgstr "openpilot 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enable roaming"
+msgstr "로밍 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enable tethering"
+msgstr "테더링 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "enabling alpha longitudinal"
+msgstr "알파 가감속 켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"engaging\n"
+"openpilot"
+msgstr ""
+"openpilot\n"
+"켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "enter APN..."
+msgstr "APN 입력..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "enter GitHub username..."
+msgstr "GitHub 사용자 이름 입력"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "enter a nickname..."
+msgstr "별명 입력..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "enter password..."
+msgstr "비밀번호 입력..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "esim"
+msgstr "eSIM"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "esim error"
+msgstr "eSIM 오류"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "failed to check for update"
 msgstr "업데이트 확인 실패"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "failed to update"
+msgstr "업데이트 실패"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "finalizing update..."
 msgstr "업데이트 마무리 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "finish setup"
+msgstr "설정 마치기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "firehose"
+msgstr "파이어호스"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "firehose mode"
+msgstr "파이어호스 모드"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "for \"{}\""
 msgstr "\"{}\"용"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "forgetting..."
+msgstr "삭제 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "hold QR code to camera"
+msgstr "QR 코드를 카메라에 비추세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+msgid "initial max speed"
+msgstr "시작 최고 속도"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "install now"
+msgstr "지금 설치"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "installing profile"
+msgstr "프로필 설치 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid ""
+"joystick debug\n"
+"mode"
+msgstr ""
+"조이스틱\n"
+"디버그 모드"
+
 #: openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "km/h"
 msgstr "km/h"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+msgid "kph"
+msgstr "km/h"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "lane departure warnings"
+msgstr "차로 이탈 경고"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "lateral maneuver mode"
+msgstr "조향 테스트"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "leave blank for automatic configuration"
@@ -717,46 +1738,467 @@ msgstr "자동 구성을 사용하려면 비워 두세요"
 msgid "left"
 msgstr "왼쪽"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "loading..."
+msgstr "불러오는 중..."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "locationd Temporary Error"
+msgstr "locationd 일시 오류"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "longitudinal maneuver mode"
+msgstr "가감속 테스트"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+#: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
+msgid "looking for driver"
+msgstr "운전자를 찾는 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid ""
+"make sure comma\n"
+"four can see your face"
+msgstr ""
+"comma four가 얼굴을\n"
+"볼 수 있게 하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "manage prime"
+msgstr "prime 관리"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "metered"
 msgstr "종량제"
 
 #: openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/layouts/training_guide.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+#: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "mph"
 msgstr "mph"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "navigation (alpha)"
+msgstr "내비게이션(알파)"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "network"
+msgstr "네트워크"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "network usage"
+msgstr "네트워크 사용"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "never"
 msgstr "없음"
 
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "next"
+msgstr "다음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "nickname"
+msgstr "별명"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "no"
+msgstr "아니요"
+
+#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid "no alerts"
+msgstr "알림 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "no sim"
+msgstr "SIM 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "no, don't upload"
+msgstr "업로드하지 않음"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "not a self-driving car"
+msgstr "자율주행차가 아닙니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "not an LPA code"
+msgstr "LPA 코드가 아닙니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "not connected"
+msgstr "연결 안 됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "not in range"
+msgstr "범위 밖"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "not set"
+msgstr "설정 안 함"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "not subscribed"
+msgstr "가입 안 함"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "now"
 msgstr "지금"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "obtaining IP..."
+msgstr "IP 받는 중..."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "openpilot Canceled"
+msgstr "openpilot 취소됨"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "openpilot Longitudinal Control (Alpha)"
 msgstr "openpilot 롱컨 제어(알파)"
 
+#: openpilot/oniq/ko/event_texts.py
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "openpilot Unavailable"
 msgstr "openpilot 사용 불가"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot adaptive cruise control"
+msgstr "openpilot 어댑티브 크루즈 컨트롤"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot can perform assisted lane changes."
+msgstr "openpilot은 차선 변경을 보조할 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "openpilot can't start"
+msgstr "openpilot을 시작할 수 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot is a driver assistance system."
+msgstr "openpilot은 운전 보조 시스템입니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot is not a self-driving car. You are fully responsible for driving the car."
+msgstr "openpilot은 자율주행차가 아닙니다. 운전 책임은 전적으로 운전자에게 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "openpilot learns to drive by watching humans, like you, drive."
+msgstr "openpilot은 여러분 같은 사람이 운전하는 모습을 보고 운전을 배웁니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "openpilot requires the device to be mounted within 4° left or right and within 5° up or 9° down."
 msgstr "openpilot은 장치를 좌우 4°, 위쪽 5°, 아래쪽 9° 이내로 장착해야 합니다."
 
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "openpilot starting"
+msgstr "openpilot 시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot uses the cabin camera to monitor driver attentiveness."
+msgstr "openpilot은 실내 카메라로 운전자가 주의를 기울이는지 살핍니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "openpilot uses your set speed as a maximum, not a target speed to drive."
+msgstr "openpilot은 설정 속도를 맞춰 달릴 목표가 아니라 최고 속도로 씁니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid "openpilot {} ({}) is ready to install. "
+msgstr "openpilot {}({}) 설치 준비가 끝났습니다. "
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "or go to https://comma.ai/terms"
+msgstr "또는 https://comma.ai/terms 방문"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "pair to connect"
+msgstr "계정 연결"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid ""
+"pair to connect\n"
+"to view"
+msgstr ""
+"보려면 connect와\n"
+"페어링하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "paired"
+msgstr "연결됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "please wait"
+msgstr "잠시 기다려 주세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "please wait..."
+msgstr "잠시 기다려 주세요..."
+
+#: openpilot/oniq/ko/render_check.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "power off"
+msgstr "전원 끄기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "prime"
+msgstr "prime"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "prime adds 24/7 LTE to device and 1 year of cloud storage in connect."
+msgstr "prime은 기기에 상시 LTE와 connect 클라우드 저장 1년을 더합니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "prime also includes commacare extended device warranty."
+msgstr "prime에는 commacare 기기 연장 보증도 들어 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "prime lets you view live video and GPS location remotely in connect."
+msgstr "prime이 있으면 connect에서 실시간 영상과 GPS 위치를 원격으로 볼 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "prime lite"
+msgstr "prime lite"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "read more about openpilot limitations"
+msgstr "openpilot의 한계 자세히 보기"
+
+#: openpilot/oniq/ko/render_check.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "reboot"
+msgstr "재부팅"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "record & upload cabin camera"
+msgstr "실내 카메라 기록·전송"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "record & upload mic audio"
+msgstr "음성 기록·전송"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "regulatory info"
+msgstr "인증 정보"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "relaxed"
+msgstr "여유롭게"
+
+#: openpilot/oniq/ko/render_check.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "reset"
+msgstr "초기화"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "reset calibration"
+msgstr "보정 초기화"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid ""
+"review\n"
+"training guide"
+msgstr ""
+"사용 안내\n"
+"다시 보기"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "right"
 msgstr "오른쪽"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "scan QR code"
+msgstr "QR 코드 스캔"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "scan QR code or visit connect.comma.ai"
+msgstr "QR 코드를 스캔하거나 connect.comma.ai에 접속하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "scan to claim trial"
+msgstr "스캔해서 체험 받기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid ""
+"scan to manage\n"
+"prime status"
+msgstr ""
+"스캔해서\n"
+"prime 상태 관리"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid ""
+"scan to open\n"
+"device prime settings"
+msgstr ""
+"스캔해서 기기의\n"
+"prime 설정 열기"
+
+#: openpilot/selfdrive/ui/mici/widgets/dialog.py
+msgid "scroll for details"
+msgstr "밀어서 자세히 보기"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "scroll to continue"
+msgstr "밀어서 계속"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "searching for networks"
+msgstr "네트워크 검색 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "serial"
+msgstr "일련번호"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "sim"
+msgstr "SIM"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "sim (...{})"
+msgstr "SIM (...{})"
+
+#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid ""
+"slide to\n"
+"uninstall"
+msgstr ""
+"밀어서\n"
+"제거"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid ""
+"slide to\n"
+"{}"
+msgstr ""
+"밀어서\n"
+"{}"
+
+#: openpilot/oniq/ko/render_check.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "slide to delete"
+msgstr "밀어서 삭제"
+
+#: openpilot/oniq/ko/render_check.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "slide to forget"
+msgstr "밀어서 삭제"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "software"
+msgstr "소프트웨어"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "ssh keys"
+msgstr "SSH 키"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "standard"
+msgstr "표준"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "start the car"
+msgstr "시동을 켜면"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "starting"
+msgstr "시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "starting..."
+msgstr "시작 중..."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "status"
+msgstr "상태"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "swipe for QR code"
+msgstr "밀어서 QR 코드 보기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
+msgid "switch"
+msgstr "전환"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "system booting"
+msgstr "시스템 부팅 중"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "take control"
+msgstr "직접 운전하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "target branch"
+msgstr "대상 브랜치"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid ""
+"terms &\n"
+"conditions"
+msgstr ""
+"이용\n"
+"약관"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "tethering"
+msgstr "테더링 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "tethering password"
+msgstr "테더링 비밀번호"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "to use openpilot"
+msgstr "openpilot을 쓸 수 있습니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid ""
+"try prime for\n"
+"30 days"
+msgstr ""
+"prime 30일\n"
+"무료 체험"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "turn exceeds limit"
+msgstr "조향 한계 초과"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+msgid "ui debug mode"
+msgstr "화면 디버그"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "uninstall"
+msgstr "제거"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "uninstall openpilot"
+msgstr "openpilot 제거"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
 msgid "unmetered"
 msgstr "비종량제"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "unsupported"
+msgstr "지원 안 됨"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "up"
 msgstr "위"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "up to date"
+msgstr "최신 버전"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "up to date, last checked never"
@@ -769,6 +2211,55 @@ msgstr "최신입니다. 마지막 확인: {}"
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "update available"
 msgstr "업데이트 가능"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid ""
+"updater failed\n"
+"to respond"
+msgstr ""
+"업데이트 서비스\n"
+"응답 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid ""
+"upgrade\n"
+"to prime"
+msgstr ""
+"prime\n"
+"가입"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
+msgid "upgrade to prime"
+msgstr "prime 가입"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "uploaded segments:"
+msgstr "올린 구간:"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "use metric units"
+msgstr "미터법 사용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/software.py
+msgid "version"
+msgstr "버전"
+
+#: openpilot/selfdrive/ui/mici/layouts/onboarding.py
+msgid "welcome to openpilot"
+msgstr "openpilot에 오신 것을 환영합니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
+msgid "wi-fi"
+msgstr "Wi‑Fi"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/wifi_ui.py
+msgid "wrong password"
+msgstr "비밀번호 오류"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "yes"
+msgstr "예"
 
 #: openpilot/selfdrive/ui/layouts/home.py
 msgid "{} ALERT"
@@ -784,6 +2275,10 @@ msgstr[0] "{}일 전"
 msgid "{} hour ago"
 msgid_plural "{} hours ago"
 msgstr[0] "{}시간 전"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "{} min / {}"
+msgstr "{}분 / {}"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "{} minute ago"

@@ -275,7 +275,7 @@ class NotificationItem(Widget):
         icon = gui_app.texture("icons_mici/setup/small_slider/slider_arrow.png", 64, 56, flip_x=True) if card.get("icon") == "arrow" else None
         scroller._scroller.add_widget(GreyBigButton(card["title"], card["text"], icon))
       elif card["button"] == "dismiss":
-        button = BigPillButton("dismiss")
+        button = BigPillButton(tr("dismiss"))
         button.set_click_callback(dismiss)
         scroller._scroller.add_widget(button)
       else:
@@ -355,7 +355,7 @@ class MiciOffroadAlerts(NavScroller):
 
   def _confirm_uninstall(self):
     icon = gui_app.texture("icons_mici/settings/device/uninstall.png", 64, 64)
-    gui_app.push_widget(BigConfirmationDialog("slide to\nuninstall", icon, lambda: self.params.put_bool("DoUninstall", True, block=True),
+    gui_app.push_widget(BigConfirmationDialog(tr("slide to\nuninstall"), icon, lambda: self.params.put_bool("DoUninstall", True, block=True),
                                               exit_on_confirm=False))
 
   def _params_worker(self):
@@ -380,8 +380,8 @@ class MiciOffroadAlerts(NavScroller):
       if update_available:
         # format: "version / branch / commit / date"
         parts = (pending_params["UpdaterNewDescription"] or "").split(" / ")
-        version = f"openpilot {parts[0]} ({parts[3]}) is ready to install. " if len(parts) > 3 else ""
-        update_alert_data.text = f"Update available. {version}Tap to update. Read the release notes at blog.comma.ai."
+        version = tr("openpilot {} ({}) is ready to install. ").format(parts[0], parts[3]) if len(parts) > 3 else ""
+        update_alert_data.text = tr("Update available. {}Tap to update. Read the release notes at blog.comma.ai.").format(version)
         update_alert_data.visible = True
         active_count += 1
       else:
