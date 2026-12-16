@@ -608,7 +608,7 @@ static uint32_t hyundai_canfd_ts_mdps_last = 0U;
 // last RX of the driver's cruise buttons (0x1CF or 0x1AA, 50 Hz) and the camera's own SCC state (LONG + CAMERA_SCC)
 static bool hyundai_canfd_button_seen = false;
 static uint32_t hyundai_canfd_ts_button_last = 0U;
-static bool hyundai_canfd_stock_cruise_prev = false;
+static bool hyundai_canfd_stock_cruise_seen = false;  // first camera SCC_CONTROL since init handled
 
 static bool hyundai_canfd_rx_fresh(bool seen, uint32_t ts_last) {
   return seen && (get_ts_elapsed(microsecond_timer_get(), ts_last) <= HYUNDAI_CANFD_LAT_RX_TIMEOUT);
@@ -805,17 +805,19 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       bool cruise_engaged = (cruise_status == 1) || (cruise_status == 2);
       hyundai_common_cruise_state_check(cruise_engaged);
     }
-    // LONG on the camera-SCC harness: the camera's own SCC_CONTROL (RX here, never the host's) starting to cruise
-    // (ACCMode 1 enabled, 2 gas override) is a driver engagement, like upstream's non-LONG rule. This lets the
-    // host take over a stock cruise after an openpilot restart (carstate._update_stock_adopt) without a new
-    // SET/RES press. Only the rising edge grants; brake, cancel and stale RX still clear controls_allowed.
-    if ((addr == 0x1a0) && hyundai_longitudinal && hyundai_camera_scc) {
+    // LONG on the camera-SCC harness: an openpilot restart re-inits this mode while the camera's own SCC may be
+    // cruising on the driver's earlier SET (carstate._update_stock_adopt hands it over without a new SET/RES). Only
+    // the first camera SCC_CONTROL after init (RX here, never the host's) can grant, and only with MAIN on and
+    // ACCMode 1 enabled or 2 gas override, the same test as the host's hand-over. Later camera state changes grant
+    // nothing: with openpilot longitudinal the camera's ACCMode is not a driver action (the 2026-12-13 drive shows it
+    // going to 1 while the driver had MAIN off). Brake, cancel and stale RX still clear controls_allowed.
+    if ((addr == 0x1a0) && hyundai_longitudinal && hyundai_camera_scc && !hyundai_canfd_stock_cruise_seen) {
       const int stock_mode = (GET_BYTE(to_push, 8) >> 4) & 0x7U;
-      const bool stock_cruise = (stock_mode == 1) || (stock_mode == 2);
-      if (stock_cruise && !hyundai_canfd_stock_cruise_prev) {
+      const bool stock_main = ((GET_BYTE(to_push, 8) >> 2) & 0x1U) != 0U;
+      if (stock_main && ((stock_mode == 1) || (stock_mode == 2))) {
         controls_allowed = true;
       }
-      hyundai_canfd_stock_cruise_prev = stock_cruise;
+      hyundai_canfd_stock_cruise_seen = true;
     }
   }
 
@@ -1145,7 +1147,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_canfd_ts_mdps_last = 0U;
   hyundai_canfd_button_seen = false;
   hyundai_canfd_ts_button_last = 0U;
-  hyundai_canfd_stock_cruise_prev = false;
+  hyundai_canfd_stock_cruise_seen = false;
 
   for (int i = 0; canfd_tx_states[i].addr > 0; i++) {
     canfd_tx_states[i].timeout_us = (uint32_t)(1000000.0 / canfd_tx_states[i].hz) + 20000U;

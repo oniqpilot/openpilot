@@ -94,13 +94,15 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     return msg
 
   def _steer(self, deg, rx=True, **kwargs):
-    # both 100 Hz inputs keep arriving between commands, as on the car. This harness never pops the camera-SCC
-    # queue, so a test sends at most six accepted frames (test_hyundai_canfd_bfwd_trim.py covers the queue).
+    # both 100 Hz inputs and the camera's own LFA_ALT keep arriving between commands, as on the car; the camera
+    # frame pops the camera-SCC replacement queue (test_hyundai_canfd_bfwd_trim.py covers the queue itself)
     self._tick()
     if rx:
       self._speed(self.speed_ms, frames=1)
       self._measured(self.meas_deg, frames=1)
-    return self._tx(self._lfa_alt(deg, **kwargs))
+    ok = self._tx(self._lfa_alt(deg, **kwargs))
+    self.safety.safety_fwd_hook(2, 0xCB)
+    return ok
 
   def _scc(self, accel, acc_mode=1, bus=0):
     values = {"aReqRaw": accel, "aReqValue": accel, "ACCMode": acc_mode, "MainMode_ACC": 1}
@@ -302,20 +304,38 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
     self._rx(self._scc(0, acc_mode=1, bus=2))
     self.assertTrue(self.safety.get_controls_allowed())
     self.assertTrue(self._tx(self._scc(-0.5)))
-    # only the rising edge grants: after a brake the still-cruising state does not re-engage
+    # only that first frame grants: after a brake, a still-cruising or newly cruising camera grants nothing
     self.safety.set_controls_allowed(False)
-    self._rx(self._scc(0, acc_mode=2, bus=2))
-    self.assertFalse(self.safety.get_controls_allowed())
-    # the camera leaving cruise does not clear controls (the host's SCC replaces it), a new cruise start grants again
+    for mode in (2, 0, 1, 2):
+      self._rx(self._scc(0, acc_mode=mode, bus=2))
+      self.assertFalse(self.safety.get_controls_allowed())
+    # the camera leaving cruise does not clear controls (the host's SCC replaces it)
     self.safety.set_controls_allowed(True)
     self._rx(self._scc(0, acc_mode=0, bus=2))
-    self.assertTrue(self.safety.get_controls_allowed())
-    self.safety.set_controls_allowed(False)
-    self._rx(self._scc(0, acc_mode=1, bus=2))
     self.assertTrue(self.safety.get_controls_allowed())
     # the host's own SCC_CONTROL never grants
     self.safety.set_controls_allowed(False)
     self.assertFalse(self._tx(self._scc(0.5, acc_mode=1)))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_stock_cruise_override_after_restart(self):
+    self._rx(self._scc(0, acc_mode=2, bus=2))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_camera_cruise_after_start_grants_nothing(self):
+    # a normal start: the camera is not cruising when first seen. A later camera ACCMode 1 is no driver action with
+    # openpilot longitudinal (2026-12-13: it went to 1 while the driver had MAIN off) and must not grant.
+    self._rx(self._scc(0, acc_mode=0, bus=2))
+    for mode in (1, 2, 0, 1):
+      self._rx(self._scc(0, acc_mode=mode, bus=2))
+      self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self._tx(self._scc(-0.5)))
+
+  def test_stock_cruise_needs_main_on(self):
+    msg = self.packer.make_can_msg_panda("SCC_CONTROL", 2, {"ACCMode": 1, "MainMode_ACC": 0})
+    self._rx(msg)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._scc(0, acc_mode=1, bus=2))
     self.assertFalse(self.safety.get_controls_allowed())
 
 
