@@ -35,7 +35,7 @@ git worktree add .worktrees/<name> <branch>           # feature/s-base for the s
 cd .worktrees/<name>
 git -c submodule.opendbc.url="$(git config -f .gitmodules submodule.opendbc.url)" \
     submodule update --init --depth 1 --jobs 6        # fork: in a shared repo .git/config may still hold the commaai URL
-git -C opendbc_repo fetch --deepen 10 origin            # fork: its commits on top of v1.0's 66b40028 (count in pins.tsv)
+git -C opendbc_repo fetch --deepen 11 origin            # fork: its commits on top of v1.0's 66b40028 (count in pins.tsv)
 uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
 .venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
 source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models

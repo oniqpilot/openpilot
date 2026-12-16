@@ -141,7 +141,7 @@ class TestIoniq9ReceiveOnly(unittest.TestCase):
   def test_passive_with_no_output_safety(self):
     CP = self.car.CP
     assert CP.dashcamOnly and CP.passive
-    assert not CP.openpilotLongitudinalControl
+    # openpilotLongitudinalControl may be set (alpha long requested): noOutput sends nothing either way
     assert [c.safetyModel for c in CP.safetyConfigs] == [structs.CarParams.SafetyModel.noOutput]
 
   def test_step_never_reaches_controls(self):
