@@ -263,6 +263,42 @@ def _offroad_alerts() -> list:
   return cards + [dialog._slider for dialog in pushed]
 
 
+def _onroad() -> list:
+  """The driving view's notice beside the side panel, in each of its three states, and the navigation panel waiting
+  for a route (its status lines, since no map frames come on a PC)."""
+  from openpilot.cereal import log
+  from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+  from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+  from openpilot.selfdrive.ui.mici.onroad.navigation import PANEL_WIDTH, NavigationPanel
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.widgets import Widget
+
+  class Region(Widget):
+    """A fixed-size piece of a screen, drawn by the screen's own code."""
+    def __init__(self, width: float, draw: Callable):
+      super().__init__()
+      self._draw = draw
+      self.set_rect(rl.Rectangle(0, 0, width, HEIGHT))
+
+    def _render(self, rect):
+      self._draw(rect)
+
+  cards: list = []
+  saved = ui_state.panda_type, ui_state.ignition, ui_state.started
+  try:
+    for panda, ignition in ((log.PandaState.PandaType.unknown, False), (log.PandaState.PandaType.tres, True),
+                            (log.PandaState.PandaType.tres, False)):
+      view = AugmentedRoadView()
+      ui_state.panda_type, ui_state.ignition, ui_state.started = panda, ignition, False
+      AugmentedRoadView._update_state(view)
+      cards.append(Region(WIDTH - SIDE_PANEL_WIDTH, view._render_offroad_text))
+  finally:
+    ui_state.panda_type, ui_state.ignition, ui_state.started = saved
+  panel = NavigationPanel()
+  cards.append(Region(PANEL_WIDTH, panel._render))
+  return cards
+
+
 SCREENS: dict[str, Callable[[], list]] = {
   "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
@@ -276,6 +312,7 @@ SCREENS: dict[str, Callable[[], list]] = {
   "confirmations": _confirmations,
   "onboarding": _onboarding,
   "offroad-alerts": _offroad_alerts,
+  "onroad": _onroad,
 }
 
 

@@ -386,6 +386,10 @@ msgstr "Wi‑Fi 네트워크 \"{}\"를 삭제하시겠습니까?"
 msgid "GOOD"
 msgstr "양호"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "GPS fix"
+msgstr "GPS 수신"
+
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Go to https://connect.comma.ai on your phone"
 msgstr "휴대폰에서 https://connect.comma.ai 에 접속하세요"
@@ -469,6 +473,10 @@ msgstr "최대"
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid "MPH"
 msgstr "mph"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Map frames"
+msgstr "지도 화면"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid ""
@@ -714,6 +722,10 @@ msgstr "학습 가이드 검토"
 msgid "Review the rules, features, and limitations of openpilot"
 msgstr "openpilot의 규칙, 기능 및 제한을 검토"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Route"
+msgstr "경로"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Run lateral maneuvers for testing steering control."
 msgstr "조향 제어를 시험하는 조향 동작을 실행합니다."
@@ -890,6 +902,10 @@ msgstr "보기"
 msgid "WARNING: alpha longitudinal control may disable Automatic Emergency Braking (AEB)"
 msgstr "경고: 알파 가감속 제어를 켜면 자동 긴급 제동(AEB)이 꺼질 수 있습니다"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "Waiting for route"
+msgstr "경로 기다리는 중"
+
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "Waiting to start"
 msgstr "시작 대기 중"
@@ -1005,6 +1021,10 @@ msgid ""
 msgstr ""
 "차선\n"
 "변경"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "check alerts"
+msgstr "알림을 확인하세요"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "check for update"
@@ -1334,6 +1354,10 @@ msgstr "다음"
 msgid "nickname"
 msgstr "별명"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "no"
+msgstr "아니요"
+
 #: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
 msgid "no alerts"
 msgstr "알림 없음"
@@ -1394,6 +1418,10 @@ msgstr "openpilot 어댑티브 크루즈 컨트롤"
 msgid "openpilot can perform assisted lane changes."
 msgstr "openpilot은 차선 변경을 보조할 수 있습니다."
 
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "openpilot can't start"
+msgstr "openpilot을 시작할 수 없음"
+
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "openpilot is a driver assistance system."
 msgstr "openpilot은 운전 보조 시스템입니다."
@@ -1409,6 +1437,10 @@ msgstr "openpilot은 여러분 같은 사람이 운전하는 모습을 보고 �
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "openpilot requires the device to be mounted within 4° left or right and within 5° up or 9° down."
 msgstr "openpilot은 장치를 좌우 4°, 위쪽 5°, 아래쪽 9° 이내로 장착해야 합니다."
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "openpilot starting"
+msgstr "openpilot 시작 중"
 
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "openpilot uses the cabin camera to monitor driver attentiveness."
@@ -1600,6 +1632,10 @@ msgstr "SSH 키"
 msgid "standard"
 msgstr "표준"
 
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "start the car"
+msgstr "시동을 켜면"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py
 msgid "starting"
 msgstr "시작 중"
@@ -1620,6 +1656,10 @@ msgstr "밀어서 QR 코드 보기"
 msgid "switch"
 msgstr "전환"
 
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "system booting"
+msgstr "시스템 부팅 중"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "target branch"
 msgstr "대상 브랜치"
@@ -1639,6 +1679,10 @@ msgstr "테더링 중"
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "tethering password"
 msgstr "테더링 비밀번호"
+
+#: openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py
+msgid "to use openpilot"
+msgstr "openpilot을 쓸 수 있습니다"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid ""
@@ -1733,6 +1777,10 @@ msgstr "Wi‑Fi"
 msgid "wrong password"
 msgstr "비밀번호 오류"
 
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "yes"
+msgstr "예"
+
 #: openpilot/selfdrive/ui/layouts/home.py
 msgid "{} ALERT"
 msgid_plural "{} ALERTS"
@@ -1747,6 +1795,10 @@ msgstr[0] "{}일 전"
 msgid "{} hour ago"
 msgid_plural "{} hours ago"
 msgstr[0] "{}시간 전"
+
+#: openpilot/selfdrive/ui/mici/onroad/navigation.py
+msgid "{} min / {}"
+msgstr "{}분 / {}"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "{} minute ago"

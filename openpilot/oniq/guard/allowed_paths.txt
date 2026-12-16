@@ -12,3 +12,5 @@ openpilot/selfdrive/ui/mici/widgets/dialog.py   # 0.2 Korean: wrap "scroll for d
 openpilot/selfdrive/ui/mici/layouts/onboarding.py   # 0.2 Korean: wrap the training guide and terms strings in tr()
 openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py   # 0.2 Korean: wrap "dismiss", the uninstall slider and the update-available text in tr()
 openpilot/selfdrive/ui/mici/widgets/qr.py   # 0.2 Korean: wrap "QR Code Error" in tr()
+openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # 0.2 Korean: wrap the driving view's offroad notice in tr()
+openpilot/selfdrive/ui/mici/onroad/navigation.py   # 0.2 Korean: wrap the navigation panel's status and ETA text in tr()
