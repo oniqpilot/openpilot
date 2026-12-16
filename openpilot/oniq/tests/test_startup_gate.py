@@ -79,12 +79,18 @@ def _first_device_state(mocker) -> tuple[bool, dict[str, bool] | None]:
   mocker.patch.object(hardwared.cloudlog, "event", side_effect=event)
   # stock applies the registration gate only off PC; run as the device does (create=True: our hardwared no longer has PC)
   mocker.patch.object(hardwared, "PC", False, create=True)
+  # never touch this machine's devices: no live USB state (an attached Chestnut would be flashed), no flash, no power changes
+  mocker.patch.object(hardwared, "get_usb_state", return_value=[])
+  flash = mocker.patch.object(hardwared.Chestnut, "flash")
+  mocker.patch.object(hardwared.HARDWARE, "initialize_hardware")
+  mocker.patch.object(hardwared.HARDWARE, "set_power_save")
   hardwared.prev_offroad_states.clear()
   try:
     hardwared.hardware_thread(SimpleNamespace(is_set=lambda: False), SimpleNamespace(get_nowait=_empty))
   except _Stop:
     pass
   assert len(sent) == 1
+  assert not flash.called
   return sent[0], (blocked[-1] if blocked else None)
 
 
