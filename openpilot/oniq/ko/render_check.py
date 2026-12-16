@@ -153,7 +153,27 @@ def expand(cards: list) -> list[tuple[str, object]]:
     dialog = description_dialog(card)
     if dialog is not None:
       out.extend((f"{i}/description", c) for c in scroller_cards(dialog))
+    slider = confirm_slider(card)
+    if slider is not None:
+      out.append((f"{i}/confirm", slider))
   return out
+
+
+def confirm_slider(widget):
+  """The slide-to-confirm a round confirm button opens (its title shows only there). The button's click only pushes the
+  dialog; the action runs on the slide, which never happens here."""
+  from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton, BigConfirmationDialog
+  from openpilot.system.ui.lib.application import gui_app
+  if not isinstance(widget, BigConfirmationCircleButton):
+    return None
+  pushed: list = []
+  original = gui_app.push_widget
+  gui_app.push_widget = pushed.append
+  try:
+    widget._click_callback()
+  finally:
+    gui_app.push_widget = original
+  return pushed[0]._slider if pushed and isinstance(pushed[0], BigConfirmationDialog) else None
 
 
 def _layout(module: str, cls: str) -> Callable[[], list]:
@@ -333,6 +353,56 @@ def _alerts() -> list:
   return cards
 
 
+def _hud() -> list:
+  """The driving view's top-left box: the max speed, and the driving personality after it changes (each personality),
+  drawn by the HUD's own code over the camera area as if engaged."""
+  from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
+  from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+  from openpilot.selfdrive.ui.ui_state import UIStatus
+  from openpilot.system.ui.widgets import Widget
+
+  class Engaged:
+    def weight(self, status) -> float:
+      return float(status == UIStatus.ENGAGED)
+
+  class Hud(Widget):
+    def __init__(self, personality: str | None):
+      super().__init__()
+      self._hud = HudRenderer()
+      self._hud._status = Engaged()
+      self._hud.is_cruise_set, self._hud.set_speed = True, 100.0
+      self._hud._personality, self._hud._show_personality = personality or "", personality is not None
+      self.set_rect(rl.Rectangle(0, 0, WIDTH - SIDE_PANEL_WIDTH, HEIGHT))
+
+    def _render(self, rect):
+      self._hud._set_speed_changed_time = rl.get_time() - 0.1
+      self._hud._draw_set_speed(rect)
+
+  return [Hud(None)] + [Hud(personality) for personality in ("aggressive", "standard", "relaxed")]
+
+
+def _dialogs() -> list:
+  """The alpha longitudinal warning, the alerts screen with no alerts, and the cabin camera check before a frame comes."""
+  from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
+  from openpilot.selfdrive.ui.mici.layouts.settings.developer import AlphaLongConfirmPage
+  from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import BaseCabinCameraDialog
+  from openpilot.system.ui.widgets import Widget
+
+  class Whole(Widget):
+    """A whole-screen widget drawn by its own code."""
+    def __init__(self, draw: Callable):
+      super().__init__()
+      self._draw = draw
+      self.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
+
+    def _render(self, rect):
+      self._draw(rect)
+
+  alerts = MiciOffroadAlerts()
+  camera = BaseCabinCameraDialog()
+  return [*scroller_cards(AlphaLongConfirmPage(lambda: None)), Whole(alerts._empty_label.render), Whole(camera._render)]
+
+
 SCREENS: dict[str, Callable[[], list]] = {
   "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
@@ -348,6 +418,8 @@ SCREENS: dict[str, Callable[[], list]] = {
   "offroad-alerts": _offroad_alerts,
   "onroad": _onroad,
   "alerts": _alerts,
+  "hud": _hud,
+  "dialogs": _dialogs,
 }
 
 
