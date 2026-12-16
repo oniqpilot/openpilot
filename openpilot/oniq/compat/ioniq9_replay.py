@@ -342,54 +342,53 @@ def fingerprint_from(records):
 RADAR_PENDING = 4  # stock RadarData snapshots a fork liveTracks frame may still pair with
 
 
-class RadarPairer:
-  """Pairs fork liveTracks frames with stock RadarData snapshots by KEY fields, so that the other fields are compared
-  under a pairing they did not choose (as vEgoRaw aligns carState). In order and one to one: a snapshot pairs at most
-  once and the snapshots before it are dropped (the fork skipped them). The oldest pending snapshot with the fork's
-  slot set and equal key fields is taken."""
-
-  def __init__(self, key_fields):
-    self.key_fields = key_fields
-    self.pending = []
-
-  def push(self, snap):
-    self.pending = (self.pending + [snap])[-RADAR_PENDING:]
-
-  def pair(self, fork_front):
-    for i, snap in enumerate(self.pending):
-      if set(snap) == set(fork_front) and all(equal(snap[k][f], fork_front[k][f]) for k in snap for f in self.key_fields):
-        self.pending = self.pending[i + 1:]
-        return snap
-    return None
-
-
 class RadarCompare:
-  """dRel is compared under the pairing by (yRel, vRel); yRel and vRel under the pairing by dRel. A fork frame that no
-  pending snapshot matches on the key (other slot set, or a key field that differs) is counted unpaired for that key."""
-  PASSES = ((('dRel',), ('yRel', 'vRel')), (('yRel', 'vRel'), ('dRel',)))
+  """Pairs each fork liveTracks frame with ONE stock RadarData snapshot, in order and one to one, and compares the
+  slot set and every field of the slots both have.
+
+  The pair is the oldest pending snapshot that agrees with the fork frame on one KEY: dRel of every common slot, or
+  (yRel, vRel) of every common slot. Frames with no slot in common agree only when both are empty (route 12/13: stock
+  queued empty snapshots the fork skipped, and a full fork frame must not pair with them). A field can only differ
+  under a pair the other key chose, so no field picks the snapshot it is scored against (as vEgoRaw aligns carState),
+  and one decode difference in a key field neither skips the frame nor leaves its snapshot behind to shift later
+  frames. The slot set is compared, never a key.
+
+  Consumption: the paired snapshot and the ones before it go (the fork skipped those). A fork frame no snapshot agrees
+  with on either key is counted unpaired and takes the oldest pending snapshot with it: the fork publishes after stock
+  on the same trigger (0x3C4), so its own snapshot is pending and no later fork frame can belong to an older one."""
+  KEYS = {'dRel': ('dRel',), 'yRel+vRel': ('yRel', 'vRel')}
+  FIELDS = ('dRel', 'yRel', 'vRel')
 
   def __init__(self):
     self.stats = Stats()
     self.frames = Counter()
-    self.pairers = [(RadarPairer(key), compared) for key, compared in self.PASSES]
+    self.pending = []
 
   def stock(self, snap):
-    for pairer, _ in self.pairers:
-      pairer.push(snap)
+    self.pending = (self.pending + [snap])[-RADAR_PENDING:]
+
+  def _agrees(self, snap, fork_front):
+    common = set(snap) & set(fork_front)
+    if not common and (snap or fork_front):
+      return []
+    return [label for label, key in self.KEYS.items()
+            if all(equal(snap[s][f], fork_front[s][f]) for s in common for f in key)]
 
   def fork(self, fork_front, frame=None):
     self.frames['fork'] += 1
-    for pairer, compared in self.pairers:
-      label = '+'.join(pairer.key_fields)
-      snap = pairer.pair(fork_front)
-      if snap is None:
-        self.frames['unpaired_by_' + label] += 1
-        continue
-      self.frames['paired_by_' + label] += 1
-      for slot in sorted(fork_front):
-        for f in compared:
-          sv, fv = snap[slot][f], fork_front[slot][f]
-          self.stats.add(f, equal(sv, fv), sv, fv, frame)
+    agreeing = ((i, snap, keys) for i, snap in enumerate(self.pending) if (keys := self._agrees(snap, fork_front)))
+    i, snap, keys = next(agreeing, (None, None, None))
+    if snap is None:
+      self.frames['unpaired'] += 1
+      self.pending = self.pending[1:]
+      return
+    self.pending = self.pending[i + 1:]
+    self.frames['paired_by_' + ('both' if len(keys) == 2 else keys[0] + '_only')] += 1
+    self.stats.add('front slot set', set(snap) == set(fork_front), sorted(snap), sorted(fork_front), frame)
+    for slot in sorted(set(snap) & set(fork_front)):
+      for f in self.FIELDS:
+        sv, fv = snap[slot][f], fork_front[slot][f]
+        self.stats.add(f, equal(sv, fv), sv, fv, frame)
 
 
 def compare_route(segment_records, CI, RI, BD):

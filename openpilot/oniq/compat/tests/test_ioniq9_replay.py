@@ -162,16 +162,15 @@ class TestCompareRoute(unittest.TestCase):
   def test_radar_pairing(self):
     frames, fields = self.report['radar']['frames'], self.report['radar']['fields']
     assert frames['fork'] == frames['stock_published'] == STEPS // 5
-    # the fork frame with one dRel off by 1 m: no dRel-keyed pair (its yRel / vRel go uncompared), a dRel mismatch under
-    # the (yRel, vRel) pairing
-    assert (frames['paired_by_dRel'], frames['unpaired_by_dRel']) == (STEPS // 5 - 1, 1)
-    assert (frames['paired_by_yRel+vRel'], frames.get('unpaired_by_yRel+vRel', 0)) == (STEPS // 5, 0)
+    # the fork frame with one dRel off by 1 m pairs by (yRel, vRel) alone and shows as one dRel mismatch
+    assert (frames['paired_by_both'], frames['paired_by_yRel+vRel_only']) == (STEPS // 5 - 1, 1)
+    assert 'unpaired' not in frames and 'paired_by_dRel_only' not in frames
     assert fields['dRel']['mismatch'] == 1 and fields['dRel']['frames'] == 2 * STEPS // 5  # two tracks per frame
-    assert fields['yRel']['mismatch'] == fields['vRel']['mismatch'] == 0
+    assert fields['yRel']['mismatch'] == fields['vRel']['mismatch'] == fields['front slot set']['mismatch'] == 0
 
 
-def snap(*d_rel, y_rel=0.5, v_rel=-1.0):
-  return {slot: {'dRel': d, 'yRel': y_rel, 'vRel': v_rel} for slot, d in enumerate(d_rel)}
+def snap(*d_rel, y_rel=0.5, v_rel=-1.0, slots=None):
+  return {slot: {'dRel': d, 'yRel': y_rel, 'vRel': v_rel} for slot, d in zip(slots or range(len(d_rel)), d_rel, strict=True)}
 
 
 class TestRadarCompare(unittest.TestCase):
@@ -183,6 +182,56 @@ class TestRadarCompare(unittest.TestCase):
       rc.fork(snap(20.0))
     d_rel = rc.stats.table()['dRel']
     assert (d_rel['frames'], d_rel['mismatch'], d_rel['max_abs_diff']) == (10, 5, 1.0)
+    assert rc.frames['paired_by_both'] == rc.frames['paired_by_yRel+vRel_only'] == 5
+
+  def test_the_oldest_agreeing_snapshot_wins(self):
+    # a newer snapshot agreeing on both keys does not beat an older one agreeing on (yRel, vRel)
+    rc = RadarCompare()
+    rc.stock(snap(21.0))
+    rc.stock(snap(20.0))
+    rc.fork(snap(20.0))
+    assert rc.stats.table()['dRel']['mismatch'] == 1 and rc.frames['paired_by_yRel+vRel_only'] == 1
+
+  def test_a_key_difference_does_not_shift_later_frames(self):
+    # review r2: one track at 20..23 m, yRel off on the first fork frame only. That frame pairs by dRel (its yRel shows
+    # as one mismatch) and every later distance meets its own snapshot.
+    rc = RadarCompare()
+    for i, d in enumerate((20.0, 21.0, 22.0, 23.0)):
+      rc.stock(snap(d))
+      rc.fork(snap(d, y_rel=0.5 + (i == 0)))
+    table = rc.stats.table()
+    assert (table['dRel']['frames'], table['dRel']['mismatch'], table['yRel']['mismatch']) == (4, 0, 1)
+    assert (rc.frames['paired_by_dRel_only'], rc.frames['paired_by_both']) == (1, 3)
+
+  def test_a_frame_differing_in_both_keys_takes_the_oldest_snapshot(self):
+    # unpaired, but its snapshot goes with it: the next frame does not meet that older snapshot
+    rc = RadarCompare()
+    rc.stock(snap(20.0))
+    rc.fork(snap(25.0, y_rel=3.0))
+    rc.stock(snap(21.0))
+    rc.fork(snap(21.0))
+    assert rc.frames['unpaired'] == 1 and rc.frames['paired_by_both'] == 1
+    assert rc.stats.table()['dRel']['mismatch'] == 0
+
+  def test_skipped_snapshots_go(self):
+    # the fork skipped the first snapshot (it agrees on neither key): pairing the second drops it, so it cannot meet a
+    # later frame it happens to agree with on (yRel, vRel)
+    rc = RadarCompare()
+    rc.stock(snap(20.0))
+    rc.stock(snap(21.0, y_rel=1.5))
+    rc.fork(snap(21.0, y_rel=1.5))
+    rc.stock(snap(22.0))
+    rc.fork(snap(22.0))
+    assert rc.frames['paired_by_both'] == 2 and rc.stats.table()['dRel']['mismatch'] == 0
+
+  def test_pending_window(self):
+    # only the last RADAR_PENDING snapshots wait: an older one that agrees is gone
+    rc = RadarCompare()
+    rc.stock(snap(20.0))
+    for i in range(R.RADAR_PENDING):
+      rc.stock(snap(30.0 + i, y_rel=3.0))
+    rc.fork(snap(20.0))
+    assert rc.frames['unpaired'] == 1 and 'paired_by_both' not in rc.frames
 
   def test_a_snapshot_pairs_once(self):
     # one stock snapshot, two fork frames that match it: the second has nothing left to pair with
@@ -190,7 +239,7 @@ class TestRadarCompare(unittest.TestCase):
     rc.stock(snap(20.0))
     rc.fork(snap(20.0))
     rc.fork(snap(20.0))
-    assert rc.frames['paired_by_dRel'] == rc.frames['unpaired_by_dRel'] == 1
+    assert rc.frames['paired_by_both'] == rc.frames['unpaired'] == 1
     assert rc.stats.table()['dRel']['frames'] == 1
 
   def test_late_fork_pairs_in_order(self):
@@ -201,13 +250,41 @@ class TestRadarCompare(unittest.TestCase):
     for d in (20.0, 21.0):
       rc.fork(snap(d))
     assert rc.stats.table()['dRel']['mismatch'] == 0
-    assert rc.frames['paired_by_dRel'] == rc.frames['paired_by_yRel+vRel'] == 2
+    assert rc.frames['paired_by_both'] == 2
 
-  def test_other_slot_set_is_unpaired(self):
+  def test_other_slot_set_is_compared(self):
+    # review r2: stock slots 0 and 1, fork slot 0 only. The missing slot shows in the slot-set row, slot 0 is compared.
     rc = RadarCompare()
     rc.stock(snap(20.0, 30.0))
     rc.fork(snap(20.0))
-    assert rc.frames['unpaired_by_dRel'] == rc.frames['unpaired_by_yRel+vRel'] == 1
+    table = rc.stats.table()
+    assert (table['front slot set']['mismatch'], table['front slot set']['fork_values']) == (1, ['[0]'])
+    assert (table['dRel']['frames'], table['dRel']['mismatch']) == (1, 0)
+    assert rc.frames['paired_by_both'] == 1
+
+  def test_an_empty_snapshot_agrees_only_with_an_empty_frame(self):
+    # route 12/13: stock queued empty snapshots the fork skipped. A full fork frame passes them (no common slot
+    # is no agreement), an empty one pairs with one.
+    rc = RadarCompare()
+    rc.stock({})
+    rc.stock({})
+    rc.stock(snap(20.0))
+    rc.fork(snap(20.0))
+    assert rc.frames['paired_by_both'] == 1 and rc.stats.table()['front slot set']['mismatch'] == 0
+    rc.stock({})
+    rc.fork({})
+    assert rc.frames['paired_by_both'] == 2 and rc.stats.table()['front slot set']['frames'] == 2
+    rc.stock({})
+    rc.fork(snap(20.0))
+    assert rc.frames['unpaired'] == 1
+
+  def test_slot_set_is_not_a_key(self):
+    # a newer snapshot with the fork's slot set does not beat the older one with an extra slot
+    rc = RadarCompare()
+    rc.stock(snap(20.0, 30.0))
+    rc.stock(snap(21.0, slots=[0]))
+    rc.fork(snap(21.0, slots=[0]))
+    assert rc.stats.table()['dRel']['mismatch'] == 1 and rc.stats.table()['front slot set']['mismatch'] == 1
 
 
 def stub_state(angle):
