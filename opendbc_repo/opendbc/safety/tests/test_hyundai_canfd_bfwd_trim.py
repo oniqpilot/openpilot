@@ -332,10 +332,11 @@ def test_handback_replaces_old_steering_queued_during_a_camera_gap(native):
   assert h.tx(0x0CB, lfa_alt(15, angle=0), now, bus=0) == 0
 
 
-def test_refused_command_that_resets_the_baseline_drops_queued_steering(native):
+def test_refused_command_that_resets_the_baseline_drops_queued_active_steering(native):
   # r3: during a camera gap six active angles 0.4 .. 2.4 deg are queued (baseline 2.4). An inactive 1.0 deg command
   # is refused (not at the measured 0 deg) and moves the baseline to the measured angle. A later active 0.1 deg
-  # command is checked against 0 deg, so it must not follow the queued 2.4 deg: the reset drops the queued steering.
+  # command is checked against 0 deg, so it must not follow the queued 2.4 deg: the reset drops the queued active
+  # commands.
   h = Hooks(native, PARAM | ANGLE)
   h.lib.cluster_test_set_steering_ready(True)
   stock = bytearray(24)
@@ -364,6 +365,38 @@ def test_refused_command_that_resets_the_baseline_drops_queued_steering(native):
   markers = [marker((0, o)) for o in out]
   assert not set(markers) & set(range(10, 16)), markers
   assert 60 in markers
+
+
+def test_refused_command_that_resets_the_baseline_keeps_a_queued_handback(native):
+  # r4: the last forwarded command is active 0.4 deg. Between camera frames the host queues an inactive 0 deg handback
+  # and an active 0.1 deg command, then an inactive 1.0 deg command is refused (baseline reset). The queued active
+  # command goes, the handback stays and is the next frame sent (no reuse of the old active one).
+  h = Hooks(native, PARAM | ANGLE)
+  h.lib.cluster_test_set_steering_ready(True)
+  stock = bytearray(24)
+  stock[10:14] = (777).to_bytes(4, "little")
+  now = 1000
+  for n in (1, 2):
+    assert h.tx(0x0CB, lfa_alt(n, angle=4), now, bus=0) == 3
+    now += 1000
+  for _ in range(2):
+    now += 10000
+    last = h.rx(0x0CB, bytes(stock), now, bus=2)[1]
+  assert marker((0, last)) == 2 and lfa_alt_active(last) and lfa_alt_angle(last) == 4
+  now += 1000
+  assert h.tx(0x0CB, lfa_alt_inactive(50), now, bus=0) == 3
+  now += 1000
+  assert h.tx(0x0CB, lfa_alt(51, angle=1), now, bus=0) == 3
+  now += 1000
+  refused = bytearray(lfa_alt_inactive(52))
+  refused[4] = 10  # 1.0 deg
+  assert h.tx(0x0CB, bytes(refused), now, bus=0) == 0
+  out = []
+  for _ in range(4):
+    now += 10000
+    out.append(h.rx(0x0CB, bytes(stock), now, bus=2)[1])
+  assert marker((0, out[0])) == 50 and not lfa_alt_active(out[0])
+  assert not any(lfa_alt_active(o) for o in out), [marker((0, o)) for o in out]
 
 
 def test_refused_command_that_keeps_the_baseline_keeps_the_queue(native):

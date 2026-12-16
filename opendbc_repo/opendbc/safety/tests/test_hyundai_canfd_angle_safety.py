@@ -411,6 +411,16 @@ class TestHyundaiCanfdAngleSafety(unittest.TestCase):
       self._rx(self._scc(0, acc_mode=1, bus=2))
       self.assertTrue(self.safety.get_controls_allowed())
 
+  def test_wrong_length_button_frame_is_not_the_driver_button(self):
+    # controls off: the host's camera-bound copy must match the driver's current button. A 7-byte SET is not one.
+    self._rx(self._short("CRUISE_BUTTONS", {"CRUISE_BUTTONS": Buttons.SET}, dlc=7))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self._tx(self._button(Buttons.SET, 2)))
+    # the real 8-byte SET is
+    self._rx(self._button(Buttons.SET, 0))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._button(Buttons.SET, 2)))
+
   def test_alt_button_frame_length_decides_the_restart_block(self):
     # 0x1AA (CRUISE_BUTTONS_ALT, 16 bytes): a 12-byte CANCEL or MAIN is not the driver's input, the real one blocks
     for dlc, blocked in ((9, False), (10, True)):

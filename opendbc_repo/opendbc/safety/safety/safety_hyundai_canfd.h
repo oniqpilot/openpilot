@@ -571,6 +571,17 @@ static bool canfd_bfwd_has_active_angle(const CanfdBufferedFwd* st) {
   return active;
 }
 
+// Drop the active commands at the end of the queue and keep the inactive ones before them. An accepted inactive
+// command clears every queued active one (hyundai_canfd_tx_hook), so the queue holds inactive commands first.
+static void canfd_bfwd_drop_trailing_active_angle(CanfdBufferedFwd* st) {
+  while ((st->count > 0U) &&
+         ((GET_BYTE(&st->q[(st->head + st->count - 1U) % CANFD_BFWD_MAX_QUEUE], 3) >> 4) == 2U)) {
+    st->count--;
+  }
+  st->tail = (st->head + st->count) % CANFD_BFWD_MAX_QUEUE;
+  st->deep_pops = 0U;
+}
+
 // Drop every queued command; the next push is sent on the next stock frame (no prefill wait, no reuse of an older one).
 static void canfd_bfwd_flush(CanfdBufferedFwd* st) {
   st->head = st->tail;
@@ -945,10 +956,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     hyundai_canfd_angle_baseline_reset = false;
     if (!hyundai_canfd_angle_steering || (cb_fifo_full && cb_active) || hyundai_canfd_lfa_alt_violation(to_send)) {
       tx = false;
-      // A refused command that moved the baseline to the measured angle also drops queued steering: the next accepted
-      // command is checked against the measured angle, so it must not be sent after older queued angles.
+      // A refused command that moved the baseline to the measured angle also drops the queued active commands: the next
+      // accepted command is checked against the measured angle, so it must not be sent after older queued angles. A
+      // queued inactive command (handback) stays and is still sent.
       if ((cb_fifo != NULL) && hyundai_canfd_angle_baseline_reset && canfd_bfwd_has_active_angle(cb_fifo)) {
-        canfd_bfwd_flush(canfd_bfwd_find(addr, GET_BUS(to_send)));
+        canfd_bfwd_drop_trailing_active_angle(canfd_bfwd_find(addr, GET_BUS(to_send)));
       }
     } else {
       cb_flush = (cb_fifo != NULL) && !cb_active && (cb_fifo_full || canfd_bfwd_has_active_angle(cb_fifo));
