@@ -3,10 +3,10 @@
 # opendbc_repo: oniqpilot/opendbc branch oniq/stock-v1.0 = v1.0's 66b40028 + S2 Ioniq 9 receive path (47c84d9 6a23ac0
 #   1a5c4e4) + S3 CAN-FD angle safety (12278d1 8e0bc69) + ty fix (eaccd5e) + LFA ActToiSta 0 on angle cars (a1c2765):
 #   7 commits, integration 2026-12-16. Branch oniq/s4-controller continues it with the S4 controller slice:
-#   angle safety param (93aa7b9), steering output (4868f9b). 9 commits on top of 66b40028. Absolute URL so a
+#   angle safety param (93aa7b9), steering output (4868f9b), steer only when allowed (9a0ceb2). 10 commits on top of 66b40028. Absolute URL so a
 #   clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	4868f9bb7471f5119967338b08d4ca731b3dc670	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	9a0ceb28fd43863cf23643ca97b775d915c4518b	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
