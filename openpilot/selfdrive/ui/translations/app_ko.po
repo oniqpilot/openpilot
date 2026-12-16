@@ -242,6 +242,10 @@ msgstr "인식되지 않은 차량"
 msgid "Car in Blindspot"
 msgstr "사각지대에 차량"
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Car not recognized. openpilot was unable to identify your car. It's either unsupported or its ECUs are not recognized. Please submit a pull request to add the firmware versions to the proper vehicle. Need help? Join discord.comma.ai."
+msgstr "차량 인식 불가. openpilot이 차량을 식별하지 못했습니다. 지원하지 않는 차량이거나 ECU를 인식하지 못했습니다. 해당 차량에 펌웨어 버전을 추가하는 pull request를 보내 주세요. 도움이 필요하면 discord.comma.ai에 참여하세요."
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Cellular Metered"
 msgstr "종량제 셀룰러"
@@ -262,6 +266,46 @@ msgstr "차량 전원이 켜져 있으면 이 설정을 변경할 때 openpilot�
 msgid "Check the lane is clear. Once started, openpilot won't stop for other cars."
 msgstr "차선이 비어 있는지 확인하세요. 일단 시작하면 openpilot은 다른 차 때문에 멈추지 않습니다."
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut GPU unavailable. Check the GPU is securely seated, then restart the car."
+msgstr "Chestnut GPU를 쓸 수 없습니다. GPU가 단단히 장착되었는지 확인한 뒤 다시 시동하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut USB link is slow. Check the USB cable. The current speed is %1."
+msgstr "Chestnut USB 연결이 느립니다. USB 케이블을 확인하세요. 현재 속도: %1."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut detected! Switch to the nightly-chestnut branch to use chestnut-class models."
+msgstr "Chestnut 감지됨! chestnut 급 모델을 쓰려면 nightly-chestnut 브랜치로 바꾸세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut model error. Restart the car to retry."
+msgstr "Chestnut 모델 오류. 다시 시동해 재시도하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut not detected. Check USB and 12V connections, then restart the car."
+msgstr "Chestnut을 찾을 수 없습니다. USB와 12V 연결을 확인한 뒤 다시 시동하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut overheated. Ensure good airflow."
+msgstr "Chestnut 과열. 공기가 잘 통하게 하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut power disconnected. Check the 12V connection, then restart the car."
+msgstr "Chestnut 전원이 끊겼습니다. 12V 연결을 확인한 뒤 다시 시동하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut power lost. Check the 12V connection, then restart the car."
+msgstr "Chestnut 전원이 나갔습니다. 12V 연결을 확인한 뒤 다시 시동하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut power restored. Restart the car to retry."
+msgstr "Chestnut 전원이 돌아왔습니다. 다시 시동해 재시도하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Chestnut update failed. Check the USB cable."
+msgstr "Chestnut 업데이트 실패. USB 케이블을 확인하세요."
+
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Click \"add new device\" and scan the QR code on the right"
 msgstr "\"add new device\"를 눌러 오른쪽의 QR 코드를 스캔하세요"
@@ -277,6 +321,10 @@ msgstr "차선 변경 확인"
 #: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
 msgid "Connect it to a good USB-C adapter and Wi-Fi."
 msgstr "좋은 USB-C 어댑터와 Wi-Fi에 연결하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Connect to the internet. openpilot won't automatically start until it connects to the internet to check for updates."
+msgstr "인터넷에 연결하세요. 인터넷에 연결해 업데이트를 확인할 때까지 openpilot이 자동으로 시작되지 않습니다."
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Contact comma.ai/support"
@@ -350,9 +398,21 @@ msgstr "개발자"
 msgid "Device"
 msgstr "장치"
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Device mount changed. openpilot detected a change in the device's mounting position. Ensure the device is fully seated in the mount and the mount is firmly secured to the windshield."
+msgstr "기기 장착 위치 변경. openpilot이 기기 장착 위치가 바뀐 것을 감지했습니다. 기기가 마운트에 끝까지 끼워져 있고 마운트가 앞유리에 단단히 붙어 있는지 확인하세요."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "Device must be registered with the comma.ai backend to pair."
 msgstr "comma.ai에 등록된 기기만 계정에 연결할 수 있습니다."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Device not registered. This device failed to register with comma.ai, so it won't connect or upload to comma.ai servers and receives no support. If you purchased it at comma.ai/shop, open a ticket at comma.ai/support."
+msgstr "기기 미등록. 이 기기는 comma.ai 등록에 실패해 comma.ai 서버에 연결하거나 업로드하지 않으며 지원을 받을 수 없습니다. comma.ai/shop에서 구입했다면 comma.ai/support에 문의하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Device overheated. The system is cooling down before starting. Current internal component temperature: %1."
+msgstr "기기 과열. 시작하기 전에 열을 식히는 중입니다. 현재 내부 부품 온도: %1."
 
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "Disengage at any time by pressing the brake or your car's cancel button."
@@ -519,6 +579,10 @@ msgstr "GitHub 사용자 이름 입력"
 msgid "Error"
 msgstr "오류"
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Excessive %1 actuation. This was detected on your last drive. Please contact comma.ai/support and share your device's Dongle ID for troubleshooting."
+msgstr "과도한 %1 제어. 지난 주행에서 감지되었습니다. comma.ai/support에 문의하고 문제 해결을 위해 기기의 동글 ID를 알려 주세요."
+
 #: openpilot/oniq/ko/event_texts.py
 msgid "Excessive Actuation"
 msgstr "과도한 작동"
@@ -538,6 +602,10 @@ msgstr "팬 오작동"
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Finish Setup"
 msgstr "설정 완료"
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Finish setup. Pair your device with comma connect to view recent drives and bookmarked routes."
+msgstr "설정 마치기. 기기를 comma connect와 페어링하면 최근 주행과 북마크한 경로를 볼 수 있습니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Firehose"
@@ -856,6 +924,10 @@ msgstr "키를 받으려면 Wi-Fi에 연결하세요."
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "Please connect to Wi-Fi to update."
 msgstr "업데이트하려면 Wi-Fi에 연결하세요."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Poor driver visibility. Ensure the device has a clear view of the driver, which can be checked in the device settings. Extreme lighting conditions or unconventional mounting positions may also trigger this alert."
+msgstr "운전자가 잘 보이지 않음. 기기가 운전자를 가림 없이 볼 수 있는지 확인하세요. 기기 설정에서 확인할 수 있습니다. 극단적인 조명이나 흔치 않은 장착 위치 때문에 이 알림이 뜰 수도 있습니다."
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Power Off"
@@ -1283,6 +1355,14 @@ msgstr "알 수 없는 차량 사양"
 msgid "Update available. {}Tap to update. Read the release notes at blog.comma.ai."
 msgstr "업데이트가 있습니다. {}눌러서 업데이트하세요. 릴리스 노트는 blog.comma.ai에서 볼 수 있습니다."
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Update check needed. Connect to the internet to check for updates. If you don't connect, openpilot won't engage in %1."
+msgstr "업데이트 확인 필요. 인터넷에 연결해 업데이트를 확인하세요. 연결하지 않으면 %1 뒤에 openpilot이 작동하지 않습니다."
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Update failed. Ensure the software is correctly installed. Uninstall and re-install if this error persists, or reflash the device at flash.comma.ai."
+msgstr "업데이트 실패. 소프트웨어가 올바르게 설치되었는지 확인하세요. 오류가 계속되면 제거 후 다시 설치하거나 flash.comma.ai에서 기기를 다시 플래시하세요."
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Updates are only downloaded while the car is off."
 msgstr "업데이트는 차량 전원이 꺼져 있을 때만 다운로드됩니다."
@@ -1298,6 +1378,10 @@ msgstr "실내 카메라 영상을 올려 운전자 감시 개선을 돕습니�
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Upload data from the cabin camera and help improve the driver monitoring algorithm."
 msgstr ""
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Uploads ignored. Uploads are being ignored due to a potential safety policy violation. Contact comma.ai/support if you believe this was made in error."
+msgstr "업로드 무시됨. 안전 정책 위반 가능성 때문에 업로드가 무시되고 있습니다. 잘못된 조치라고 생각되면 comma.ai/support에 문의하세요."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Use Android Debug Bridge (ADB) over USB or the network."
@@ -1726,6 +1810,10 @@ msgstr "km/h"
 msgid "lane departure warnings"
 msgstr "차로 이탈 경고"
 
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "lateral"
+msgstr "조향"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "lateral maneuver mode"
 msgstr "조향 테스트"
@@ -1746,6 +1834,10 @@ msgstr "불러오는 중..."
 #: openpilot/oniq/ko/event_texts.py
 msgid "locationd Temporary Error"
 msgstr "locationd 일시 오류"
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "longitudinal"
+msgstr "가감속"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "longitudinal maneuver mode"

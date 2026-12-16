@@ -125,6 +125,31 @@ class TestKoreanCatalog(unittest.TestCase):
     self.assertEqual(set(EVENT_TEXTS), set().union(*tables.values()))
     self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
 
+  def test_offroad_alert_text_list_follows_the_json(self):
+    # the comma four offroad alerts screen translates the text set_offroad_alert stored from alerts_offroad.json, so the
+    # list the catalog reads must be exactly the JSON's texts (one that is only "%1" draws its extra)
+    from openpilot.oniq.ko.offroad_alert_texts import OFFROAD_ALERT_TEXTS
+    from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
+    self.assertEqual(set(OFFROAD_ALERT_TEXTS), {a["text"] for a in OFFROAD_ALERTS.values() if a["text"] != "%1"})
+    self.assertEqual(len(OFFROAD_ALERT_TEXTS), len(set(OFFROAD_ALERT_TEXTS)))
+
+  def test_offroad_alert_extras_follow_their_sources(self):
+    # the fixed values put in "%1": selfdrived's excessive actuation types and chestnut/status.py's PCIe alert texts
+    from openpilot.oniq.ko.offroad_alert_texts import CHESTNUT_PCIE_EXTRAS, EXCESSIVE_ACTUATION_EXTRAS
+    from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationType
+    self.assertEqual(set(EXCESSIVE_ACTUATION_EXTRAS), {str(t) for t in ExcessiveActuationType})
+    status = Path(BASEDIR) / "openpilot/system/hardware/chestnut/status.py"
+    tree = ast.parse(status.read_text(encoding="utf-8"))
+    pcie = {node.value for assign in ast.walk(tree) if isinstance(assign, ast.Assign)
+            and any(getattr(t, "id", None) == "pcie_alert" for t in assign.targets)
+            for node in ast.walk(assign.value) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    self.assertEqual(set(CHESTNUT_PCIE_EXTRAS), pcie)
+
+  def test_korean_keeps_each_offroad_placeholder(self):
+    # the offroad alerts screen fills "%1" with its extra after translating, so the Korean must keep it
+    differ = [msgid for msgid, e in korean().items() if e.msgstr and msgid.count("%1") != e.msgstr.count("%1")]
+    self.assertEqual(differ, [])
+
   def test_regeneration_reads_mici(self):
     seen = {}
 
