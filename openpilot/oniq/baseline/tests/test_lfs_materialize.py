@@ -93,6 +93,25 @@ class TestMaterialize(unittest.TestCase):
     self.assertEqual(self.skipped(), {"a.bin", "b.bin"})
     self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
+  def test_local_edit_is_never_overwritten_or_hidden(self):
+    lm.materialize(self.root, self.store, {"a.bin"}, self.lfs)  # b.bin's object is now cached
+    git(self.root, "update-index", "--no-skip-worktree", "--", "b.bin")
+    edited = b"a local binary, not the object"
+    (self.root / "b.bin").write_bytes(edited)
+    kept: list[str] = []
+    self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["a.bin"])
+    self.assertEqual(kept, ["b.bin"])
+    self.assertEqual((self.root / "b.bin").read_bytes(), edited)
+    self.assertEqual(self.skipped(), {"a.bin"})
+    self.assertIn("b.bin", git(self.root, "status", "--porcelain"))  # still visible to the person who edited it
+
+  def test_missing_file_is_left_alone(self):
+    (self.root / "b.bin").unlink()
+    kept: list[str] = []
+    self.assertEqual(lm.materialize(self.root, self.store, set(), self.lfs, kept=kept), ["a.bin"])
+    self.assertEqual(kept, ["b.bin"])
+    self.assertFalse((self.root / "b.bin").exists())
+
   def test_rerun_after_unmarked_fill_marks_it(self):
     # a file already filled (an older run that died before update-index) is found by its index pointer and marked
     (self.root / "a.bin").write_bytes(self.data["a.bin"])

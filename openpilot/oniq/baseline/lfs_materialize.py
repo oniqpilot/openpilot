@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -57,28 +58,40 @@ def fetch(lfs, store: Path, oid: str, size: int) -> Path:
   return obj
 
 
-def materialize(root: Path, store: Path, skip: set[str], lfs=None) -> list[str]:
+def materialize(root: Path, store: Path, skip: set[str], lfs=None, kept: list[str] | None = None) -> list[str]:
   """Fill every LFS path's file with its object and mark it skip-worktree. Returns the paths now materialized.
 
   The pointer comes from the index, not the file, so a rerun after a partial earlier run still finds the paths it
-  already filled. All objects are fetched and verified before any checkout file changes, and each file is marked
-  skip-worktree right after it is written: a failure leaves no filled file unmarked."""
+  already filled. A file that is neither its committed pointer nor the object (a local edit, a missing file) is never
+  overwritten or hidden: its path goes to `kept`. All objects are fetched and verified before any checkout file
+  changes, and each file is marked skip-worktree right after it is written: a failure leaves no filled file unmarked."""
   lfs = stock_lfs(root) if lfs is None else lfs
+  kept = [] if kept is None else kept  # paths left alone because the file is neither the pointer nor the object
   listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", ":(attr:filter=lfs)"], capture_output=True, check=True).stdout
   wanted = []
-  for name in filter(None, listed.decode().split("\0")):
+  for name in filter(None, os.fsdecode(listed).split("\0")):
     if name in skip:
       continue
     blob = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f":{name}"], capture_output=True, check=True).stdout
     parsed = lfs.parse_pointer(blob)
     if parsed is not None:
-      wanted.append((name, *parsed))
-  objects = {oid: fetch(lfs, store, oid, size) for _, oid, size in wanted}
-  done = []
-  for name, oid, _ in wanted:
+      wanted.append((name, *parsed, blob))
+  # only a file that is still the committed pointer, or already the object, is ours to fill and hide: anything else
+  # is someone's edit, left in place and visible
+  ours = []
+  for name, oid, size, pointer in wanted:
     path = root / name
-    if not (path.is_file() and sha256(path) == oid):
-      shutil.copyfile(objects[oid], path)
+    if path.is_file() and path.stat().st_size == len(pointer) and path.read_bytes() == pointer:
+      ours.append((name, oid, size, False))
+    elif path.is_file() and path.stat().st_size == size and sha256(path) == oid:
+      ours.append((name, oid, size, True))
+    else:
+      kept.append(name)
+  objects = {oid: fetch(lfs, store, oid, size) for _, oid, size, filled in ours if not filled}
+  done = []
+  for name, oid, _, filled in ours:
+    if not filled:
+      shutil.copyfile(objects[oid], root / name)
     subprocess.run(["git", "-C", str(root), "update-index", "--skip-worktree", "--", name], check=True)
     done.append(name)
   return done
@@ -89,8 +102,11 @@ def main() -> None:
   ap.add_argument("--store", type=Path, default=Path.home() / ".cache" / "oniq-lfs", help="object cache (default ~/.cache/oniq-lfs)")
   ap.add_argument("--skip", nargs="*", default=list(DEFAULT_SKIP))
   args = ap.parse_args()
-  done = materialize(ROOT, args.store, set(args.skip))
+  kept: list[str] = []
+  done = materialize(ROOT, args.store, set(args.skip), kept=kept)
   print(f"materialized {len(done)} LFS files")
+  for name in kept:
+    print(f"left alone (neither the pointer nor the object: a local change?): {name}")
 
 
 if __name__ == "__main__":

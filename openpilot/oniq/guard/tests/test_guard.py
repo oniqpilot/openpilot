@@ -1,4 +1,5 @@
 import importlib
+import os
 import subprocess
 import sys
 import tempfile
@@ -156,6 +157,27 @@ class TestPathsAndPins(unittest.TestCase):
       paths = guard.changed_paths(root, base)
       self.assertEqual(paths, ["openpilot/oniq/notes file.py", "openpilot/oniq/old name.py", "stock file.py"])
       self.assertEqual(guard.path_problems(paths, ["openpilot/oniq/"]), ["stock file.py"])
+
+  def test_path_bytes_that_are_not_utf8(self):
+    # git -z prints name bytes raw; a committed name with a 0xff byte (not creatable on APFS, so it lives in git only)
+    # must come back as a usable str, and an allowed prefix must still match it
+    name = b"openpilot/oniq/legacy-\xff.py"
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      run(root, "init", "-q")
+      run(root, "config", "user.email", "t@t")
+      run(root, "config", "user.name", "t")
+      blob = subprocess.run(["git", "-C", tmp, "hash-object", "-w", "--stdin"], input=b"x = 1\n", capture_output=True,
+                            check=True).stdout.decode().strip()
+      subprocess.run([b"git", b"-C", tmp.encode(), b"update-index", b"--add", b"--cacheinfo", f"100644,{blob},".encode() + name],
+                     check=True, capture_output=True)
+      run(root, "commit", "-q", "-m", "base")
+      base = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+      run(root, "rm", "-q", "--cached", "--", os.fsdecode(name))  # differs from base now
+      paths = guard.changed_paths(root, base)
+      self.assertEqual([os.fsencode(p) for p in paths], [name])
+      self.assertEqual(guard.path_problems(paths, ["openpilot/oniq/"]), [])
+      self.assertEqual(guard.path_problems(paths, ["openpilot/selfdrive/"]), paths)
 
   def test_pin_without_checkout_fails(self):
     with tempfile.TemporaryDirectory() as tmp:

@@ -15,6 +15,7 @@ Exit 0 clean, 1 violations, 2 cannot check.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,9 @@ GENERIC_FILES = 3  # a fork-only name already in this many v1.0 files is ordinar
 
 
 def git(*args: str, root: Path = ROOT, check: bool = True) -> str:
-  return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=check).stdout
+  """git's stdout as text. Decoded like a file name (os.fsdecode: surrogateescape under UTF-8), because with -z git
+  prints path bytes raw and a name need not be valid UTF-8."""
+  return os.fsdecode(subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=check).stdout)
 
 
 # ---------------------------------------------------------------- ordinals
