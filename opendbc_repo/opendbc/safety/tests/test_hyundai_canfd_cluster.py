@@ -45,6 +45,7 @@ def load_native(output):
   lib.cluster_test_packet.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
                                     ctypes.c_uint32, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
   lib.cluster_test_packet.restype = ctypes.c_int
+  lib.cluster_test_set_steering_ready.argtypes = [ctypes.c_bool]
   return lib
 
 
@@ -304,4 +305,6 @@ def test_direct_cluster_setting_preserves_control_fifo_and_reuse(native, address
       stock = message(address, counter=index, marker=64, length=size)
       results.append(hooks.rx(address, stock, 110000 + index * 10000, bus=2 - bus))
     return results
-  assert run(157) == run(157 | DIRECT_TX)
+  # LFA_ALT is admitted only for angle cars (HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
+  param = 157 | (1024 if address == 0xCB else 0)
+  assert run(param) == run(param | DIRECT_TX)
