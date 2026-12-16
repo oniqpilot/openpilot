@@ -9,6 +9,7 @@ native = native_fixture  # reuse the session fixture that compiles the productio
 
 LFA = 0x12A
 PARAM = 29  # camera SCC + HDA2, as test_hyundai_canfd_fwd_timer
+ANGLE = 1024  # HyundaiSafetyFlags.CANFD_ANGLE_STEERING
 T = 10000   # stock LFA period, us
 
 
@@ -108,11 +109,13 @@ def test_trim_happens_when_safe(native):
   assert marker(s.stock()) == 101  # c100 trimmed
 
 
-def test_no_trim_across_a_large_torque_step(native):
+def test_large_torque_step_is_refused_before_the_queue(native):
+  # The torque limits (rate up 2 per frame) now reject the step at TX, before it can reach the queue.
+  # Skipping a queued command still needs a step no larger than the ordinary next one, see below.
   s = Stream(native)
-  _arm_with(s, [(10, True), (20, True), (30, True)])
-  out = s.stock()
-  assert marker(out) == 100 and torque(out) == 10  # skipping c100 would step 0 -> 20
+  _arm_with(s, [(0, True)] * 3)
+  assert s.h.tx(LFA, lfa(999, 20), s.now, bus=0) == 0
+  assert marker(s.stock()) == 101
 
 
 @pytest.mark.parametrize("pattern", [(False, False, True), (False, True, True), (True, False, True)])
@@ -131,7 +134,8 @@ def test_overflow_restarts_the_trim_count(native):
   assert marker(s.stock()) == 101  # no extra trim on top of the overflow
 
 
-@pytest.mark.parametrize("first,second", [(5, 10), (-5, -10), (0, 5)])
+# steps within the torque rate limit (up 2 per frame): skipping c100 would double the step
+@pytest.mark.parametrize("first,second", [(2, 4), (-2, -4), (0, 2)])
 def test_trim_does_not_amplify_the_host_torque_step(native, first, second):
   s = Stream(native)
   _arm_with(s, [(first, True), (second, True), (second, True)])
@@ -170,13 +174,15 @@ def test_rejected_host_frame_cannot_enter_the_control_queue(native, fault):
 @pytest.mark.parametrize("address,bus,length", [(0x1A0, 0, 32), (0x0CB, 0, 24), (0x0EA, 2, 24),
                                               (0x1AA, 2, 16), (0x175, 2, 24)])
 def test_other_control_fifos_keep_every_command(native, address, bus, length):
-  h = Hooks(native, PARAM)
+  # LFA_ALT is admitted only for angle cars, and only as a valid command: here inactive at 0 deg, gain 0
+  h = Hooks(native, PARAM | (ANGLE if address == 0x0CB else 0))
   def push(n):
     data = bytearray(length)
     # SCC raw/val acceleration = 0; request ON in byte 6 must not enable LFA trimming on another ID.
     if address == 0x1A0:
       data[16:19] = bytes((255, 0xF3, 63))
-    data[6] = 0x10
+    if address != 0x0CB:
+      data[6] = 0x10
     data[10:14] = n.to_bytes(4, 'little')
     assert h.tx(address, bytes(data), n * T, bus=bus) == 3
   for n in (1, 2, 3):
@@ -221,3 +227,24 @@ def test_rejected_host_frame_cannot_overflow_or_reset_a_pending_trim(native, fau
     bad = lfa(900 + n)[:12] if fault == "length" else lfa(900 + n)
     assert s.h.tx(LFA, bad, s.now, bus=0, relay=fault == "relay") == 0
   assert marker(s.stock()) == 101
+
+
+def lfa_alt(marker, gain=100):
+  d = bytearray(24)
+  d[3] = 0x20  # LKAS_ANGLE_ACTIVE 2, angle 0
+  d[6] = gain
+  d[10:14] = marker.to_bytes(4, "little")
+  return bytes(d)
+
+
+def test_rejected_angle_command_hands_back_to_stock_within_the_reuse_bound(native):
+  # A refused LFA_ALT never enters the queue: the camera's own frames come back after the queued
+  # commands and at most CANFD_BFWD_REUSE_MAX (2) repeats of the last one.
+  h = Hooks(native, PARAM | ANGLE)
+  assert h.tx(0x0CB, lfa_alt(1), 1000, bus=0) == 3
+  assert h.tx(0x0CB, lfa_alt(2), 2000, bus=0) == 3
+  assert h.tx(0x0CB, lfa_alt(3, gain=251), 3000, bus=0) == 0
+  stock = bytearray(24)
+  stock[10:14] = (777).to_bytes(4, "little")
+  sent = [marker(h.rx(0x0CB, bytes(stock), 10000 * (i + 1), bus=2)) for i in range(6)]
+  assert sent == [1, 2, 2, 2, 777, 777]

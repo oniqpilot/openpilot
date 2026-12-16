@@ -304,4 +304,6 @@ def test_direct_cluster_setting_preserves_control_fifo_and_reuse(native, address
       stock = message(address, counter=index, marker=64, length=size)
       results.append(hooks.rx(address, stock, 110000 + index * 10000, bus=2 - bus))
     return results
-  assert run(157) == run(157 | DIRECT_TX)
+  # LFA_ALT is admitted only for angle cars (HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
+  param = 157 | (1024 if address == 0xCB else 0)
+  assert run(param) == run(param | DIRECT_TX)

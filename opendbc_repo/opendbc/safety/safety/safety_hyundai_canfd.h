@@ -4,8 +4,10 @@
 #include "safety_hyundai_common.h"
 #include "safety_hyundai_spas.h"
 
+// Upstream values (commaai/opendbc master modes/hyundai_canfd.h). The tx hook used to shadow these with
+// max_steer 512 and rate 10/10 and then ignore the result.
 const TorqueSteeringLimits HYUNDAI_CANFD_STEERING_LIMITS = {
-  .max_steer = 512, //270,
+  .max_steer = 270,
   .max_rt_delta = 112,
   .max_rt_interval = 250000,
   .max_rate_up = 2,
@@ -223,6 +225,9 @@ bool hyundai_canfd_alt_buttons = false;
 bool hyundai_canfd_hda2_alt_steering = false;
 bool hyundai_canfd_buffered_fwd = false;
 const int HYUNDAI_PARAM_CANFD_CLUSTER_DIRECT_TX = 2048;
+// HyundaiSafetyFlags.CANFD_ANGLE_STEERING (HyundaiFlags.ANGLE_CONTROL): steering on LFA_ALT, upstream PR 2421's bit
+const int HYUNDAI_PARAM_CANFD_ANGLE_STEERING = 1024;
+bool hyundai_canfd_angle_steering = false;
 bool hyundai_canfd_cluster_rx_forwarding = false;
 // CanfdBlinkerKick (HyundaiSafetyFlags.CANFD_BLINKER_KICK, camera-SCC harness only, see hyundai_canfd_init). Without it
 // 0x7B1/0x165/0x16A are handled exactly as in carrot-wip: only through the CANFD_SPAS_BLINKERS lease.
@@ -574,6 +579,134 @@ static bool canfd_bfwd_reuse_last(CanfdBufferedFwd* st, CANPacket_t* pkt) {
 
 
 
+// *** LFA_ALT (0xCB) angle steering ***
+// The Ioniq 9 MDPS takes angle commands on LFA_ALT. Upstream openpilot/opendbc has no check for this message.
+// The checks follow the LFA_ALT branch of sunnypilot/opendbc PR 119 (unmerged, 2026-12), which applies upstream's
+// steer_angle_cmd_checks_vm (opendbc lateral.h: ISO 11270 lateral accel and jerk through a vehicle model).
+// LKAS_ANGLE_ACTIVE: byte 3 upper nibble, 2 = steering; LKAS_ANGLE_CMD: 14-bit signed from bit 32, 0.1 deg,
+// same sign as MDPS STEERING_ANGLE_2 below; LKAS_ANGLE_MAX_TORQUE: byte 6.
+#define HYUNDAI_CANFD_LFA_ALT_MAX_ANGLE 1750  // 175.0 deg: the MDPS faults above ~175 deg, the car controller clips to 175
+#define HYUNDAI_CANFD_ANGLE_DEG_TO_CAN 10.0f
+#define HYUNDAI_CANFD_ANGLE_FREQUENCY 100U
+#define HYUNDAI_CANFD_ANGLE_RT_INTERVAL 250000U
+#define HYUNDAI_CANFD_ANGLE_MAX_GAIN 250U    // ADAS_ACIAnglTqRedcGainVal 251-255 reserved
+// HYUNDAI_IONIQ_9: calc_slip_factor(VehicleModel(CP)), CP.steerRatio and CP.wheelbase of this tree's CarParams
+// (mass 2641 incl. cargo, tire stiffness factor 1.0); the same values as sunnypilot's Ioniq 9 model.
+static const float HYUNDAI_CANFD_SLIP_FACTOR = -0.0005358728631328634f;
+static const float HYUNDAI_CANFD_STEER_RATIO = 16.02f;
+static const float HYUNDAI_CANFD_WHEELBASE = 3.13f;
+
+static uint32_t hyundai_canfd_angle_rt_msgs = 0U;
+static uint32_t hyundai_canfd_ts_angle_check_last = 0U;
+static int hyundai_canfd_rx_cruise_button = 0;
+
+// VehicleModel.curvature_factor() and get_steer_from_curvature()
+static float hyundai_canfd_angle_from_curvature(float curvature, float speed) {
+  const float curvature_factor = 1.0f / (1.0f - (HYUNDAI_CANFD_SLIP_FACTOR * speed * speed)) / HYUNDAI_CANFD_WHEELBASE;
+  return curvature * HYUNDAI_CANFD_STEER_RATIO / curvature_factor * 57.29577951308232f;
+}
+
+// upstream limit_to_can(limit, angle_deg_to_can, 1.0f)
+static int hyundai_canfd_angle_to_can(float angle) {
+  return (int)((angle * HYUNDAI_CANFD_ANGLE_DEG_TO_CAN) + 1.0f);
+}
+
+// Lateral authority. Upstream requires controls_allowed. This fork steers without engagement when AlwaysLateral
+// is on (default 1, about 15% of steering time on the 2026-12-13 drives), the Carrot always-on-lateral design
+// that safety.h also keeps (aol_allowed). Panda cannot see that setting, so it only requires fresh RX data
+// (speed, driver torque, angle) for the limits below. Driver torque always overrides on the MDPS.
+static bool hyundai_canfd_lat_allowed(void) {
+  return controls_allowed || !safety_rx_checks_invalid;
+}
+
+// upstream steer_angle_cmd_checks_vm and steer_angle_cmd_common_checks, lat_allowed in place of controls_allowed
+static bool hyundai_canfd_angle_cmd_checks(int desired_angle, bool steer_control_enabled, bool lat_allowed) {
+  // highway curves are rolled in the direction of the turn, add tolerance to compensate
+  const float max_lateral_accel = 3.0f + (9.81f * 0.06f);  // ISO 11270 3.0 m/s^2 + average road roll, ~3.6 m/s^2
+  const float max_lateral_jerk = 3.0f + (9.81f * 0.06f);   // lower than ISO 11270's 5.0 m/s^3, ~3.6 m/s^3
+  const int max_angle = HYUNDAI_CANFD_LFA_ALT_MAX_ANGLE;
+  bool violation = false;
+
+  if (lat_allowed && steer_control_enabled) {
+    const float fudged_speed = MAX((vehicle_speed.min / VEHICLE_SPEED_FACTOR) - 1.0f, 1.0f);
+    const float speed_sq = fudged_speed * fudged_speed;
+
+    // ISO lateral jerk: max angle change per frame, symmetric up and down
+    const float max_angle_delta = hyundai_canfd_angle_from_curvature(max_lateral_jerk / speed_sq, fudged_speed) /
+                                  (float)HYUNDAI_CANFD_ANGLE_FREQUENCY;
+    const int max_angle_delta_can = hyundai_canfd_angle_to_can(max_angle_delta);
+    violation |= (desired_angle > (desired_angle_last + max_angle_delta_can)) ||
+                 (desired_angle < (desired_angle_last - max_angle_delta_can));
+
+    // ISO lateral accel
+    const int max_angle_can = hyundai_canfd_angle_to_can(hyundai_canfd_angle_from_curvature(max_lateral_accel / speed_sq, fudged_speed));
+    violation |= (desired_angle > max_angle_can) || (desired_angle < -max_angle_can);
+
+    // real time message rate (upstream rt_angle_rate_limit_check)
+    const uint32_t ts = microsecond_timer_get();
+    const int max_rt_msgs = (int)(((((float)HYUNDAI_CANFD_ANGLE_FREQUENCY * (float)HYUNDAI_CANFD_ANGLE_RT_INTERVAL) / 1e6f) * 1.2f) + 1.0f);
+    violation |= (int)hyundai_canfd_angle_rt_msgs > max_rt_msgs;
+    hyundai_canfd_angle_rt_msgs += 1U;
+    if (get_ts_elapsed(ts, hyundai_canfd_ts_angle_check_last) >= HYUNDAI_CANFD_ANGLE_RT_INTERVAL) {
+      hyundai_canfd_angle_rt_msgs = 0U;
+      hyundai_canfd_ts_angle_check_last = ts;
+    }
+  }
+  desired_angle_last = desired_angle;
+
+  // angle should be close to the measured angle while not steering
+  if (!steer_control_enabled) {
+    const int max_inactive_angle = CLAMP(angle_meas.max, -max_angle, max_angle) + 1;
+    const int min_inactive_angle = CLAMP(angle_meas.min, -max_angle, max_angle) - 1;
+    violation |= (desired_angle > max_inactive_angle) || (desired_angle < min_inactive_angle);
+  }
+
+  // no angle control without lateral authority, and never beyond the MDPS limit
+  violation |= !lat_allowed && steer_control_enabled;
+  violation |= (desired_angle > max_angle) || (desired_angle < -max_angle);
+
+  // reset to the measured angle on a violation or without authority
+  if (violation || !lat_allowed) {
+    desired_angle_last = CLAMP(angle_meas.values[0], -max_angle, max_angle);
+  }
+  return violation;
+}
+
+static bool hyundai_canfd_lfa_alt_violation(const CANPacket_t *to_send) {
+  const bool steer_angle_req = (GET_BYTE(to_send, 3) >> 4) == 2U;
+  const int desired_angle = to_signed(((GET_BYTE(to_send, 5) & 0x3FU) << 8) | GET_BYTE(to_send, 4), 14);
+  const uint8_t gain = GET_BYTE(to_send, 6);
+
+  bool violation = false;
+  // the MDPS also acts on the level 1 interface and the emergency steering boost, which openpilot never requests
+  if (((GET_BYTE(to_send, 3) & 0xFU) != 0U) || ((GET_BYTE(to_send, 7) & 0x3U) != 0U) || (GET_BYTE(to_send, 8) != 0U)) {
+    violation = true;
+  }
+  if ((gain > HYUNDAI_CANFD_ANGLE_MAX_GAIN) || (!steer_angle_req && (gain != 0U))) {
+    violation = true;
+  }
+  // always run the angle check so its state follows every frame
+  violation |= hyundai_canfd_angle_cmd_checks(desired_angle, steer_angle_req, hyundai_canfd_lat_allowed());
+  return violation;
+}
+
+// upstream longitudinal_accel_checks: in range while longitudinal is allowed, or inactive. Never grants controls.
+static bool hyundai_canfd_accel_violation(int desired_accel) {
+  const bool accel_valid = get_longitudinal_allowed() &&
+                           (desired_accel <= HYUNDAI_LONG_LIMITS.max_accel) && (desired_accel >= HYUNDAI_LONG_LIMITS.min_accel);
+  return !(accel_valid || (desired_accel == HYUNDAI_LONG_LIMITS.inactive_accel));
+}
+
+// Upstream allows cancel with cruise engaged and resume with controls allowed. On CAMERA_SCC the host sends a
+// camera-bound copy of the driver's button stream that replaces the stock one, so a rejected copy lets the
+// driver's own frame through. Cancel only disengages. While controls are allowed the host may send any value
+// (it consumes some presses for its own set speed, so it may also send NONE over a press). Otherwise the value
+// must be what the driver is pressing now: the host can neither invent an engage press nor hide one.
+static bool hyundai_canfd_button_allowed(int button) {
+  const bool driver_same = button == hyundai_canfd_rx_cruise_button;
+  return (button == HYUNDAI_BTN_CANCEL) || driver_same || controls_allowed;
+}
+
 static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   hyundai_spas_rx(to_push, microsecond_timer_get());
   int bus = GET_BUS(to_push);
@@ -590,6 +723,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       int torque_driver_new = ((GET_BYTE(to_push, 11) & 0x1fU) << 8U) | GET_BYTE(to_push, 10);
       torque_driver_new -= 4095;
       update_sample(&torque_driver, torque_driver_new);
+
+      // MDPS STEERING_ANGLE_2 (bit 128, 0.1 deg), the angle carstate uses for angle control cars
+      int angle_meas_new = to_signed((GET_BYTE(to_push, 17) << 8) | GET_BYTE(to_push, 16), 16);
+      update_sample(&angle_meas, angle_meas_new);
     }
 
     // cruise buttons
@@ -605,6 +742,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
         main_button = GET_BIT(to_push, 34U);
       }
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
+      hyundai_canfd_rx_cruise_button = cruise_button;
     }
 
     // gas press, different for EV, hybrid, and ICE models
@@ -648,6 +786,9 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
 
   const int steer_addr = hyundai_canfd_hda2 ? hyundai_canfd_hda2_get_lkas_addr() : 0x12a;
   bool stock_ecu_detected = (addr == steer_addr) && (bus == 0);
+  if (hyundai_camera_scc) {
+    stock_ecu_detected = stock_ecu_detected || ((bus == 0) && ((addr == 0x12a) || (hyundai_canfd_angle_steering && (addr == 0xcb))));
+  }
   if (hyundai_longitudinal) {
     // on HDA2, ensure ADRV ECU is still knocked out
     // on others, ensure accel msg is blocked from camera
@@ -660,24 +801,6 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
 
 static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   CANPacket_t* to_send = (CANPacket_t*)to_send_const;
-
-  const TorqueSteeringLimits HYUNDAI_CANFD_STEERING_LIMITS = {
-    .max_steer = 512,
-    .max_rt_delta = 112,
-    .max_rt_interval = 250000,
-    .max_rate_up = 10,
-    .max_rate_down = 10,
-    .driver_torque_allowance = 250,
-    .driver_torque_multiplier = 2,
-    .type = TorqueDriverLimited,
-
-    // the EPS faults when the steering angle is above a certain threshold for too long. to prevent this,
-    // we allow setting torque actuation bit to 0 while maintaining the requested torque value for two consecutive frames
-    .min_valid_request_frames = 89,
-    .max_invalid_request_frames = 2,
-    .min_valid_request_rt_interval = 810000,  // 810ms; a ~10% buffer on cutting every 90 frames
-    .has_steer_req_tolerance = true,
-  };
 
   bool tx = true;
   int addr = GET_ADDR(to_send);
@@ -715,31 +838,46 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
+  // Upstream calls the mode hook only for listed messages. A frame the outer hook rejects anyway must not
+  // change the steering or longitudinal state below.
+  if (relay_malfunction || !tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len)) {
+    canfd_record_tx_time(GET_BUS(to_send), addr, false);
+    return false;
+  }
+
   // steering
   const int steer_addr = (hyundai_canfd_hda2 && !hyundai_longitudinal) ? hyundai_canfd_hda2_get_lkas_addr() : 0x12a;
   if (addr == steer_addr) {
     int desired_torque = (((GET_BYTE(to_send, 6) & 0xFU) << 7U) | (GET_BYTE(to_send, 5) >> 1U)) - 1024U;
     bool steer_req = GET_BIT(to_send, 52U);
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, HYUNDAI_CANFD_STEERING_LIMITS)) {
-      //tx = false;
-    }
-  }
-
-#if 0
-  // cruise buttons check
-  if (addr == 0x1cf) {
-    int button = GET_BYTE(to_send, 2) & 0x7U;
-    bool is_cancel = (button == HYUNDAI_BTN_CANCEL);
-    bool is_resume = (button == HYUNDAI_BTN_RESUME);
-    bool is_set = (button == HYUNDAI_BTN_SET);
-
-    bool allowed = (is_cancel && cruise_engaged_prev) || (is_resume && controls_allowed) || (is_set && controls_allowed);
-    if (!allowed) {
+    if (hyundai_canfd_angle_steering) {
+      // Angle cars steer on LFA_ALT. Their LFA carries TORQUE_REQUEST -1024 with STEER_REQ 0 and must request
+      // neither torque nor angle (LKAS_ANGLE_ACTIVE bits 76-77, LKAS_ANGLE_MAX_TORQUE byte 12).
+      if (steer_req || (((GET_BYTE(to_send, 9) >> 4) & 0x3U) == 2U) || (GET_BYTE(to_send, 12) != 0U)) {
+        tx = false;
+      }
+    } else if (steer_torque_cmd_checks(desired_torque, steer_req, HYUNDAI_CANFD_STEERING_LIMITS)) {
       tx = false;
     }
   }
-#endif
+
+  // angle steering, only on angle cars
+  if ((addr == 0xcb) && (!hyundai_canfd_angle_steering || hyundai_canfd_lfa_alt_violation(to_send))) {
+    tx = false;
+  }
+
+  // cruise buttons check
+  if (addr == 0x1cf) {
+    if (!hyundai_canfd_button_allowed(GET_BYTE(to_send, 2) & 0x7U)) {
+      tx = false;
+    }
+  }
+  if (addr == 0x1aa) {
+    if (!hyundai_canfd_button_allowed((GET_BYTE(to_send, 4) >> 4) & 0x7U)) {
+      tx = false;
+    }
+  }
 
   // UDS: only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
   if ((addr == 0x730) && hyundai_canfd_hda2) {
@@ -778,24 +916,15 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
 
 
     if (hyundai_longitudinal) {
-      int cruise_status = ((GET_BYTE(to_send, 8) >> 4) & 0x7U);
-      bool cruise_engaged = (cruise_status == 1) || (cruise_status == 2) || (cruise_status == 4);
-      if (cruise_engaged) {
-        if (!controls_allowed) print("automatic controls_allowed enabled....\n");
-        controls_allowed = true;
-      }
-      violation |= longitudinal_accel_checks(desired_accel_raw, HYUNDAI_LONG_LIMITS);
-      violation |= longitudinal_accel_checks(desired_accel_val, HYUNDAI_LONG_LIMITS);
-      if (violation) {
-        print("long violation"); putui((uint32_t)desired_accel_raw); print(","); putui((uint32_t)desired_accel_val); print("\n");
-      }
-
+      // controls_allowed comes only from RX (SET/RES release, cancel, brake, gas); a sent SCC status never grants it
+      violation |= hyundai_canfd_accel_violation(desired_accel_raw);
+      violation |= hyundai_canfd_accel_violation(desired_accel_val);
     }
     else {
       // only used to cancel on here
-      if ((desired_accel_raw != 0) || (desired_accel_val != 0)) {
+      const int acc_mode = (GET_BYTE(to_send, 8) >> 4) & 0x7U;
+      if ((acc_mode != 4) || (desired_accel_raw != 0) || (desired_accel_val != 0)) {
         violation = true;
-        print("no long violation\n");
       }
     }
   }
@@ -967,6 +1096,9 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
 static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_alt2_reset();
   hyundai_canfd_cluster_reset();
+  hyundai_canfd_angle_rt_msgs = 0U;
+  hyundai_canfd_ts_angle_check_last = 0U;
+  hyundai_canfd_rx_cruise_button = 0;
 
   for (int i = 0; canfd_tx_states[i].addr > 0; i++) {
     canfd_tx_states[i].timeout_us = (uint32_t)(1000000.0 / canfd_tx_states[i].hz) + 20000U;
@@ -990,6 +1122,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
   hyundai_canfd_hda2_alt_steering = GET_FLAG(param, HYUNDAI_PARAM_CANFD_HDA2_ALT_STEERING);
+  hyundai_canfd_angle_steering = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ANGLE_STEERING);
   hyundai_canfd_buffered_fwd = hyundai_camera_scc;
   // Optional legacy host-TX path for cluster displays only; control FIFOs stay RX-paced.
   hyundai_canfd_cluster_rx_forwarding = hyundai_camera_scc && !GET_FLAG(param, HYUNDAI_PARAM_CANFD_CLUSTER_DIRECT_TX);

@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Panda checks for the Ioniq 9 (HyundaiFlags.ANGLE_CONTROL) on the camera-SCC harness.
+
+Every test here fails on release 0086f812 (2026.12.15), which accepted LFA_ALT (0xCB) unchecked, ignored
+torque violations, sent any cruise button and let a sent SCC_CONTROL (0x1A0) grant controls_allowed.
+"""
+import math
+import unittest
+
+from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.structs import CarParams
+from opendbc.safety.tests.common import CANPackerPanda
+from opendbc.safety.tests.libsafety import libsafety_py
+
+# The Ioniq 9 as fingerprinted on 2026-12-13 (safetyParam 157) plus the new angle flag
+TORQUE_PARAM = (HyundaiSafetyFlags.EV_GAS | HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC |
+                HyundaiSafetyFlags.CANFD_LKA_STEERING | HyundaiSafetyFlags.CANFD_LKA_STEERING_ALT)
+ANGLE_PARAM = TORQUE_PARAM | HyundaiSafetyFlags.CANFD_ANGLE_STEERING
+
+# safety_hyundai_canfd.h: HYUNDAI_IONIQ_9 vehicle model and ISO 11270 limits
+SLIP_FACTOR = -0.0005358728631328634
+STEER_RATIO = 16.02
+WHEELBASE = 3.13
+MAX_LAT = 3.0 + 9.81 * 0.06
+
+
+def angle_from_curvature(curvature, speed):
+  curvature_factor = 1.0 / (1.0 - SLIP_FACTOR * speed ** 2) / WHEELBASE
+  return math.degrees(curvature * STEER_RATIO / curvature_factor)
+
+
+def limits_can(speed):
+  """(max change per 10 ms frame, max angle) in 0.1 deg, as the C code computes them for a steady speed"""
+  v = max(speed - 1.0, 1.0)
+  rate = int(angle_from_curvature(MAX_LAT / v ** 2, v) / 100 * 10 + 1)
+  angle = int(angle_from_curvature(MAX_LAT / v ** 2, v) * 10 + 1)
+  return rate, angle
+
+
+class Buttons:
+  NONE, RESUME, SET, CANCEL = 0, 1, 2, 4
+
+
+class TestHyundaiCanfdAngleSafety(unittest.TestCase):
+  PARAM = ANGLE_PARAM
+
+  @classmethod
+  def setUpClass(cls):
+    cls.packer = CANPackerPanda("hyundai_canfd_generated")
+    cls.safety = libsafety_py.libsafety
+
+  def setUp(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, self.PARAM)
+    self.safety.init_tests()
+    self.now = 1000
+    self.safety.set_timer(self.now)
+
+  # --- messages (camera-SCC harness: ECAN bus 0, camera bus 2) ---
+  def _rx(self, msg):
+    return self.safety.safety_rx_hook(msg)
+
+  def _tx(self, msg):
+    return self.safety.safety_tx_hook(msg)
+
+  def _tick(self, us=10000):
+    self.now += us
+    self.safety.set_timer(self.now)
+
+  def _speed(self, ms):
+    values = {f"WHEEL_SPEED_{i}": ms * 3.6 for i in range(1, 5)}
+    for _ in range(6):
+      self._rx(self.packer.make_can_msg_panda("WHEEL_SPEEDS", 0, values))
+
+  def _measured(self, deg):
+    # carstate: steeringAngleDeg = MDPS.STEERING_ANGLE_2 * -1
+    for _ in range(6):
+      self._rx(self.packer.make_can_msg_panda("MDPS", 0, {"STEERING_ANGLE_2": -deg}))
+
+  def _lfa_alt(self, deg, active=True, gain=None, bus=0):
+    # hyundaicanfd.py: LKAS_ANGLE_CMD = -apply_angle, ACTIVE 2/1, MAX_TORQUE max_torque/0
+    values = {"LKAS_ANGLE_ACTIVE": 2 if active else 1, "LKAS_ANGLE_CMD": -deg,
+              "LKAS_ANGLE_MAX_TORQUE": (200 if active else 0) if gain is None else gain}
+    return self.packer.make_can_msg_panda("LFA_ALT", bus, values)
+
+  def _lfa_alt_raw(self, deg, byte3=0x20, gain=200, byte7=0, byte8=0):
+    msg = self._lfa_alt(deg, gain=gain)
+    msg[0].data[3] = byte3
+    msg[0].data[7] = byte7
+    msg[0].data[8] = byte8
+    return msg
+
+  def _steer(self, deg, **kwargs):
+    self._tick()
+    return self._tx(self._lfa_alt(deg, **kwargs))
+
+  def _scc(self, accel, acc_mode=1):
+    values = {"aReqRaw": accel, "aReqValue": accel, "ACCMode": acc_mode, "MainMode_ACC": 1}
+    return self.packer.make_can_msg_panda("SCC_CONTROL", 0, values)
+
+  def _button(self, button, bus):
+    return self.packer.make_can_msg_panda("CRUISE_BUTTONS", bus, {"CRUISE_BUTTONS": button})
+
+  def _lfa(self, torque=0, steer_req=0, angle_active=0, angle_torque=0):
+    values = {"TORQUE_REQUEST": torque, "STEER_REQ": steer_req, "LKAS_ANGLE_ACTIVE": angle_active,
+              "LKAS_ANGLE_MAX_TORQUE": angle_torque}
+    return self.packer.make_can_msg_panda("LFA", 0, values)
+
+  # --- LFA_ALT angle ---
+  def test_inactive_angle_follows_measured(self):
+    self._measured(30)
+    self.assertTrue(self._steer(30, active=False))
+    self.assertTrue(self._steer(30.1, active=False))
+    self.assertFalse(self._steer(31, active=False))
+    self.assertFalse(self._steer(0, active=False))
+
+  def test_inactive_needs_zero_gain(self):
+    self.assertTrue(self._steer(0, active=False, gain=0))
+    self.assertFalse(self._steer(0, active=False, gain=1))
+
+  def test_reserved_gain_and_unrequested_interfaces(self):
+    self._speed(10)
+    self.assertTrue(self._steer(0, gain=250))
+    self.assertFalse(self._steer(0, gain=251))
+    for fields in ({"byte3": 0x21}, {"byte7": 1}, {"byte7": 2}, {"byte8": 1}):
+      self._tick()
+      self.assertFalse(self._tx(self._lfa_alt_raw(0, **fields)), fields)
+    self._tick()
+    self.assertTrue(self._tx(self._lfa_alt_raw(0)))
+
+  def test_angle_rate_follows_iso_jerk(self):
+    for speed in (5, 10, 20, 30):
+      self.setUp()
+      self._speed(speed)
+      rate, _ = limits_can(speed)
+      angle = 0
+      for _ in range(5):
+        angle += rate
+        self.assertTrue(self._steer(angle / 10), (speed, angle))
+      self.assertFalse(self._steer((angle + rate + 1) / 10), speed)
+      # a violation restarts the limit from the measured angle (0)
+      self.assertEqual(0, self.safety.get_desired_angle_last())
+      self.assertTrue(self._steer(-rate / 10))
+      self.assertFalse(self._steer(-(2 * rate + 1) / 10))
+
+  def test_lateral_accel_limit(self):
+    for speed in (10, 20, 30):
+      self.setUp()
+      self._speed(speed)
+      _, max_angle = limits_can(speed)
+      for sign in (1, -1):
+        self.safety.set_desired_angle_last(sign * (max_angle - 1))
+        self.assertTrue(self._steer(sign * max_angle / 10), speed)
+        self.safety.set_desired_angle_last(sign * max_angle)
+        self.assertFalse(self._steer(sign * (max_angle + 1) / 10), speed)
+
+  def test_never_beyond_175_deg(self):
+    self._speed(0)
+    self._measured(175)
+    self.safety.set_desired_angle_last(1749)
+    self.assertTrue(self._steer(175.0))
+    self.assertFalse(self._steer(175.1))
+    self._measured(-175)
+    self.safety.set_desired_angle_last(-1749)
+    self.assertFalse(self._steer(-175.1))
+
+  def test_low_speed_allows_parking_rates(self):
+    # ISO limits are per lateral accel/jerk, so they open up as speed drops
+    self._speed(2)
+    self.assertTrue(self._steer(10))
+    self.assertTrue(self._steer(25))
+
+  def test_steering_needs_fresh_rx(self):
+    self._speed(10)
+    self.assertTrue(self._steer(0.1))
+    # no RX for over a second: safety_tick marks the RX checks stale
+    self._tick(2_000_000)
+    self.safety.safety_tick_current_safety_config()
+    self.assertFalse(self._steer(0.1))
+    self.assertTrue(self._steer(0, active=False))
+
+  def test_rejected_tuple_keeps_angle_state(self):
+    self._speed(10)
+    self.assertTrue(self._steer(0.2))
+    self.assertEqual(2, self.safety.get_desired_angle_last())
+    self._tick()
+    self.assertFalse(self._tx(self._lfa_alt(90, bus=1)))
+    self.assertEqual(2, self.safety.get_desired_angle_last())
+    self.assertTrue(self._steer(0.3))
+
+  def test_lfa_requests_nothing_on_angle_car(self):
+    self.assertTrue(self._tx(self._lfa(torque=-1024)))
+    self.assertFalse(self._tx(self._lfa(torque=-1024, steer_req=1)))
+    self.assertFalse(self._tx(self._lfa(torque=-1024, angle_active=2)))
+    self.assertFalse(self._tx(self._lfa(torque=-1024, angle_torque=1)))
+
+  def test_relay_malfunction_on_camera_angle_message(self):
+    self.assertFalse(self.safety.get_relay_malfunction())
+    self._rx(self._lfa_alt(0, active=False, bus=0))
+    self.assertTrue(self.safety.get_relay_malfunction())
+
+  # --- SCC_CONTROL: never grants controls, rejects without them ---
+  def test_sent_scc_status_never_grants_controls(self):
+    for acc_mode in (1, 2, 4):
+      self.assertTrue(self._tx(self._scc(0, acc_mode)))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertFalse(self._tx(self._scc(-1.0, acc_mode)))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertFalse(self._tx(self._scc(-6.0, acc_mode)))
+      self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_accel_with_controls(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._scc(1.0)))
+    self.assertTrue(self._tx(self._scc(-3.5)))
+    self.assertFalse(self._tx(self._scc(3.0)))
+    self.assertFalse(self._tx(self._scc(-4.5)))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.safety.set_gas_pressed_prev(True)
+    self.assertFalse(self._tx(self._scc(1.0)))
+    self.assertTrue(self._tx(self._scc(0)))
+
+  def test_controls_from_rx_buttons_only(self):
+    self._rx(self._button(Buttons.SET, 0))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._button(Buttons.NONE, 0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self._rx(self._button(Buttons.CANCEL, 0))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  # --- camera-bound cruise buttons ---
+  def test_camera_buttons(self):
+    self.assertTrue(self._tx(self._button(Buttons.NONE, 2)))
+    self.assertTrue(self._tx(self._button(Buttons.CANCEL, 2)))
+    for button in (Buttons.RESUME, Buttons.SET):
+      self.assertFalse(self._tx(self._button(button, 2)))
+      # the driver's own press is passed on, but not hidden
+      self._rx(self._button(button, 0))
+      self.assertTrue(self._tx(self._button(button, 2)))
+      self.assertFalse(self._tx(self._button(Buttons.NONE, 2)))
+      self.assertTrue(self._tx(self._button(Buttons.CANCEL, 2)))
+      self._rx(self._button(Buttons.NONE, 0))  # the release engages (LONG): undo it for the next button
+      self.safety.set_controls_allowed(False)
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button(Buttons.SET, 2)))
+    self.assertTrue(self._tx(self._button(Buttons.RESUME, 2)))
+    # engaged, the host may consume a press for its own set speed
+    self._rx(self._button(Buttons.SET, 0))
+    self.assertTrue(self._tx(self._button(Buttons.NONE, 2)))
+
+
+class TestHyundaiCanfdTorqueCarSafety(TestHyundaiCanfdAngleSafety):
+  """Without the angle flag LFA_ALT is refused and LFA's torque limits apply."""
+  PARAM = TORQUE_PARAM
+
+  def test_lfa_alt_refused(self):
+    self.assertFalse(self._steer(0, active=False, gain=0))
+
+  def test_torque_violation_blocks_tx(self):
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._lfa(torque=0, steer_req=1)))
+    self.assertTrue(self._tx(self._lfa(torque=2, steer_req=1)))
+    self.assertFalse(self._tx(self._lfa(torque=10, steer_req=1)))
+    self.safety.set_desired_torque_last(268)
+    self.safety.set_rt_torque_last(268)
+    self.assertFalse(self._tx(self._lfa(torque=271, steer_req=1)))
+
+  # the angle-car tests do not apply
+  test_inactive_angle_follows_measured = test_inactive_needs_zero_gain = None
+  test_reserved_gain_and_unrequested_interfaces = test_angle_rate_follows_iso_jerk = None
+  test_lateral_accel_limit = test_never_beyond_175_deg = test_low_speed_allows_parking_rates = None
+  test_steering_needs_fresh_rx = test_rejected_tuple_keeps_angle_state = None
+  test_lfa_requests_nothing_on_angle_car = test_relay_malfunction_on_camera_angle_message = None
+
+
+if __name__ == "__main__":
+  unittest.main()
