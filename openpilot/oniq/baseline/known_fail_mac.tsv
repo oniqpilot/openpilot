@@ -1,0 +1,37 @@
+# Stock v1.0 tests that fail on macOS (Apple silicon, Python 3.12.13, 2026-12-16), before any of our changes.
+# Two full runs: `tools/test_runner.py -j8` (1173 passed, 2 failed, 14 error) and a -j1 rerun of the failing files
+# (4 failed, 21 error; 262 passed). The set moves between runs, so this is the union. Upstream CI only builds on macOS and runs
+# tests on Linux, so none of these is expected to pass here. A later slice diffs its Mac run against this list:
+# a failure not listed is ours to explain.
+# cause: spawn = macOS multiprocessing start method is spawn, the test passes unpicklable objects (verified from the
+#          tracebacks: "cannot pickle 'msgq._ipc.SubSocket'", "Can't get local object").
+#        getpgid = manager/process.py signal() calls os.getpgid on an exited child; macOS raises ESRCH for a zombie
+#          where Linux returns its group (verified with a 3-line repro), so replay containers die in stop().
+#        xattr = os.getxattr does not exist on macOS (verified: AttributeError) or the xattr helper behaves differently.
+#        timing = not root-caused; fails in some runs only (msgq/encoder timing). Linux unverified.
+# test id	cause	seen
+openpilot.cereal.messaging.tests.test_messaging.TestMessaging.test_recv_one_retry	spawn	both
+openpilot.system.athena.tests.test_athenad.TestAthenadMethods.test_get_message	spawn	both
+openpilot.selfdrive.controls.tests.test_leads.TestLeads.test_radar_fault	getpgid	both
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_accel_off	getpgid	both
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_accel_spike	getpgid	-j1
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_base	getpgid	-j1
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_consistent_gyro_spikes	getpgid	both
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_consistent_timing_spikes	getpgid	-j1
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_gyro_off	getpgid	both
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_gyro_spike	getpgid	both
+openpilot.selfdrive.locationd.test.test_locationd_scenarios.TestLocationdScenarios.test_single_timing_spike	getpgid	-j1
+openpilot.selfdrive.test.process_replay.test_fuzzy.TestFuzzProcesses.test_fuzz_process_0	getpgid	both
+openpilot.selfdrive.test.process_replay.test_fuzzy.TestFuzzProcesses.test_fuzz_process_1	getpgid	-j1
+openpilot.selfdrive.test.process_replay.test_fuzzy.TestFuzzProcesses.test_fuzz_process_2	getpgid	-j1
+openpilot.selfdrive.test.process_replay.test_fuzzy.TestFuzzProcesses.test_fuzz_process_3	getpgid	-j1
+openpilot.selfdrive.test.process_replay.test_fuzzy.TestFuzzProcesses.test_fuzz_process_4	getpgid	both
+openpilot.system.loggerd.tests.test_uploader.TestUploader.test_upload	xattr	both
+openpilot.system.loggerd.tests.test_uploader.TestUploader.test_upload_files_in_create_order	xattr	both
+openpilot.system.loggerd.tests.test_uploader.TestUploader.test_upload_ignored	xattr	both
+openpilot.system.loggerd.tests.test_uploader.TestUploader.test_upload_with_wrong_xattr	xattr	both
+openpilot.system.loggerd.tests.test_loggerd.TestLoggerd.test_not_preserving_nonbookmarked_segments	xattr	both
+openpilot.system.loggerd.tests.test_loggerd.TestLoggerd.test_record_audio_0	timing	-j1
+openpilot.system.loggerd.tests.test_loggerd.TestLoggerd.test_rotation	timing	-j1
+openpilot.selfdrive.ui.tests.test_soundd.TestSoundd.test_check_selfdrive_timeout_alert	timing	both
+openpilot.system.athena.tests.test_athenad.TestAthenadMethods.test_start_local_proxy	timing	both

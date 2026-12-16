@@ -1,0 +1,69 @@
+# Contracts with the stock core (option S)
+
+Stock openpilot v1.0 is the core. Our layer plugs into it at named interfaces and never rewrites it in place.
+This file lists, per slice (numbering from `.work/handoffs/oniqpilot-stock-first-report.md`), what the slice needs from
+the core, what v1.0 actually offers, and the acceptance check. "test:" rows are executable in
+`tests/test_contracts.py` (they pin today's stock interface, so an upstream bump that breaks one fails loudly);
+"check:" rows are what the slice must add before it merges.
+
+## Rules for every slice
+
+1. **Stock ordinals are kept.** Every v1.0 ordinal keeps name and type (`schema/stock_v1_0.tsv`). Stock structs get
+   no new fields. Our data goes in new structs in `custom.capnp` (rename a `CustomReservedN`, keep its id) and in the
+   Event `customReserved0-19` / `customReservedRawData0-2` slots. Never at a fork ordinal. `guard.py ordinals`.
+2. **No fork names in stock code.** A name only the fork schema had (`softHoldActive`, `liveTracks`, `carrotMan`, ...)
+   may appear only in `openpilot/oniq/{schema,compat,guard}/`. `guard.py names` (`gaps` lists what it cannot search).
+3. **Stock files are touched on purpose.** Any file that differs from v1.0 must be under a prefix in
+   `guard/allowed_paths.txt`, added with its reason in the commit that first touches it. `guard.py paths`.
+4. **Pins are decisions.** A submodule moving off `baseline/pins.tsv` is recorded there with the reason. `guard.py pins`.
+5. **Old logs are read as old logs.** Fork logs decode only through `compat/` with the vendored fork schema; nothing
+   reads fork bytes with the stock schema (slice 1).
+6. **Absent is not zero.** A value stock does not produce is None / unavailable at our edge, never capnp's default.
+
+## Ordinal collisions to avoid
+
+`schema/clash_fork_vs_stock.tsv` (170 rows, generated, test-checked). The ones that silently misread if fork bytes
+meet the stock schema, or if we were to re-add a fork field at its old number:
+
+| Where | @ | Fork (old logs) | Stock v1.0 |
+|---|---|---|---|
+| Event | 152, 153 | youtubeRoadEncodeData / Idx | chestnutState / chestnutGpuState (both ChestnutState) |
+| Event | 107-109, 125, 126 | carrotMan, carrotNavi, carrotNaviMedia, navRouteNavd, navInstructionCarrot | customReserved0-2, customReservedRawData1-2 (free for us, but old logs carry carrot types there) |
+| Event | 154 | customReservedRawData1 | (none: stock union ends at 153) |
+| CarState | 58-61 | vCluRatio, logCarrot, softHoldActive, activateCruise | steeringDisengage, stockLkas, blockPcmEnable, carNotReady |
+| CarState | 19 | brakeLights | deprecated.brakeLights (same bits; stock never sets it) |
+| CarParams | 22-24 | rotationalInertia, tireStiffnessFront/Rear (absolute) | *PerMass (per kg): same Float32, different unit |
+| CarControl | 18 | assistantLaneSignalId | driverMonitoringEscalation |
+| DriverMonitoringState | 11, 15-17 | lockoutRecoveryPercent, cameraUnavailable, dm2Experimental, dm2StrictTimeRemaining | lockoutMinutesRemaining, lockoutCount, lockoutUntilRestart, sleepAlert1Count |
+| OnroadEvent.EventName | 100-106 | trafficSign*, turning*, audio1-3 | bigModel*, carNotReady, userBookmarkNotPaired, startupCruiseCanceled, sleepWarning |
+| RadarState.LeadData | 11 | status | present (same meaning, renamed) |
+| SelfdriveState | 8, 13 | alertSound (HUD enum), distanceTraveled | deprecated.alertSound, alertSound (new enum) |
+| PandaState / FaultType | 33, 40 / 9-17, 24 | fork firmware meanings | v1.0 firmware meanings |
+| DeviceState.ThermalStatus | 0-3 | green, yellow, red, danger | ok, warmDEPRECATED, overheated, critical |
+
+Renamed services (same ordinal, same meaning): liveTracks→radarTracks, liveCalibration→extrinsicsCalibration,
+livePose→deviceMotion, liveParameters→vehicleParameters, liveTorqueParameters→lateralTorqueParameters,
+liveDelay→lateralDelay, roadCameraState→narrowRoadCameraState, driverCameraState→cabinCameraState, and the encoder
+streams. compat/ maps these by ordinal, not by name.
+
+## Per slice
+
+| Slice | Needs from the core | Stock v1.0 today | Acceptance |
+|---|---|---|---|
+| 1 Message boundary | Event custom slots; services.py entry per custom service; a way to tell fork logs from stock ones | 20 `customReserved` + 3 raw slots; services.py registers only `customReservedRawData0`; `initData.version` "1.0" vs fork "0.11.1" | test: `TestSlice1MessageBoundary`. check: compat/ tests (fork bytes never through stock names, dialect fails closed, golden frames incl. absent fields) |
+| 2 Ioniq 9 receive | `CarInterfaceBase.get_params(candidate, fingerprint, car_fw, alpha_long, is_release, ...)`, `CarStateBase.update`, fingerprints / FW tables, HyundaiFlags | no Ioniq 9 platform; `HyundaiFlags.CANFD == 1<<13`; no `extFlags` / RADAR_GROUP*; car structs from `opendbc.car.structs` (not `openpilot.cereal.car`) | test: `TestSlice2ReceivePath`. check: identity, units, validity and radar vs release-log CAN fixtures, output disabled |
+| 3 Safety + controller | `opendbc/safety/modes/hyundai_canfd.h` + `hyundai_common.h`, panda board, pandad | safety lives in the opendbc submodule (pinned to commaai) | test: `TestSlice3Safety`. check: opendbc safety tests incl. negative cases, repeated calls, disengage; review against stock double evaluation |
+| 4 Long / SmoothStop | `LongitudinalPlanner`, `LongControl`, carcontroller stop path | no `xState` / `trafficState` / signal fields in LongitudinalPlan | test: `TestSlice4Longitudinal`. check: replay metrics with SmoothStop off == stock |
+| 5 App messages | the services the bridge reads (field map in compat/) | `radarTracks`, `extrinsicsCalibration`; no `carrotNavi` / `carrotMan`; CarState lacks bodyState, tpms, lane-line codes, speedLimit, softHold | test: `TestSlice56Bridge.test_services_the_bridge_subscribes`. check: compat field map, absent fields hidden on the wire |
+| 6 Bridge runtime | msgq subscription, manager process registration, Params | `sub_sock(endpoint, poller, conflate, timeout)`: no `addr`, loopback only; no `bridge` process; manager hooks `always_run` / `only_onroad` / `and_` / `or_` | test: `TestSlice56Bridge`. check: bridge runs on-device only via loopback; CPU guard; reconnect |
+| 7 Guidance / ATC | a navigation source; desire input | stock `navd` / `mapsd` and `navInstruction` are back in v1.0 | test: `TestSlice7Guidance`. check: source priority and turn display only, before any speed cap |
+| 8 Overtake | modelV2 meta, lane-change desire | `laneChangeState` yes, no overtake fields | test: `TestSlice8Overtake`. check: off-state equivalence with stock |
+| 9 Release | updater | stock `updated` (only_offroad) | test: `TestSlice9Release`. check: parked gating, manifest, rollback on a fixture |
+
+## Where slices 2-3 cannot stay "stock untouched"
+
+`car.capnp`, the Hyundai port and the safety code live in the **opendbc** and **panda** submodules, pinned to commaai
+commits. Our CarState extras (bodyState, lane-line codes, side zones, softHold, tpms) cannot go into stock CarState
+(rule 1): they need a new message of ours (e.g. a renamed `CustomReserved` struct on a `customReserved` Event slot)
+published beside carState. Porting the Ioniq 9 platform and the CAN-FD safety changes needs a decision: fork the
+opendbc/panda submodules (our remote, pins.tsv records it) or carry patches. That is a PM decision, not a slice one.

@@ -1,0 +1,7 @@
+# Submodule pins of the stock baseline: upstream v1.0 (8773a6b3). Changing one is a slice decision: record it here with the reason.
+msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27
+opendbc_repo	66b4002800e30b0ca28f91f73e7dd872da147c76
+panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e
+rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc
+teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec
+tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe

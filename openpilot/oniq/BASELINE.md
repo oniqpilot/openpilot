@@ -1,0 +1,61 @@
+# Stock baseline (option S, slice 0)
+
+Branch `feature/s-base` starts at upstream tag **v1.0 = `8773a6b3f7a92479638e2e97829a10d067f61e27`**
+("update release", 2026-12-13; checked against `git ls-remote upstream refs/tags/v1.0`).
+Everything outside `openpilot/oniq/` is byte-identical to that commit (`guard.py paths` enforces it).
+
+## Pins
+
+| Submodule | Commit | Note |
+|---|---|---|
+| msgq_repo | `42554d0a` | no `addr`/Context: loopback only, see CONTRACTS.md slice 6 |
+| opendbc_repo | `66b40028` | holds `car.capnp`, Hyundai port, safety (`opendbc/safety`) |
+| panda | `2ac5253d` | board firmware |
+| rednose_repo | `b0113ffe` | |
+| teleoprtc_repo | `f19ceb45` | |
+| tinygrad_repo | `9ae5c0bd` | `.gitmodules` tracks `master`; the gitlink is what counts |
+
+Full SHAs: `baseline/pins.tsv` (`guard.py pins` checks index and checkout).
+
+LFS: 251 files are LFS-tracked (`.gitattributes`), `.lfsconfig` sets `fetchexclude = *`. 5 qrcode fixtures are
+stored as real blobs. `baseline/lfs_materialize.py` fills the other 244 (about 105 MB) without touching the shared
+`.git` and skips two: `big_driving_tinygrad.pkl` (765 MB prebuilt device model) and `common/hardware/comma/updater`
+(41 MB device binary). Neither is needed to build or test on a Mac.
+
+## Reproduce (macOS, Apple silicon)
+
+```sh
+git worktree add .worktrees/s-base feature/s-base
+cd .worktrees/s-base
+git submodule update --init --depth 1 --jobs 6
+uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
+.venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
+source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models
+python tools/test_runner.py -j8                       # see results below
+python -m openpilot.oniq.guard.guard all              # stock untouched, no fork names, pins
+python tools/test_runner.py openpilot/oniq            # our layer only
+```
+
+Do not run `./lfs.py pull` or `tools/op.sh setup` in a shared checkout: both call `lfs.py install`, which writes
+`filter.lfs.*` into the common git config used by every worktree.
+
+Without `lfs_materialize` the build fails only at the two model compiles (`driving_tinygrad.pkl`,
+`dmonitoring_model_tinygrad.pkl`: "6 is not a valid WireType", the ONNX file is a pointer); `scons -k` builds all else.
+
+## Stock tests on the Mac (2026-12-16)
+
+`tools/test_runner.py -j8`: **1268 collected, 1173 passed, 51 skipped, 1 xfailed, 2 failed, 14 error** (102 s).
+Rerunning the failing files with `-j1`: 262 passed, 4 failed, 21 error. The failing set moves between runs.
+All 25 IDs seen failing are in `baseline/known_fail_mac.tsv` with a cause:
+
+- spawn (2): macOS multiprocessing pickles the target; tests pass sockets / local functions.
+- getpgid (14): `system/manager/process.py` calls `os.getpgid` on an exited child; macOS raises ESRCH for a zombie,
+  Linux does not. Every process-replay based test (locationd scenarios, fuzzy replay, `test_leads`) dies in `stop()`.
+- xattr (5): no `os.getxattr` on macOS.
+- timing (4): not root-caused, intermittent. Linux unverified.
+
+Upstream CI builds on macOS but runs tests only on Linux. What this Mac cannot show: process replay (`test_processes`,
+`model_replay`), on-device tests (`system/hardware/tici`, camerad, sensord), the UI screenshot jobs, panda/opendbc
+safety tests (they live in the submodules' own CI; not run here), and anything needing a car or a comma device.
+
+A later slice compares its Mac run with `known_fail_mac.tsv`: a failure that is not listed is the slice's to explain.

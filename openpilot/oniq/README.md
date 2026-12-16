@@ -1,0 +1,16 @@
+# oniq: our layer on stock openpilot v1.0 (option S)
+
+Stock v1.0 (`8773a6b3`) is the core; everything we add lives here or in a stock file listed in
+`guard/allowed_paths.txt`.
+
+| Path | What |
+|---|---|
+| `BASELINE.md` | pinned baseline, build and test commands, Mac results (slice 0) |
+| `CONTRACTS.md` | what each slice needs from the core, ordinal collisions, acceptance checks (slice 0) |
+| `baseline/` | `pins.tsv`, `known_fail_mac.tsv`, `lfs_materialize.py` |
+| `schema/` | frozen ordinal tables (stock v1.0, fork b5f3039c), the vendored fork schema, `clash_fork_vs_stock.tsv` |
+| `guard/` | `python -m openpilot.oniq.guard.guard all`: stock ordinals kept, no fork names, stock files untouched, pins |
+| `compat/` | slice 1: reading old fork logs and the stock-to-app message view for the hioniq bridge |
+| `tests/` | contract tests: the stock interfaces each slice relies on |
+
+Tests: `python tools/test_runner.py openpilot/oniq`.

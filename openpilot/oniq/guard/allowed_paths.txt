@@ -1,0 +1,3 @@
+# Paths that may differ from openpilot v1.0 (8773a6b3), one prefix per line, each with its reason.
+# Everything else is stock and stays byte-identical to v1.0. Add a line here in the same commit that first touches a stock file.
+openpilot/oniq/   # our layer: baseline, schema tables, guard, compat (slice 0-1)

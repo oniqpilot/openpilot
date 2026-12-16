@@ -1,0 +1,4 @@
+Copied unchanged from the fork release b5f3039c (2026.12.16):
+  cereal/{log,custom,deprecated}.capnp, cereal/include/c++.capnp  <- openpilot/cereal/
+  car/car.capnp, car/include/c++.capnp                          <- opendbc_repo/opendbc/car/
+Never edit: every old fork log was written with this schema. schema/tests check it equals fork_b5f3039c.tsv.
