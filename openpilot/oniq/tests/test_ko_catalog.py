@@ -5,6 +5,7 @@ folders, and merge_po keeps only what the generated template lists, so Korean en
 the next stock regeneration. These tests pin: every string mici passes to tr()/trn()/tr_noop() has Korean, and the
 generator reads the mici folder.
 """
+import ast
 import os
 import unittest
 from pathlib import Path
@@ -47,6 +48,25 @@ class TestKoreanCatalog(unittest.TestCase):
     # 0.2 is translation only: the stock catalog keeps "openpilot" as is; branding is roadmap 0.4
     renamed = [e.msgid for e in korean().values() if "openpilot" in e.msgid and e.msgstr and "openpilot" not in e.msgstr]
     self.assertEqual(renamed, [])
+
+  def test_underlined_phrase_is_inside_its_korean_sentence(self):
+    # a label underlines its phrase by finding it in the text, so the Korean phrase must be part of the Korean sentence
+    def tr_value(node):
+      if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "tr" and node.args and isinstance(node.args[0], ast.Constant):
+        return node.args[0].value
+      return None
+
+    ko, pairs = korean(), []
+    for source in mici_sources():
+      for node in ast.walk(ast.parse((Path(BASEDIR) / source).read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call):
+          continue
+        phrase = next((tr_value(k.value) for k in node.keywords if k.arg == "underline"), None)
+        if phrase is not None:
+          pairs += [(phrase, text) for text in map(tr_value, node.args) if text and phrase in text]
+    self.assertTrue(pairs, "no underlined phrase found in mici")
+    broken = [(phrase, text) for phrase, text in pairs if ko[phrase].msgstr not in ko[text].msgstr]
+    self.assertEqual(broken, [])
 
   def test_regeneration_reads_mici(self):
     seen = {}

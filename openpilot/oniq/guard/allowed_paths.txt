@@ -9,3 +9,6 @@ openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also 
 openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
 openpilot/selfdrive/ui/mici/layouts/settings/   # 0.2 Korean: wrap the settings screens' hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/widgets/dialog.py   # 0.2 Korean: wrap "scroll for details" in tr()
+openpilot/selfdrive/ui/mici/layouts/onboarding.py   # 0.2 Korean: wrap the training guide and terms strings in tr()
+openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py   # 0.2 Korean: wrap "dismiss", the uninstall slider and the update-available text in tr()
+openpilot/selfdrive/ui/mici/widgets/qr.py   # 0.2 Korean: wrap "QR Code Error" in tr()

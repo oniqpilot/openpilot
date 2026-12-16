@@ -234,6 +234,35 @@ def _confirmations() -> list:
   return [getattr(dialog, "_slider", None) or dialog._card for dialog in cards]
 
 
+def _onboarding() -> list:
+  """Every card of the training guide pages and the terms page (the live driver-monitoring step aside)."""
+  from openpilot.selfdrive.ui.mici.layouts import onboarding as ob
+  pages = [ob.TrainingGuideAttentionNotice, ob.TrainingGuideEngage, ob.TrainingGuideMaxSpeed, ob.TrainingGuideLaneChange,
+           ob.TrainingGuidePreDMTutorial, ob.TrainingGuideRecordFront]
+  cards = [card for page in pages for card in scroller_cards(page(continue_callback=lambda: None))]
+  cards += scroller_cards(ob.DMBadFaceDetected())
+  return cards + scroller_cards(ob.TermsPage(lambda: None, lambda: None))
+
+
+def _offroad_alerts() -> list:
+  """The update-available alert as the alerts screen builds it, and the slide-to-uninstall slider."""
+  from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import AlertItem, MiciOffroadAlerts
+  from openpilot.system.ui.lib.application import gui_app
+
+  layout = MiciOffroadAlerts()
+  pending = {alert.key: None for alert in layout.sorted_alerts}
+  layout._refresh(pending | {"UpdateAvailable": True, "UpdaterNewDescription": "0.11.0 / release / 5500cc8 / 2026-12-16"})
+  cards = [item for item in layout.alert_items if isinstance(item, AlertItem) and item.alert_data.visible]
+  pushed: list = []
+  original = gui_app.push_widget
+  gui_app.push_widget = pushed.append
+  try:
+    layout._confirm_uninstall()
+  finally:
+    gui_app.push_widget = original
+  return cards + [dialog._slider for dialog in pushed]
+
+
 SCREENS: dict[str, Callable[[], list]] = {
   "settings": _layout(f"{SETTINGS}.settings", "SettingsLayout"),
   "driving": _layout(f"{SETTINGS}.driving", "DrivingLayoutMici"),
@@ -245,6 +274,8 @@ SCREENS: dict[str, Callable[[], list]] = {
   "network": _layout(f"{SETTINGS}.network.network_layout", "NetworkLayoutMici"),
   "network-states": _network_states,
   "confirmations": _confirmations,
+  "onboarding": _onboarding,
+  "offroad-alerts": _offroad_alerts,
 }
 
 

@@ -27,7 +27,7 @@ from openpilot.system.ui.lib.multilang import UI_DIR
 BOUNDS_SLACK = 2  # px: antialiasing and rounding at the box edge
 ELLIPSIS = "..."
 MICI_DIR = Path(UI_DIR) / "mici"
-KEEP_ENGLISH = {"connect.comma.ai"}  # an address, shown as is in every language
+KEEP_ENGLISH = {"connect.comma.ai", "openpilot"}  # an address, and the product name (kept as is until roadmap 0.4)
 ENGLISH_LABEL = re.compile(r"[A-Za-z]{3,}")
 
 
