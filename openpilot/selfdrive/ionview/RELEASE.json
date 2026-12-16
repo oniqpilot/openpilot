@@ -1,19 +1,17 @@
 {
-  "version": "2026.12.15",
+  "version": "2026.12.16",
   "channel": "release",
   "carrot": "0.11.1",
   "notes_ko": [
-    "홈 화면 와이파이 아이콘 옆에 업데이트 표시가 생겨요(새 버전 · 받는 중 · 설치 준비됨). 표시를 누르면 업데이트 화면으로 가요.",
-    "집 와이파이(요금 없는 연결)에서 주차(P단) 중이면 새 버전을 자동으로 받아 둬요. 설치는 자동으로 하지 않아요. 받아 둔 뒤 「설치」만 누르면 돼요. 주행 중에는 받지 않아요.",
-    "그 외 동작은 12.13과 같아요. 부드러운 정지(SmoothStop)와 화면 프레임 기록 설정도 그대로예요.",
-    "요금이 붙는 연결(핫스팟 등)에서는 자동으로 받지 않고, 판다 보고가 없는 기기도 마찬가지예요. 받다가 멈춘 표시와 되돌린 릴리스로 받아 둔 빌드가 바뀌는 경우도 정리했어요.",
-    "새 CAN 송신 주소는 없어요. 주행 제어는 바뀐 게 없어요."
+    "Panda 안전 검사(조향 각도 · 토크 · 가속 · 버튼)를 되살렸어요. 차를 재부팅하면 Panda 펌웨어가 자동으로 새로 플래시돼요. 첫 부팅은 빌드 때문에 오래 걸려요.",
+    "업데이트 뒤 확인: safetyParam 이 1181 인지 보고, 주차 상태에서 결합 · 핸들 넘겨받기 · 브레이크 · 가스 해제를 확인한 뒤 저속으로 시작하세요.",
+    "정상 조향이 막힌 경우는 0건이었어요(실제 주행 14개를 다시 흘려 확인). 블루투스 · 웹 명령처럼 핸들 SET/RES 없이 켜던 결합은 막힐 수 있어요.",
+    "그 외 동작은 12.15와 같아요. 새 CAN 송신 주소는 없어요."
   ],
   "notes_en": [
-    "The home screen now shows an update indicator beside the Wi-Fi icon (new version / downloading / ready to install). Tap it to open the update screen.",
-    "On home Wi-Fi (an unmetered connection) while parked (P), the new version is downloaded automatically. It is never installed automatically: just tap Install. Nothing is downloaded while driving.",
-    "Everything else behaves as 12.13, including SmoothStop and the frame recording settings.",
-    "Metered connections (hotspots) and devices with no panda report never download automatically. A stalled download no longer shows as downloading; a rolled-back release replaces the saved build.",
-    "No new CAN transmit address. Driving control is unchanged."
+    "Panda safety checks (steering angle, torque, acceleration, buttons) are restored. Rebooting the car flashes the Panda firmware automatically; the first boot takes long because of the build.",
+    "After updating, check that safetyParam is 1181, then in park verify engage, taking over the wheel, brake and gas disengage before driving slowly.",
+    "Replaying 14 real drives blocked 0 normal steering commands. Engaging without a wheel SET/RES (Bluetooth/web commands) may now be refused.",
+    "Everything else behaves as 12.15. No new CAN transmit address."
   ]
 }
