@@ -182,6 +182,36 @@ class TestReadLogBytes(unittest.TestCase):
     data[-1] ^= 0xff
     assert R.read_log_bytes(self.write(bytes(data))) == (events, True)
 
+  def test_bad_checksum_before_another_frame_keeps_the_decoded_bytes(self):
+    # the damaged frame's checksum and the next frame land in the same input chunk
+    zc = zstandard.ZstdCompressor(write_checksum=True)
+    events = os.urandom(1024) * 3072
+    data = bytearray(zc.compress(events))
+    data[-1] ^= 0xff
+    data += zc.compress(b'next frame')
+    assert R.read_log_bytes(self.write(bytes(data))) == (events, True)
+
+  def test_bad_checksum_after_many_calls_keeps_the_frame(self):
+    # the failing call is not the frame's first: the decoder state before it must be rebuilt, not started fresh
+    zc = zstandard.ZstdCompressor(write_checksum=True)
+    events = os.urandom(200_000)
+    data = bytearray(zc.compress(events))
+    data[-1] ^= 0xff
+    data += zc.compress(b'next frame')
+    with mock.patch.object(R, 'ZSTD_CHUNK', 1000):
+      assert R.read_log_bytes(self.write(bytes(data))) == (events, True)
+
+  def test_bad_checksum_after_a_damaged_block_keeps_the_frame(self):
+    zc = zstandard.ZstdCompressor(write_checksum=True)
+    events = os.urandom(300_000)
+    data = bytearray(zc.compress(events) + zc.compress(b'next frame'))
+    data[200_000] ^= 0xff  # inside the first frame's raw blocks: they decode, then its checksum fails
+    with mock.patch.object(R, 'ZSTD_CHUNK', 1 << 20):  # the whole stream in one call
+      out, truncated = R.read_log_bytes(self.write(bytes(data)))
+    assert truncated
+    assert len(out) == len(events)
+    assert sum(a != b for a, b in zip(out, events, strict=True)) == 1  # the flipped byte, passed through
+
   def test_many_small_chunks_and_frames(self):
     zc = zstandard.ZstdCompressor(write_checksum=True)
     parts = [os.urandom(200_000), b'c' * 10, os.urandom(70_000)]

@@ -123,8 +123,22 @@ def extract(schema_root, path):
   out.flush()
 
 
-ZSTD_CHUNK = 1 << 16  # compressed bytes fed per call: a frame that fails loses at most this much input's output
-ZSTD_CHECKSUM = 4  # a frame's checksum is its last 4 bytes
+ZSTD_CHUNK = 1 << 16  # compressed bytes fed per call
+
+
+def _feed(frame, data, pos, step, out):
+  """Feed data[pos:] to one zstd frame decoder in step-sized calls until the frame ends.
+
+  Returns (position reached, start of the call that raised or None). A call that raises loses its own output.
+  """
+  while pos < len(data) and not frame.eof:
+    end = min(pos + step, len(data))
+    try:
+      out.append(frame.decompress(data[pos:end]))
+    except zstandard.ZstdError:
+      return pos, pos
+    pos = end
+  return pos, None
 
 
 def read_log_bytes(path):
@@ -132,27 +146,25 @@ def read_log_bytes(path):
 
   A zstd stream is complete only when every frame reached its end (frame epilogue, checksum included): a reader that
   just hits end of input on a cut frame returns what it has without an error, so the frame end is checked, not errors.
-  Input goes in chunks and the stream's last 4 bytes in a call of their own: a decompress call that raises loses its
-  own output, so a bad or cut checksum of the last frame (the one a stopped writer leaves) costs no decoded bytes.
+  A decompress call that raises loses its own output, so when one does the frame is decoded again up to that call and
+  the failing input goes in a byte at a time: a bad checksum or a damaged block costs no byte decoded before it.
   """
   with open(path, 'rb') as f:
     rest = f.read()
   if not path.endswith('.zst'):
     return rest, False
   chunks = []
-  try:
-    while rest:
+  while rest:
+    frame = zstandard.ZstdDecompressor().decompressobj()
+    pos, failed = _feed(frame, rest, 0, ZSTD_CHUNK, chunks)
+    if failed is not None:
       frame = zstandard.ZstdDecompressor().decompressobj()
-      pos, last = 0, max(len(rest) - ZSTD_CHECKSUM, 0)
-      while pos < len(rest) and not frame.eof:
-        end = min(pos + ZSTD_CHUNK, last) if pos < last else len(rest)
-        chunks.append(frame.decompress(rest[pos:end]))
-        pos = end
-      if not frame.eof:
-        return b''.join(chunks), True
-      rest = frame.unused_data + rest[pos:]
-  except zstandard.ZstdError:
-    return b''.join(chunks), True
+      _feed(frame, rest[:failed], 0, ZSTD_CHUNK, [])
+      _feed(frame, rest, failed, 1, chunks)
+      return b''.join(chunks), True
+    if not frame.eof:
+      return b''.join(chunks), True
+    rest = frame.unused_data + rest[pos:]
   return b''.join(chunks), False
 
 
