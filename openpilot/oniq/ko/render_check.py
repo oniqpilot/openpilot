@@ -315,15 +315,31 @@ def _onboarding() -> list:
 
 
 def _offroad_alerts() -> list:
-  """The update-available alert as the alerts screen builds it, the slide-to-uninstall slider, and the menu a notification
-  opens (its dismiss button)."""
+  """Every alert in alerts_offroad.json as set_offroad_alert stores it, with each fixed extra and a sample of each value
+  extra (one alerts screen per variant), the update-available alert as the screen builds it, the slide-to-uninstall
+  slider, and the menu a notification opens (its dismiss button)."""
+  from openpilot.oniq.ko.offroad_alert_texts import CHESTNUT_PCIE_EXTRAS, EXCESSIVE_ACTUATION_EXTRAS
+  from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
   from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import AlertItem, MiciOffroadAlerts, NotificationItem
   from openpilot.system.ui.lib.application import gui_app
 
-  layout = MiciOffroadAlerts()
-  pending = {alert.key: None for alert in layout.sorted_alerts}
-  layout._refresh(pending | {"UpdateAvailable": True, "UpdaterNewDescription": "0.11.0 / release / 5500cc8 / 2026-12-16"})
-  cards = [item for item in layout.alert_items if isinstance(item, AlertItem) and item.alert_data.visible]
+  # what hardwared, updated, selfdrived and chestnut/status.py put in "%1"
+  extras = {"Offroad_TemperatureTooHigh": ["85.0C"], "Offroad_ConnectivityNeededPrompt": ["12 hours"],
+            "Offroad_ChestnutUsbSlow": ["480 Mbps"], "Offroad_ExcessiveActuation": list(EXCESSIVE_ACTUATION_EXTRAS),
+            "Offroad_ChestnutPcieUnavailable": list(CHESTNUT_PCIE_EXTRAS)}
+  cards: list = []
+  layout = None
+  for variant in range(max(map(len, extras.values()))):
+    screen = MiciOffroadAlerts()
+    layout = layout or screen
+    shown = {key for key in OFFROAD_ALERTS if variant < len(extras.get(key, [""]))}
+    pending: dict = {alert.key: None for alert in screen.sorted_alerts}
+    pending |= {key: OFFROAD_ALERTS[key] | {"extra": extras.get(key, [""])[variant]} for key in shown}
+    if variant == 0:
+      pending |= {"UpdateAvailable": True, "UpdaterNewDescription": "0.11.0 / release / 5500cc8 / 2026-12-16"}
+    screen._refresh(pending)
+    cards += [item for item in screen.alert_items if isinstance(item, AlertItem) and item.alert_data.visible]
+  assert layout is not None
   pushed: list = []
   original = gui_app.push_widget
   gui_app.push_widget = pushed.append

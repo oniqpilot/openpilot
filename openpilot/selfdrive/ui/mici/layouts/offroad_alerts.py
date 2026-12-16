@@ -397,7 +397,8 @@ class MiciOffroadAlerts(NavScroller):
       alert_json = pending_params[alert_data.key]
 
       if alert_json:
-        text = alert_json.get("text", "").replace("%1", alert_json.get("extra", ""))
+        # oniqpilot 0.2 Korean: the param keeps alerts_offroad.json's English text; translate it and its extra (oniq/ko/offroad_alert_texts.py)
+        text = tr(alert_json.get("text", "")).replace("%1", tr(alert_json.get("extra", "")))
 
       if text and not alert_data.visible:
         # Bump newly visible alerts to the top, severity sort keeps it at the top of its category
