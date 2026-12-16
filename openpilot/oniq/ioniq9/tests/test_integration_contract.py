@@ -32,7 +32,7 @@ def c_number(field: str) -> float:
 
 
 def ioniq9_fingerprint():
-  # as test_receive_only: E-CAN bus 0, front radar on A-CAN, camera (SCC, BSM, LFA_ALT) on bus 2
+  # as test_output_gate: E-CAN bus 0, front radar on A-CAN, camera (SCC, BSM, LFA_ALT) on bus 2
   fp = gen_empty_fingerprint()
   fp[0].update({0x1cf: 8, 0x130: 16, 0x40: 32})
   fp[1].update({0x3a5: 24, 0x3c4: 24})
@@ -72,8 +72,8 @@ class TestSafetyParam(unittest.TestCase):
     self.assertEqual([c for c in CAR if c.config.flags & HyundaiFlags.ANGLE_CONTROL], [CAR.HYUNDAI_IONIQ_9])
 
   def test_output_only_with_angle_safety(self):
-    # Today the car is receive-only (dashcamOnly -> noOutput). Whoever lifts that gate must hand the panda the angle
-    # mode, which hyundai_canfd_init honours only with camera SCC and without the LKA steering message.
+    # The car hands the panda the angle mode, which hyundai_canfd_init honours only with camera SCC and without the LKA
+    # steering message. Without it the car stays receive-only (test_output_gate).
     for alpha_long in (False, True):
       CP = ioniq9_params(alpha_long)
       self.assertTrue(CP.flags & HyundaiFlags.ANGLE_CONTROL)
@@ -82,9 +82,8 @@ class TestSafetyParam(unittest.TestCase):
       self.assertEqual(cfg.safetyModel, structs.CarParams.SafetyModel.hyundaiCanfd)
       self.assertTrue(cfg.safetyParam & HyundaiSafetyFlags.CAMERA_SCC, "the angle mode needs the camera-SCC harness")
       self.assertFalse(cfg.safetyParam & (HyundaiSafetyFlags.CANFD_LKA_STEER_MSG | HyundaiSafetyFlags.CANFD_LKA_STEER_MSG_ALT))
-      if CP.dashcamOnly:
-        continue
-      self.assertTrue(cfg.safetyParam & ANGLE_PARAM, "output enabled without the CAN-FD angle safety mode")
+      self.assertEqual(HyundaiSafetyFlags.CANFD_ANGLE_STEERING, ANGLE_PARAM)
+      self.assertTrue(cfg.safetyParam & ANGLE_PARAM, "an angle car without the CAN-FD angle safety mode")
 
 
 class TestVehicleModel(unittest.TestCase):
@@ -96,6 +95,18 @@ class TestVehicleModel(unittest.TestCase):
     self.assertTrue(math.isclose(CP.wheelbase, c_number("wheelbase"), rel_tol=rel))
     self.assertTrue(math.isclose(CP.steerRatio, c_number("steer_ratio"), rel_tol=rel))
     self.assertTrue(math.isclose(calc_slip_factor(VehicleModel(CP)), c_number("slip_factor"), rel_tol=rel))
+
+  def test_controller_uses_the_panda_model(self):
+    # the controller limits its command with get_safety_CP's vehicle model; it must be the panda's
+    from opendbc.car.hyundai.carcontroller import get_safety_CP
+    VM = VehicleModel(get_safety_CP())
+    self.assertTrue(math.isclose(calc_slip_factor(VM), c_number("slip_factor"), rel_tol=1e-6))
+    self.assertTrue(math.isclose(VM.sR, c_number("steer_ratio"), rel_tol=1e-6))
+    self.assertTrue(math.isclose(VM.l, c_number("wheelbase"), rel_tol=1e-6))
+
+  def test_controller_angle_limit(self):
+    from opendbc.car.hyundai.values import CarControllerParams
+    self.assertEqual(CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX * c_number("angle_deg_to_can"), c_number("max_angle"))
 
   def test_limits(self):
     self.assertEqual(c_number("max_angle"), 1750)  # 175 deg in the 0.1 deg unit of LFA_ALT
