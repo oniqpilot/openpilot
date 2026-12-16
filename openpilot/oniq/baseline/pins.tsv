@@ -4,10 +4,11 @@
 #   1a5c4e4) + S3 CAN-FD angle safety (12278d1 8e0bc69) + ty fix (eaccd5e) + LFA ActToiSta 0 on angle cars (a1c2765):
 #   7 commits, integration 2026-12-16. Branch oniq/s4-controller continues it with the S4 controller slice:
 #   angle safety param (93aa7b9), steering output (4868f9b), steer only when allowed (9a0ceb2),
-#   longitudinal (02561d1), output gate lifted on the camera-SCC harness (74ef8c4). 12 commits on top of 66b40028. Absolute URL so a
+#   longitudinal (02561d1), output gate lifted on the camera-SCC harness (74ef8c4),
+#   button tests (e736b97). 13 commits on top of 66b40028. Absolute URL so a
 #   clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	74ef8c4183381bba6591f91b0bf962ad7d8ebea9	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	e736b97448b5fe7ba59756a056129a2af3c06d18	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
