@@ -31,6 +31,9 @@ BOUNDS_SLACK = 2  # px: antialiasing and rounding at the box edge
 # px a screen draws above its top edge by design. The alert renderer lifts a title 11 px when its font is 70 px or
 # more (text1_y_offset), 4 px below that; Korean titles are short, so they get the big font and the full lift.
 TOP_LIFT = {"alerts": 11}
+# screens whose textures are icons beside text (the alert renderer's turn signal and blind spot icons), where Korean may
+# not draw over an icon more than English does; elsewhere textures are also backgrounds under text
+ICON_SCREENS = {"alerts"}
 ELLIPSIS = "..."
 MICI_DIR = Path(UI_DIR) / "mici"
 KEEP_ENGLISH = {"connect.comma.ai", "openpilot"}  # an address, and the product name (kept as is until roadmap 0.4)
@@ -91,6 +94,18 @@ def overflow(card: dict, top_lift: float = 0) -> float:
   return worst
 
 
+def over_icon(card: dict) -> float:
+  """How far, in px, text reaches into an icon: the shorter side of the largest text and icon overlap."""
+  worst = 0.0
+  for d in card["drawn"]:
+    bx, by, bw, bh = d["box"]
+    for ix, iy, iw, ih in card["images"]:
+      w = min(bx + bw, ix + iw) - max(bx, ix)
+      h = min(by + bh, iy + ih) - max(by, iy)
+      worst = max(worst, min(w, h))
+  return worst
+
+
 def by_key(cards: list[dict]) -> dict[str, list[dict]]:
   out = defaultdict(list)
   for card in cards:
@@ -102,7 +117,8 @@ def texts(cards: list[dict]) -> list[str]:
   return [d["text"] for c in cards for d in c["drawn"]]
 
 
-def problems(result: dict, literals: set[str], top_lift: float = 0, korean: frozenset[str] = frozenset()) -> list[str]:
+def problems(result: dict, literals: set[str], top_lift: float = 0, korean: frozenset[str] = frozenset(),
+             icons: bool = False) -> list[str]:
   bad = []
   for card in result["ko"]:
     drawn = [d["text"] for d in card["drawn"]] + ["".join(d["text"] for d in card["drawn"])]
@@ -120,6 +136,10 @@ def problems(result: dict, literals: set[str], top_lift: float = 0, korean: froz
     ko_over = max(overflow(c, top_lift) for c in ko[key])
     if ko_over > max(en_over, 0) + BOUNDS_SLACK:
       bad.append(f"ko {key} {ko[key][0]['card']}: text {ko_over:.0f} px outside the card (English {en_over:.0f}): {texts(ko[key])}")
+    if icons:
+      en_icon, ko_icon = max(map(over_icon, en[key])), max(map(over_icon, ko[key]))
+      if ko_icon > max(en_icon, 0) + BOUNDS_SLACK:
+        bad.append(f"ko {key} {ko[key][0]['card']}: text {ko_icon:.0f} px over an icon (English {en_icon:.0f}): {texts(ko[key])}")
     if any(t.endswith(ELLIPSIS) for t in texts(ko[key])) and not any(t.endswith(ELLIPSIS) for t in texts(en[key])):
       bad.append(f"ko {key} {ko[key][0]['card']}: elided {texts(ko[key])}")
   return bad
@@ -137,7 +157,9 @@ class TestKoreanRender(OpenpilotTestCase):
     result = check(screen)
     self.assertTrue(any(ord(ch) >= 0xAC00 for c in result["ko"] for d in c["drawn"] for ch in d["text"]),
                     f"{screen}: no Hangul drawn in Korean")
-    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean), [], screen)
+    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean, screen in ICON_SCREENS), [], screen)
+    if screen in ICON_SCREENS:
+      self.assertTrue(any(c["images"] for c in result["ko"]), f"{screen}: no icon drawn")
 
 
 def hangul(text: str) -> bool:

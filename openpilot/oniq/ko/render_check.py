@@ -10,10 +10,10 @@ skips the probe, and is also the device's own pixel size.
 
 Per language it builds the real stock screen after switching the catalog (tr() runs at construction), then renders
 each card on its own at the card's real size, plus every card of the long-press description dialog a card opens.
-It writes one JSON object to --out: {language: [{"key", "card": name, "rect": [x, y, w, h], "drawn": [...]}]} where each
-drawn string
-carries its measured box, whether it was drawn inside a scissor (a scrolling label) and the characters the font it was
-drawn with has no glyph for.
+It writes one JSON object to --out: {language: [{"key", "card": name, "rect": [x, y, w, h], "drawn": [...],
+"images": [[x, y, w, h], ...]}]}. Each drawn string carries its measured box, whether it was drawn inside a scissor (a
+scrolling label) and the characters the font it was drawn with has no glyph for; images are the boxes of the textures
+(icons) the card drew.
 """
 import argparse
 import atexit
@@ -78,12 +78,14 @@ class Recorder:
 
   def __init__(self):
     self.drawn: list[dict] = []
+    self.images: list[list[float]] = []  # the box of every texture drawn (icons), to see text drawn over one
     self._scissor = 0
 
   def __enter__(self):
     from openpilot.system.ui.lib.application import FONT_SCALE, font_fallback
     coverage = font_coverage()
     inner_draw, inner_begin, inner_end = rl.draw_text_ex, rl.begin_scissor_mode, rl.end_scissor_mode
+    inner_texture = rl.draw_texture_ex
 
     def draw(font, text, position, font_size, spacing, tint):
       used = font_fallback(font)
@@ -107,18 +109,24 @@ class Recorder:
       self._scissor = max(0, self._scissor - 1)
       return inner_end()
 
-    self._saved = {"draw_text_ex": inner_draw, "begin_scissor_mode": inner_begin, "end_scissor_mode": inner_end}
-    vars(rl).update(draw_text_ex=draw, begin_scissor_mode=begin, end_scissor_mode=end)
+    def texture(texture, position, rotation, scale, tint):
+      self.images.append([position.x, position.y, texture.width * scale, texture.height * scale])
+      return inner_texture(texture, position, rotation, scale, tint)
+
+    self._saved = {"draw_text_ex": inner_draw, "begin_scissor_mode": inner_begin, "end_scissor_mode": inner_end,
+                   "draw_texture_ex": inner_texture}
+    vars(rl).update(draw_text_ex=draw, begin_scissor_mode=begin, end_scissor_mode=end, draw_texture_ex=texture)
     return self
 
   def __exit__(self, *exc):
     vars(rl).update(self._saved)
 
 
-def render(widget, rect: rl.Rectangle, png: Path | None, frames: int = 3) -> list[dict]:
+def render(widget, rect: rl.Rectangle, png: Path | None, frames: int = 3) -> tuple[list[dict], list[list[float]]]:
   with Recorder() as rec:
     for _ in range(frames):
       rec.drawn.clear()
+      rec.images.clear()
       rl.begin_drawing()
       rl.clear_background(rl.BLACK)
       widget.render(rect)
@@ -126,7 +134,7 @@ def render(widget, rect: rl.Rectangle, png: Path | None, frames: int = 3) -> lis
   if png is not None:
     from PIL import Image
     Image.fromarray(rl.cpu.screen()[::-1, :, :3]).save(png)
-  return rec.drawn
+  return rec.drawn, rec.images
 
 
 def card_rect(widget) -> rl.Rectangle:
@@ -237,7 +245,9 @@ def _network_states() -> list:
   for enabled in (True, False):
     cards.append(EsimProfileButton(Profile(iccid="8901260000001234", nickname="travel", enabled=enabled, provider="x"),
                                    cellular, lambda: True))
-  cards.append(InstallingProfileDialog()._card)
+  installing = InstallingProfileDialog()  # the whole dialog: its own render writes the "please wait" with moving dots
+  installing.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
+  cards.append(installing)
 
   icon = gui_app.texture("icons_mici/settings/network/new/trash.png", 54, 64)
   cards += [BigConfirmationDialog(title, icon, lambda: None, red=True)._slider for title in (tr("slide to forget"), tr("slide to delete"))]
@@ -333,14 +343,15 @@ def _onroad() -> list:
 def _alerts() -> list:
   """Onroad alerts drawn by the comma four alert renderer over the whole screen: the UI's own (stock calls tr() on them
   at import, so they are built here per language) and every static selfdrived alert."""
-  from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+  from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer, IconSide
   from openpilot.selfdrive.ui.onroad import alert_renderer as stock
   from openpilot.system.ui.widgets import Widget
 
   class Screen(Widget):
-    def __init__(self, alert):
+    def __init__(self, alert, side: IconSide | None = None):
       super().__init__()
       self._renderer = AlertRenderer(alert_source=lambda: alert)
+      self._renderer._last_icon_side = side  # the turn signal side a lane change keeps from the alert before it
       self.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
 
     def _render(self, rect):
@@ -351,16 +362,24 @@ def _alerts() -> list:
             (stock.ALERT_CRITICAL_REBOOT, "System Unresponsive", "Reboot Device"))
   cards = [Screen(stock.Alert(text1=tr(text1), text2=tr(text2), size=alert.size, status=alert.status)) for alert, text1, text2 in alerts]
 
-  # selfdrived's alerts arrive in English; the renderer translates them as it draws (one card per distinct text pair)
+  # selfdrived's alerts arrive in English with their "event/type"; the renderer translates the text as it draws, and for a
+  # lane change draws a turn signal or blind spot icon beside it, which narrows the text. One card per distinct text
+  # pair, and per side for the lane change events that draw an icon.
   from openpilot.cereal import log
-  from openpilot.selfdrive.selfdrived.events import EVENTS, Alert
+  from openpilot.selfdrive.selfdrived.events import EVENT_NAME, EVENTS, Alert
+  sides = {"preLaneChangeLeft": (None,), "preLaneChangeRight": (None,),
+           "laneChange": (IconSide.left, IconSide.right), "laneChangeBlocked": (IconSide.left, IconSide.right)}
   seen = set()
-  for _, alert in sorted((f"{name}/{kind}", alert) for name, kinds in EVENTS.items() for kind, alert in kinds.items()):
-    key = (alert.alert_text_1, alert.alert_text_2) if isinstance(alert, Alert) else None
+  for alert_type, alert in sorted((f"{EVENT_NAME[event]}/{kind}", alert) for event, kinds in EVENTS.items()
+                                  for kind, alert in kinds.items()):
+    name = alert_type.split("/")[0]
+    key = (alert.alert_text_1, alert.alert_text_2, name if name in sides else None) if isinstance(alert, Alert) else None
     if key is None or key in seen or alert.alert_size == log.SelfdriveState.AlertSize.none:
       continue
     seen.add(key)
-    cards.append(Screen(stock.Alert(text1=alert.alert_text_1, text2=alert.alert_text_2, size=alert.alert_size, status=alert.alert_status)))
+    for side in sides.get(name, (None,)):
+      cards.append(Screen(stock.Alert(text1=alert.alert_text_1, text2=alert.alert_text_2, size=alert.alert_size,
+                                      status=alert.alert_status, alert_type=alert_type), side))
   return cards
 
 
@@ -510,8 +529,9 @@ def run(screen: str, png_dir: Path | None) -> dict:
         continue
       rect = card_rect(card)
       png = png_dir / f"{screen}-{i:02d}-{language}.png" if png_dir else None
+      drawn, images = render(card, rect, png)
       cards.append({"key": key, "card": type(card).__name__, "rect": [rect.x, rect.y, rect.width, rect.height],
-                    "drawn": render(card, rect, png)})
+                    "drawn": drawn, "images": images})
     out[language] = cards
   return out
 
