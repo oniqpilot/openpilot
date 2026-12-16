@@ -300,8 +300,8 @@ def _onroad() -> list:
 
 
 def _alerts() -> list:
-  """The UI's own onroad alerts (stock translates them; selfdrived's event alerts stay English, as on stock) drawn by
-  the comma four alert renderer over the whole screen. Built here per language: stock calls tr() on them at import."""
+  """Onroad alerts drawn by the comma four alert renderer over the whole screen: the UI's own (stock calls tr() on them
+  at import, so they are built here per language) and every static selfdrived alert."""
   from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
   from openpilot.selfdrive.ui.onroad import alert_renderer as stock
   from openpilot.system.ui.widgets import Widget
@@ -318,7 +318,19 @@ def _alerts() -> list:
   alerts = ((stock.ALERT_STARTUP_PENDING, "openpilot Unavailable", "Waiting to start"),
             (stock.ALERT_CRITICAL_TIMEOUT, "TAKE CONTROL IMMEDIATELY", "System Unresponsive"),
             (stock.ALERT_CRITICAL_REBOOT, "System Unresponsive", "Reboot Device"))
-  return [Screen(stock.Alert(text1=tr(text1), text2=tr(text2), size=alert.size, status=alert.status)) for alert, text1, text2 in alerts]
+  cards = [Screen(stock.Alert(text1=tr(text1), text2=tr(text2), size=alert.size, status=alert.status)) for alert, text1, text2 in alerts]
+
+  # selfdrived's alerts arrive in English; the renderer translates them as it draws (one card per distinct text pair)
+  from openpilot.cereal import log
+  from openpilot.selfdrive.selfdrived.events import EVENTS, Alert
+  seen = set()
+  for _, alert in sorted((f"{name}/{kind}", alert) for name, kinds in EVENTS.items() for kind, alert in kinds.items()):
+    key = (alert.alert_text_1, alert.alert_text_2) if isinstance(alert, Alert) else None
+    if key is None or key in seen or alert.alert_size == log.SelfdriveState.AlertSize.none:
+      continue
+    seen.add(key)
+    cards.append(Screen(stock.Alert(text1=alert.alert_text_1, text2=alert.alert_text_2, size=alert.alert_size, status=alert.alert_status)))
+  return cards
 
 
 SCREENS: dict[str, Callable[[], list]] = {

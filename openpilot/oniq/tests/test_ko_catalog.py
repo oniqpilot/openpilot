@@ -16,12 +16,22 @@ from openpilot.selfdrive.ui.translations import update_translations
 from openpilot.selfdrive.ui.translations.potools import extract_strings, parse_po
 
 MICI_DIR = Path(BASEDIR) / "openpilot/selfdrive/ui/mici"
+ONIQ_KO_DIR = Path(BASEDIR) / "openpilot/oniq/ko"
 KO_PO = Path(BASEDIR) / "openpilot/selfdrive/ui/translations/app_ko.po"
 
 
 def mici_sources() -> list[str]:
+  """The mici UI and our list of selfdrived alert texts (oniq/ko/event_texts.py), which the mici alert renderer draws."""
   return sorted(os.path.relpath(os.path.join(root, f), BASEDIR)
-                for root, _, files in os.walk(MICI_DIR) for f in files if f.endswith(".py") and "/tests" not in root)
+                for folder in (MICI_DIR, ONIQ_KO_DIR) for root, _, files in os.walk(folder)
+                for f in files if f.endswith(".py") and "/tests" not in root)
+
+
+def event_alert_texts() -> set[str]:
+  """Every static text selfdrived can put in an onroad alert."""
+  from openpilot.selfdrive.selfdrived.events import EVENTS, Alert
+  return {text for alerts in EVENTS.values() for alert in alerts.values() if isinstance(alert, Alert)
+          for text in (alert.alert_text_1, alert.alert_text_2) if text}
 
 
 def korean() -> dict:
@@ -68,6 +78,12 @@ class TestKoreanCatalog(unittest.TestCase):
     broken = [(phrase, text) for phrase, text in pairs if ko[phrase].msgstr not in ko[text].msgstr]
     self.assertEqual(broken, [])
 
+  def test_event_text_list_follows_selfdrived(self):
+    # the list the catalog reads must be exactly selfdrived's static alert texts, so an upstream rewording shows up here
+    from openpilot.oniq.ko.event_texts import EVENT_TEXTS
+    self.assertEqual(set(EVENT_TEXTS), event_alert_texts())
+    self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
+
   def test_regeneration_reads_mici(self):
     seen = {}
 
@@ -78,4 +94,4 @@ class TestKoreanCatalog(unittest.TestCase):
     with mock.patch.object(update_translations, "extract_strings", side_effect=capture), self.assertRaises(StopIteration):
       update_translations.update_translations()
     mici = set(mici_sources())
-    self.assertTrue(mici and mici <= set(seen["files"]), "update_translations does not walk selfdrive/ui/mici")
+    self.assertTrue(mici and mici <= set(seen["files"]), "update_translations does not walk selfdrive/ui/mici and oniq/ko")

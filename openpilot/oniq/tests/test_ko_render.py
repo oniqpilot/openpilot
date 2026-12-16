@@ -7,7 +7,9 @@ opens, in both languages (in a fresh process, see there why) and reports each dr
   - bounds: Korean text stays inside its card by as much as English does (a few stock cards draw their title a little
     above their rect in English too; scrolling labels draw through a scissor and are skipped)
   - elision: Korean may not cut a card's text with "..." where English shows it whole
-  - untranslated: Korean draws no English label written in the mici sources (a string literal left outside tr())
+  - untranslated: Korean draws no English text written in the mici sources or sent by selfdrived (a string left outside
+    tr()), compared without case or spacing, per drawn string and per card (a description card draws one sentence in
+    several lines, a slider one character at a time, an alert lowercased)
 """
 import ast
 import json
@@ -34,16 +36,36 @@ KEEP_ENGLISH = {"connect.comma.ai", "openpilot"}  # an address, and the product 
 ENGLISH_LABEL = re.compile(r"[A-Za-z]{3,}")
 
 
-def mici_literals() -> set[str]:
-  """Every string literal in the mici sources (tests aside): what a Korean screen may not draw verbatim."""
-  found = set()
+def squash(text: str) -> str:
+  return re.sub(r"\s+", "", text).lower()
+
+
+def pieces(text: str) -> list[str]:
+  """A source string as a screen may draw it: whole, per line, per sentence."""
+  parts = [text, *text.split("\n"), *re.split(r"(?<=[.!?])\s+", text)]
+  return [squash(p) for p in parts if ENGLISH_LABEL.search(p) and p.strip() not in KEEP_ENGLISH]
+
+
+def english_texts() -> set[str]:
+  """Every string literal in the mici sources (tests aside) and every static selfdrived alert text, squashed: what a
+  Korean screen may not draw."""
+  from openpilot.oniq.ko.event_texts import EVENT_TEXTS
+  found = set(EVENT_TEXTS)
   for path in MICI_DIR.rglob("*.py"):
     if "tests" in path.relative_to(MICI_DIR).parts:
       continue
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
       if isinstance(node, ast.Constant) and isinstance(node.value, str):
         found.add(node.value)
-  return found
+  return {piece for text in found for piece in pieces(text)}
+
+
+def korean_entries() -> set[str]:
+  """Korean texts that differ from their English: a Latin one ("eSIM" for "esim") is the translation, not a miss."""
+  from openpilot.selfdrive.ui.translations.potools import parse_po
+  from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR
+  _, entries = parse_po(str(TRANSLATIONS_DIR.joinpath("app_ko.po")))
+  return {e.msgstr.strip() for e in entries if e.msgstr and e.msgstr != e.msgid}
 
 
 def check(screen: str) -> dict:
@@ -79,11 +101,12 @@ def texts(cards: list[dict]) -> list[str]:
   return [d["text"] for c in cards for d in c["drawn"]]
 
 
-def problems(result: dict, literals: set[str], top_lift: float = 0) -> list[str]:
+def problems(result: dict, literals: set[str], top_lift: float = 0, korean: frozenset[str] = frozenset()) -> list[str]:
   bad = []
   for card in result["ko"]:
-    bad += [f"ko {card['key']} {card['card']}: English label {d['text']!r}" for d in card["drawn"]
-            if d["text"] in literals and d["text"] not in KEEP_ENGLISH and ENGLISH_LABEL.search(d["text"])]
+    drawn = [d["text"] for d in card["drawn"]] + ["".join(d["text"] for d in card["drawn"])]
+    bad += [f"ko {card['key']} {card['card']}: English {text!r}" for text in dict.fromkeys(drawn)
+            if squash(text) in literals and text.strip() not in korean]
   for language, cards in result.items():
     for card in cards:
       bad += [f"{language} {card['key']} {card['card']}: no glyph for {d['missing']!r} in {d['text']!r}"
@@ -105,11 +128,12 @@ class TestKoreanRender(OpenpilotTestCase):
   @classmethod
   def setUpClass(cls):
     super().setUpClass()
-    cls.literals = mici_literals()
+    cls.literals = english_texts()
+    cls.korean = frozenset(korean_entries())
 
   @parameterized.expand(sorted(SCREENS))
   def test_screen(self, screen: str):
     result = check(screen)
     self.assertTrue(any(ord(ch) >= 0xAC00 for c in result["ko"] for d in c["drawn"] for ch in d["text"]),
                     f"{screen}: no Hangul drawn in Korean")
-    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0)), [], screen)
+    self.assertEqual(problems(result, self.literals, TOP_LIFT.get(screen, 0), self.korean), [], screen)
