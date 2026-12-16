@@ -96,6 +96,18 @@ class TestVehicleModel(unittest.TestCase):
     self.assertTrue(math.isclose(CP.steerRatio, c_number("steer_ratio"), rel_tol=rel))
     self.assertTrue(math.isclose(calc_slip_factor(VehicleModel(CP)), c_number("slip_factor"), rel_tol=rel))
 
+  def test_controller_uses_the_panda_model(self):
+    # the controller limits its command with get_safety_CP's vehicle model; it must be the panda's
+    from opendbc.car.hyundai.carcontroller import get_safety_CP
+    VM = VehicleModel(get_safety_CP())
+    self.assertTrue(math.isclose(calc_slip_factor(VM), c_number("slip_factor"), rel_tol=1e-6))
+    self.assertTrue(math.isclose(VM.sR, c_number("steer_ratio"), rel_tol=1e-6))
+    self.assertTrue(math.isclose(VM.l, c_number("wheelbase"), rel_tol=1e-6))
+
+  def test_controller_angle_limit(self):
+    from opendbc.car.hyundai.values import CarControllerParams
+    self.assertEqual(CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX * c_number("angle_deg_to_can"), c_number("max_angle"))
+
   def test_limits(self):
     self.assertEqual(c_number("max_angle"), 1750)  # 175 deg in the 0.1 deg unit of LFA_ALT
     self.assertEqual(c_number("angle_deg_to_can"), 10)
