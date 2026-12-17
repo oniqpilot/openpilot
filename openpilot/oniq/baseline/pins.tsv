@@ -22,11 +22,12 @@
 #   keeps openpilot's steer guard until real MDPS frames age it out, leaves copy freshness to the panda alone, and after a
 #   forwarded real frame accepts only a copy of that frame (counter included), 2154f7f; r5 follow-up reverts that
 #   last part (a steadily late controller never resumed the mirror while idle), keeps the counter in the copy check and pins
-#   the best-effort counter residuals in tests, 3493211). 28 commits on top of
+#   the best-effort counter residuals in tests, 3493211; review r6 mirrors only a real MDPS frame new in this CarState update
+#   (a camera-only update re-sent a frozen frame), bed8e30). 29 commits on top of
 #   66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	3493211fbb5ddff1b7d8b10fefd7ee922395462b	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	bed8e3014f82b085832b7b8dc81bf5a087f325f7	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
