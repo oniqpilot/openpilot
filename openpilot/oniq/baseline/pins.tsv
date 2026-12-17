@@ -7,10 +7,13 @@
 #   longitudinal (02561d1), output gate lifted on the camera-SCC harness (74ef8c4),
 #   button tests (e736b97), review r1 fixes (91b5d00), r2 (e1cbd9f), r3 (d779b2b). Branch oniq/fw-fingerprint adds the real
 #   car's front camera FW to the Ioniq 9 fingerprint (ac77e5d; the car came up MOCK) and pins its fuzzy window (review r1,
-#   ac70a57). 18 commits on top of 66b40028. Absolute
+#   ac70a57). Branch oniq/s4-override-ramp drops the angle torque-reduction gain on driver override as fast as the fork
+#   drove (20 raw a frame) and replaces the unproven 175-deg "MDPS faults above it" comments with the log evidence
+#   (1a3d5f0, steer-envelope report 2026-12-17); review r1 keeps that gain in whole raw counts so a step on the wire
+#   never exceeds 20 (5a2ade6). 20 commits on top of 66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	ac70a574bed9d6affdc47300b166b5fba36027e1	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	5a2ade61eeec5f37eb3afda08e904b0aa5292474	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
