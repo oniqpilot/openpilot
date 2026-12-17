@@ -56,6 +56,41 @@ def _route(schema=None, version="1.0", frames=60, lamp_from=30, period=1, logged
   return b"".join(e.to_bytes() for e in out)
 
 
+def _timeline(points) -> bytes:
+  """A stock log from (t_s, lamp, bsd, model) points: carState + carControl at t (left lamp, left blind spot), and a
+  modelV2 of a free left lane when `model`."""
+  schema = logs.stock_schema()
+  e, init = _event(schema, 1, "initData")
+  init.version = "1.0"
+  out = [e]
+  for t, lamp, bsd, with_model in sorted(points, key=lambda p: p[0]):
+    mono = int(round(t * 1e9)) + 2
+    e, cs = _event(schema, mono, "carState")
+    cs.vEgo = 20.0
+    cs.leftBlinker = lamp
+    cs.leftBlindspot = bsd
+    out.append(e)
+    e, cc = _event(schema, mono, "carControl")
+    cc.latActive = True
+    out.append(e)
+    if with_model:
+      e, m = _event(schema, mono, "modelV2")
+      m.init("laneLines", 4)
+      for k, y in enumerate((-5.5, -1.8, 1.8, 5.5)):
+        m.laneLines[k].y = [y] * N_T
+      m.laneLineProbs = [0.9] * 4
+      m.init("roadEdges", 2)
+      for k, y in enumerate((-8.5, 8.5)):
+        m.roadEdges[k].y = [y] * N_T
+      m.meta.desireState = [0.0] * 8
+      out.append(e)
+  return b"".join(e.to_bytes() for e in out)
+
+
+def grid(start, stop, dt):
+  return [round(start + k * dt, 3) for k in range(int(round((stop - start) / dt)) + 1)]
+
+
 def run(data: bytes, name="rlog"):
   with tempfile.TemporaryDirectory() as d:
     seg = Path(d) / "00000001--abcdef0123--0"
@@ -110,3 +145,42 @@ class TestReplay(OpenpilotTestCase):
     t_r = run(_route(frames=120, lamp_from=20))[0][0][0]
     t_q = run(_route(frames=120, lamp_from=20, period=4), name="qlog")[0][0][0]
     assert abs(t_r - t_q) <= 4 * DT_MDL
+
+
+class TestReplayInputs(OpenpilotTestCase):
+  """Review r2: every step sees the newest logged inputs, and nothing starts on inputs the log does not have."""
+
+  def starts(self, points):
+    return [r[0] for r in run(_timeline(points))[0]]
+
+  def test_blind_spot_between_model_samples_is_seen(self):
+    # 5 Hz model; lamp at the 1.00 s sample, a left blind-spot hit logged at 1.02 s, next sample at 1.20 s
+    pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 5.0, 0.2)] + [(1.02, True, True, False)]
+    starts = self.starts(pts)
+    assert starts and starts[0] >= 1.02 + BSD_HOLD_SEC, starts
+
+  def test_gap_keeps_the_blind_spot_hold(self):
+    # a blind-spot hit at 0.00 s, nothing logged until 1.10 s, then a clear lane, lamp from 1.30 s, model at 5 Hz
+    pts = [(0.0, False, True, True)] + [(t, t >= 1.3, False, True) for t in grid(1.1, 5.1, 0.2)]
+    starts = self.starts(pts)
+    assert starts and starts[0] >= BSD_HOLD_SEC, starts
+
+  def test_model_gap_with_carstate_counts_the_hold_down(self):
+    # the same, but carState keeps coming (clear) through the model gap: the hold ends 2 s after the hit, not later
+    pts = [(0.0, False, True, True)] + [(t, False, False, False) for t in grid(0.1, 1.0, 0.1)]
+    pts += [(t, t >= 1.3, False, True) for t in grid(1.1, 5.1, 0.2)]
+    starts = self.starts(pts)
+    assert starts and BSD_HOLD_SEC <= starts[0] <= BSD_HOLD_SEC + 0.3, starts
+
+  def test_no_start_inside_a_gap_after_the_lamp_edge(self):
+    # 20 Hz, clear lane, the lamp comes on at 1.00 s and the log stops until 2.50 s
+    pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 1.0, DT_MDL)]
+    pts += [(t, True, False, True) for t in grid(2.5, 4.0, DT_MDL)]
+    assert not [t for t in self.starts(pts) if 1.0 < t < 2.5]
+
+  def test_no_start_inside_a_model_gap(self):
+    # carState keeps coming with the lamp on, modelV2 stops from 1.00 s to 2.50 s
+    pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 1.0, DT_MDL)]
+    pts += [(t, True, False, False) for t in grid(1.05, 2.45, DT_MDL)]
+    pts += [(t, True, False, True) for t in grid(2.5, 4.0, DT_MDL)]
+    assert not [t for t in self.starts(pts) if 1.0 < t < 2.5]

@@ -66,22 +66,52 @@ def events(f: Path):
       yield ev
 
 
-GAP_RESET_S = 1.0  # a longer gap between model samples (missing segment): start over, the state is unknown
+GAP_RESET_S = 1.0  # a longer gap between model samples (missing segment): the lane-change state starts over
+FRESH_S = 0.25  # an input older than this at a step is unknown (qlog carState is 10 Hz; a decimated model 5 Hz)
+
+
+class Inputs:
+  """carState / carControl as logged, looked up at a step's time: the newest one logged at or before it."""
+  def __init__(self):
+    self.cs: list[tuple[float, object]] = []
+    self.lat: list[tuple[float, bool]] = []
+
+  @staticmethod
+  def at(hist, t):
+    for i in range(len(hist) - 1, -1, -1):
+      if hist[i][0] <= t:
+        del hist[:i]  # steps only move forward
+        return hist[0]
+    return None
+
+  def carstate(self, t):
+    """(carState, latActive) logged at or before t, None when either is missing or older than FRESH_S."""
+    cs, lat = self.at(self.cs, t), self.at(self.lat, t)
+    if cs is None or lat is None or t - cs[0] > FRESH_S or t - lat[0] > FRESH_S:
+      return None
+    return cs[1], lat[1]
 
 
 def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
-  """The helper runs at the model rate (DT_MDL) whatever the log's sampling, so its timers (BSD hold, room sustain,
-  timeout) follow log time: between two logged model samples it is stepped round(dt / DT_MDL) - 1 times on the previous
-  sample's inputs (sample and hold), then once on the new sample at its own time. A qlog's 200 ms modelV2 gives 3 held
-  steps and 1 new one. A gap over GAP_RESET_S starts a fresh helper."""
-  def new_helper():
-    return LeverDesireHelper(need_torque=need_torque, lever_min_kph=lever_min_kph)
+  """The helper runs on a DT_MDL clock in log time whatever the log's sampling, so its timers (BSD hold, room sustain,
+  timeout) follow route time. Each logged modelV2 is a step at its own time. The steps between two samples (every
+  DT_MDL; one within DT_MDL / 2 of the next sample is that sample's) run when the next sample arrives, so the log is
+  known on both sides of them.
+
+  Every step uses the newest carState / carControl logged at or before it. A step between samples is a full helper
+  update only when the two samples are at most FRESH_S apart and both inputs are at most FRESH_S old. Otherwise
+  nothing can start: the lane-change state is left as it is, the room count restarts, and the blind-spot hold keeps
+  counting. A blind spot that is not known (no fresh carState) counts as occupied. A model gap over GAP_RESET_S
+  starts the lane-change state over and keeps the blind-spot holds."""
+  def new_helper(old=None):
+    h = LeverDesireHelper(need_torque=need_torque, lever_min_kph=lever_min_kph)
+    if old is not None:
+      h.left.bsd_hold, h.right.bsd_hold = old.left.bsd_hold, old.right.bsd_hold
+    return h
   dh = new_helper()
-  carstate = None
-  lat_active = False
+  inputs = Inputs()
   t0 = None
-  t_model = None
-  held = None
+  model = None  # (t, segment, modelV2, prob) of the newest sample
   ours, logged = [], []
   pre = {'ours': 0, 'logged': 0}
   prev_logged = log.LaneChangeState.off
@@ -89,8 +119,16 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
   def row(seg, cs):
     return (seg, cs.vEgo * 3.6, cs.steeringPressed, cs.leftBlindspot, cs.rightBlindspot, cs.steeringAngleDeg)
 
-  def step(t, inputs):
-    seg, cs, lat, prob, m = inputs
+  def step(t, model_fresh=True):
+    _, seg, m, prob = model
+    fresh = inputs.carstate(t)
+    if fresh is None or not model_fresh:
+      cs = fresh[0] if fresh is not None else None
+      for s, bsd in ((dh.left, "leftBlindspot"), (dh.right, "rightBlindspot")):
+        s.clear_geometry()
+        s.update_blindspot(True if cs is None else getattr(cs, bsd))
+      return
+    cs, lat = fresh
     before = dh.lane_change_state
     dh.update(cs, lat, prob, m)
     pre['ours'] += before == OFF and dh.lane_change_state == PRE
@@ -102,28 +140,29 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
       which = ev.which()
       if t0 is None:
         t0 = ev.logMonoTime
+      t = (ev.logMonoTime - t0) / 1e9
       if which == "carState":
-        carstate = ev.carState
+        inputs.cs.append((t, ev.carState))
       elif which == "carControl":
-        lat_active = ev.carControl.latActive
-      elif which == "modelV2" and carstate is not None:
+        inputs.lat.append((t, ev.carControl.latActive))
+      elif which == "modelV2":
         m = ev.modelV2
-        t = (ev.logMonoTime - t0) / 1e9
         desire = m.meta.desireState
         prob = desire[log.Desire.laneChangeLeft] + desire[log.Desire.laneChangeRight] if len(desire) > 7 else 0.0
-        if t_model is not None and t - t_model > GAP_RESET_S:
-          dh, held = new_helper(), None
-        if held is not None:
-          steps = max(1, round((t - t_model) / DT_MDL))
-          for k in range(1, steps):
-            step(t_model + k * DT_MDL, held)
-        held = (f.parent.name, carstate, lat_active, prob, m)
-        step(t, held)
-        t_model = t
+        if model is not None:
+          dt = t - model[0]
+          for k in range(1, max(1, round(dt / DT_MDL))):
+            step(model[0] + k * DT_MDL, model_fresh=dt <= FRESH_S)
+          if dt > GAP_RESET_S:
+            dh = new_helper(dh)
+        model = (t, f.parent.name, m, prob)
+        step(t)
         state = int(getattr(m.meta.laneChangeState, 'raw', m.meta.laneChangeState))
         pre['logged'] += prev_logged == OFF and state == PRE
         if prev_logged == PRE and state == STARTING:
-          logged.append((t, *row(f.parent.name, carstate), side(m.meta.laneChangeDirection)))
+          cs = inputs.at(inputs.cs, t)
+          logged.append((t, *(row(f.parent.name, cs[1]) if cs else (f.parent.name, 0.0, False, False, False, 0.0)),
+                         side(m.meta.laneChangeDirection)))
         prev_logged = state
   return ours, logged, pre
 
