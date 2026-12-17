@@ -12,11 +12,12 @@
 #   (1a3d5f0, steer-envelope report 2026-12-17); review r1 keeps that gain in whole raw counts so a step on the wire
 #   never exceeds 20 (5a2ade6). Branch oniq/s4-mdps-mirror sends the camera a copy of the real MDPS 0xEA frame whose
 #   ADASAciActvSta_Lv2 is the camera's own LFA_ALT request (the panda checks every other byte against a recent real
-#   frame and blocks 0xEA 0->2 only while copies flow; camera-fault report 2026-12-17, 56bba69). 21 commits on top of
+#   frame and blocks 0xEA 0->2 only while copies flow; camera-fault report 2026-12-17, 56bba69; review r1 fixes a short-frame crash, a counter that jumped back after a stall, an
+#   expired camera request being revived, and LFA_ALT gating canValid, 6b87052). 22 commits on top of
 #   66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	56bba697fcd1dab24406880436ab126e0a0e1df8	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	6b8705217bf0082ce965852cf2e4fbc2b54bd21c	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
