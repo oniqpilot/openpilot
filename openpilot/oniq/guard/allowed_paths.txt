@@ -30,4 +30,4 @@ openpilot/system/hardware/hardwared.py   # go onroad unregistered: drop the regi
 openpilot/system/athena/registration.py   # no "Device not registered" alert: our device is unregistered by policy (oniq/tests/test_registration_alerts.py)
 openpilot/selfdrive/ui/lib/prime_state.py   # "Finish setup" pairing alert only on a registered device; ours is unregistered by policy (oniq/tests/test_registration_alerts.py)
 openpilot/selfdrive/modeld/modeld.py   # lever-only lane change (user decision 2026-12-17): use oniq/lanechange LeverDesireHelper (stock DesireHelper + the 12.16 no-torque start) and pass it this frame's modelV2 for the lane-room check
-openpilot/common/params_keys.h   # lever-only lane change: LaneChangeNeedTorque (12.16 name and values, default 0 = lever only)
+openpilot/common/params_keys.h   # lever-only lane change: LaneChangeNeedTorque (12.16 name and values; default 1 = stock torque, 0 = lever-only opt-in) and LaneChangeLeverMinKph (default 40)

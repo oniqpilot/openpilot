@@ -65,8 +65,8 @@ def events(f: Path):
       yield ev
 
 
-def replay(files: list[Path], need_torque: int = 0):
-  dh = LeverDesireHelper(need_torque=need_torque)
+def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
+  dh = LeverDesireHelper(need_torque=need_torque, lever_min_kph=lever_min_kph)
   carstate = None
   lat_active = False
   t0 = None
@@ -118,9 +118,10 @@ def report(ours, logged, pre, out=sys.stdout):
 def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("paths", nargs="+")
-  ap.add_argument("--need-torque", type=int, default=0)
+  ap.add_argument("--need-torque", type=int, default=0, help="0 lever only (what this tool is for), 1 stock")
+  ap.add_argument("--lever-min-kph", type=float, default=40)
   args = ap.parse_args()
-  report(*replay(segment_files(args.paths), args.need_torque))
+  report(*replay(segment_files(args.paths), args.need_torque, args.lever_min_kph))
 
 
 if __name__ == "__main__":

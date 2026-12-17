@@ -126,7 +126,8 @@ class TestSlice56Bridge(unittest.TestCase):
 FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus",
                    "HioniqBridgeToken", "HioniqBridgeTripped", "HioniqFrameLog", "IonpilotAutoFetch", "IonpilotNewRelease",
                    "IonpilotParkedUpdate", "IonpilotTargetBranch", "IonpilotUpdateApplyRequest")
-# Fork keys a slice kept on purpose (added to params_keys.h with an allowed_paths.txt line), with their fork defaults.
+# Fork keys a slice kept on purpose (added to params_keys.h with an allowed_paths.txt line). Same name and type as the
+# fork; LaneChangeNeedTorque's default is 1 here (fork: 0), PM decision 2026-12-17.
 KEPT_FORK_PARAM_KEYS = ("LaneChangeNeedTorque",)  # lever-only lane change, oniq/lanechange
 
 

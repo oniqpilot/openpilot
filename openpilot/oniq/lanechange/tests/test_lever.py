@@ -11,7 +11,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_READ_FRAMES, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
 V = 20.0  # m/s, above the stock 20 mph minimum
@@ -38,8 +38,8 @@ def cs(left=False, right=False, v=V, pressed=False, torque=0.0, lbsd=False, rbsd
 
 
 class Drive:
-  def __init__(self, need_torque=0):
-    self.dh = LeverDesireHelper(need_torque=need_torque)
+  def __init__(self, need_torque=0, lever_min_kph=40):
+    self.dh = LeverDesireHelper(need_torque=need_torque, lever_min_kph=lever_min_kph)
 
   def step(self, n=1, carstate=None, lat=True, prob=0.0, m=None):
     m = model() if m is None else m
@@ -116,6 +116,38 @@ class TestLeverStart(OpenpilotTestCase):
     d = Drive()
     d.warm()
     assert d.step(10, carstate=cs(left=True), lat=False) == OFF
+
+
+class TestLeverMinSpeed(OpenpilotTestCase):
+  def test_below_min_needs_torque(self):
+    d = Drive()
+    v = 38 / 3.6  # above stock's 20 mph, below the 40 km/h lever minimum
+    d.step(int(1.0 / DT_MDL), carstate=cs(v=v))
+    assert d.step(40, carstate=cs(left=True, v=v)) == PRE
+    assert d.step(carstate=cs(left=True, v=v, pressed=True, torque=1.0)) == STARTING  # stock torque start unchanged
+
+  def test_at_min_starts(self):
+    d = Drive()
+    v = 40.5 / 3.6
+    d.step(int(1.0 / DT_MDL), carstate=cs(v=v))
+    assert d.step(2, carstate=cs(left=True, v=v)) == STARTING
+
+  def test_speeding_up_with_lamp_held_starts(self):
+    d = Drive()
+    d.step(int(1.0 / DT_MDL), carstate=cs(v=35 / 3.6))
+    assert d.step(20, carstate=cs(left=True, v=35 / 3.6)) == PRE
+    assert d.step(carstate=cs(left=True, v=45 / 3.6)) == STARTING
+
+  def test_min_is_a_setting(self):
+    d = Drive(lever_min_kph=30)
+    v = 35 / 3.6
+    d.step(int(1.0 / DT_MDL), carstate=cs(v=v))
+    assert d.step(2, carstate=cs(left=True, v=v)) == STARTING
+
+  def test_stock_minimum_still_applies_below_it(self):
+    d = Drive(lever_min_kph=0)
+    d.step(int(1.0 / DT_MDL), carstate=cs(v=25 / 3.6))
+    assert d.step(10, carstate=cs(left=True, v=25 / 3.6)) == OFF  # 20 mph floor is stock's
 
 
 class TestBlindspot(OpenpilotTestCase):
@@ -237,10 +269,23 @@ class TestSetting(OpenpilotTestCase):
     assert d.step(40, carstate=cs(left=True, pressed=True, torque=1.0)) == OFF
     assert d.dh.desire == log.Desire.none
 
-  def test_default_is_lever_only(self):
-    assert Params().get(PARAM, return_default=True) == 0
+  def test_defaults_are_stock_torque_and_40kph(self):
+    # PM decision 2026-12-17: lever-only is opt-in until a yellow-line check exists
+    assert Params().get(PARAM, return_default=True) == 1
+    assert Params().get(PARAM_MIN_KPH, return_default=True) == 40
     d = LeverDesireHelper()
-    assert d.need_torque == 0
+    assert d.need_torque == 1 and d.lever_min_kph == 40
+
+  def test_default_install_needs_torque(self):
+    d = LeverDesireHelper()
+    m = model()
+    for _ in range(int(1.0 / DT_MDL)):
+      d.update(cs(), True, 0.0, m)
+    for _ in range(40):
+      d.update(cs(left=True), True, 0.0, m)
+    assert d.lane_change_state == PRE
+    d.update(cs(left=True, pressed=True, torque=1.0), True, 0.0, m)
+    assert d.lane_change_state == STARTING
 
   def test_param_is_read(self):
     params = Params()
@@ -248,10 +293,11 @@ class TestSetting(OpenpilotTestCase):
     d = LeverDesireHelper()
     assert d.need_torque == 1
     params.put(PARAM, 0, block=True)
+    params.put(PARAM_MIN_KPH, 60, block=True)
     m = model()
     for _ in range(PARAM_READ_FRAMES):
       d.update(cs(), True, 0.0, m)
-    assert d.need_torque == 0
+    assert d.need_torque == 0 and d.lever_min_kph == 60
 
   def test_torque_setting_is_stock(self):
     """need_torque=1 reproduces stock DesireHelper frame by frame on random inputs."""
