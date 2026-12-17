@@ -1,10 +1,12 @@
-"""The alpha-long bench's own logic (no logs): DBC decode, the conservative camera SCC model, run accounting and the
-envelope comparison."""
+"""The alpha-long bench: its helpers (DBC decode, the camera SCC model, run accounting, envelope comparison), and the
+replay itself on synthetic Ioniq 9 routes (the car port's own test bench frames, a logged-panda state, a carControl
+stream): forward hook, stall, calibration across a cut segment, camera-model start, end of input."""
 import unittest
 
 from opendbc.can.dbc import DBC
 from opendbc.can.packer import CANPacker
-from openpilot.oniq.ioniq9.long_bench import CameraModel, Runs, Values, decode, unseen
+from opendbc.car.hyundai.tests.test_hyundai_ioniq9 import CAM, DT, Bench
+from openpilot.oniq.ioniq9.long_bench import CameraModel, Runs, Values, decode, esc_mode, replay, unseen
 
 
 def step(m, logged=1, logged_main=True, main_press=False, brake_edge=False, set_release=False, v=10.):
@@ -74,6 +76,229 @@ class TestRuns(unittest.TestCase):
     self.assertAlmostEqual(s['longest_s'], 3.0, places=2)
     self.assertEqual(s['hist'], {'<=0.5s': 2, '>2.76s': 1})
     self.assertEqual([(o['t'], o['seconds'], o['cause']) for o in s['over_2.76s']], [(3.0, 3.0, 'brake')])
+
+
+class TestUnseenEnvelope(unittest.TestCase):
+  """Review r1 :172 / :188: an overflowed reference is compared by range, and our extrema always count."""
+
+  def test_overflow_marker_survives(self):
+    ref, ours = Values(), Values()
+    for i in range(257):  # -2.56 .. 0.00 once each: 0.00 is the 257th, kept only as _other
+      ref.add({'aReqValue': round(-2.56 + i / 100, 2)})
+    ours.add({'aReqValue': 0.0})
+    self.assertIn('_other', ref.to_json()['aReqValue']['values'])
+    self.assertEqual(unseen(ours.to_json(), ref.to_json()), {})
+
+  def test_our_extrema_count_when_both_overflow(self):
+    ref, ours = Values(), Values()
+    for i in range(300):  # ref -3.00 .. -0.01
+      ref.add({'aReqValue': round(-3.0 + i / 100, 2)})
+    for i in range(301):  # ours -3.00 .. 0.00: 0.00 is past our cap, only our max holds it
+      ours.add({'aReqValue': round(-3.0 + i / 100, 2)})
+    out = unseen(ours.to_json(), ref.to_json())
+    self.assertEqual(list(out['aReqValue']['ours_unseen']), ['0.0'])
+
+  def test_ours_overflow_against_an_exact_reference_is_flagged(self):
+    ref, ours = Values(), Values()
+    ref.add({'x': 1.0})
+    for i in range(600):
+      ours.add({'x': 1.0 if i % 2 else 1.0 + i})
+    self.assertTrue(unseen(ours.to_json(), ref.to_json())['x']['ours_overflow'])
+
+
+class TestEscMode(unittest.TestCase):
+  def test_refused_frame_keeps_the_last_accepted_mode(self):
+    # review r1 :443: accepted mode 1, then a refused mode 0: the ESC still has mode 1
+    self.assertEqual(esc_mode(1, 0, accepted=False), 1)
+    self.assertEqual(esc_mode(1, 0, accepted=True), 0)
+    self.assertEqual(esc_mode(0, 1, accepted=False), 0)
+
+
+class TestRunsGap(unittest.TestCase):
+  def test_a_gap_ends_the_run_at_its_last_sample(self):
+    r = Runs(limit=2.76)
+    r.step(59.00, True)
+    r.step(59.01, True)
+    r.step(63.00, True)  # 4 s without samples: the run before it ends at 59.01, a new one starts
+    r.step(63.01, False)
+    r.finish()
+    self.assertEqual(r.summary()['runs'], 2)
+    self.assertLess(r.summary()['longest_s'], 0.1)
+
+
+S = 1_000_000_000
+
+
+class Route:
+  """A synthetic Ioniq 9 route: Bench frames every 10 ms, the logged panda's state, the logged carControl, and the
+  12.16 frames (src 128) the calibration reads."""
+
+  def __init__(self):
+    self.bench = Bench(alpha_long=True)
+    self.bench.values['TCS']['ACC_REQ'] = 0
+    self.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 1})
+    self.pk = self.bench.pt
+    self.t = S
+    self.segs: list[list] = [[]]
+    self.cc = {'enabled': False, 'latActive': False, 'longActive': False, 'actuators.steeringAngleDeg': 0.,
+               'actuators.accel': 0., 'actuators.longControlState': 'off', 'cruiseControl.cancel': False,
+               'cruiseControl.resume': False, 'cruiseControl.override': False, 'hudControl.setSpeed': 20.,
+               'hudControl.leadDistanceBars': 2}
+    self.camera_scc = True
+    self.sent_1216 = None  # ACCMode of 12.16's own 0x1A0 (src 128), or none sent
+
+  def panda_on(self):
+    self.segs[-1].append(('ps', self.t + 1, [('hyundaiCanfd', False)]))  # the panda runs from the next CAN batch
+
+  def step(self, n=1, extra=()):
+    for _ in range(n):
+      self.t += DT
+      frames = [(f.address, bytes(f.dat), f.src) for f in self.bench.frames()
+                if self.camera_scc or not (f.address == 0x1A0 and f.src == CAM)]
+      if self.sent_1216 is not None:
+        frames.append((0x1A0, self.pk.make_can_msg('SCC_CONTROL', 0, {'ACCMode': self.sent_1216})[1], 128))
+      self.segs[-1].append(('cc', self.t, dict(self.cc)))
+      self.segs[-1].append(('can', self.t, frames + list(extra)))
+
+  def press_set(self):
+    self.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 2
+    self.step(5)
+    self.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    self.step(5)
+
+  def engage(self):
+    self.press_set()
+    self.cc.update({'enabled': True, 'latActive': True, 'longActive': True, 'actuators.accel': 0.5,
+                    'actuators.longControlState': 'pid'})
+
+  def new_segment(self, gap_s=0.):
+    self.t += int(gap_s * S)
+    self.segs.append([])
+
+  def run(self, **kw):
+    segs = [f'seg{i}' for i in range(len(self.segs))]
+    return replay('synthetic', segs=segs, reader=lambda path, _cc: self.segs[int(path[3:])], v_engage_min=0., **kw)
+
+
+class TestReplay(unittest.TestCase):
+  def test_forward_hook_and_stall(self):
+    r = Route()
+    r.step(150)  # fingerprint (2 s of frames before the panda state)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    fca = r.pk.make_can_msg('ADRV_0x160', CAM, {'AEB_SETTING': 1})[1]
+    r.step(100, extra=[(0x160, fca, CAM)])
+    r.step(2500)  # long enough for the 1 / 3 / 10 / 50 frame stalls, 5 s of engagement apart
+    st = r.run(stall=True)
+    self.assertEqual(st['b1']['camera_0x160_FCA_forwarded'], 100)
+    self.assertNotIn('camera_0x160_FCA_BLOCKED', st['b1'])
+    self.assertEqual(st['b1'].get('camera_0x1a0_FORWARDED', 0), 0)
+    self.assertNotIn('our_0x160_tx_ACCEPTED', st['b1'])
+    self.assertEqual(st['b2']['REFUSED'] if 'REFUSED' in st['b2'] else 0, 0)
+    stalls = [s for s in st['b4'] if 'unresolved' not in s]
+    self.assertEqual([s['frames'] for s in stalls], [1, 3, 10, 50])
+    for s in stalls:
+      # no SCC from us while card is stalled: the first one after it comes no earlier than the stalled frames
+      self.assertGreaterEqual(s['resume_t'] - s['t'], 2 * s['frames'] * DT / S - 1e-6, s)
+      self.assertGreater(s['camera_0x1a0_seen_during'], 0)
+      self.assertEqual(s['camera_0x1a0_forwarded_during'], 0)
+      self.assertTrue(s['resume_ok'])
+      self.assertEqual(s['resume_mode'], 1)
+      self.assertLessEqual(abs(s['jump']), 0.1)
+
+  def test_forward_verdicts_come_from_the_panda(self):
+    # control runs: the bench reports what the forward hook answers, so a panda that blocks or forwards shows it
+    fca = None
+    for relay_fault in (True, False):
+      r = Route()
+      r.step(150)
+      r.panda_on()
+      r.step(300)  # the panda judges a relay fault only after its 1 s transition timeout (safety ticks)
+      fca = fca or r.pk.make_can_msg('ADRV_0x160', CAM, {'AEB_SETTING': 1})[1]
+      if relay_fault:  # a relay-checked address from the car bus: the panda stops forwarding anything
+        r.step(1, extra=[(0x12A, r.pk.make_can_msg('LFA', 0, {})[1], 0)])
+      r.step(20, extra=[(0x160, fca, CAM)])
+      if relay_fault:
+        st = r.run()
+        self.assertEqual(st['b1']['camera_0x160_FCA_BLOCKED'], 20)
+      else:  # the same route on a panda without the longitudinal flag: the camera's 0x1A0 is forwarded
+        st = r.run(safety_param=1033)  # 1037 without LONG: the stock-longitudinal angle mode
+        self.assertGreater(st['b1']['camera_0x1a0_FORWARDED'], 0)
+
+  def test_camera_model_starts_from_the_first_camera_frame(self):
+    # review r1 :384: after the panda starts, batches without the camera's 0x1A0, then the camera engaged with MAIN on and
+    # no driver button: the model must start engaged (camera on, ours off), not from the defaults (off)
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.camera_scc = False
+    r.step(50)
+    r.camera_scc = True
+    r.step(400)
+    st = r.run()
+    self.assertGreater(st['b3_camera_on_ours_off']['seconds'], 3.5)
+    self.assertEqual(st['b3_model']['runs'], 0)
+    self.assertAlmostEqual(st['seconds']['camera_unknown'], 0.5, places=1)
+
+  def test_calibration_run_ends_at_the_segment_boundary(self):
+    # review r1 :482: 12.16 engaged with the camera off at the end of a cut segment, the next one starting 4 s later
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 0})
+    r.step(100)
+    r.bench.values['TCS']['ACC_REQ'] = 1
+    r.sent_1216 = 1
+    r.step(2)
+    r.new_segment(gap_s=4.)
+    r.bench.values['TCS']['ACC_REQ'] = 0
+    r.sent_1216 = 0
+    r.step(100)
+    st = r.run()
+    self.assertEqual(st['b3_1216']['runs'], 1)
+    self.assertLess(st['b3_1216']['longest_s'], 0.1)
+
+  def test_calibration_splits_a_run_at_a_contiguous_segment_boundary(self):
+    # as the report's calibration: a run that goes on into the next segment, with no gap, counts as two
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 0})
+    r.step(100)
+    r.bench.values['TCS']['ACC_REQ'] = 1
+    r.sent_1216 = 1
+    r.step(150)
+    r.new_segment()
+    r.step(150)
+    r.bench.values['TCS']['ACC_REQ'] = 0
+    r.sent_1216 = 0
+    r.step(10)
+    st = r.run()
+    self.assertEqual(st['b3_1216']['runs'], 2)
+    self.assertAlmostEqual(st['b3_1216']['seconds'], 3.0, delta=0.05)
+
+  def test_brake_edge_at_end_of_input_is_reported(self):
+    # review r1 :494: a brake edge with ours engaged and no 0x1A0 after it: reported unresolved, not dropped. Whether the
+    # edge's own step sends a 0x1A0 depends on the controller's frame parity, so one of two endings leaves it unresolved
+    outcomes = []
+    for tail in (0, 1):
+      r = Route()
+      r.step(150)
+      r.panda_on()
+      r.step(10)
+      r.engage()
+      r.step(300 + tail)
+      r.bench.values['TCS']['DriverBraking'] = 1
+      r.step(1)
+      st = r.run()
+      self.assertEqual(st['b5']['brake_edges_while_active'], 1)
+      outcomes.append('UNRESOLVED_AT_END_OF_INPUT' in st['b5'])
+      if outcomes[-1]:
+        self.assertEqual(st['b5_fail'], [{'t': st['b5_fail'][0]['t'], 'seg': 0, 'unresolved': 'end of input'}])
+      else:
+        self.assertEqual(st['b5']['next_0x1a0_mode0_areq0_accepted'], 1)
+    self.assertEqual(sorted(outcomes), [False, True])
 
 
 class TestUnseen(unittest.TestCase):

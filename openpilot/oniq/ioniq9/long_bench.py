@@ -57,6 +57,12 @@ TOLERATED_S = 2.76                     # longest "ours active, camera off" 12.16
 STALL_FRAMES = (1, 3, 10, 50)          # our 0x1A0 frames (50 Hz) a card stall drops
 ENGAGED = (1, 2)                       # SCC ACCMode: 1 active, 2 override (gas)
 DISTINCT_CAP = 256                     # a signal with more distinct values is compared by range
+GAP_S = 0.5                            # log time without samples that ends a run (cut segment, missing data)
+
+
+def esc_mode(last_accepted: int, frame_mode: int, accepted: bool) -> int:
+  """The ACCMode the ESC last received: a refused frame never reaches it."""
+  return frame_mode if accepted else last_accepted
 
 
 # ---- pure parts (tested in tests/test_long_bench.py) --------------------------------------------------------------
@@ -126,6 +132,8 @@ class Runs:
     self.long: list = []
 
   def step(self, t: float, holds: bool, ctx: dict | None = None):
+    if self.start is not None and t - self.last_t > GAP_S:  # no samples in between (a cut segment): end at the last one
+      self._close(self.last_t)
     if holds and self.start is None:
       self.start, self.ctx = t, dict(ctx or {})
     elif not holds and self.start is not None:
@@ -169,13 +177,15 @@ class Values:
       self.hi[k] = max(self.hi.get(k, v), v)
 
   def to_json(self) -> dict:
-    return {k: {'min': self.lo[k], 'max': self.hi[k], 'values': {str(v): n for v, n in c.most_common(DISTINCT_CAP)}}
-            for k, c in self.vals.items()}
+    # every kept value and the overflow marker: at most DISTINCT_CAP + 1 entries, so nothing is cut here
+    return {k: {'min': self.lo[k], 'max': self.hi[k], 'values': {str(v): n for v, n in c.items()}} for k, c in self.vals.items()}
 
 
 def unseen(ours: dict, ref: dict, skip=('CHECKSUM', 'COUNTER')) -> dict:
   """Signals whose values in `ours` the reference never had (Values.to_json of both): exact for a signal the reference
-  holds every value of, by range otherwise."""
+  holds every value of, by range once the reference overflowed (`_other`: values it saw but did not keep). Our extrema
+  are exact even when our kept values are not, so they are always checked; when ours overflowed against an exact
+  reference, values we did not keep cannot be checked and the signal says so (ours_overflow)."""
   out = {}
   for k, o in ours.items():
     if k in skip:
@@ -184,12 +194,16 @@ def unseen(ours: dict, ref: dict, skip=('CHECKSUM', 'COUNTER')) -> dict:
     if r is None:
       out[k] = {'ours': o['values'], 'ref': 'absent'}
       continue
-    if '_other' in r['values']:
-      bad = {v: n for v, n in o['values'].items() if v != '_other' and not r['min'] <= float(v) <= r['max']}
-    else:
-      bad = {v: n for v, n in o['values'].items() if v not in r['values']}
-    if bad:
-      out[k] = {'ours_unseen': bad, 'ref_min': r['min'], 'ref_max': r['max']}
+    ref_partial = '_other' in r['values']
+
+    def seen(v: float) -> bool:
+      return r['min'] <= v <= r['max'] if ref_partial else str(v) in r['values']  # noqa: B023
+    bad = {v: n for v, n in o['values'].items() if v != '_other' and not seen(float(v))}
+    for ext in (o['min'], o['max']):
+      if not seen(ext):
+        bad.setdefault(str(ext), o['values'].get(str(ext), 'extreme'))
+    if bad or ('_other' in o['values'] and not ref_partial):
+      out[k] = {'ours_unseen': bad, 'ref_min': r['min'], 'ref_max': r['max'], 'ours_overflow': '_other' in o['values']}
   return out
 
 
@@ -246,7 +260,9 @@ def read_segment(path, with_cc):
 
 # ---- the replay ------------------------------------------------------------------------------------------------------
 
-def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments=0):
+def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments=0, segs=None, reader=None, safety_param=None):
+  """One route. `segs` / `reader(path, with_cc)` replace the log files and `safety_param` the panda's (tests: control
+  runs where the forward hook answers differently)."""
   import opendbc
   from opendbc.can.dbc import DBC
   from opendbc.car import structs
@@ -264,13 +280,14 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   dbc = DBC('hyundai_canfd_generated')
   scc_msg = dbc.name_to_msg['SCC_CONTROL']
   lib = libsafety_py.libsafety
-  segs = segments(prefix, max_segments)
+  read = reader or read_segment
+  segs = segs or segments(prefix, max_segments)
   assert segs, prefix
-  first = read_segment(segs[0], not camera_only)
+  first = read(segs[0], not camera_only)
   finger, _ = fingerprint_from([r for r in first if r[0] == 'can'])
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=True, is_release=False, docs=False)
   assert not CP.dashcamOnly and CP.openpilotLongitudinalControl
-  param = CP.safetyConfigs[-1].safetyParam
+  param = CP.safetyConfigs[-1].safetyParam if safety_param is None else safety_param
   CI = CarInterface(CP)
   split_prev, last_button, model_prev_agree = False, None, True
   initialized = False  # the panda runs from the logged panda's first hyundaiCanfd state: before it the harness relay is
@@ -293,7 +310,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   model, model_main_on = CameraModel(v_engage_min), CameraModel(v_engage_min, main_on=True)
   exposure_main_on = Runs(TOLERATED_S)
   cam = {'ACCMode': 0, 'MainMode_ACC': 0}
-  cam_last: dict = {}
+  cam_last: dict = {}  # also: no camera SCC frame seen yet -> the camera's state is unknown and nothing camera-based is counted
   fork_cc = None
   last_tick = None
   ours_mode, ours_counter = 0, None
@@ -304,7 +321,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   t0 = prev_ts = None
 
   for seg_i, path in enumerate(segs):
-    records = first if seg_i == 0 else read_segment(path, not camera_only)
+    records = first if seg_i == 0 else read(path, not camera_only)
     if any(r[0] == 'truncated' for r in records):
       st['truncated'].append(seg_i)
     order = {'ps': 0, 'cc': 1, 'can': 2}
@@ -377,12 +394,16 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       for be in CS.buttonEvents:
         last_button = (str(be.type), bool(be.pressed), round(ts, 2))
 
-      # B3 inputs, and the camera's own engage speeds (stock drive: our port's vEgo when the camera goes to 1/2)
+      # B3 inputs, and the camera's own engage speeds (stock drive: our port's vEgo when the camera goes to 1/2). The models
+      # start from the first logged camera frame, not from defaults
+      cam_known = bool(cam_last)
       logged = int(cam['ACCMode'])
       if camera_only and model.prev_logged is not None and model.prev_logged not in ENGAGED and logged in ENGAGED:
         st['engage_speeds'].append(round(CS.vEgo, 2))
-      cam_state = model.step(logged, bool(cam['MainMode_ACC']), main_press, brake_edge, set_release, CS.vEgo)
-      cam_state_main_on = model_main_on.step(logged, bool(cam['MainMode_ACC']), main_press, brake_edge, set_release, CS.vEgo)
+      cam_state = cam_state_main_on = None
+      if cam_known:
+        cam_state = model.step(logged, bool(cam['MainMode_ACC']), main_press, brake_edge, set_release, CS.vEgo)
+        cam_state_main_on = model_main_on.step(logged, bool(cam['MainMode_ACC']), main_press, brake_edge, set_release, CS.vEgo)
 
       if brake_edge and ours_mode in ENGAGED:
         st['b5']['brake_edges_while_active'] += 1
@@ -390,15 +411,14 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
                  'panda_was_not_allowed' if not ca_before else 'PANDA_KEPT_CONTROLS'] += 1
         pending_brake = {'t': round(ts, 2), 'seg': seg_i}
 
-      if camera_only:  # the stock drive is the only unspoofed camera: score the model against it
+      if camera_only and cam_known:  # the stock drive is the only unspoofed camera: score the model against it
         lg = 1 if logged in ENGAGED else logged
         st['model_vs_logged'][f'model={cam_state},logged={lg}'] += 1
         if cam_state != lg and model_prev_agree and len(st['model_disagree_examples']) < 40:
           st['model_disagree_examples'].append({'seg': seg_i, 't': round(ts, 2), 'model': cam_state, 'logged': lg,
                                                 'cause': model.cause, 'v_ego': round(CS.vEgo, 2), 'last_button': last_button})
         model_prev_agree = cam_state == lg
-        continue
-      if fork_cc is None:
+      if camera_only or fork_cc is None:
         continue
       CC = structs.CarControl()
       CC.enabled = bool(fork_cc['enabled'])
@@ -440,10 +460,10 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         if not ok:
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
-        prev_mode, ours_mode = ours_mode, (int(sigs['ACCMode']) if ok else 0)
+        prev_mode, ours_mode = ours_mode, esc_mode(ours_mode, int(sigs['ACCMode']), ok)
         if ok and ours_mode not in ENGAGED:
           ours_off.add(sigs)
-        if ours_mode in ENGAGED:
+        if ok and ours_mode in ENGAGED:
           ours_v.add(sigs)
           if cam_last:
             for k, v in sigs.items():
@@ -460,7 +480,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           pending_brake = None
 
         if stall_cur is not None:  # B4: our first 0x1A0 after a stall
-          stall_cur.update({'resume_ok': ok, 'resume_mode': int(sigs['ACCMode']), 'resume_aReqValue': sigs['aReqValue'],
+          stall_cur.update({'resume_t': round(ts, 3), 'resume_ok': ok, 'resume_mode': int(sigs['ACCMode']), 'resume_aReqValue': sigs['aReqValue'],
                             'resume_aReqRaw': sigs['aReqRaw'], 'jump': round(sigs['aReqValue'] - stall_cur['aReq_before'], 3),
                             'panda_controls': bool(lib.get_controls_allowed())})
           st['b4'].append(stall_cur)
@@ -470,17 +490,18 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
               not CS.brakePressed and not CS.gasPressed):
           n = stall_plan.pop(0)
           stall_left = 2 * n  # 100 Hz steps: our 0x1A0 goes out every second one
-          stall_cur = {'t': round(ts, 2), 'seg': seg_i, 'frames': n, 'aReq_before': sigs['aReqValue'],
+          stall_cur = {'t': round(ts, 3), 'seg': seg_i, 'frames': n, 'aReq_before': sigs['aReqValue'],
                        'camera_0x1a0_seen_during': 0, 'camera_0x1a0_forwarded_during': 0}
 
       ours_active = ours_mode in ENGAGED
-      exposure_model.step(ts, ours_active and cam_state not in ENGAGED,
+      st['seconds']['camera_unknown'] += 0 if cam_known else (0.01 if prev_ts is None else min(ts - prev_ts, 0.1))
+      exposure_model.step(ts, cam_known and ours_active and cam_state not in ENGAGED,
                           {'seg': seg_i, 'cause': model.cause, 'v_ego': round(CS.vEgo, 1), 'logged_cam': logged})
-      exposure_main_on.step(ts, ours_active and cam_state_main_on not in ENGAGED,
+      exposure_main_on.step(ts, cam_known and ours_active and cam_state_main_on not in ENGAGED,
                             {'seg': seg_i, 'cause': model_main_on.cause, 'v_ego': round(CS.vEgo, 1), 'logged_cam': logged})
-      exposure_logged.step(ts, ours_active and logged not in ENGAGED, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
-      exposure_1216.step(ts, sent_mode in ENGAGED and logged == 0 and acc_req == 1, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
-      exposure_1216_cam4.step(ts, sent_mode in ENGAGED and logged == 4, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_logged.step(ts, cam_known and ours_active and logged not in ENGAGED, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216.step(ts, cam_known and sent_mode in ENGAGED and logged == 0 and acc_req == 1, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216_cam4.step(ts, cam_known and sent_mode in ENGAGED and logged == 4, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
       dt = 0.01 if prev_ts is None else min(ts - prev_ts, 0.1)
       prev_ts = ts
       st['seconds']['1216_sent_engaged'] += dt * (sent_mode in ENGAGED)
@@ -488,11 +509,19 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       st['seconds']['both'] += dt * (sent_mode in ENGAGED and ours_active)
       st['seconds']['1216_only'] += dt * (sent_mode in ENGAGED and not ours_active)
       st['seconds']['ours_only'] += dt * (ours_active and sent_mode not in ENGAGED)
-      cam_on_ours_off.step(ts, cam_state in ENGAGED and not ours_active, {'seg': seg_i})
+      cam_on_ours_off.step(ts, cam_known and cam_state in ENGAGED and not ours_active, {'seg': seg_i})
+    # the calibration it reproduces (camera-fault long_runs.txt) ends every run at a segment boundary (finding r1 :482)
+    exposure_1216.finish()
+    exposure_1216_cam4.finish()
     print(st['route'], seg_i, dict(st['tx_refused']), flush=True)
 
   for r in (exposure_model, exposure_main_on, exposure_logged, exposure_1216, exposure_1216_cam4, cam_on_ours_off):
     r.finish()
+  if pending_brake is not None:  # a brake edge whose next 0x1A0 never came: neither pass nor fail, but never dropped
+    st['b5']['UNRESOLVED_AT_END_OF_INPUT'] += 1
+    st['b5_fail'].append({**pending_brake, 'unresolved': 'end of input'})
+  if stall_cur is not None:
+    st['b4'].append({**stall_cur, 'unresolved': 'end of input'})
   st.update({'b2_ours': ours_v.to_json(), 'b2_sent_1216': sent_v.to_json(), 'b2_camera': cam_v.to_json(),
              'b2_ours_off': ours_off.to_json(), 'b2_sent_1216_off': sent_off.to_json(), 'b2_camera_off': cam_off.to_json(),
              'b2_ours_vs_camera_frames': dict(ours_vs_cam), 'b3_model': exposure_model.summary(),
