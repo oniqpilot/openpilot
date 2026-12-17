@@ -55,10 +55,11 @@ class TestDecode(unittest.TestCase):
 class TestProblem(unittest.TestCase):
   def test_good(self):
     assert oem.problem(oem_lanes(1.0, -0.05), 1.05) is None
+    assert oem.problem(oem_lanes(1.02, -0.05), 1.0) is None  # live: drained after the model frame, a little newer
 
   def test_rejections(self):
     cases = {
-      "missing": [(None, 1.0), (oem_lanes(1.0, 0.0), 1.0 + oem.FRESH_S + 0.01), (oem_lanes(1.1, 0.0), 1.0)],
+      "missing": [(None, 1.0), (oem_lanes(1.0, 0.0), 1.0 + oem.FRESH_S + 0.01), (oem_lanes(1.0 + oem.FRESH_S + 0.01, 0.0), 1.0)],
       "counter": [(oem_lanes(1.0, 0.0, counter_ok=False), 1.0)],
       "quality": [(oem_lanes(1.0, 0.0, left_quality=1), 1.0), (oem_lanes(1.0, 0.0, right_quality=0), 1.0)],
       "departure": [(oem_lanes(1.0, 0.0, right_departure=1), 1.0)],

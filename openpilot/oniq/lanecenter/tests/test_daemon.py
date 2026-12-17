@@ -1,5 +1,9 @@
 """lanecenterd: off unless asked, never dies, publishes only its own log, keeps its state across a restart."""
+import os
+import signal
 import subprocess
+import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 from unittest import mock
@@ -69,9 +73,9 @@ def drive_frame(sm: FakeSM, t: float, offset: float = -0.08, cal: int = CAL_CALI
   sm.put("modelV2", m, t)
 
 
-def can_events(t: float, offset: float, counter: int):
+def can_events(t: float, offset: float, counter: int, lag: float = 0.02):
   ev = messaging.new_message("can", 2)
-  ev.logMonoTime = int((t - 0.02) * 1e9)
+  ev.logMonoTime = int((t - lag) * 1e9)
   for i, src in enumerate((BUS, 130)):
     ev.can[i].address = ADDR
     ev.can[i].src = src
@@ -105,10 +109,18 @@ class TestDaemon(OpenpilotTestCase):
     sm, pm = FakeSM(), FakePM()
     return lanecenterd.Daemon(sm, None, pm, Params()), sm, pm
 
-  def tick(self, d, sm, t, counter, **kw):
+  def tick(self, d, sm, t, counter, lag=0.02, **kw):
     drive_frame(sm, t, **kw)
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, kw.get("offset", -0.08), counter)):
+    with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, kw.get("offset", -0.08), counter, lag)):
       d.tick()
+
+  def test_camera_frame_newer_than_the_model_frame_counts(self):
+    # live, `can` is drained after modelV2 arrives: the newest 0x1B5 can be stamped after the model frame
+    d, sm, pm = self.make()
+    for i in range(300):
+      self.tick(d, sm, 10 + i * DT, i, lag=-0.02)
+    last = pm.sent[-1].laneCenterShadow
+    assert isclose(last.oemOffset, -0.08, 0.005) and last.windows > 0
 
   def test_publishes_measurements_and_learns(self):
     d, sm, pm = self.make()
@@ -180,6 +192,65 @@ class TestDaemon(OpenpilotTestCase):
     with mock.patch.object(Params, "get", side_effect=ValueError("bad json")):
       d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
     assert d.core.learner.n == 0
+
+
+  def test_setup_failure_idles_instead_of_exiting(self):
+    with mock.patch.object(lanecenterd.messaging, "SubMaster", side_effect=RuntimeError("no socket")), \
+         mock.patch.object(lanecenterd, "idle") as idle:
+      lanecenterd.main()
+    assert idle.called
+
+  def test_cached_calibration_starts_calibrated_so_an_ignition_never_wipes(self):
+    from openpilot.oniq.lanecenter.estimator import LaneCenterShadow, Learner
+    from openpilot.oniq.lanecenter.messages import build_frame
+    from openpilot.selfdrive.locationd.calibrationd import INPUTS_NEEDED, Calibrator
+    cached = messaging.new_message("extrinsicsCalibration")
+    c = cached.extrinsicsCalibration
+    c.validBlocks = INPUTS_NEEDED
+    c.rpyCalib = [0.0, 0.001, -0.003]
+    c.wideFromDeviceEuler = [0.0, 0.0, 0.0]
+    c.height = [1.22]
+    Params().put("CalibrationParams", cached.to_bytes(), block=True)
+    first = Calibrator(param_put=True).get_msg(True).extrinsicsCalibration
+    assert first.calStatus == CAL_CALIBRATED
+    core = LaneCenterShadow(Learner(mean=-0.08, n=200, runs=5, rpy=(0.0, 0.001, -0.003)))
+    sm = FakeSM()
+    drive_frame(sm, 10.0)
+    core.step(build_frame(sm["modelV2"], 10.0, cal=first, t_cal=9.99))
+    assert core.learner.resets == 0 and core.learner.n == 200
+
+
+class TestLive(OpenpilotTestCase):
+  def test_real_sockets(self):
+    """The daemon as the manager runs it, on real msgq sockets: it publishes laneCenterShadow and stops on SIGINT."""
+    pm = messaging.PubMaster(["modelV2", "carState", "carControl", "extrinsicsCalibration", "can"])
+    sub = messaging.SubMaster([lanecenterd.SERVICE])
+    proc = subprocess.Popen([sys.executable, "-m", "openpilot.oniq.lanecenter.lanecenterd"], cwd=ROOT, env=os.environ.copy())
+    got = []
+    try:
+      deadline = time.monotonic() + 30
+      i = 0
+      while time.monotonic() < deadline and len(got) < 5:
+        i += 1
+        sm = FakeSM()
+        drive_frame(sm, 0.0)
+        can = messaging.new_message("can", 1)
+        can.can[0].address, can.can[0].src = ADDR, BUS
+        can.can[0].dat = fr_cmr_03(-1.72, 1.88, i % 256)
+        pm.send("can", can)
+        for which in ("carState", "carControl", "extrinsicsCalibration", "modelV2"):
+          msg = messaging.new_message(which)
+          setattr(msg, which, sm[which])
+          pm.send(which, msg)
+        time.sleep(DT)
+        sub.update(0)
+        if sub.updated[lanecenterd.SERVICE]:
+          got.append(sub[lanecenterd.SERVICE].modelOffset)
+      assert proc.poll() is None, "lanecenterd exited"
+    finally:
+      proc.send_signal(signal.SIGINT)
+      proc.wait(10)
+    assert len(got) >= 5 and all(isclose(x, -0.08, 1e-4) for x in got), got
 
 
 class TestNothingSteersFromIt(OpenpilotTestCase):

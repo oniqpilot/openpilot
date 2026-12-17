@@ -123,6 +123,15 @@ class TestRuns(unittest.TestCase):
         assert any(o.reason == "warmup" for o in after) == restarts
         assert d.learner.runs == (2 if restarts else 1)
 
+  def test_disagreement_or_curve_restarts_at_once(self):
+    for kw in ({"offset": -0.15, "oem_offset": -0.03}, {"model_curvature": 0.002}, {"oem": {"counter_ok": False}}):
+      with self.subTest(kw=kw):
+        d = Drive()
+        d.run(200)
+        d.run(1, **kw)
+        after = d.run(30)
+        assert after[0].reason == "warmup" and all(o.reason == "warmup" for o in after)
+
   def test_lane_swap_restarts(self):
     d = Drive()
     d.run(200, offset=-0.05)
@@ -135,6 +144,13 @@ class TestRuns(unittest.TestCase):
       d.t += E.DT
       d.outs.append(d.core.step(frame(d.t, -0.12 if i % 2 else 0.0)))
     assert any(o.window == "unsteady" for o in d.outs) and d.learner.n == 0
+
+  def test_one_missed_frame_is_not_a_gap(self):
+    d = Drive()
+    d.run(200)
+    d.t += E.DT  # one model frame dropped
+    after = d.run(60)
+    assert "gap" not in {o.reason for o in after} and "warmup" not in {o.reason for o in after} and d.learner.runs == 1
 
   def test_gap_restarts(self):
     d = Drive()

@@ -6,9 +6,10 @@ Runs only when Params LaneCenterShadow is set (process_config.lane_center_shadow
 and it starts at the next onroad transition.
 
 It must never die: stock selfdrived raises processNotRunning (a soft disable while engaged) when any managed process
-that should run is not running. So every frame's work is caught; a failed frame publishes reason=error with the
-exception text, the in-progress window is dropped, and the next frame starts clean. Only the manager's stop signal
-ends the loop.
+that should run is not running, and the manager does not restart a process that exited (ManagerProcess.start returns
+while proc is set). So every frame's work is caught: a failed frame publishes reason=error with the exception text,
+the in-progress window is dropped, and the next frame starts clean. A failed setup idles instead of exiting. Only the
+manager's stop signal ends it.
 """
 import time
 import traceback
@@ -34,9 +35,10 @@ def load(params: Params) -> Learner:
     return Learner()
 
 
-def save(params: Params, core: LaneCenterShadow) -> None:
+def save(params: Params, core: LaneCenterShadow, block: bool = False) -> None:
+  """Periodic saves do not block the 20 Hz loop; the last one, as the process stops, waits for the disk."""
   try:
-    params.put(PARAM_STATE, core.learner.to_dict(time.time()), block=True)  # noqa: TID251  (see load)  # the last save runs as the process stops
+    params.put(PARAM_STATE, core.learner.to_dict(time.time()), block=block)  # noqa: TID251  (see load)  # the last save runs as the process stops
     core.dirty = False
   except Exception:
     cloudlog.exception("lanecenterd: could not save state")
@@ -107,14 +109,27 @@ class Daemon:
           self.tick()
     finally:
       if self.core.dirty:
-        save(self.params, self.core)
+        save(self.params, self.core, block=True)
+
+
+def idle() -> None:
+  """Setup failed: stay alive (the manager does not restart a dead process, and a dead one soft-disables) until the
+  manager stops us."""
+  while True:
+    time.sleep(1.0)
 
 
 def main() -> None:
-  sm = messaging.SubMaster(["modelV2", "carState", "carControl", "extrinsicsCalibration"], poll="modelV2")
-  can_sock = messaging.sub_sock("can", timeout=0)
-  pm = messaging.PubMaster([SERVICE])
-  Daemon(sm, can_sock, pm, Params()).run()
+  try:
+    sm = messaging.SubMaster(["modelV2", "carState", "carControl", "extrinsicsCalibration"], poll="modelV2")
+    can_sock = messaging.sub_sock("can", timeout=0)
+    pm = messaging.PubMaster([SERVICE])
+    daemon = Daemon(sm, can_sock, pm, Params())
+  except Exception:
+    cloudlog.exception("lanecenterd: setup failed, idling")
+    idle()
+    return
+  daemon.run()
 
 
 if __name__ == "__main__":

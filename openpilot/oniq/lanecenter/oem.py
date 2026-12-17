@@ -15,7 +15,7 @@ ADDR = 0x1B5
 BUS = 0                # the car side; src 130 is the panda's forwarded copy, src 2 appears only around startup
 LENGTH = 32
 QUALITY_OK = (2, 3)    # Info_*LnQualSta: 2 and 3 are the camera's confident line codes
-FRESH_S = 0.1          # 20 Hz message: a sample older than two periods is stale
+FRESH_S = 0.1          # 20 Hz message: a sample more than two periods from the model frame, either way, is stale
 
 _DBC = "hyundai_canfd_generated"
 _MSG = "FR_CMR_03_50ms"
@@ -50,7 +50,8 @@ class OemLanes:
 
 def problem(lanes: OemLanes | None, now: float) -> str | None:
   """Why this sample cannot vouch for the lane, or None when it can."""
-  if lanes is None or not (0.0 <= now - lanes.t <= FRESH_S):
+  # Live, `can` is drained after the model frame arrives, so the newest 0x1B5 can be a few ms newer than it.
+  if lanes is None or not abs(now - lanes.t) <= FRESH_S:
     return "missing"
   if not all(math.isfinite(x) for x in (lanes.left, lanes.right, lanes.left_curvature, lanes.right_curvature)):
     return "notFinite"

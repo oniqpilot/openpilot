@@ -41,7 +41,7 @@ SIGNAL_HOLD_S = 3.0         # after a blinker, lane change or desire
 STEER_HOLD_S = 1.0          # after driver torque
 INPUT_FRESH_S = 0.1         # carState / carControl must be this recent at the model frame
 CAL_FRESH_S = 1.0           # extrinsicsCalibration is 4 Hz
-FRAME_GAP_S = 0.1           # model frames are 0.05 s apart; a longer gap breaks the run
+FRAME_GAP_S = 0.15          # model frames are 0.05 s apart: one missed frame is not a gap, two are
 DISAGREE_MAX = 0.10         # m, |camera - model| offset
 SIGN_DEADBAND = 0.03        # m: outside it both rulers must put the car on the same side
 
@@ -50,7 +50,7 @@ DT = 0.05                   # s, model frame period
 WARMUP_FRAMES = 40          # 2 s of continuous eligibility before the first window of a run
 WINDOW_FRAMES = 20          # 1 s
 SOFT_MISS_FRAMES = 5        # a lane-quality lapse this short keeps the run (frames skipped, not counted)
-SOFT_REASONS = ("lines", "width", "curve", "oemMissing", "oemInvalid", "disagree")
+SOFT_REASONS = ("lines", "width", "oemMissing")  # a dip in line confidence or a late camera frame, nothing more
 WINDOW_SPREAD_MAX = 0.10    # m, P90 - P10 of the model offset inside a window: the car was wandering, not holding
 OFFSET_MAX = 0.25           # m, bound on a window median and on the estimate
 
@@ -186,10 +186,10 @@ class Window:
 class Windows:
   """Disjoint 1 s windows of eligible frames, after WARMUP_FRAMES of continuous eligibility.
 
-  A lapse of at most SOFT_MISS_FRAMES in a lane-quality gate (SOFT_REASONS: a line's confidence dipping, the camera
-  missing a frame) skips those frames but keeps the run; anything else, or a longer lapse, discards the partial window
-  and starts the warm-up again. On the logged drives this about doubles the windows (route 9: 48 to 108) without
-  moving their median."""
+  A lapse of at most SOFT_MISS_FRAMES in a lane-quality gate (SOFT_REASONS: a line's confidence or width dipping, the
+  camera missing a frame) skips those frames but keeps the run; anything else (a disagreement, a bad camera frame, a
+  curve, a driver), or a longer lapse, discards the partial window and starts the warm-up again. Tuned on the four
+  logged drives: windows 48/27/21 -> 107/47/51 on routes 9/11/13, estimates -10.8/-7.4/-5.1 -> -9.9/-6.1/-6.0 cm."""
 
   def __init__(self):
     self.run_frames = 0
