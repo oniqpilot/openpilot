@@ -4,7 +4,8 @@ The comma four alert renderer translates an alert's text when it draws it; selfd
 update_translations.py reads this file, so regenerating the catalog keeps these entries. events.py builds its table at
 import and, on a comma four (device type "mici"), replaces some alerts with shorter texts; the list holds both tables'
 texts, and tests/test_ko_catalog.py fails when either gains, loses or rewords a static text, so this list follows
-upstream. Texts built at runtime from values (speeds, percentages, process names) are not here and stay English.
+upstream. Texts built at runtime from values (speeds, percentages, process names) stay English, except those fixed
+for the cars we drive, listed in RUNTIME_EVENT_TEXTS below.
 """
 import importlib.util
 from types import ModuleType
@@ -132,7 +133,8 @@ EVENT_TEXTS = (
 # belowSteerSpeed: events.py below_steer_speed_alert formats CP.minSteerSpeed. The Ioniq 9's 12 km/h (opendbc
 # hyundai/values.py) reads "12 km/h" metric and "7 mph" imperial. The alert stays on while the port's low-speed gate is
 # closed (carstate.py: closes below 13 km/h, opens at 15 km/h), so the Korean names where steering stops and where it
-# comes back. tests/test_ko_runtime_alerts.py rebuilds both texts from the real CarParams and checks those numbers.
+# comes back. tests/test_ko_catalog.py (test_runtime_alert_texts_follow_the_car) rebuilds both texts from the real
+# CarParams and checks those numbers.
 RUNTIME_EVENT_TEXTS = (
   tr_noop("Steer Assist Unavailable Below 12 km/h"),
   tr_noop("Steer Assist Unavailable Below 7 mph"),
