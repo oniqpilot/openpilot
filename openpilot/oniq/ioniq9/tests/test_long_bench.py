@@ -387,6 +387,27 @@ class TestReplay(unittest.TestCase):
     self.assertNotIn('REFUSED_ONLY_FOR_ACCMODE', st['b2'])
     self.assertEqual(st['accmode_refused_examples'], [])
 
+  def test_accmode_only_refusals_in_the_stock_long_mode(self):
+    # review r2 :490: on the stock-long panda (1033) controls come from the camera's own engagement, and the panda passes only
+    # a cancel (ACCMode 4): our engaged zero-accel frames are refused for ACCMode alone, with controls allowed
+    r = Route()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 0})
+    r.step(150)
+    r.panda_on()
+    r.step(70)
+    r.press_set()
+    r.bench.cam_values['SCC_CONTROL'].update({'ACCMode': 1})  # the camera engages right after the SET press
+    r.cc.update({'enabled': True, 'latActive': True, 'longActive': True, 'actuators.accel': 0.,
+                 'actuators.longControlState': 'pid'})
+    r.step(100)
+    st = r.run(safety_param=1033)
+    refused_with_controls = sum(v for k, v in st['b2'].items() if k.startswith('refused_mode=1,controls_allowed=True'))
+    self.assertGreater(refused_with_controls, 30)
+    # every frame we send here has aReq 0 and is refused for its ACCMode alone, before (mode 0) and after (mode 1) engaging
+    refused = sum(v for k, v in st['b2'].items() if k.startswith('refused_mode='))
+    self.assertGreater(refused - refused_with_controls, 30)
+    self.assertEqual(st['b2']['REFUSED_ONLY_FOR_ACCMODE'], refused)
+
   def test_aggregate_sums_old_and_new_route_results(self):
     # review r1 :576: a route JSON from before the gate (no gate counts, no example lists) sums with ones that have them
     gate = Route()

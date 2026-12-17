@@ -273,7 +273,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   from opendbc.car.can_definitions import CanData
   from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
   from opendbc.car.hyundai.interface import CarInterface
-  from opendbc.car.hyundai.values import CAR
+  from opendbc.car.hyundai.values import CAR, HyundaiSafetyFlags
   from opendbc.safety.tests.libsafety import libsafety_py
   from openpilot.oniq.compat.ioniq9_replay import fingerprint_from, segments
 
@@ -292,6 +292,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=True, is_release=False, docs=False)
   assert not CP.dashcamOnly and CP.openpilotLongitudinalControl
   param = CP.safetyConfigs[-1].safetyParam if safety_param is None else safety_param
+  panda_long = bool(param & HyundaiSafetyFlags.LONG)  # without it (stock long) the panda passes only a cancel, ACCMode 4
   CI = CarInterface(CP)
   split_prev, last_button, model_prev_agree = False, None, True
   initialized = False  # the panda runs from the logged panda's first hyundaiCanfd state: before it the harness relay is
@@ -486,9 +487,11 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         if not ok:
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
-          # the accel check alone would pass, and only the ACCMode rule's own case refuses: no controls, no relay fault
-          if (sigs['ACCMode'] != 0 and sigs['aReqRaw'] == 0 and sigs['aReqValue'] == 0 and not lib.get_controls_allowed() and
-              not lib.get_relay_malfunction()):
+          # the accel check alone would pass, and only the mode's ACCMode rule refuses (no relay fault): in long, an engaged
+          # ACCMode without controls; in stock long, any ACCMode but the cancel (4), with controls or not
+          acc_mode = int(sigs['ACCMode'])
+          mode_refused = (acc_mode != 0 and not lib.get_controls_allowed()) if panda_long else acc_mode != 4
+          if (mode_refused and sigs['aReqRaw'] == 0 and sigs['aReqValue'] == 0 and not lib.get_relay_malfunction()):
             st['b2']['REFUSED_ONLY_FOR_ACCMODE'] += 1
             if len(st['accmode_refused_examples']) < 60:
               st['accmode_refused_examples'].append({'seg': seg_i, 't': round(ts, 2), 'mode': int(sigs['ACCMode']),
