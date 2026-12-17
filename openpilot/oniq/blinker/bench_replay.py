@@ -152,12 +152,16 @@ def replay(lib: Lib, events: list[Event], flag: bool, requests: bool) -> dict:
   # a fresh panda: no state from an earlier run. A segment that starts mid-route is in noOutput until its first pandaStates
   from opendbc.car.structs import CarParams
   lib.lib.set_safety_hooks(CarParams.SafetyModel.schema.enumerants["noOutput"], 0)
+  now = 0
   for ev in events:
-    lib.lib.set_timer((ev.t // 1000) & 0xFFFFFFFF)
-    if last_tick is None or ev.t - last_tick >= TICK_NS:
+    # the panda's timer never steps back, but log order does: a sendcan event is logged after a CAN batch it predates
+    # (by up to ~17 ms in E0), and the safety expires its windows on a backward step (fail closed)
+    now = max(now, ev.t)
+    lib.lib.set_timer((now // 1000) & 0xFFFFFFFF)
+    if last_tick is None or now - last_tick >= TICK_NS:
       if last_tick is not None:
         lib.lib.safety_tick()
-      last_tick = ev.t
+      last_tick = now
     if ev.kind == "mode":
       model, param = ev.mode
       mode = (model, param | (SPAS_PIGGYBACK if flag else 0))
