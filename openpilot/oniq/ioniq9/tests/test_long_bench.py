@@ -51,6 +51,13 @@ class TestCameraModel(unittest.TestCase):
     self.assertTrue(m.main)
     self.assertEqual(step(m, logged=0, set_release=True), 1)
 
+  def test_main_press_with_the_first_sample_before_it_is_applied(self):
+    # review r3 :108: the first sample still shows MAIN off (the state before the press): the press turns it on
+    m = CameraModel(v_engage_min=0.)
+    self.assertEqual(step(m, logged=0, logged_main=False, main_press=True), 0)
+    self.assertTrue(m.main)
+    self.assertEqual(step(m, logged=0, logged_main=True, set_release=True), 1)
+
   def test_main_on_variant(self):
     m = CameraModel(v_engage_min=0., main_on=True)
     self.assertEqual(step(m, logged=0, logged_main=False), 0)
@@ -311,6 +318,27 @@ class TestReplay(unittest.TestCase):
     r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 1
     r.step(1)
     r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 0
+    r.step(20)
+    r.engage()
+    r.step(300)
+    st = r.run()
+    self.assertEqual(st['b3_model']['runs'], 0)  # camera engaged with ours: no exposure
+    self.assertEqual(st['b3_model_main_on']['runs'], 0)
+
+  def test_main_press_before_the_camera_shows_it_is_not_dropped(self):
+    # review r3 :108: the first camera batch still shows MAIN off (ACCMode 0) with the driver's MAIN press, the next ones
+    # MAIN on: the press is applied once and a SET release engages the model
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.camera_scc = False
+    r.step(50)
+    r.camera_scc = True
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0, 'ACCMode': 0})
+    r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 1
+    r.step(1)
+    r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 0
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 1})
     r.step(20)
     r.engage()
     r.step(300)
