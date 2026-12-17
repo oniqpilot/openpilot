@@ -67,6 +67,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsTestedBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"JoystickDebugMode", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
+    {"LaneChangeLeverMinKph", {PERSISTENT, INT, "40"}},  // oniq: lever-only lane change needs at least this speed
+    {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: 1 torque needed (stock, default), 0 lever only (opt-in), -1 off
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},
     {"LastGPSPosition", {PERSISTENT, BYTES}},
     {"LastManagerExitReason", {CLEAR_ON_MANAGER_START, STRING}},

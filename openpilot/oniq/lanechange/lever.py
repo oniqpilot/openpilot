@@ -1,0 +1,212 @@
+"""Lever-only lane change: the driver flicks the turn-signal lever and the car changes lanes, no wheel nudge.
+
+User decision 2026-12-17: bring back the 12.16 behaviour (`LaneChangeNeedTorque = 0`, 17 lane changes without torque
+on the 2026-12-07 Ioniq 9 drive). Stock v1.0 `DesireHelper` waits in preLaneChange for driver torque toward the side.
+
+Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts that read stock inputs:
+  - start without torque only when the side is free: more than 2.5 m of room beyond the current lane line toward that
+    side (12.16 `desire_lib/lane_math.py`, `side_state.py:88-120`, `:283-289`) and no blind-spot hit for 2 s
+    (`side_state.py:155-160`, `bsd_hold_sec=2.0` at `desire_helper.py:417-420`). Review r1 tightened 12.16's room:
+    signed toward the side (an edge or line on the other side is no room), line and edge compared at the same time
+    (1 s and 2 s), a confident outer line bounds it as well as the road edge, and it fails closed: every one of the
+    last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
+    the lane closed). A malformed model frame is no room, never an exception;
+  - driver torque against the change cancels it, and the lamp is ignored until it goes off (`desire_helper.py:869-893`);
+  - holding the lever through a finished change needs torque for the next one (`next_lane_change`, `:853-859`).
+Not ported (stock has no input for them): the yellow-line check (a fork-only carState lane-line colour field), the
+side-radar object check (fork-only radarState side leads), the turn classifier, the BSD receding-track release, ATC / overtake / app requests.
+
+Stock behaviour is kept as is: the torque start (blind spot blocks it), 20 mph minimum, 10 s timeout in
+laneChangeStarting, lever off in preLaneChange cancels, lateral off resets.
+
+Settings (PM decision 2026-12-17):
+  `LaneChangeNeedTorque` (12.16 name and values): 1 stock, torque needed (DEFAULT: without the yellow-line check a
+    flick toward a centre line could start; this class then changes nothing), 0 lever only (opt-in; 12.16's default),
+    < 0 no lane change (12.16: the driver blinker does nothing).
+  `LaneChangeLeverMinKph` (default 40): the lever-only start needs at least this speed; below it the stock torque start
+    still works. A stand-in for 12.16's turn classifier: in replay of the fork drives, 2 lever-only starts at 33-35 km/h
+    were signals for turns.
+"""
+import numpy as np
+
+from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
+from openpilot.selfdrive.modeld.constants import ModelConstants
+
+PARAM = "LaneChangeNeedTorque"
+PARAM_MIN_KPH = "LaneChangeLeverMinKph"
+DEFAULT_NEED_TORQUE = 1
+DEFAULT_MIN_KPH = 40
+PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
+
+MIN_ROOM = 2.5        # m, 12.16 side_state.py:111 (min_lane_width)
+ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 s (lane_math.py)
+LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
+SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
+BSD_HOLD_SEC = 2.0     # desire_helper.py:417-420
+N_T = len(ModelConstants.T_IDXS)
+
+
+def trajectories(model) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+  """laneLines (4 x N_T), laneLineProbs (4), roadEdges (2 x N_T) y values, or None when anything is missing, short or
+  not finite. Checked before any use, whatever the setting, so a malformed frame never raises."""
+  try:
+    if len(model.laneLines) != 4 or len(model.roadEdges) != 2 or len(model.laneLineProbs) != 4:
+      return None
+    if any(len(x.y) != N_T for x in (*model.laneLines, *model.roadEdges)):
+      return None
+    lines = np.array([list(x.y) for x in model.laneLines], dtype=float)
+    edges = np.array([list(x.y) for x in model.roadEdges], dtype=float)
+    probs = np.array(list(model.laneLineProbs), dtype=float)
+  except (AttributeError, TypeError, ValueError):
+    return None
+  if not (np.isfinite(lines).all() and np.isfinite(edges).all() and np.isfinite(probs).all()):
+    return None
+  return lines, probs, edges
+
+
+def room(sign: float, outer, outer_prob: float, current, edge) -> float:
+  """Signed room beyond the current lane line toward one side (sign -1 left, +1 right; modelV2 y is positive to the
+  right), the smallest over ROOM_T, each time comparing the line and the edge at the same time. The road edge always
+  bounds it; a confident outer line (a lane's far line) bounds it too. Anything on the wrong side gives <= 0."""
+  t = ModelConstants.T_IDXS
+  out = np.inf
+  for tt in ROOM_T:
+    cur = np.interp(tt, t, current)
+    r = sign * (np.interp(tt, t, edge) - cur)
+    if outer_prob > LINE_PROB_MIN:
+      r = min(r, sign * (np.interp(tt, t, outer) - cur))
+    out = min(out, r)
+  return float(out)
+
+
+class Side:
+  """Lane room and the blind-spot hold for one side (the part of 12.16 SideState that reads stock inputs). Fails
+  closed: free only when this frame shows room and the last SUSTAIN_FRAMES frames all did."""
+
+  def __init__(self, sign: float):
+    self.sign = sign
+    self.room = 0.0
+    self.room_frames = 0
+    self.available_geom = False
+    self.bsd_hold = 0
+
+  def update(self, outer, outer_prob, current, edge, blindspot: bool) -> None:
+    self.room = room(self.sign, outer, outer_prob, current, edge)
+    self.room_frames = self.room_frames + 1 if self.room > MIN_ROOM else 0
+    self.available_geom = self.room_frames >= SUSTAIN_FRAMES
+    self.update_blindspot(blindspot)
+
+  def update_blindspot(self, blindspot: bool) -> None:
+    self.bsd_hold = int(BSD_HOLD_SEC / DT_MDL) if blindspot else max(0, self.bsd_hold - 1)
+
+  def clear_geometry(self) -> None:
+    self.room = 0.0
+    self.room_frames = 0
+    self.available_geom = False
+
+  @property
+  def free(self) -> bool:
+    return self.available_geom and self.bsd_hold == 0
+
+
+class LeverDesireHelper(DesireHelper):
+  """Stock DesireHelper plus the 12.16 lever-only start. `need_torque` / `lever_min_kph` fix the settings (tests,
+  replay); None reads the params every 5 s."""
+
+  def __init__(self, need_torque: int | None = None, params: Params | None = None, lever_min_kph: float | None = None):
+    super().__init__()
+    self._fixed = need_torque
+    self._fixed_min_kph = lever_min_kph
+    self._params = params if params is not None or (need_torque is not None and lever_min_kph is not None) else Params()
+    self.need_torque = need_torque if need_torque is not None else self._read_param(PARAM, DEFAULT_NEED_TORQUE)
+    self.lever_min_kph = lever_min_kph if lever_min_kph is not None else self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
+    self._frame = 0
+    self.left = Side(-1.0)
+    self.right = Side(1.0)
+    self.lever_armed = False  # this preLaneChange came from a lamp edge while engaged and may start without torque
+    self._prev_lateral_active = False
+
+  def _read_param(self, key: str, default: int) -> int:
+    try:
+      value = self._params.get(key, return_default=True)
+    except Exception:
+      return default  # unreadable: the safe default
+    return default if value is None else int(value)
+
+  def _set_desire(self) -> None:
+    self.desire = log.Desire.none
+    if self.lane_change_state == LaneChangeState.laneChangeStarting:
+      if self.lane_change_direction == LaneChangeDirection.left:
+        self.desire = log.Desire.laneChangeLeft
+      elif self.lane_change_direction == LaneChangeDirection.right:
+        self.desire = log.Desire.laneChangeRight
+
+  def _off(self) -> None:
+    self.lane_change_state = LaneChangeState.off
+    self.lane_change_direction = LaneChangeDirection.none
+    self.lane_change_timer = 0.0
+
+  def update(self, carstate, lateral_active, lane_change_prob, model=None):
+    if self._frame % PARAM_READ_FRAMES == 0:
+      if self._fixed is None:
+        self.need_torque = self._read_param(PARAM, DEFAULT_NEED_TORQUE)
+      if self._fixed_min_kph is None:
+        self.lever_min_kph = self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
+    self._frame += 1
+
+    geometry = trajectories(model) if model is not None else None
+    if geometry is not None:
+      lines, probs, edges = geometry
+      # left: outer laneLines[0], current laneLines[1], edge 0; right: outer 3, current 2, edge 1 (desire_helper.py:391-405)
+      self.left.update(lines[0], probs[0], lines[1], edges[0], carstate.leftBlindspot)
+      self.right.update(lines[3], probs[3], lines[2], edges[1], carstate.rightBlindspot)
+    else:
+      for side, blindspot in ((self.left, carstate.leftBlindspot), (self.right, carstate.rightBlindspot)):
+        side.clear_geometry()
+        side.update_blindspot(blindspot)
+
+    prev_state = self.lane_change_state
+    prev_lateral_active = self._prev_lateral_active
+    self._prev_lateral_active = lateral_active
+    super().update(carstate, lateral_active, lane_change_prob)
+
+    if self.need_torque > 0:
+      self.lever_armed = False
+      return
+
+    if self.need_torque < 0:
+      self._off()
+      self.lever_armed = False
+      self._set_desire()
+      return
+
+    state = self.lane_change_state
+    if state == LaneChangeState.off:
+      self.lever_armed = False
+    elif prev_state == LaneChangeState.off and state == LaneChangeState.preLaneChange:
+      # A lamp edge while already engaged. Engaging with the lamp already on keeps the stock torque rule.
+      self.lever_armed = prev_lateral_active
+    elif prev_state == LaneChangeState.laneChangeStarting and state == LaneChangeState.preLaneChange:
+      # The lever is still held after a change: the next lane needs torque (12.16 next_lane_change).
+      self.lever_armed = False
+
+    left = self.lane_change_direction == LaneChangeDirection.left
+    # Raw steeringPressed, as 12.16: stock's filtered press (only presses begun after engaging) guards a torque start;
+    # for a cancel a press held since before engaging counts too.
+    opposite_torque = carstate.steeringPressed and ((carstate.steeringTorque < 0) if left else (carstate.steeringTorque > 0))
+
+    if state in (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting) and opposite_torque:
+      # 12.16: torque against the change cancels it; the lamp is ignored until it goes off (stock needs a new edge).
+      self._off()
+      self.lever_armed = False
+    elif state == LaneChangeState.preLaneChange and prev_state == LaneChangeState.preLaneChange and self.lever_armed:
+      side = self.left if left else self.right
+      blindspot = carstate.leftBlindspot if left else carstate.rightBlindspot
+      if side.free and not blindspot and carstate.vEgo * 3.6 >= self.lever_min_kph:
+        self.lane_change_state = LaneChangeState.laneChangeStarting
+        self.lane_change_timer = 0.0
+
+    self._set_desire()
