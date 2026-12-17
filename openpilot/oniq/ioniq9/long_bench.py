@@ -464,6 +464,10 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         prev_mode, ours_mode = ours_mode, esc_mode(ours_mode, int(sigs['ACCMode']), ok)
         if ok:
           ours_accepted_t = ts
+        # the panda checks only the accel in long mode, not ACCMode: an engaged mode with aReq 0 passes without controls
+        panda_ca = bool(lib.get_controls_allowed())
+        if ok and int(sigs['ACCMode']) in ENGAGED and not panda_ca:
+          st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'] += 1
         if ok and ours_mode not in ENGAGED:
           ours_off.add(sigs)
         if ok and ours_mode in ENGAGED:
@@ -489,7 +493,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           st['b4'].append(stall_cur)
           stall_cur = None
           engaged_since = ts  # the next stall waits for another 5 s engaged, also within one long engagement
-        elif (stall_plan and ok and ours_mode in ENGAGED and engaged_since is not None and ts - engaged_since > 5 and
+        elif (stall_plan and ok and panda_ca and ours_mode in ENGAGED and engaged_since is not None and ts - engaged_since > 5 and
               not CS.brakePressed and not CS.gasPressed):
           n = stall_plan.pop(0)
           stall_left = 2 * n  # 100 Hz steps: our 0x1A0 goes out every second one

@@ -244,6 +244,24 @@ class TestReplay(unittest.TestCase):
     self.assertAlmostEqual(st['seconds']['ours_engaged_stale'], 8.0, delta=0.2)
     self.assertEqual(st['b4'], [])
 
+  def test_engaged_mode_with_zero_accel_passes_without_controls_and_never_stalls(self):
+    # after the panda's exit the logged openpilot holds aReq 0: the panda accepts our ACCMode 1 frames (it checks the accel
+    # only), the bench counts them, and no stall starts on them
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    r.step(200)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 4
+    r.step(5)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    r.cc['actuators.accel'] = 0.
+    r.step(800)
+    st = r.run(stall=True)
+    self.assertGreater(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 300)
+    self.assertEqual(st['b4'], [])
+
   def test_camera_model_starts_from_the_first_camera_frame(self):
     # review r1 :384: after the panda starts, batches without the camera's 0x1A0, then the camera engaged with MAIN on and
     # no driver button: the model must start engaged (camera on, ours off), not from the defaults (off)
