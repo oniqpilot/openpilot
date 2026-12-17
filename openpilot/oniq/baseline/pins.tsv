@@ -36,10 +36,10 @@
 #   at or below 12 km/h this frame's speed stops steering at once (76751c70). Branch oniq/start-agree continues it: every
 #   Ioniq 9 start is held (level 1) until openpilot's request is within 15 deg of the wheel for 0.2 s, held again if it is
 #   30 deg off within 1 s of steering, and steers anyway at 0.1 deg a frame 3 s after the start (route 08 06:35 / 06:37
-#   excursions) (c437a56, tests 18bdf0fb fc812e6d). 42 commits on top of 66b40028. Absolute
+#   excursions) (c437a56, tests 18bdf0fb fc812e6d 1f3d896c). 43 commits on top of 66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	fc812e6db36ead769c0f2e9c2bc77fc5f0e350ec	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	1f3d896c6d180b4873338cde8330b638992bb62d	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc

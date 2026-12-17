@@ -9,7 +9,7 @@ Everything outside `openpilot/oniq/` is byte-identical to that commit (`guard.py
 | Submodule | Commit | Note |
 |---|---|---|
 | msgq_repo | `42554d0a` | no `addr`/Context: loopback only, see CONTRACTS.md slice 6 |
-| opendbc_repo | `fc812e6d` | **our fork** (`oniqpilot/opendbc` `oniq/start-agree`): v1.0's `66b40028` + Ioniq 9 receive path + CAN-FD angle safety + S4 controller + real-car camera FW + fast gain drop on driver override + MDPS copy to the camera with its own Lv2 request (copy carries the real counter; panda safe un-block fallback) + review r1 · r2 · r3 · r4 · r5 · r6 · r7 + camera ADRV_0x160 (FCA) passed through in long + long needs the camera's MAIN (panda gate, car port) + no engaged ACCMode without controls + camera MAIN only from a valid, recent check, a receive gap exits whichever frame ends it + no Ioniq 9 lateral below 12 km/h (port releases from 13 over a speed-capped gain ramp that ends at 25 above 12, stops at once on this frame's speed at 12 or below, back from 15) + every Ioniq 9 start held until the request agrees with the wheel (15 deg for 0.2 s; held again if 30 deg off within 1 s; steers at 0.1 deg a frame from 3 s) (42 commits). Holds `car.capnp` (unchanged), Hyundai port, safety (`opendbc/safety`) |
+| opendbc_repo | `1f3d896c` | **our fork** (`oniqpilot/opendbc` `oniq/start-agree`): v1.0's `66b40028` + Ioniq 9 receive path + CAN-FD angle safety + S4 controller + real-car camera FW + fast gain drop on driver override + MDPS copy to the camera with its own Lv2 request (copy carries the real counter; panda safe un-block fallback) + review r1 · r2 · r3 · r4 · r5 · r6 · r7 + camera ADRV_0x160 (FCA) passed through in long + long needs the camera's MAIN (panda gate, car port) + no engaged ACCMode without controls + camera MAIN only from a valid, recent check, a receive gap exits whichever frame ends it + no Ioniq 9 lateral below 12 km/h (port releases from 13 over a speed-capped gain ramp that ends at 25 above 12, stops at once on this frame's speed at 12 or below, back from 15) + every Ioniq 9 start held until the request agrees with the wheel (15 deg for 0.2 s; held again if 30 deg off within 1 s; steers at 0.1 deg a frame from 3 s) (43 commits). Holds `car.capnp` (unchanged), Hyundai port, safety (`opendbc/safety`) |
 | panda | `2ac5253d` | board firmware |
 | rednose_repo | `b0113ffe` | |
 | teleoprtc_repo | `f19ceb45` | |
@@ -35,7 +35,7 @@ git worktree add .worktrees/<name> <branch>           # feature/s-base for the s
 cd .worktrees/<name>
 git -c submodule.opendbc.url="$(git config -f .gitmodules submodule.opendbc.url)" \
     submodule update --init --depth 1 --jobs 6        # fork: in a shared repo .git/config may still hold the commaai URL
-git -C opendbc_repo fetch --deepen 42 origin            # fork: its commits on top of v1.0's 66b40028 (count in pins.tsv)
+git -C opendbc_repo fetch --deepen 43 origin            # fork: its commits on top of v1.0's 66b40028 (count in pins.tsv)
 uv sync --frozen --all-extras                         # Python 3.12.13 (uv-managed), pycapnp 2.1.0
 .venv/bin/python -m openpilot.oniq.baseline.lfs_materialize
 source .venv/bin/activate && scons -j10               # 2026-12-16: exit 0, all targets incl. the two tinygrad models
