@@ -2,8 +2,12 @@
 
 Inputs are plain objects with the stock field names; the model has four lane lines and two road edges as modelV2.
 """
+import ast
 import random
+from pathlib import Path
 from types import SimpleNamespace
+
+import numpy as np
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
@@ -21,12 +25,27 @@ def line(y):
   return SimpleNamespace(y=[y] * len(ModelConstants.T_IDXS))
 
 
-def model(left_room=3.7, right_room=3.7, edge_extra=3.0):
-  """Ego lane +-1.8 m. `*_room` is the room to the next line on that side; the road edge is `edge_extra` further."""
+def model(left_room=3.7, right_room=3.7, edge_extra=3.0, probs=(0.9, 0.9, 0.9, 0.9)):
+  """Ego lane +-1.8 m (modelV2 y is positive to the right). `*_room` is the room to the next line on that side; the road
+  edge is `edge_extra` further."""
   return SimpleNamespace(
     laneLines=[line(-1.8 - left_room), line(-1.8), line(1.8), line(1.8 + right_room)],
+    laneLineProbs=list(probs),
     roadEdges=[line(-1.8 - left_room - edge_extra), line(1.8 + right_room + edge_extra)],
   )
+
+
+def traj(at1, at2):
+  """y over the model horizon: at1 at t <= 1 s, at2 at t >= 2 s, linear between."""
+  return SimpleNamespace(y=list(np.interp(ModelConstants.T_IDXS, [1.0, 2.0], [at1, at2])))
+
+
+def left_side(outer, current, edge, outer_prob=0.9):
+  """A model with the given left trajectories (each a traj) and an ordinary right side."""
+  m = model()
+  m.laneLines[0], m.laneLines[1], m.roadEdges[0] = outer, current, edge
+  m.laneLineProbs[0] = outer_prob
+  return m
 
 
 NO_LEFT_LANE = {'left_room': 0.3, 'edge_extra': 0.0}  # line and road edge right next to the ego lane
@@ -116,6 +135,103 @@ class TestLeverStart(OpenpilotTestCase):
     d = Drive()
     d.warm()
     assert d.step(10, carstate=cs(left=True), lat=False) == OFF
+
+
+class TestRoomGeometry(OpenpilotTestCase):
+  """Review r1 repros: the room must be toward the requested side, at matching times, and from this frame."""
+
+  def flick_left(self, m, warm_m=None):
+    """STARTING if a held left lamp starts a change within 2 s, else the state (PRE when it waits)."""
+    d = Drive()
+    d.warm(m=m if warm_m is None else warm_m)
+    state = d.step(carstate=cs(left=True), m=m)
+    for _ in range(40):
+      state = d.step(carstate=cs(left=True), m=m, prob=0.5)  # the model follows a started change
+      if state == STARTING:
+        return state
+    return state
+
+  def test_edge_on_the_other_side_is_no_room(self):
+    # left current line -1.8, left outer -2.1, "left" road edge predicted at +1.0 (right of the current line)
+    m = left_side(traj(-2.1, -2.1), traj(-1.8, -1.8), traj(1.0, 1.0))
+    assert self.flick_left(m) == PRE
+    m = left_side(traj(-2.1, -2.1), traj(-1.8, -1.8), traj(1.0, 1.0), outer_prob=0.1)  # edge alone decides
+    assert self.flick_left(m) == PRE
+
+  def test_line_and_edge_compared_at_the_same_time(self):
+    # 1 s: current -1.8, edge -5.3 (3.5 m); 2 s: current -5.8, edge -6.1 (0.3 m). Outer line 0.3 m off the current one.
+    for prob in (0.9, 0.1):  # 0.1: no confident outer line, so only the 2 s edge comparison can block it
+      m = left_side(traj(-2.1, -6.1), traj(-1.8, -5.8), traj(-5.3, -6.1), outer_prob=prob)
+      assert self.flick_left(m) == PRE, prob
+
+  def test_closed_lane_is_not_free_from_history(self):
+    # warm with 3.7 m to the outer line and 6.7 m to the edge, then both 0.3 m from the current line
+    closed = model(left_room=0.3, edge_extra=0.0)
+    d = Drive()
+    d.warm(m=model(left_room=3.7, edge_extra=3.0))
+    assert d.step(carstate=cs(left=True), m=closed) == PRE
+    assert d.step(carstate=cs(left=True), m=closed) == PRE
+    assert d.step(40, carstate=cs(left=True), m=closed, prob=0.5) == PRE  # prob 0.5: a start would stay STARTING
+
+  def test_one_frame_without_room_restarts_the_wait(self):
+    d = Drive()
+    d.warm()
+    d.step(carstate=cs(left=True), m=model(**NO_LEFT_LANE))
+    assert d.step(6, carstate=cs(left=True), prob=0.5) == PRE   # room for 6 frames < 0.4 s
+    d.step(carstate=cs(left=True), m=model(**NO_LEFT_LANE), prob=0.5)
+    assert d.step(7, carstate=cs(left=True), prob=0.5) == PRE
+    assert d.step(2, carstate=cs(left=True), prob=0.5) == STARTING
+
+  def test_confident_outer_line_bounds_room(self):
+    # a confident line 0.3 m beyond the current one (e.g. a double line) blocks even with the road edge far away
+    m = left_side(traj(-2.1, -2.1), traj(-1.8, -1.8), traj(-9.0, -9.0))
+    assert self.flick_left(m) == PRE
+    m = left_side(traj(-2.1, -2.1), traj(-1.8, -1.8), traj(-9.0, -9.0), outer_prob=0.2)  # a weak line: edge decides
+    assert self.flick_left(m) == STARTING
+
+  def test_malformed_model_never_raises(self):
+    def broken(kind):
+      m = model()
+      if kind == "empty_edge":
+        m.roadEdges[1] = SimpleNamespace(y=[])
+      elif kind == "short_line":
+        m.laneLines[2] = SimpleNamespace(y=[1.8] * 5)
+      elif kind == "nan":
+        m.laneLines[0] = line(float("nan"))
+      elif kind == "no_probs":
+        m.laneLineProbs = []
+      elif kind == "three_lines":
+        m.laneLines = m.laneLines[:3]
+      return m
+    for kind in ("empty_edge", "short_line", "nan", "no_probs", "three_lines"):
+      for need_torque in (1, 0):
+        d = Drive(need_torque=need_torque)
+        d.warm()
+        d.step(carstate=cs(left=True), m=broken(kind))
+        assert d.step(20, carstate=cs(left=True), m=broken(kind), prob=0.5) == PRE, (kind, need_torque)
+        assert not d.dh.left.available_geom
+
+
+class TestModeldWiring(OpenpilotTestCase):
+  """modeld must build the lever helper and hand it the modelV2 it is filling this frame (review r1 B4)."""
+
+  def test_modeld_passes_this_frames_modelv2(self):
+    import openpilot.selfdrive.modeld.modeld as modeld
+    tree = ast.parse(Path(modeld.__file__).read_text())
+    main = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main")
+    assigns = [n for n in ast.walk(main) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "DH" for t in n.targets)]
+    assert len(assigns) == 1 and ast.unparse(assigns[0].value).startswith("LeverDesireHelper(")
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and ast.unparse(n.func) == "DH.update"]
+    assert len(calls) == 1
+    args = [ast.unparse(a) for a in calls[0].args]
+    assert args == ["sm['carState']", "sm['carControl'].latActive", "lane_change_prob", "modelv2_send.modelV2"], args
+    # the call sits after fill_model_msg(modelv2_send, ...) in the same block, and before laneChangeState is published
+    block = next(n for n in ast.walk(main) if isinstance(n, ast.If) and any(s is calls[0] or calls[0] in ast.walk(s) for s in n.body))
+    lines = [ast.unparse(s) for s in block.body]
+    fill = next(i for i, x in enumerate(lines) if x.startswith("fill_model_msg(modelv2_send"))
+    call = next(i for i, x in enumerate(lines) if x.startswith("DH.update("))
+    publish = next(i for i, x in enumerate(lines) if x.startswith("modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state"))
+    assert fill < call < publish
 
 
 class TestLeverMinSpeed(OpenpilotTestCase):
@@ -292,12 +408,19 @@ class TestSetting(OpenpilotTestCase):
     params.put(PARAM, 1, block=True)
     d = LeverDesireHelper()
     assert d.need_torque == 1
+    m = model()
+    d.update(cs(), True, 0.0, m)  # frame 0 reads too; change the settings only after it
     params.put(PARAM, 0, block=True)
     params.put(PARAM_MIN_KPH, 60, block=True)
-    m = model()
+    for _ in range(PARAM_READ_FRAMES - 1):
+      d.update(cs(), True, 0.0, m)
+    assert d.need_torque == 1 and d.lever_min_kph == 40  # not yet: the next read is at frame PARAM_READ_FRAMES
+    d.update(cs(), True, 0.0, m)
+    assert d.need_torque == 0 and d.lever_min_kph == 60
+    params.put(PARAM, 1, block=True)
     for _ in range(PARAM_READ_FRAMES):
       d.update(cs(), True, 0.0, m)
-    assert d.need_torque == 0 and d.lever_min_kph == 60
+    assert d.need_torque == 1  # and the one after
 
   def test_torque_setting_is_stock(self):
     """need_torque=1 reproduces stock DesireHelper frame by frame on random inputs."""
@@ -351,6 +474,7 @@ class TestCapnpInputs(OpenpilotTestCase):
     for i, y in enumerate((-8.5, 8.5)):
       m.roadEdges[i].t = ModelConstants.T_IDXS
       m.roadEdges[i].y = [y] * n
+    m.laneLineProbs = [0.9] * 4
     c = messaging.new_message('carState').carState
     c.vEgo = V
     d = LeverDesireHelper(need_torque=0)

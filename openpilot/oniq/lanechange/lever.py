@@ -4,9 +4,13 @@ User decision 2026-12-17: bring back the 12.16 behaviour (`LaneChangeNeedTorque 
 on the 2026-12-07 Ioniq 9 drive). Stock v1.0 `DesireHelper` waits in preLaneChange for driver torque toward the side.
 
 Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts that read stock inputs:
-  - start without torque only when the side is free: model lane or road-edge room wider than 2.5 m for 0.2 s
-    (`desire_lib/lane_math.py`, `side_state.py:88-120`, `:283-289`) and no blind-spot hit for 2 s
-    (`side_state.py:155-160`, `bsd_hold_sec=2.0` at `desire_helper.py:417-420`);
+  - start without torque only when the side is free: more than 2.5 m of room beyond the current lane line toward that
+    side (12.16 `desire_lib/lane_math.py`, `side_state.py:88-120`, `:283-289`) and no blind-spot hit for 2 s
+    (`side_state.py:155-160`, `bsd_hold_sec=2.0` at `desire_helper.py:417-420`). Review r1 tightened 12.16's room:
+    signed toward the side (an edge or line on the other side is no room), line and edge compared at the same time
+    (1 s and 2 s), a confident outer line bounds it as well as the road edge, and it fails closed: every one of the
+    last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
+    the lane closed). A malformed model frame is no room, never an exception;
   - driver torque against the change cancels it, and the lamp is ignored until it goes off (`desire_helper.py:869-893`);
   - holding the lever through a finished change needs torque for the next one (`next_lane_change`, `:853-859`).
 Not ported (stock has no input for them): the yellow-line check (a fork-only carState lane-line colour field), the
@@ -23,8 +27,6 @@ Settings (PM decision 2026-12-17):
     still works. A stand-in for 12.16's turn classifier: in replay of the fork drives, 2 lever-only starts at 33-35 km/h
     were signals for turns.
 """
-from collections import deque
-
 import numpy as np
 
 from openpilot.cereal import log
@@ -39,75 +41,70 @@ DEFAULT_NEED_TORQUE = 1
 DEFAULT_MIN_KPH = 40
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
 
-MIN_LANE_WIDTH = 2.5   # m, side_state.py:111
-AVAILABLE_SEC = 0.2    # side_state.py:115
+MIN_ROOM = 2.5        # m, 12.16 side_state.py:111 (min_lane_width)
+ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 s (lane_math.py)
+LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
+SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
 BSD_HOLD_SEC = 2.0     # desire_helper.py:417-420
+N_T = len(ModelConstants.T_IDXS)
 
 
-class ExistCounter:
-  """12.16 desire_lib/hysteresis.py: counts up after `sustain_sec` of True, down after `sustain_sec` of False."""
-
-  def __init__(self, sustain_sec: float = AVAILABLE_SEC):
-    self.counter = 0
-    self.true_count = 0
-    self.false_count = 0
-    self.threshold = int(sustain_sec / DT_MDL)
-
-  def update(self, exist_flag: bool) -> int:
-    if exist_flag:
-      self.true_count += 1
-      self.false_count = 0
-      if self.true_count >= self.threshold:
-        self.counter = max(self.counter + 1, 1)
-    else:
-      self.false_count += 1
-      self.true_count = 0
-      if self.false_count >= self.threshold:
-        self.counter = min(self.counter - 1, -1)
-    return self.counter
+def trajectories(model) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+  """laneLines (4 x N_T), laneLineProbs (4), roadEdges (2 x N_T) y values, or None when anything is missing, short or
+  not finite. Checked before any use, whatever the setting, so a malformed frame never raises."""
+  try:
+    if len(model.laneLines) != 4 or len(model.roadEdges) != 2 or len(model.laneLineProbs) != 4:
+      return None
+    if any(len(x.y) != N_T for x in (*model.laneLines, *model.roadEdges)):
+      return None
+    lines = np.array([list(x.y) for x in model.laneLines], dtype=float)
+    edges = np.array([list(x.y) for x in model.roadEdges], dtype=float)
+    probs = np.array(list(model.laneLineProbs), dtype=float)
+  except (AttributeError, TypeError, ValueError):
+    return None
+  if not (np.isfinite(lines).all() and np.isfinite(edges).all() and np.isfinite(probs).all()):
+    return None
+  return lines, probs, edges
 
 
-def lane_width(lane, current_lane, road_edge) -> tuple[float, float, float]:
-  """12.16 desire_lib/lane_math.calculate_lane_width (without the unused lane_valid): room to the next line and to
-  the road edge, at t = 1 s, and the edge at t = 2 s."""
+def room(sign: float, outer, outer_prob: float, current, edge) -> float:
+  """Signed room beyond the current lane line toward one side (sign -1 left, +1 right; modelV2 y is positive to the
+  right), the smallest over ROOM_T, each time comparing the line and the edge at the same time. The road edge always
+  bounds it; a confident outer line (a lane's far line) bounds it too. Anything on the wrong side gives <= 0."""
   t = ModelConstants.T_IDXS
-  current_y = np.interp(1.0, t, list(current_lane.y))
-  edge_y = list(road_edge.y)
-  to_lane = abs(current_y - np.interp(1.0, t, list(lane.y)))
-  to_edge = abs(current_y - np.interp(1.0, t, edge_y))
-  to_edge_far = abs(current_y - np.interp(2.0, t, edge_y))
-  return float(min(to_lane, to_edge)), float(to_edge), float(to_edge_far)
+  out = np.inf
+  for tt in ROOM_T:
+    cur = np.interp(tt, t, current)
+    r = sign * (np.interp(tt, t, edge) - cur)
+    if outer_prob > LINE_PROB_MIN:
+      r = min(r, sign * (np.interp(tt, t, outer) - cur))
+    out = min(out, r)
+  return float(out)
 
 
 class Side:
-  """The part of 12.16 SideState that reads stock inputs: lane geometry from modelV2 and the blind-spot hold."""
+  """Lane room and the blind-spot hold for one side (the part of 12.16 SideState that reads stock inputs). Fails
+  closed: free only when this frame shows room and the last SUSTAIN_FRAMES frames all did."""
 
-  def __init__(self):
-    self.width_queue: deque[float] = deque(maxlen=int(1.0 / DT_MDL))
-    self.width_count = ExistCounter()
-    self.edge_count = ExistCounter()
+  def __init__(self, sign: float):
+    self.sign = sign
+    self.room = 0.0
+    self.room_frames = 0
     self.available_geom = False
     self.bsd_hold = 0
 
-  def update(self, lane, current_lane, road_edge, blindspot: bool) -> None:
-    w, to_edge, to_edge_far = lane_width(lane, current_lane, road_edge)
-    self.width_queue.append(w)
-    mean_width = sum(self.width_queue) / len(self.width_queue)
-    self.width_count.update(mean_width > MIN_LANE_WIDTH)
-    self.edge_count.update(to_edge > MIN_LANE_WIDTH)
-    n = int(AVAILABLE_SEC / DT_MDL)
-    lane_available = self.width_count.counter > n
-    edge_available = self.edge_count.counter > n and to_edge_far > MIN_LANE_WIDTH
-    self.available_geom = lane_available or edge_available
+  def update(self, outer, outer_prob, current, edge, blindspot: bool) -> None:
+    self.room = room(self.sign, outer, outer_prob, current, edge)
+    self.room_frames = self.room_frames + 1 if self.room > MIN_ROOM else 0
+    self.available_geom = self.room_frames >= SUSTAIN_FRAMES
     self.update_blindspot(blindspot)
 
   def update_blindspot(self, blindspot: bool) -> None:
     self.bsd_hold = int(BSD_HOLD_SEC / DT_MDL) if blindspot else max(0, self.bsd_hold - 1)
 
   def clear_geometry(self) -> None:
-    self.width_queue.clear()
-    self.width_count = ExistCounter()
-    self.edge_count = ExistCounter()
+    self.room = 0.0
+    self.room_frames = 0
     self.available_geom = False
 
   @property
@@ -127,8 +124,8 @@ class LeverDesireHelper(DesireHelper):
     self.need_torque = need_torque if need_torque is not None else self._read_param(PARAM, DEFAULT_NEED_TORQUE)
     self.lever_min_kph = lever_min_kph if lever_min_kph is not None else self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
     self._frame = 0
-    self.left = Side()
-    self.right = Side()
+    self.left = Side(-1.0)
+    self.right = Side(1.0)
     self.lever_armed = False  # this preLaneChange came from a lamp edge while engaged and may start without torque
     self._prev_lateral_active = False
 
@@ -160,10 +157,12 @@ class LeverDesireHelper(DesireHelper):
         self.lever_min_kph = self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
     self._frame += 1
 
-    if model is not None and len(model.laneLines) == 4 and len(model.roadEdges) == 2:
+    geometry = trajectories(model) if model is not None else None
+    if geometry is not None:
+      lines, probs, edges = geometry
       # left: outer laneLines[0], current laneLines[1], edge 0; right: outer 3, current 2, edge 1 (desire_helper.py:391-405)
-      self.left.update(model.laneLines[0], model.laneLines[1], model.roadEdges[0], carstate.leftBlindspot)
-      self.right.update(model.laneLines[3], model.laneLines[2], model.roadEdges[1], carstate.rightBlindspot)
+      self.left.update(lines[0], probs[0], lines[1], edges[0], carstate.leftBlindspot)
+      self.right.update(lines[3], probs[3], lines[2], edges[1], carstate.rightBlindspot)
     else:
       for side, blindspot in ((self.left, carstate.leftBlindspot), (self.right, carstate.rightBlindspot)):
         side.clear_geometry()

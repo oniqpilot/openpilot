@@ -1,63 +1,112 @@
-"""The replay tool on a synthetic stock log: a lever flick on a free lane is a start, and it lines up with the log."""
+"""The replay tool on synthetic logs (stock 1.x and fork 0.x): a lever flick on a free lane is a start, it lines up with
+the log to the same side, and the helper's timers follow log time when the model is sampled sparsely (qlog)."""
+import io
 import tempfile
 from pathlib import Path
 
-import openpilot.cereal.messaging as messaging
-from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.oniq.lanechange.replay import replay, segment_files
+from openpilot.oniq.compat import logs
+from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC
+from openpilot.oniq.lanechange.replay import replay, report, segment_files
+
+N_T = len(ModelConstants.T_IDXS)
 
 
-def _route(logged_start_frame: int | None) -> bytes:
+def _event(schema, mono: int, which: str):
+  e = schema.Event.new_message()
+  e.logMonoTime = mono
+  e.valid = True
+  return e, e.init(which)
+
+
+def _route(schema=None, version="1.0", frames=60, lamp_from=30, period=1, logged_start=None, logged_side="left",
+           bsd_frames=()) -> bytes:
+  """A straight drive at 72 km/h with a free left lane; the left lamp from `lamp_from`. One sample every `period` model
+  frames (1: rlog 20 Hz, 4: qlog 5 Hz). `logged_start`: the frame the logged run started its change to `logged_side`."""
+  schema = schema or logs.stock_schema()
   out = []
-  init = messaging.new_message('initData')
-  init.initData.version = "1.0"
-  out.append(init)
-  n = len(ModelConstants.T_IDXS)
-  for i in range(60):
-    left = i >= 30
-    cs = messaging.new_message('carState')
-    cs.carState.vEgo = 20.0
-    cs.carState.leftBlinker = left
-    cc = messaging.new_message('carControl')
-    cc.carControl.latActive = True
-    mv = messaging.new_message('modelV2')
-    m = mv.modelV2
-    m.init('laneLines', 4)
+  e, init = _event(schema, 1, "initData")
+  init.version = version
+  out.append(e)
+  for i in range(0, frames, period):
+    mono = int(i * DT_MDL * 1e9) + 2
+    e, cs = _event(schema, mono, "carState")
+    cs.vEgo = 20.0
+    cs.leftBlinker = i >= lamp_from
+    cs.leftBlindspot = i in bsd_frames
+    out.append(e)
+    e, cc = _event(schema, mono, "carControl")
+    cc.latActive = True
+    out.append(e)
+    e, m = _event(schema, mono, "modelV2")
+    m.init("laneLines", 4)
     for k, y in enumerate((-5.5, -1.8, 1.8, 5.5)):
-      m.laneLines[k].t = ModelConstants.T_IDXS
-      m.laneLines[k].y = [y] * n
-    m.init('roadEdges', 2)
+      m.laneLines[k].y = [y] * N_T
+    m.laneLineProbs = [0.9] * 4
+    m.init("roadEdges", 2)
     for k, y in enumerate((-8.5, 8.5)):
-      m.roadEdges[k].t = ModelConstants.T_IDXS
-      m.roadEdges[k].y = [y] * n
+      m.roadEdges[k].y = [y] * N_T
     m.meta.desireState = [0.0] * 8
-    if logged_start_frame is not None and i >= 30:
-      m.meta.laneChangeState = log.LaneChangeState.laneChangeStarting if i >= logged_start_frame else log.LaneChangeState.preLaneChange
-      m.meta.laneChangeDirection = log.LaneChangeDirection.left
-    for e in (cs, cc, mv):
-      e.logMonoTime = int(i * DT_MDL * 1e9) + 1
-      out.append(e)
+    if logged_start is not None and i >= lamp_from:
+      m.meta.laneChangeState = "laneChangeStarting" if i >= logged_start else "preLaneChange"
+      m.meta.laneChangeDirection = logged_side
+    out.append(e)
   return b"".join(e.to_bytes() for e in out)
 
 
-class TestReplay(OpenpilotTestCase):
-  def run_route(self, logged_start_frame):
-    with tempfile.TemporaryDirectory() as d:
-      seg = Path(d) / "00000001--abcdef0123--0"
-      seg.mkdir()
-      (seg / "rlog").write_bytes(_route(logged_start_frame))
-      return replay(segment_files([str(seg)]), need_torque=0)
+def run(data: bytes, name="rlog"):
+  with tempfile.TemporaryDirectory() as d:
+    seg = Path(d) / "00000001--abcdef0123--0"
+    seg.mkdir()
+    (seg / name).write_bytes(data)
+    return replay(segment_files([str(seg)]), need_torque=0)
 
+
+def quiet_report(ours, logged, pre):
+  return report(ours, logged, pre, out=io.StringIO())
+
+
+class TestReplay(OpenpilotTestCase):
   def test_start_matches_logged(self):
-    ours, logged, pre = self.run_route(31)
+    ours, logged, pre = run(_route(logged_start=31))
     assert len(ours) == 1 and len(logged) == 1
     assert ours[0][-1] == "left"
     assert abs(ours[0][0] - logged[0][0]) <= 0.5
     assert pre == {"ours": 1, "logged": 1}
+    assert quiet_report(ours, logged, pre) == (1, 0, 0)
 
   def test_logged_never_started(self):
-    ours, logged, _ = self.run_route(None)
+    ours, logged, pre = run(_route())
     assert len(ours) == 1 and logged == []
+    assert quiet_report(ours, logged, pre) == (0, 1, 0)
+
+  def test_other_side_at_the_same_time_is_no_match(self):
+    """Review r1: a logged start to the right does not confirm ours to the left."""
+    ours, logged, pre = run(_route(logged_start=31, logged_side="right"))
+    assert len(ours) == 1 and len(logged) == 1 and abs(ours[0][0] - logged[0][0]) <= 0.5
+    assert ours[0][-1] == "left" and logged[0][-1] == "right"
+    assert quiet_report(ours, logged, pre) == (0, 1, 1)
+
+  def test_fork_log_decodes_and_replays(self):
+    """Review r1: a 0.x fork log goes through compat (fork schema) and gives the same start."""
+    data = _route(schema=logs.fork_schema(), version="0.11.1", logged_start=31)
+    assert logs.detect(data) == logs.FORK
+    ours, logged, _ = run(data)
+    assert len(ours) == 1 and len(logged) == 1 and ours[0][-1] == logged[0][-1] == "left"
+    assert abs(ours[0][0] - logged[0][0]) <= 0.5
+
+  def test_qlog_timers_follow_log_time(self):
+    """Review r1: at 5 Hz the blind-spot hold still lasts BSD_HOLD_SEC of route time, not 4x that."""
+    period = 4
+    bsd = 20  # one blind-spot sample together with the lamp
+    ours, _, _ = run(_route(frames=400, lamp_from=bsd, period=period, bsd_frames=(bsd,)), name="qlog")
+    assert ours, "no start"
+    t_bsd = bsd * DT_MDL
+    assert t_bsd + BSD_HOLD_SEC <= ours[0][0] <= t_bsd + BSD_HOLD_SEC + 2 * period * DT_MDL, ours[0][0]
+
+  def test_qlog_and_rlog_start_alike(self):
+    t_r = run(_route(frames=120, lamp_from=20))[0][0][0]
+    t_q = run(_route(frames=120, lamp_from=20, period=4), name="qlog")[0][0][0]
+    assert abs(t_r - t_q) <= 4 * DT_MDL
