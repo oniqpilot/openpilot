@@ -12,6 +12,7 @@ Stock v1.0 (`8773a6b3`) is the core; everything we add lives here or in a stock 
 | `guard/` | `python -m openpilot.oniq.guard.guard all`: stock ordinals kept, no fork names, stock files untouched, pins and URLs, forked submodules |
 | `compat/` | slice 1: reading old fork logs and the stock-to-app message view for the hioniq bridge; slice 2's Ioniq 9 replay comparator |
 | `ioniq9/` | slice 2-4 tests: output gate (camera-SCC harness only), host/panda integration contract (the port and its controller are in the opendbc fork) |
+| `lanechange/` | lever-only lane change (12.16 `LaneChangeNeedTorque = 0`): `LeverDesireHelper` used by modeld, `replay.py` to list a route's lane-change starts |
 | `tests/` | contract tests: the stock interfaces each slice relies on |
 
 Tests: `python tools/test_runner.py openpilot/oniq`.

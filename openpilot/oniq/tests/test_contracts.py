@@ -126,6 +126,8 @@ class TestSlice56Bridge(unittest.TestCase):
 FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus",
                    "HioniqBridgeToken", "HioniqBridgeTripped", "HioniqFrameLog", "IonpilotAutoFetch", "IonpilotNewRelease",
                    "IonpilotParkedUpdate", "IonpilotTargetBranch", "IonpilotUpdateApplyRequest")
+# Fork keys a slice kept on purpose (added to params_keys.h with an allowed_paths.txt line), with their fork defaults.
+KEPT_FORK_PARAM_KEYS = ("LaneChangeNeedTorque",)  # lever-only lane change, oniq/lanechange
 
 
 class TestSlice69Params(unittest.TestCase):
@@ -141,7 +143,8 @@ class TestSlice69Params(unittest.TestCase):
 
   def test_fork_registry(self):
     # what the slices choose from: each fork key they keep is added to params_keys.h on purpose
-    self.assertEqual(len(self.fork_registry - self.registry), 336)
+    self.assertEqual(len(self.fork_registry - self.registry) + len(KEPT_FORK_PARAM_KEYS), 336)
+    self.assertLessEqual(set(KEPT_FORK_PARAM_KEYS), self.fork_registry & self.registry)
     self.assertLessEqual(set(FORK_PARAM_KEYS), self.fork_registry - self.registry)
     self.assertIn("ExperimentalMode", self.fork_registry)
 
