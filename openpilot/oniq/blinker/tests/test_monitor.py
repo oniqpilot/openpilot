@@ -261,12 +261,13 @@ class FakeCar(threading.Thread):
   """publishes can, pandaStates and carState at 100 Hz; error_at: seconds after start to add a bus-0 error"""
 
   def __init__(self, error_at=None, controls_allowed=False, spas_gap=None, echo_until=None, tx_stall_at=None, overflow_at=None,
-               ps_stop_at=None):
+               ps_stop_at=None, bus_off_at=None):
     super().__init__(daemon=True)
     self.error_at, self.controls_allowed = error_at, controls_allowed
     self.tx_stall_at = tx_stall_at  # seconds after start from which bus 0 TX holds still (RX goes on); 0: TX never moves
     self.overflow_at = overflow_at  # seconds after start from which txBufferOverflow is 1
     self.ps_stop_at = ps_stop_at    # seconds after start from which no pandaStates is published
+    self.bus_off_at = bus_off_at    # seconds after start from which canState1 reports busOff
     self.spas_gap = spas_gap      # (from, to) seconds after start without 0x16A
     self.echo_until = echo_until  # seconds after start with a src-128 0x16A echo in every batch
     self.stop_ev = threading.Event()
@@ -294,6 +295,7 @@ class FakeCar(threading.Thread):
       ps.pandaStates[0].canState2.totalTxCnt = 0 if self.tx_stall_at == 0 else n
       ps.pandaStates[0].canState2.totalRxCnt = n
       ps.pandaStates[0].txBufferOverflow = int(self.overflow_at is not None and t >= self.overflow_at)
+      ps.pandaStates[0].canState1.busOff = self.bus_off_at is not None and t >= self.bus_off_at
       if self.ps_stop_at is None or t < self.ps_stop_at:
         pm.send("pandaStates", ps)
       cs = messaging.new_message("carState")
@@ -373,6 +375,15 @@ class TestLive(OpenpilotTestCase):
     # write. Refused: nothing written, no session attempt used
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(2, self.run_main(["left", "200"], ps_stop_at=0.4))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+
+  def test_bus_off_in_the_preflight_refuses(self):
+    # review r9: pandaStates fresh and TX moving, but bus 1 is bus-off in the last preflight samples (from 0.85 s; the
+    # preflight ends at ~1.0 s). The pre-write check refuses: no lamp request, no session attempt (without it the
+    # request would be written and only the first live check would cancel it, exit 1)
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], bus_off_at=0.85))
     self.assertIsNone(Params().get(PARAM_TEST))
     self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
 
