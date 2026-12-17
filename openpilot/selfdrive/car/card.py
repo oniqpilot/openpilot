@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 
 REPLAY = "REPLAY" in os.environ
 
@@ -139,6 +140,9 @@ class Car:
         else:
           cloudlog.warning("Saved SecOC key is invalid")
 
+    # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
+    self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
+
     # Write previous route's CarParams
     prev_cp = self.params.get("CarParamsPersistent")
     if prev_cp is not None:
@@ -236,6 +240,7 @@ class Car:
     if self.sm.all_alive(['carControl']):
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
+      CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 

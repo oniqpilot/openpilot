@@ -1,0 +1,271 @@
+"""SPAS2 blinker piggyback, host side: the setting, the panda flag, the one-shot test request, the lane-change source and
+what the Ioniq 9 controller sends for them (checked against the panda safety library)."""
+import re
+import unittest
+from pathlib import Path
+
+import opendbc
+from opendbc.car import gen_empty_fingerprint
+from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.hyundai.values import CAR, HyundaiSafetyFlags
+from opendbc.car.structs import car
+
+from openpilot.oniq.blinker import piggyback
+from openpilot.oniq.blinker.piggyback import LEFT, RIGHT, BlinkerPiggyback, PARAM_MODE, PARAM_TEST
+
+CANFD_H = (Path(opendbc.__file__).parent / "safety" / "modes" / "hyundai_canfd.h").read_text()
+SPAS2 = 0x16A
+MS = 1_000_000
+FRAME = 10 * MS
+
+
+class FakeParams:
+  def __init__(self, **values):
+    self.values = dict(values)
+    self.reads = 0
+
+  def get(self, key, return_default=False):
+    if key == PARAM_TEST:
+      self.reads += 1
+    if key == PARAM_MODE and key not in self.values and return_default:
+      return 0
+    return self.values.get(key)
+
+  def remove(self, key):
+    self.values.pop(key, None)
+
+
+def ioniq9_params(lka_steering=False, alpha_long=False):
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x1cf: 8, 0x130: 16, 0x40: 32})
+  fp[1].update({0x3a5: 24, 0x3c4: 24})
+  fp[2].update({0x1a0: 32, 0x1ba: 24, 0xcb: 24})
+  if lka_steering:
+    fp[2][0x50] = 16
+  return CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, fp, [], alpha_long=alpha_long, is_release=False, docs=False)
+
+
+def car_state(gear="park", standstill=True, left=False, right=False, brake=False):
+  CS = car.CarState.new_message()
+  CS.gearShifter = gear
+  CS.standstill = standstill
+  CS.leftBlinker, CS.rightBlinker, CS.brakePressed = left, right, brake
+  return CS.as_reader()
+
+
+def car_control(enabled=False, left=False, right=False):
+  CC = car.CarControl.new_message()
+  CC.enabled, CC.leftBlinker, CC.rightBlinker = enabled, left, right
+  return CC.as_reader()
+
+
+def flag(CP) -> bool:
+  return bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
+
+
+class TestFlag(unittest.TestCase):
+  def test_c_and_python_agree(self):
+    self.assertIn(f"HYUNDAI_PARAM_CANFD_SPAS_PIGGYBACK = {int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)};", CANFD_H)
+    # no other Hyundai safety flag, in C or python, uses the bit
+    self.assertEqual(1, sum(1 for f in HyundaiSafetyFlags if f & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK))
+    self.assertEqual(1, len(re.findall(r"= 8192;", CANFD_H)))
+
+  def test_off_by_default(self):
+    CP = ioniq9_params()
+    CP.safetyConfigs[-1].safetyParam |= int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)  # e.g. a stale cache: cleared
+    bp = BlinkerPiggyback(CP, FakeParams())
+    self.assertEqual(0, bp.mode)
+    self.assertFalse(flag(CP))
+
+  def test_modes(self):
+    for raw, mode in ((0, 0), (1, 1), (2, 2), (3, 0), (-1, 0), ("x", 0), (None, 0)):
+      CP = ioniq9_params()
+      before = CP.safetyConfigs[-1].safetyParam
+      bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: raw}))
+      self.assertEqual(mode, bp.mode, raw)
+      self.assertEqual(bool(mode), flag(CP))
+      self.assertEqual(before, CP.safetyConfigs[-1].safetyParam & ~HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
+
+  def test_only_the_angle_camera_scc_harness(self):
+    for CP in (ioniq9_params(lka_steering=True),):
+      bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2}))
+      self.assertEqual(0, bp.mode)
+      self.assertFalse(flag(CP))
+    CP = ioniq9_params()
+    CP.safetyConfigs[-1].safetyParam |= int(HyundaiSafetyFlags.CANFD_LKA_STEER_MSG)  # the panda ignores the flag then
+    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2})).mode)
+    CP = ioniq9_params()
+    CP.passive = True
+    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2})).mode)
+
+  def test_off_passes_car_control_unchanged(self):
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_TEST: "left 1000"}))
+    CC = car_control(left=True)
+    self.assertIs(CC, bp.update(car_state(), CC, 0))
+    self.assertEqual("left 1000", bp.params.values[PARAM_TEST])  # not even read
+
+
+class HostBase(unittest.TestCase):
+  MODE = 1
+
+  def setUp(self):
+    self.params = FakeParams(**{PARAM_MODE: self.MODE})
+    self.bp = BlinkerPiggyback(ioniq9_params(), self.params)
+    self.t = 1_000 * MS
+
+  def step(self, CS=None, CC=None, n=1):
+    out = []
+    for _ in range(n):
+      cc = self.bp.update(CS or car_state(), CC or car_control(), self.t)
+      out.append(LEFT if cc.leftBlinker else RIGHT if cc.rightBlinker else 0)
+      self.t += FRAME
+    return out
+
+  def ask(self, value):
+    self.params.values[PARAM_TEST] = value
+
+
+class TestTestRequest(HostBase):
+  def test_parse(self):
+    self.assertEqual(("left", 1000), piggyback.parse_test("left 1000"))
+    self.assertEqual(("right", 100), piggyback.parse_test(b" RIGHT 100 "))
+    self.assertEqual(("cancel", 0), piggyback.parse_test("cancel"))
+    for bad in ("left", "left 99", "left 3001", "up 500", "left -5", "left 1e3", "", None, 5):
+      self.assertIsNone(piggyback.parse_test(bad), bad)
+
+  def test_one_request_for_its_time(self):
+    self.ask("left 500")
+    out = self.step(n=80)
+    self.assertNotIn(PARAM_TEST, self.params.values)  # consumed once
+    self.assertEqual([LEFT] * 50 + [0] * 30, out)
+    self.ask("right 200")
+    self.assertEqual([RIGHT] * 20 + [0] * 5, self.step(n=25))
+
+  def test_param_read_at_10_hz(self):
+    self.step(n=100)
+    self.assertEqual(10, self.params.reads)
+
+  def test_start_gates(self):
+    for CS, CC in ((car_state(gear="drive"), None), (car_state(standstill=False), None), (None, car_control(enabled=True)),
+                   (car_state(left=True), None), (car_state(right=True), None), (car_state(brake=True), None)):
+      self.setUp()
+      self.ask("left 1000")
+      self.assertEqual([0] * 30, self.step(CS, CC, n=30))
+      self.assertNotIn(PARAM_TEST, self.params.values)  # dropped, not deferred
+      self.assertEqual([0] * 30, self.step(n=30))
+
+  def test_ends_early(self):
+    for CS, CC in ((car_state(gear="reverse"), None), (car_state(brake=True), None), (None, car_control(enabled=True))):
+      self.setUp()
+      self.ask("left 3000")
+      self.assertEqual([LEFT] * 10, self.step(n=10))
+      self.assertEqual([0] * 10, self.step(CS, CC, n=10))
+      self.assertEqual([0] * 10, self.step(n=10))  # not resumed
+
+  def test_cancel(self):
+    self.ask("right 3000")
+    self.assertEqual([RIGHT] * 10, self.step(n=10))
+    self.ask("cancel")
+    self.assertEqual([0] * 10, self.step(n=10))
+
+  def test_invalid_is_dropped(self):
+    self.ask("left 99999")
+    self.assertEqual([0] * 20, self.step(n=20))
+    self.assertNotIn(PARAM_TEST, self.params.values)
+
+  def test_own_lamp_does_not_end_it(self):
+    # the request lights the lamp itself: only the other side or the hazard blocks
+    self.ask("left 1000")
+    self.step()
+    self.assertEqual([LEFT] * 10, self.step(car_state(left=True), n=10))
+    self.assertEqual([0] * 10, self.step(car_state(left=True, right=True), n=10))
+    self.assertEqual([LEFT] * 5, self.step(car_state(left=True), n=5))
+
+  def test_lane_change_masked_in_test_mode(self):
+    self.assertEqual([0] * 10, self.step(car_state(gear="drive", standstill=False), car_control(enabled=True, left=True), n=10))
+
+
+class TestLaneChange(HostBase):
+  MODE = 2
+
+  def test_follows_car_control(self):
+    CS = car_state(gear="drive", standstill=False)
+    self.assertEqual([LEFT] * 5, self.step(CS, car_control(enabled=True, left=True), n=5))
+    self.assertEqual([RIGHT] * 5, self.step(CS, car_control(enabled=True, right=True), n=5))
+    self.assertEqual([0] * 5, self.step(CS, car_control(enabled=True), n=5))
+
+  def test_not_against_the_other_lamp_or_hazard(self):
+    CC = car_control(enabled=True, left=True)
+    self.assertEqual([0] * 5, self.step(car_state(gear="drive", right=True), CC, n=5))
+    self.assertEqual([0] * 5, self.step(car_state(gear="drive", left=True, right=True), CC, n=5))
+    self.assertEqual([LEFT] * 5, self.step(car_state(gear="drive", left=True), CC, n=5))
+
+  def test_capped(self):
+    CS, CC = car_state(gear="drive", standstill=False), car_control(enabled=True, left=True)
+    n = int(piggyback.MAX_REQUEST_S * 1e9 / FRAME)
+    self.assertEqual([LEFT] * n + [0] * 50, self.step(CS, CC, n=n + 50))
+    # the side changes: still off until the source drops
+    self.assertEqual([0] * 5, self.step(CS, car_control(enabled=True, right=True), n=5))
+    self.step(CS, car_control(enabled=True))
+    self.assertEqual([LEFT] * 5, self.step(CS, CC, n=5))
+
+  def test_test_request_wins(self):
+    self.ask("right 300")
+    self.assertEqual([RIGHT] * 30, self.step(car_state(), car_control(left=True), n=30))
+
+
+class TestController(unittest.TestCase):
+  """the Ioniq 9 controller's SPAS2 for the requests, and the panda accepting them"""
+
+  def frames(self, mode, blinks):
+    CP = ioniq9_params()
+    BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: mode}))
+    CI = CarInterface(CP)
+    out = []
+    for i, b in enumerate(blinks):
+      _, sends = CI.apply(car_control(left=b == LEFT, right=b == RIGHT), i * FRAME)
+      out.append([(dat, bus) for addr, dat, bus in sends if addr == SPAS2])
+    return out
+
+  def test_every_frame_then_one_cancel(self):
+    out = self.frames(1, [0] * 3 + [LEFT] * 5 + [0] * 5 + [RIGHT] * 2 + [0] * 3)
+    blinks = [[d[16] >> 5 for d, _ in f] for f in out]
+    self.assertEqual([[]] * 3 + [[LEFT]] * 5 + [[0]] + [[]] * 4 + [[RIGHT]] * 2 + [[0]] + [[]] * 2, blinks)
+    for f in out:
+      for dat, bus in f:
+        self.assertEqual(0, bus)
+        self.assertEqual(32, len(dat))
+        self.assertEqual(hkg_can_fd_checksum(SPAS2, None, bytearray(dat)), int.from_bytes(dat[:2], "little"))
+        self.assertEqual(bytes(13), dat[3:16])
+        self.assertEqual(bytes(15), dat[17:])
+
+  def test_nothing_when_off(self):
+    self.assertEqual([[]] * 20, self.frames(0, [LEFT] * 10 + [RIGHT] * 10))
+
+  def test_panda_takes_the_controller_frames(self):
+    from opendbc.car.structs import CarParams
+    from opendbc.safety.tests.libsafety import libsafety_py
+    safety = libsafety_py.libsafety
+    CP = ioniq9_params()
+    BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 1}))
+    self.assertEqual(0, safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, CP.safetyConfigs[-1].safetyParam))
+    safety.init_tests()
+    t = 1_000_000
+    for counter in range(10):
+      t += 20_000
+      safety.set_timer(t)
+      stock = bytearray(3) + bytearray(bytes.fromhex("0101000000000000000000000303000000001000") + bytes(9))
+      stock[2] = counter
+      stock[0:2] = hkg_can_fd_checksum(SPAS2, None, stock).to_bytes(2, "little")
+      msg = libsafety_py.make_CANPacket(SPAS2, 0, bytes(stock))
+      safety.safety_rx_tx_hook(msg, libsafety_py.ffi.new("CANPacket_t *"))
+    for f in self.frames(1, [LEFT, RIGHT, 0]):
+      for dat, bus in f:
+        msg = libsafety_py.make_CANPacket(SPAS2, bus, dat)
+        self.assertTrue(safety.safety_tx_hook(msg))
+        self.assertTrue(safety.safety_tx_held(msg))
+
+
+if __name__ == "__main__":
+  unittest.main()
