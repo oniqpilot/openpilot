@@ -372,7 +372,10 @@ class TestReviewR1Persistence(OpenpilotTestCase):
     saver.request(2, recs[2])
     saver.request(3, recs[3])
     params.release.set()
-    assert saver.flush(3, recs[3], 5.0) and saver.saved == 3
+    deadline = time.monotonic() + 5
+    while not saver.idle() and time.monotonic() < deadline:  # periodic requests alone, no flush
+      time.sleep(0.01)
+    assert saver.saved == 3
     assert params.puts == [recs[1], recs[3]] and Params().get(lanecenterd.PARAM_STATE) == recs[3]
 
   def test_stop_waits_a_bounded_time_for_a_stuck_disk(self):
@@ -746,3 +749,37 @@ class TestReviewR3(OpenpilotTestCase):
     t = time.monotonic()
     assert not d.saver.flush(d.core.generation, d.record(), 0.5)
     assert 0.4 < time.monotonic() - t < 2.0 and 1 < Refusing.puts < 100  # retried, but not in a hot loop
+
+
+class TestReviewR4(OpenpilotTestCase):
+  def test_flush_writes_only_the_newest_generation(self):
+    # lanecenterd.py:89 -- generation 1 in flight, 2 queued, flush 3 with a 250 ms deadline; 1 is released after
+    # 30 ms, 2 would take 450 ms, 3 writes at once. Generation 2 must be dropped, not started.
+    recs = {g: {"version": 1, "n": float(g)} for g in (1, 2, 3)}
+    gate = threading.Event()
+    writes: list = []
+
+    class Timed:
+      p = Params()
+
+      def put(self, key, value, block=False):
+        g = int(value["n"])
+        writes.append(g)
+        if g == 1:
+          assert gate.wait(5)
+        elif g == 2:
+          time.sleep(0.45)
+        self.p.put(key, value, block=True)
+
+      def get(self, key):
+        return self.p.get(key)
+
+    saver = lanecenterd.Saver(Timed())
+    saver.request(1, recs[1])
+    deadline = time.monotonic() + 5
+    while writes != [1] and time.monotonic() < deadline:
+      time.sleep(0.005)
+    saver.request(2, recs[2])
+    threading.Timer(0.03, gate.set).start()
+    assert saver.flush(3, recs[3], 0.25)
+    assert writes == [1, 3] and saver.saved == 3 and Params().get(lanecenterd.PARAM_STATE) == recs[3]

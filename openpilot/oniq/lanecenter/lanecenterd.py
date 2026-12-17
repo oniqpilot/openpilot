@@ -77,15 +77,18 @@ class Saver:
       return self._pending is None and self._writing is None
 
   def flush(self, generation: int, record: dict, timeout: float) -> bool:
-    """Write this snapshot after anything already queued, and keep writing it until it reads back or the deadline
-    passes; True once it is on disk. Whatever was in flight (this generation included) may have failed, so being
-    idle without it on disk means write again, not give up."""
+    """Write only this snapshot, the newest, and keep writing it until it reads back or the deadline passes; True once
+    it is on disk. An older snapshot still queued is dropped (it would spend the deadline on stale data); one already
+    in flight cannot be stopped and is waited out. Whatever was in flight (this generation included) may have
+    failed, so being idle without it on disk means write again, not give up."""
     deadline = time.monotonic() + timeout
     with self._cv:
       while self.saved < generation:
         left = deadline - time.monotonic()
         if left <= 0:
           break
+        if self._pending is not None and self._pending[0] < generation:
+          self._pending = (generation, record)
         if self._pending is None and self._writing is None:
           if self.attempts > 0 and self._last_failed:
             self._cv.wait(min(left, FLUSH_RETRY_S))  # a failing volume is retried, not spun on
