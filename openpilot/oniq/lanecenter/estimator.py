@@ -110,6 +110,14 @@ def model_offset(f: Frame) -> float:
   return -(float(f.left_y[0]) + float(f.right_y[0])) / 2.0
 
 
+def pose(f: Frame) -> tuple[float, float, float] | None:
+  """The calibrated camera pose, or None when the frame carries no pose of three finite angles: such a frame is not
+  learned from (the gate) and takes no part in the reset decision (LaneCenterShadow._calibration)."""
+  if f.rpy is None or len(f.rpy) != 3 or not all(map(math.isfinite, f.rpy)):
+    return None
+  return f.rpy
+
+
 def lookahead(v_ego: float) -> float:
   return float(np.clip(v_ego * LOOKAHEAD_T, LOOKAHEAD_MIN, LOOKAHEAD_MAX))
 
@@ -141,8 +149,8 @@ class Gate:
       return "gap"
     if not f.model_valid:
       return "stale"
-    if f.cal_status != CAL_CALIBRATED or f.cal_age > CAL_FRESH_S or f.rpy is None or not all(map(math.isfinite, f.rpy)):
-      return "calibration"  # a calibrated pose that is not three finite angles is no pose to learn under
+    if f.cal_status != CAL_CALIBRATED or f.cal_age > CAL_FRESH_S or pose(f) is None:
+      return "calibration"
     if f.inputs_age > INPUT_FRESH_S:
       return "stale"
     if not f.lat_active:
@@ -362,8 +370,9 @@ class LaneCenterShadow:
     if f.cal_status is None or f.cal_age > CAL_FRESH_S:
       return
     restarted = f.cal_status in (CAL_UNCALIBRATED, CAL_RECALIBRATING)
-    moved = (f.cal_status == CAL_CALIBRATED and f.rpy is not None and self.learner.rpy is not None and
-             max(abs(f.rpy[1] - self.learner.rpy[1]), abs(f.rpy[2] - self.learner.rpy[2])) > RPY_RESET)
+    rpy, learned = pose(f), self.learner.rpy
+    moved = (f.cal_status == CAL_CALIBRATED and rpy is not None and learned is not None and
+             max(abs(rpy[1] - learned[1]), abs(rpy[2] - learned[2])) > RPY_RESET)
     if (restarted and (self.learner.n > 0 or self.learner.rpy is not None)) or moved:
       self.learner.reset()
       self.windows.restart()

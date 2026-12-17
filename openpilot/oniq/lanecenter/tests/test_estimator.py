@@ -343,3 +343,14 @@ class TestReviewR1(unittest.TestCase):
     d.run(1, left_prob=0.5)
     after = d.run(2)
     assert [o.reason for o in after] == ["ok", "ok"] and len(d.core.windows.model) == 2
+
+  def test_nonfinite_pose_never_wipes_a_learned_estimate(self):
+    # estimator.py:285, second path: the reset decision must not use a pose that is not three finite angles
+    for rpy in ((0.0, math.inf, 0.0), (0.0, 0.0, -math.inf), (0.0, math.nan, 0.0)):
+      with self.subTest(rpy=rpy):
+        d = Drive()
+        d.runs(1, 30, offset=-0.08)
+        n = d.learner.n
+        assert n > 0
+        out = d.run(5, offset=-0.08, rpy=rpy)
+        assert d.learner.resets == 0 and d.learner.n == n and all(o.reason == "calibration" for o in out)
