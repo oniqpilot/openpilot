@@ -44,6 +44,13 @@ class TestCameraModel(unittest.TestCase):
     self.assertEqual(step(m, main_press=True), 0)                # MAIN off again
     self.assertEqual(m.cause, 'main_off')
 
+  def test_main_press_in_the_first_sample_is_not_applied_twice(self):
+    # review r2 :406: the first logged sample already shows the press's MAIN on
+    m = CameraModel(v_engage_min=0.)
+    self.assertEqual(step(m, logged=0, logged_main=True, main_press=True), 0)
+    self.assertTrue(m.main)
+    self.assertEqual(step(m, logged=0, set_release=True), 1)
+
   def test_main_on_variant(self):
     m = CameraModel(v_engage_min=0., main_on=True)
     self.assertEqual(step(m, logged=0, logged_main=False), 0)
@@ -80,6 +87,16 @@ class TestRuns(unittest.TestCase):
 
 class TestUnseenEnvelope(unittest.TestCase):
   """Review r1 :172 / :188: an overflowed reference is compared by range, and our extrema always count."""
+
+  def test_integer_keys_match_exactly(self):
+    # review r2 :202: a value stored as '1' is the same value as 1.0
+    a, b = Values(), Values()
+    a.add({'ACCMode': 1})
+    b.add({'ACCMode': 1})
+    self.assertEqual(unseen(a.to_json(), b.to_json()), {})
+    b2 = Values()
+    b2.add({'ACCMode': 2})
+    self.assertIn('ACCMode', unseen(a.to_json(), b2.to_json()))
 
   def test_overflow_marker_survives(self):
     ref, ours = Values(), Values()
@@ -199,8 +216,8 @@ class TestReplay(unittest.TestCase):
     stalls = [s for s in st['b4'] if 'unresolved' not in s]
     self.assertEqual([s['frames'] for s in stalls], [1, 3, 10, 50])
     for s in stalls:
-      # no SCC from us while card is stalled: the first one after it comes no earlier than the stalled frames
-      self.assertGreaterEqual(s['resume_t'] - s['t'], 2 * s['frames'] * DT / S - 1e-6, s)
+      # our SCC goes out every second step: a stall of n frames skips exactly n of them, so the next one is 2 (n + 1) steps on
+      self.assertAlmostEqual(s['resume_t'] - s['t'], 2 * (s['frames'] + 1) * DT / S, places=6, msg=s)
       self.assertGreater(s['camera_0x1a0_seen_during'], 0)
       self.assertEqual(s['camera_0x1a0_forwarded_during'], 0)
       self.assertTrue(s['resume_ok'])
@@ -261,6 +278,45 @@ class TestReplay(unittest.TestCase):
     st = r.run(stall=True)
     self.assertGreater(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 300)
     self.assertEqual(st['b4'], [])
+
+  def test_stall_cut_by_the_end_of_input_is_reported(self):
+    # review r2 :532: the input ends after a stall started and before our next SCC: the stall is reported, not dropped
+    def route(steps_after_engage):
+      r = Route()
+      r.step(150)
+      r.panda_on()
+      r.step(10)
+      r.engage()
+      r.step(steps_after_engage)
+      return r
+    full = route(700)
+    t0 = full.run(stall=True)['b4'][0]['t']
+    stall_step = round(t0 * S / DT) + 1  # replay time counts from the first step
+    st = route(stall_step - 170).run(stall=True)  # 170 steps up to the engagement; ends on the stall's first step
+    self.assertEqual(len(st['b4']), 1)
+    self.assertEqual(st['b4'][0]['unresolved'], 'end of input')
+    self.assertEqual(st['b4'][0]['t'], t0)
+    self.assertNotIn('resume_t', st['b4'][0])
+
+  def test_main_press_in_the_first_camera_sample_is_not_applied_twice(self):
+    # review r2 :406: no camera SCC after the panda starts, then one batch with the driver's MAIN press and the camera already
+    # reporting MAIN on (ACCMode 0): the model starts with MAIN on and a SET release engages it
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.camera_scc = False
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 0})
+    r.step(50)
+    r.camera_scc = True
+    r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 1
+    r.step(1)
+    r.bench.values['CRUISE_BUTTONS']['ADAPTIVE_CRUISE_MAIN_BTN'] = 0
+    r.step(20)
+    r.engage()
+    r.step(300)
+    st = r.run()
+    self.assertEqual(st['b3_model']['runs'], 0)  # camera engaged with ours: no exposure
+    self.assertEqual(st['b3_model_main_on']['runs'], 0)
 
   def test_camera_model_starts_from_the_first_camera_frame(self):
     # review r1 :384: after the panda starts, batches without the camera's 0x1A0, then the camera engaged with MAIN on and

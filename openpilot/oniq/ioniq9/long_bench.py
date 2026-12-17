@@ -88,7 +88,8 @@ class CameraModel:
     - the logged camera leaving 1/2 with its MAIN still on (its own cancel; 12.16 hid the brake, so not a brake) -> that state
     - back to 1 only on the release of a real SET / RES press with MAIN on, at or above the lowest speed the camera engaged
       at in the stock drive (there it engaged ~60 ms after the release, 4 of 4, and once ignored a RES from 4)
-    - otherwise it keeps its state; its first state is the logged one.
+    - otherwise it keeps its state; its first state is the logged one, which already reflects any MAIN press in that
+      same step (that press is not applied again).
   1 stands for engaged (1 or 2: the gas override is the camera's own, and engaged either way)."""
 
   def __init__(self, v_engage_min: float, main_on: bool = False):
@@ -100,10 +101,11 @@ class CameraModel:
     self.cause = 'start'
 
   def step(self, logged: int, logged_main: bool, main_press: bool, brake_edge: bool, set_release: bool, v_ego: float) -> int:
-    if self.state is None:
+    first = self.state is None
+    if first:
       self.main = True if self.main_on else logged_main
       self.state = (1 if logged in ENGAGED else logged) if self.main else 0
-    if main_press and not self.main_on:
+    if main_press and not self.main_on and not first:
       self.main = not self.main
     if not self.main:
       if self.state != 0:
@@ -196,9 +198,10 @@ def unseen(ours: dict, ref: dict, skip=('CHECKSUM', 'COUNTER')) -> dict:
       out[k] = {'ours': o['values'], 'ref': 'absent'}
       continue
     ref_partial = '_other' in r['values']
+    ref_exact = {float(x) for x in r['values'] if x != '_other'}  # by value: the keys may be '1' or '1.0'
 
     def seen(v: float) -> bool:
-      return r['min'] <= v <= r['max'] if ref_partial else str(v) in r['values']  # noqa: B023
+      return r['min'] <= v <= r['max'] if ref_partial else float(v) in ref_exact  # noqa: B023
     bad = {v: n for v, n in o['values'].items() if v != '_other' and not seen(float(v))}
     for ext in (o['min'], o['max']):
       if not seen(ext):
