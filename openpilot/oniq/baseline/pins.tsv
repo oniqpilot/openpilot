@@ -29,11 +29,14 @@
 #   camera's FCA / AEB frame reaches the car with openpilot longitudinal too (b854314). Branch oniq/long-main-gate continues
 #   it: openpilot longitudinal needs the camera's MAIN (panda gate on the camera SCC_CONTROL, car port cruise availability),
 #   and no engaged ACCMode leaves without controls (812eaed2); the camera's MAIN counts only from a valid, recent camera
-#   SCC_CONTROL check (50ed6be9), checked before the camera's own frame refreshes it (9d079316). 36 commits on top of
-#   66b40028. Absolute
+#   SCC_CONTROL check (50ed6be9), checked before the camera's own frame refreshes it (9d079316). Branch
+#   oniq/low-speed-steer-gate continues it: the Ioniq 9 does not steer below 12 km/h (minSteerSpeed; the port releases from
+#   13 km/h over the gain ramp, down to the fork's lowest steering gain 25, and steers again from 15) (7811e3d4,
+#   21bc89c0); review r1: the release gain is capped by speed (250 at 13 km/h, 25 at 12.3) so it ends above 12 km/h, and
+#   at or below 12 km/h this frame's speed stops steering at once (76751c70). 39 commits on top of 66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	9d0793168b8979ce4b29c8690fbd00545ca43939	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	76751c70fd02b9ee4e729dfa5a4416b14f190ed9	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc

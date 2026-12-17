@@ -126,6 +126,32 @@ class TestKoreanCatalog(unittest.TestCase):
     self.assertEqual(set(EVENT_TEXTS), set().union(*tables.values()))
     self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
 
+  def test_runtime_alert_texts_follow_the_car(self):
+    # belowSteerSpeed is built at runtime from the Ioniq 9's minSteerSpeed; the list must hold exactly the texts selfdrived
+    # builds (metric and imperial, on a PC and a comma four), so a new minSteerSpeed fails here instead of going back
+    # to English. The Korean must name where steering stops (minSteerSpeed) on its first line and where the port's
+    # low-speed gate lets it come back (minSteerSpeed + LOW_SPEED_RESUME_MARGIN) on its second: the alert stays on between.
+    from opendbc.car import gen_empty_fingerprint
+    from opendbc.car.common.conversions import Conversions as CV
+    from opendbc.car.hyundai.interface import CarInterface
+    from opendbc.car.hyundai.values import CAR, CarControllerParams
+    from openpilot.oniq.ko.event_texts import DEVICE_TYPES, RUNTIME_EVENT_TEXTS, events_on, runtime_alerts
+    CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, gen_empty_fingerprint(), [], alpha_long=False, is_release=False, docs=False)
+    stop, resume = CP.minSteerSpeed, CP.minSteerSpeed + CarControllerParams.LOW_SPEED_RESUME_MARGIN
+    ko = korean()
+    built = set()
+    for device in DEVICE_TYPES:
+      for _, metric, alert in runtime_alerts(events_on(device)):
+        self.assertEqual(alert.alert_text_2, "")
+        built.add(alert.alert_text_1)
+        factor, unit = (CV.MS_TO_KPH, "km/h") if metric else (CV.MS_TO_MPH, "mph")
+        lines = ko[alert.alert_text_1].msgstr.split("\n")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn(f"{round(stop * factor)} {unit}", lines[0])
+        self.assertIn(f"{round(resume * factor)} {unit}", lines[1])
+    self.assertEqual(built, set(RUNTIME_EVENT_TEXTS))
+    self.assertEqual(len(RUNTIME_EVENT_TEXTS), len(set(RUNTIME_EVENT_TEXTS)))
+
   def test_offroad_alert_text_list_follows_the_json(self):
     # the comma four offroad alerts screen translates the text set_offroad_alert stored from alerts_offroad.json, so the
     # list the catalog reads must be exactly the JSON's texts (one that is only "%1" draws its extra)

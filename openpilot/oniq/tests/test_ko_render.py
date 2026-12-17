@@ -52,11 +52,11 @@ def pieces(text: str) -> list[str]:
 
 
 def english_texts() -> set[str]:
-  """Every string literal in the mici sources (tests aside), every static selfdrived alert text and every offroad alert
+  """Every string literal in the mici sources (tests aside), every selfdrived alert text we list and every offroad alert
   text and fixed extra, squashed: what a Korean screen may not draw."""
-  from openpilot.oniq.ko.event_texts import EVENT_TEXTS
+  from openpilot.oniq.ko.event_texts import EVENT_TEXTS, RUNTIME_EVENT_TEXTS
   from openpilot.oniq.ko.offroad_alert_texts import OFFROAD_ALERT_EXTRAS, OFFROAD_ALERT_TEXTS
-  found = set(EVENT_TEXTS) | set(OFFROAD_ALERT_TEXTS) | set(OFFROAD_ALERT_EXTRAS)
+  found = set(EVENT_TEXTS) | set(RUNTIME_EVENT_TEXTS) | set(OFFROAD_ALERT_TEXTS) | set(OFFROAD_ALERT_EXTRAS)
   for path in MICI_DIR.rglob("*.py"):
     if "tests" in path.relative_to(MICI_DIR).parts:
       continue
@@ -187,6 +187,24 @@ class TestKoreanRender(OpenpilotTestCase):
                               self.templates), [], screen)
     if screen in ICON_SCREENS:
       self.assertTrue(any(c["images"] for c in result["ko"]), f"{screen}: no icon drawn")
+
+  def test_runtime_alerts_are_drawn(self):
+    # the low-speed warnings selfdrived builds at runtime (event_texts.RUNTIME_EVENT_TEXTS, metric and imperial) each get
+    # an alerts card: drawn in English, and in Korean as both lines of the translation (where steering stops, where it
+    # comes back), so the render check really covers them
+    from openpilot.oniq.ko.event_texts import RUNTIME_EVENT_TEXTS
+    from openpilot.selfdrive.ui.translations.potools import parse_po
+    from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR
+    _, entries = parse_po(str(TRANSLATIONS_DIR.joinpath("app_ko.po")))
+    ko_text = {e.msgid: e.msgstr for e in entries}
+    result = check("alerts")
+    en, ko = by_key(result["en"]), by_key(result["ko"])
+    for text in RUNTIME_EVENT_TEXTS:
+      keys = [key for key, cards in en.items() if squash("".join(texts(cards))) == squash(text)]
+      self.assertEqual(len(keys), 1, f"{text!r}: English cards {keys}")
+      lines = ko_text[text].lower().split("\n")
+      self.assertEqual(len(lines), 2, lines)
+      self.assertEqual(texts(ko[keys[0]]), lines, text)
 
 
 def hangul(text: str) -> bool:

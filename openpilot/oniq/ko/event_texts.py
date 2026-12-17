@@ -4,7 +4,8 @@ The comma four alert renderer translates an alert's text when it draws it; selfd
 update_translations.py reads this file, so regenerating the catalog keeps these entries. events.py builds its table at
 import and, on a comma four (device type "mici"), replaces some alerts with shorter texts; the list holds both tables'
 texts, and tests/test_ko_catalog.py fails when either gains, loses or rewords a static text, so this list follows
-upstream. Texts built at runtime from values (speeds, percentages, process names) are not here and stay English.
+upstream. Texts built at runtime from values (speeds, percentages, process names) stay English, except those fixed
+for the cars we drive, listed in RUNTIME_EVENT_TEXTS below.
 """
 import importlib.util
 from types import ModuleType
@@ -128,6 +129,17 @@ EVENT_TEXTS = (
   tr_noop("turn exceeds limit"),
 )
 
+# Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key.
+# belowSteerSpeed: events.py below_steer_speed_alert formats CP.minSteerSpeed. The Ioniq 9's 12 km/h (opendbc
+# hyundai/values.py) reads "12 km/h" metric and "7 mph" imperial. The alert stays on while the port's low-speed gate is
+# closed (carstate.py: closes below 13 km/h, opens at 15 km/h), so the Korean names where steering stops and where it
+# comes back. tests/test_ko_catalog.py (test_runtime_alert_texts_follow_the_car) rebuilds both texts from the real
+# CarParams and checks those numbers.
+RUNTIME_EVENT_TEXTS = (
+  tr_noop("Steer Assist Unavailable Below 12 km/h"),
+  tr_noop("Steer Assist Unavailable Below 7 mph"),
+)
+
 
 def events_on(device_type: str) -> ModuleType:
   """selfdrived's events module as built on a device type: a fresh copy, so the table the process uses is untouched."""
@@ -141,3 +153,14 @@ def events_on(device_type: str) -> ModuleType:
 
 
 DEVICE_TYPES = ("pc", "mici")  # every other device builds the same table as a PC
+
+
+def runtime_alerts(events: ModuleType) -> list[tuple[str, bool, object]]:
+  """The alerts RUNTIME_EVENT_TEXTS stands for, built by selfdrived's own function (events: a module from events_on) from
+  the Ioniq 9's real CarParams, metric and imperial: [(alert_type, metric, Alert)]."""
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.interface import CarInterface
+  from opendbc.car.hyundai.values import CAR
+  CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, gen_empty_fingerprint(), [], alpha_long=False, is_release=False, docs=False)
+  return [("belowSteerSpeed/warning", metric, events.below_steer_speed_alert(CP, None, None, metric, 0, None))
+          for metric in (True, False)]
