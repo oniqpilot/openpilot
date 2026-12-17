@@ -205,9 +205,13 @@ class TestLive(OpenpilotTestCase):
     self.assertEqual(0, self.run_main(["left", "200"]))  # nothing used: the next clean run goes
 
   def test_preflight_echo_refuses(self):
+    # FakeCar echoes left piggyback frames: they count as submitted for a left request and as the other side for a
+    # right one (review r3: both counts refuse)
     Params().put(PARAM_MODE, 1, block=True)
-    self.assertEqual(2, self.run_main(["right", "200"], echo_until=0.5))
-    self.assertIsNone(Params().get(PARAM_TEST))
+    for side in ("left", "right"):
+      with self.subTest(side=side):
+        self.assertEqual(2, self.run_main([side, "200"], echo_until=0.5))
+        self.assertIsNone(Params().get(PARAM_TEST))
 
   def test_refusals(self):
     self.assertEqual(2, self.run_main(["left", "200"]))  # mode 0
