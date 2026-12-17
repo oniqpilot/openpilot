@@ -31,10 +31,14 @@
 #   (blinker-piggyback report 2026-12-17, 6afe1f0; review r1 expires both windows on every frame, wrap-safe, and sends
 #   nothing after a redundancy fault, acec81b). 32 commits on top of
 #   66b40028. Absolute
-#   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
+#   URL so a clone of any remote (device, mirror) fetches from the fork.
+# panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
+#   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
+#   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
+#   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	acec81b7f300c312eec391c0f713052087d719e8	https://github.com/oniqpilot/opendbc.git
-panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
+panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

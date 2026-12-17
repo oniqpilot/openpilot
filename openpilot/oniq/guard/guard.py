@@ -38,6 +38,9 @@ NAME_EXEMPT = ("openpilot/oniq/schema/", "openpilot/oniq/compat/", "openpilot/on
 SCANNED_SUFFIXES = (".py", ".pyx", ".pxd", ".c", ".cc", ".cpp", ".h", ".hpp", ".capnp", ".sh", ".toml", ".json", ".yaml", ".yml")
 MIN_TOKEN = 4  # shorter names are not searchable as words
 GENERIC_FILES = 3  # a fork-only name already in this many v1.0 files is ordinary English (route, mode): not searched
+# Fork-only enumerants (OvertakeState) that are plain English in other code: the forked panda's fdcan.h and its harness
+# use them for a cancel request and a timer channel. The struct and field names around them are still searched.
+ENGLISH_WORDS = frozenset({"armed", "cancelled"})
 
 
 def git(*args: str, root: Path = ROOT, check: bool = True) -> str:
@@ -77,7 +80,7 @@ def fork_only_names(fork: Table, stock: Table) -> list[str]:
   def leaves(table: Table) -> set[str]:
     out = {name.split(".")[-1] for name, _ in table.values()}
     return out | {space.split(".")[-1] for space, _ in table}
-  return sorted(t for t in leaves(fork) - leaves(stock) if len(t) >= MIN_TOKEN and t.isidentifier())
+  return sorted(t for t in leaves(fork) - leaves(stock) - ENGLISH_WORDS if len(t) >= MIN_TOKEN and t.isidentifier())
 
 
 def _word_counts(tokens: list[str], rev: str | None, root: Path) -> dict[str, Counter]:

@@ -88,6 +88,9 @@ class TestNameGuard(unittest.TestCase):
     # apart as words: the ordinal guard and compat's field map cover them
     for shared in ("status", "brakeLights", "present", "radarTracks"):
       self.assertNotIn(shared, names)
+    # plain English the forked panda uses (fdcan.h cancel request, harness timer channel): not fork names there
+    for word in ("armed", "cancelled"):
+      self.assertNotIn(word, names)
     self.assertTrue(self_stock)
 
   def test_real_tree_clean(self):
@@ -208,11 +211,13 @@ class TestPathsAndPins(unittest.TestCase):
     self.assertEqual(guard.url_problems(), [])
     urls = guard.read_urls()
     self.assertEqual(set(urls), set(guard.read_pins()))
-    # opendbc comes from our fork by absolute URL (a clone of any remote must reach it); the rest stay as v1.0 has them
+    # opendbc and panda come from our forks by absolute URL (a clone of any remote must reach them); the rest stay as
+    # v1.0 has them
     self.assertEqual(urls["opendbc_repo"], "https://github.com/oniqpilot/opendbc.git")
-    self.assertEqual(urls["panda"], "../../commaai/panda.git")
-    urls["panda"] = "https://github.com/oniqpilot/panda.git"
-    self.assertEqual(guard.url_problems(urls=urls), ["panda: .gitmodules url ../../commaai/panda.git, pins.tsv https://github.com/oniqpilot/panda.git"])
+    self.assertEqual(urls["panda"], "https://github.com/oniqpilot/panda.git")
+    self.assertEqual(urls["msgq_repo"], "../../commaai/msgq.git")
+    urls["panda"] = "../../commaai/panda.git"
+    self.assertEqual(guard.url_problems(urls=urls), ["panda: .gitmodules url https://github.com/oniqpilot/panda.git, pins.tsv ../../commaai/panda.git"])
 
   def test_pins_row_without_url(self):
     with tempfile.TemporaryDirectory() as tmp:
@@ -244,12 +249,14 @@ class TestPathsAndPins(unittest.TestCase):
          mock.patch("builtins.print"):
       self.assertEqual(guard.main(["forks"]), 2)  # a missing base commit is "cannot check", never clean
 
-  def test_only_opendbc_is_forked(self):
-    # the pins that moved off v1.0 are exactly the forks the slices decided on; the rest are v1.0's commits
+  def test_only_opendbc_and_panda_are_forked(self):
+    # the pins that moved off v1.0 are exactly the forks decided on (opendbc: the slices; panda: the SPAS2 piggyback,
+    # user 2026-12-18); the rest are v1.0's commits
     base = {sub: guard.git("ls-tree", guard.BASE, "--", sub).split()[2] for sub in guard.read_pins()}
     moved = {sub for sub, sha in guard.read_pins().items() if base[sub] != sha}
-    self.assertEqual(moved, {"opendbc_repo"})
+    self.assertEqual(moved, {"opendbc_repo", "panda"})
     self.assertEqual(base["opendbc_repo"], "66b4002800e30b0ca28f91f73e7dd872da147c76")
+    self.assertEqual(base["panda"], "2ac5253ddb7f7533b7f082796cb7016ef71fdd1e")
     self.assertEqual(guard.fork_problems(), [])
 
 
