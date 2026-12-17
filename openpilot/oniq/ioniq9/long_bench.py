@@ -493,7 +493,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         prev_mode, ours_mode = ours_mode, esc_mode(ours_mode, int(sigs['ACCMode']), ok)
         if ok:
           ours_accepted_t = ts
-        # the panda checks only the accel in long mode, not ACCMode: an engaged mode with aReq 0 passes without controls
+        # an engaged mode must not pass without controls; the ACCMode rule (opendbc 812eaed2) refuses it, so this stays 0
         panda_ca = bool(lib.get_controls_allowed())
         if ok and int(sigs['ACCMode']) in ENGAGED and not panda_ca:
           st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'] += 1
