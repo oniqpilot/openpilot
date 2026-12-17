@@ -15,11 +15,14 @@
 #   frame; camera-fault report 2026-12-17, 56bba69; review r1 fixes a short-frame crash, a counter that jumped back after a stall, an
 #   expired camera request being revived, and LFA_ALT gating canValid, 6b87052; review r2 derives the camera-facing 0xEA counter from what the camera actually
 #   received, 6b9424b; review r3 removes the drift-bug class — the panda blocks the real 0xEA from the camera for the whole
-#   angle mode and the copy counter is a controller-owned free-running counter, cecffd9). 24 commits on top of
+#   angle mode and the copy counter is a controller-owned free-running counter, cecffd9; review r4 makes the copy carry the
+#   real MDPS counter directly (no controller counter state) and replaces the whole-mode block with a safe un-block fallback
+#   (forward the real 0xEA only when no copy for 5 frames, the real is not ACTIVE, and openpilot is not steering), with the
+#   controller freshness aligned to the panda's window, ccbb8a7; r4 test-comment wording for the oniq guard, 0657f8b). 26 commits on top of
 #   66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	cecffd9d8cda46ea59e046836825a454bc1f5649	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	0657f8b26efbf154264df4a9fe9609431659e583	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
