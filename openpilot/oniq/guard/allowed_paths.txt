@@ -39,3 +39,5 @@ openpilot/oniq/navi/   # reserved for the stock navi receiver tab (feature/oniq-
 openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-long-pack)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
+openpilot/cereal/custom.capnp   # hioniq body state: HioniqBody fields 3-18 (the 12.16 carState.bodyState names, a brake lamp, four raw comfort candidates), published by oniq/body/bodyd.py
+openpilot/system/manager/process_config.py   # hioniq body state: bodyd, only onroad and only with Params HioniqBody (opt-in); display only, reads `can`, sends nothing; an OptionalProcess (never required, restarted after a death)

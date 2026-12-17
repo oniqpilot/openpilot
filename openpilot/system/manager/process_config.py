@@ -63,6 +63,10 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
   # oniq: the lane-centre shadow estimator is opt-in (Params LaneCenterShadow); it only logs
   return started and params.get_bool("LaneCenterShadow")
 
+def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the hioniq app's body state (oniq/body) is opt-in (Params HioniqBody); display only, it reads `can` and sends nothing
+  return started and params.get_bool("HioniqBody")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -112,6 +116,7 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
+  OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),

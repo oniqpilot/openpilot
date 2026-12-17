@@ -84,10 +84,38 @@ struct OniqLongPlan @0xa5cd762cd951a455 {
 }
 
 # oniq: car body signals for the hioniq app (oniq/body). Reserved slot 6; only the owning tab extends this struct.
+# Display only, decoded from raw ECAN frames by oniq/body/bodyd.py: nothing in control reads it. Every Tri is unknown
+# unless decoded from a fresh frame of the expected bus and length. Fields 3-13 carry the 12.16 card body state (same
+# values and rules, our own names); selfdrive/hioniq maps them to what the bridge reads.
 struct HioniqBody @0xf98d843bfd7004a3 {
   version @0 :UInt8;
   enabled @1 :Bool;
   ts @2 :UInt64;  # monotonic ns when produced
+
+  locked @3 :Tri;                 # 0x411: every door locked
+  doorFrontLeft @4 :Tri;          # 0x411, open
+  doorFrontRight @5 :Tri;
+  doorRearLeft @6 :Tri;
+  doorRearRight @7 :Tri;
+  tailgate @8 :Tri;               # 0x3A6, open
+  headlampLow @9 :Tri;            # 0x41A, on (also on with the high beam)
+  headlampHigh @10 :Tri;
+  windowFlagsKnown @11 :Bool;     # windowFlags below is decoded from a fresh frame
+  windowFlags @12 :UInt8;         # 0x442: one bit per window not fully closed; 0x01 is the driver's, the others unmapped
+  driverSeatSlide @13 :Float32 = -1;  # 0x388: driver seat fore/aft, 0 rearmost .. 1 foremost; -1 unknown
+  brakeLamp @14 :Tri;             # 0x175 TCS BrakeLight == 1 or 0x412 STOP_LAMP (the 12.16 brakeLights lamp inputs)
+  # Candidates from one parked session (2026-12-18, route 09): the 2-bit field moved with the button, the level meaning
+  # is not verified (all read 1 at rest in E0). Raw value 0-3 while fresh, -1 unknown. Logged only; the app gets none.
+  driverSeatHeatRaw @15 :Int8 = -1;     # 0x429 b5 bits 0-1
+  driverSeatVentRaw @16 :Int8 = -1;     # 0x429 b5 bits 2-3
+  passengerSeatHeatRaw @17 :Int8 = -1;  # 0x429 b3 bits 2-3
+  steeringWheelHeatRaw @18 :Int8 = -1;  # 0x3F0 b3 bits 4-5 (32-byte frame, 1 Hz); weak: it also moved in a drive with no press
+
+  enum Tri {
+    unknown @0;
+    no @1;
+    yes @2;
+  }
 }
 
 # oniq: hioniq app frame (selfdrive/hioniq). Reserved slot 7; only the owning tab extends this struct.
