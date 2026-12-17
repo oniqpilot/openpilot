@@ -20,9 +20,9 @@ Settings:
     changes (read at 10 Hz), so a cancel written at any moment is seen at the next read and nothing can erase it. The
     value present when card starts is not acted on. A request that fails a gate when read is dropped, never deferred.
 
-Host gates (the panda gates the stock frame itself): start in gear P, standstill, openpilot not engaged, no lamp on, no
-brake. It ends on its time, a cancel, a gear change, engagement or a brake press, and pauses while the other side's lamp
-or the hazard is on.
+Host gates (the panda gates the stock frame itself): start with CarState.canValid (else gear, standstill and lamps may be
+stale, review r1), in gear P, standstill, openpilot not engaged, no lamp on, no brake. It ends on its time, a cancel,
+canValid dropping, a gear change, engagement or a brake press, and pauses while the other side's lamp or the hazard is on.
 """
 import re
 from dataclasses import dataclass
@@ -114,8 +114,9 @@ class BlinkerPiggyback:
       cloudlog.event("oniq_blinker_test", result="cancel", active=self.test is not None)
       self.test = None
     else:
-      ok = CS.gearShifter == PARK and CS.standstill and not CC.enabled and not CS.leftBlinker and not CS.rightBlinker and not CS.brakePressed
-      cloudlog.event("oniq_blinker_test", result="start" if ok else "refused", side=req[0], ms=req[1],
+      ok = CS.canValid and CS.gearShifter == PARK and CS.standstill and not CC.enabled and not CS.leftBlinker and \
+        not CS.rightBlinker and not CS.brakePressed
+      cloudlog.event("oniq_blinker_test", result="start" if ok else "refused", side=req[0], ms=req[1], can_valid=CS.canValid,
                      gear=str(CS.gearShifter), standstill=CS.standstill, enabled=CC.enabled,
                      lamps=[CS.leftBlinker, CS.rightBlinker], brake=CS.brakePressed)
       self.test = TestRequest(LEFT if req[0] == "left" else RIGHT, now_ns + req[1] * 1_000_000) if ok else None
@@ -125,8 +126,8 @@ class BlinkerPiggyback:
     self._read_test(CS, CC, now_ns)
     if self.test is None:
       return 0
-    if now_ns >= self.test.end_ns or CS.gearShifter != PARK or CC.enabled or CS.brakePressed:
-      cloudlog.event("oniq_blinker_test", result="end", timeout=now_ns >= self.test.end_ns)
+    if now_ns >= self.test.end_ns or not CS.canValid or CS.gearShifter != PARK or CC.enabled or CS.brakePressed:
+      cloudlog.event("oniq_blinker_test", result="end", timeout=now_ns >= self.test.end_ns, can_valid=CS.canValid)
       self.test = None
       return 0
     # never against the hazard or the other side's lamp (the request lights its own side itself)

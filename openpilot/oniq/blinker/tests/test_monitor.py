@@ -1,4 +1,7 @@
 """the E1-A monitor: its stop conditions, session limits, and one live run against fake publishers"""
+import fcntl
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -10,7 +13,18 @@ from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import monitor
 from openpilot.oniq.blinker.monitor import TX_STALL_NS, WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot
-from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, parse_test
+from opendbc.car.structs import car
+from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, SPAS_PIGGYBACK, parse_test
+
+ANGLE_CAMERA_SCC = 1024 | 8
+
+
+def car_params(param=ANGLE_CAMERA_SCC | SPAS_PIGGYBACK, model="hyundaiCanfd") -> bytes:
+  cp = car.CarParams.new_message()
+  sc = car.CarParams.SafetyConfig.new_message()
+  sc.safetyModel, sc.safetyParam = model, param
+  cp.safetyConfigs = [sc]
+  return cp.to_bytes()
 
 MS = 1_000_000
 CLEAN = {0: Bus(0, 0, False, False), 1: Bus(14454, 2, False, False), 2: Bus(0, 0, False, False)}
@@ -257,12 +271,28 @@ class TestSession(unittest.TestCase):
       self.assertEqual(2, monitor.main(argv), argv)
 
 
+class TestActive(unittest.TestCase):
+  """review r1 (3): the piggyback must be active in this onroad session, not only set in the param"""
+
+  def test_inactive(self):
+    on = SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=ANGLE_CAMERA_SCC | SPAS_PIGGYBACK)
+    self.assertIsNone(monitor.inactive(car_params(), on))
+    self.assertIn("CarParams", monitor.inactive(car_params(ANGLE_CAMERA_SCC), on))  # card started with the param at 0
+    self.assertIn("CarParams", monitor.inactive(car_params(model="noOutput"), on))
+    self.assertIn("pandaStates", monitor.inactive(car_params(), SimpleNamespace(safetyModel="hyundaiCanfd", safetyParam=ANGLE_CAMERA_SCC)))
+    self.assertIn("pandaStates", monitor.inactive(car_params(), SimpleNamespace(safetyModel="noOutput", safetyParam=on.safetyParam)))
+    self.assertIn("no CarParams", monitor.inactive(None, on))
+    self.assertIn("unreadable", monitor.inactive(b"\x00garbage", on))
+    self.assertIn("CarParams", monitor.inactive(car.CarParams.new_message().to_bytes(), on))  # no safety config
+
+
 class FakeCar(threading.Thread):
   """publishes can, pandaStates and carState at 100 Hz; error_at: seconds after start to add a bus-0 error"""
 
   def __init__(self, error_at=None, controls_allowed=False, spas_gap=None, echo_until=None, tx_stall_at=None, overflow_at=None,
-               ps_stop_at=None, bus_off_at=None):
+               ps_stop_at=None, bus_off_at=None, panda_param=ANGLE_CAMERA_SCC | SPAS_PIGGYBACK):
     super().__init__(daemon=True)
+    self.panda_param = panda_param  # pandaStates safetyParam (hyundaiCanfd)
     self.error_at, self.controls_allowed = error_at, controls_allowed
     self.tx_stall_at = tx_stall_at  # seconds after start from which bus 0 TX holds still (RX goes on); 0: TX never moves
     self.overflow_at = overflow_at  # seconds after start from which txBufferOverflow is 1
@@ -287,6 +317,8 @@ class FakeCar(threading.Thread):
       pm.send("can", can)
       ps = messaging.new_message("pandaStates", 1)
       ps.pandaStates[0].controlsAllowed = self.controls_allowed
+      ps.pandaStates[0].safetyModel = "hyundaiCanfd"
+      ps.pandaStates[0].safetyParam = self.panda_param
       ps.pandaStates[0].canState0.totalErrorCnt = int(self.error_at is not None and time.monotonic() - t0 > self.error_at)
       n = int(t * 100)  # forwarding: one frame each way per batch
       stalled = self.tx_stall_at is not None and t >= self.tx_stall_at
@@ -309,10 +341,20 @@ class TestLive(OpenpilotTestCase):
   starts ~2 ms after FakeCar: faults meant for after the request come at 1.4 s (not near the preflight's end), faults
   meant for the preflight at 0.4 s or earlier"""
 
-  def run_main(self, argv, **car):
-    old = monitor.SESSION_FILE, monitor.AFTER_NS
-    monitor.SESSION_FILE = monitor.Path(Params().get_param_path()).parent / "oniq_blinker_session.json"
+  def setUp(self):
+    super().setUp()
+    self.dir = monitor.Path(Params().get_param_path()).parent
+    self.old = monitor.SESSION_FILE, monitor.LOCK_FILE, monitor.AFTER_NS
+    monitor.SESSION_FILE = self.dir / "oniq_blinker_session.json"
+    monitor.LOCK_FILE = self.dir / "oniq_blinker_session.lock"
     monitor.AFTER_NS = 300 * MS
+
+  def tearDown(self):
+    monitor.SESSION_FILE, monitor.LOCK_FILE, monitor.AFTER_NS = self.old
+    super().tearDown()
+
+  def run_main(self, argv, cp=None, **car):
+    Params().put("CarParams", car_params() if cp is None else cp, block=True)  # what card wrote at this onroad start
     fake = FakeCar(**car)
     fake.start()
     try:
@@ -320,7 +362,9 @@ class TestLive(OpenpilotTestCase):
     finally:
       fake.stop_ev.set()
       fake.join()
-      monitor.SESSION_FILE, monitor.AFTER_NS = old
+
+  def session_file(self):
+    return monitor.SESSION_FILE
 
   def test_clean_request(self):
     Params().put(PARAM_MODE, 1, block=True)
@@ -401,6 +445,77 @@ class TestLive(OpenpilotTestCase):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(2, self.run_main(["left", "200"], tx_stall_at=0))
     self.assertIsNone(Params().get(PARAM_TEST))
+
+  def test_second_monitor_refuses(self):
+    # review r1 (1): another monitor holds the lock: refused before the session is read, nothing written or recorded
+    Params().put(PARAM_MODE, 1, block=True)
+    with open(monitor.LOCK_FILE, "a") as other:
+      fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      self.assertEqual(2, self.run_main(["left", "200"]))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(self.session_file().exists())
+    self.assertEqual(0, self.run_main(["left", "200"]))  # the lock is free again
+
+  def test_lock_held_until_the_monitor_exits(self):
+    # the lock covers the session read, the check, the record and the stop checks: a second instance started while the first
+    # one still runs is refused by the lock itself (not only by the cooldown it would read after the record)
+    Params().put(PARAM_MODE, 1, block=True)
+    held = []
+    real = monitor.record_attempt
+
+    def record(*a):
+      real(*a)
+      with open(monitor.LOCK_FILE, "a") as other:
+        try:
+          fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          held.append(False)
+        except OSError:
+          held.append(True)
+    monitor.record_attempt = record
+    try:
+      self.assertEqual(0, self.run_main(["left", "200"]))
+    finally:
+      monitor.record_attempt = real
+    self.assertEqual([True], held)
+
+  def test_unwritable_session_file_writes_nothing(self):
+    # review r1 (2): the attempt is recorded before the request; if that fails, no request is written
+    Params().put(PARAM_MODE, 1, block=True)
+    with tempfile.TemporaryDirectory() as d:
+      monitor.SESSION_FILE = monitor.Path(d) / "ro" / "oniq_blinker_session.json"
+      os.mkdir(monitor.SESSION_FILE.parent, 0o500)  # readable, not writable
+      try:
+        self.assertEqual(2, self.run_main(["left", "200"]))
+      finally:
+        os.chmod(monitor.SESSION_FILE.parent, 0o700)
+    self.assertIsNone(Params().get(PARAM_TEST))
+
+  def test_failure_after_the_write_cancels(self):
+    # review r1 (2): anything that ends the monitor after the request was written (here an exception in the stop-check loop)
+    # writes "cancel" on the way out
+    Params().put(PARAM_MODE, 1, block=True)
+    real = StopCheck.check
+
+    def boom(*a, **k):
+      raise RuntimeError("boom")
+    StopCheck.check = boom
+    try:
+      with self.assertRaises(RuntimeError):
+        self.run_main(["left", "1000"])
+    finally:
+      StopCheck.check = real
+    self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+    self.assertEqual(1, monitor.json.loads(self.session_file().read_text())["left"])  # recorded before the write
+
+  def test_param_flipped_during_the_session_refuses(self):
+    # review r1 (3): OniqBlinkerPiggyback set to 1 after card started this session with 0: card's CarParams and the
+    # panda's safety param carry no flag, so the request is refused, not written (card would ignore it anyway)
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], cp=car_params(ANGLE_CAMERA_SCC), panda_param=ANGLE_CAMERA_SCC))
+    self.assertEqual(2, self.run_main(["left", "200"], cp=car_params(ANGLE_CAMERA_SCC)))  # CarParams alone
+    self.assertEqual(2, self.run_main(["left", "200"], panda_param=ANGLE_CAMERA_SCC))  # panda alone
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(self.session_file().exists())
 
   def test_refusals(self):
     self.assertEqual(2, self.run_main(["left", "200"]))  # mode 0

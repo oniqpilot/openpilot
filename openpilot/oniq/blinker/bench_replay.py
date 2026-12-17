@@ -12,7 +12,10 @@ Runs:
   on_request this opendbc, flag on, a host request before every can event (100 Hz): left 4 s, none 1 s, right 4 s, none 1 s
 A/B: base, off and on_idle must agree on every forwarding, rx and tx decision and on the controls / relay state;
 off and on_idle send nothing behind any frame. on_request: every frame sent is the stock SPAS2 it follows with only
-BLINKER_CONTROL set, the counter + 1 and a valid checksum, and none follows a stock frame that fails a gate.
+BLINKER_CONTROL set, the counter + 1 and a valid checksum, and none follows a stock frame that fails a gate. A segment
+where requests met eligible stock frames (canfd mode, idle, requested) but none was followed fails, and so does a run
+with no eligible stock frame at all (it showed nothing, review r1). A stock 0x16A that is not 32 bytes is counted, never
+indexed (review r1), and fails the segment if a frame was sent behind it.
 
   python -m openpilot.oniq.blinker.bench_replay --base-opendbc <checkout of 54f5dd3> <segment dir> ... [--json out.json]
 """
@@ -29,6 +32,7 @@ from pathlib import Path
 from cffi import FFI
 
 SPAS2 = 0x16A
+SPAS2_LEN = 32
 SPAS_PIGGYBACK = 8192  # HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK
 LEFT, RIGHT = 3, 4
 REQUEST_CYCLE = ((4.0, LEFT), (1.0, 0), (4.0, RIGHT), (1.0, 0))  # seconds, blink
@@ -208,6 +212,9 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
   problems = []
   for s in sent:
     stock, out = bytes.fromhex(s["stock"]), bytes.fromhex(s["out"])
+    if len(stock) != SPAS2_LEN or len(out) != SPAS2_LEN:
+      problems.append(("length", s))
+      continue
     exp = bytearray(stock)
     exp[2] = (stock[2] + 1) % 256
     exp[16] = (stock[16] & 0x1F) | (s["request"] << 5)
@@ -238,10 +245,16 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
     for addr, bus, dat in ev.frames:
       if (addr, bus) != (SPAS2, 0):
         continue
+      followed = nxt is not None and nxt["stock"] == dat.hex() and nxt["t"] == ev.t
+      if len(dat) != SPAS2_LEN:  # no counter or gate bytes to read: count it, and the stream restarts
+        stats["stock_bad_length"] += 1
+        stats["followed_bad_length"] += followed
+        nxt = next(sent_iter, None) if followed else nxt
+        last_counter, last_out_counter = None, None
+        continue
       if last_counter is not None and dat[2] != (last_counter + 1) % 256:
         stats["stock_counter_jumps"] += 1
       last_counter = dat[2]
-      followed = nxt is not None and nxt["stock"] == dat.hex() and nxt["t"] == ev.t
       if followed:
         out_counter = bytes.fromhex(nxt["out"])[2]
         if last_out_counter is not None and out_counter != (last_out_counter + 1) % 256:
@@ -270,6 +283,25 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
   return {"problems": problems, "stats": dict(stats)}
 
 
+def segment_ok(seg_report: dict) -> bool:
+  """A/B identical, nothing sent or held without a request, no problem in what was sent, nothing followed where a gate
+  should stop it, and requests that met eligible stock frames produced output"""
+  checks = seg_report["on_request"]
+  st = checks["stats"]
+  return (seg_report["ab_base_vs_off"]["identical"] and seg_report["ab_base_vs_on_idle"]["identical"] and
+          seg_report["ab_base_vs_on_request"]["identical"] and not seg_report["sent_off"] and
+          not seg_report["sent_on_idle"] and not seg_report["held_logged"] and not checks["problems"] and
+          not st.get("followed_before_canfd_mode") and not st.get("followed_no_request") and
+          not st.get("followed_parking_active") and not st.get("followed_bad_length") and
+          (st.get("followed_requested_idle", 0) > 0 or not st.get("stock_requested_idle")))
+
+
+def verdict(report: dict) -> bool:
+  """every segment ok, and at least one eligible stock frame in the run"""
+  eligible = sum(r["on_request"]["stats"].get("stock_requested_idle", 0) for r in report.values())
+  return bool(report) and all(r["ok"] for r in report.values()) and eligible > 0
+
+
 def compare(a: list, b: list) -> dict:
   n = min(len(a), len(b))
   first = next((i for i in range(n) if a[i] != b[i]), None)
@@ -288,7 +320,6 @@ def main(argv=None):
   base = Lib(build_lib(args.base_opendbc), piggyback=False)
   new = Lib(build_lib(args.opendbc), piggyback=True)
   report = {}
-  ok = True
   for seg in args.segments:
     events = extract(seg)
     r_base = replay(base, events, flag=False, requests=False)
@@ -308,14 +339,9 @@ def main(argv=None):
       "held_logged": r_off["held"].get("logged", 0) + r_idle["held"].get("logged", 0),
       "requests_held": r_req["held"], "requests_refused": r_req["refused"],
       "on_request": checks,
-      "examples": r_req["sent"][:2] + [s for s in r_req["sent"] if bytes.fromhex(s["stock"])[15] != 0x03][:1],
+      "examples": r_req["sent"][:2] + [s for s in r_req["sent"] if bytes.fromhex(s["stock"])[15:16] != b"\x03"][:1],
     }
-    seg_ok = (seg_report["ab_base_vs_off"]["identical"] and seg_report["ab_base_vs_on_idle"]["identical"] and
-              seg_report["ab_base_vs_on_request"]["identical"] and not seg_report["sent_off"] and
-              not seg_report["sent_on_idle"] and not seg_report["held_logged"] and not checks["problems"] and
-              not checks["stats"].get("followed_before_canfd_mode") and not checks["stats"].get("followed_no_request") and
-              not checks["stats"].get("followed_parking_active"))
-    ok = ok and seg_ok
+    seg_ok = segment_ok(seg_report)
     seg_report["ok"] = seg_ok
     report[seg.name] = seg_report
     s = checks["stats"]
@@ -328,7 +354,11 @@ def main(argv=None):
       f"no-request {s.get('followed_no_request', 0)}/{s.get('stock_no_request', 0)}",
       f"pre-mode {s.get('followed_before_canfd_mode', 0)}/{s.get('stock_before_canfd_mode', 0)}",
       f"counter gaps={s.get('output_counter_gaps', 0)} problems={len(checks['problems'])}",
+      f"bad length {s.get('followed_bad_length', 0)}/{s.get('stock_bad_length', 0)}",
     ]))
+  ok = verdict(report)
+  if not any(r["on_request"]["stats"].get("stock_requested_idle") for r in report.values()):
+    print("FAIL: no eligible stock SPAS2 in any segment (canfd mode, idle, request due): the run showed nothing")
   if args.json:
     args.json.write_text(json.dumps(report, indent=1, default=str))
   return 0 if ok else 1

@@ -57,8 +57,9 @@ def ioniq9_params(lka_steering=False, alpha_long=False):
   return CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, fp, [], alpha_long=alpha_long, is_release=False, docs=False)
 
 
-def car_state(gear="park", standstill=True, left=False, right=False, brake=False):
+def car_state(gear="park", standstill=True, left=False, right=False, brake=False, can_valid=True):
   CS = car.CarState.new_message()
+  CS.canValid = can_valid
   CS.gearShifter = gear
   CS.standstill = standstill
   CS.leftBlinker, CS.rightBlinker, CS.brakePressed = left, right, brake
@@ -207,15 +208,18 @@ class TestTestRequest(HostBase):
     self.assertEqual(10, self.params.reads)
 
   def test_start_gates(self):
+    # review r1: canValid false means gear, standstill and lamps may be stale: no start on them
     for CS, CC in ((car_state(gear="drive"), None), (car_state(standstill=False), None), (None, car_control(enabled=True)),
-                   (car_state(left=True), None), (car_state(right=True), None), (car_state(brake=True), None)):
+                   (car_state(left=True), None), (car_state(right=True), None), (car_state(brake=True), None),
+                   (car_state(can_valid=False), None)):
       self.setUp()
       self.ask("left 1000")
       self.assertEqual([0] * 30, self.step(CS, CC, n=30))
       self.assertEqual([0] * 30, self.step(n=30))  # dropped, not deferred
 
   def test_ends_early(self):
-    for CS, CC in ((car_state(gear="reverse"), None), (car_state(brake=True), None), (None, car_control(enabled=True))):
+    for CS, CC in ((car_state(gear="reverse"), None), (car_state(brake=True), None), (None, car_control(enabled=True)),
+                   (car_state(can_valid=False), None)):
       self.setUp()
       self.ask("left 3000")
       self.assertEqual([LEFT] * 10, self.step(n=10))

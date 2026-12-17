@@ -2,10 +2,15 @@
 
   python -m openpilot.oniq.blinker.monitor left 1000
 
-It refuses unless OniqBlinkerPiggyback is 1, the panda does not allow controls, every watched stock message is fresh and the
-session limits hold (30 s since the last request, at most 3 per side; kept in SESSION_FILE until reboot). Then it snapshots
-the panda CAN counters, writes OniqBlinkerTest (card gates the start: P, standstill, not engaged, no lamp, no brake), and
-watches until 5 s after the request's end. On any stop condition it writes "cancel" at once and exits 1:
+It refuses unless OniqBlinkerPiggyback is 1, the piggyback is active in this onroad session (the panda runs hyundaiCanfd with
+CANFD_SPAS_PIGGYBACK in its safety param, and card wrote this session's CarParams with it: the param alone is read by card
+only at start), the panda does not allow controls, every watched stock message is fresh and the session limits hold (30 s
+since the last request, at most 3 per side; kept in SESSION_FILE until reboot). One monitor at a time: LOCK_FILE is held
+from before the session is read until the monitor exits, so a second one refuses (review r1). The attempt is recorded in
+SESSION_FILE before the request is written; if that fails, nothing is written. Then it snapshots the panda CAN counters,
+writes OniqBlinkerTest (card gates the start: P, standstill, not engaged, no lamp, no brake, CAN valid), and watches until
+5 s after the request's end. On any stop condition it writes "cancel" at once and exits 1; any other way out after the
+write (an exception, Ctrl-C) also writes "cancel":
   - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
     not already passive at the snapshot;
   - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB, between the CAN batches' log times (the monitor's own
@@ -32,13 +37,15 @@ can only be ours (the stock one is received on bus 0 and echoed only as forwarde
 the frame reached the controller, not that it was transmitted: a frame that fails on the bus shows as a bus-0 error count
 (a stop condition), one the panda cancels at the next stock frame (fdcan.h) shows nowhere.
 """
+import fcntl
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from openpilot.oniq.blinker.piggyback import LEFT, MODE_TEST, PARAM_MODE, PARAM_TEST, RIGHT, parse_test, read_mode
+from openpilot.oniq.blinker.piggyback import LEFT, MODE_TEST, PARAM_MODE, PARAM_TEST, RIGHT, SPAS_PIGGYBACK, parse_test, read_mode
 
 WATCH_ADDRS = (0x16A, 0xEA, 0x1A0, 0x12A, 0xCB)
 GAP_NS = 50_000_000
@@ -50,6 +57,7 @@ NO_PANDA_NS = 500_000_000
 COOLDOWN_NS = 30_000_000_000
 MAX_PER_SIDE = 3
 SESSION_FILE = Path("/tmp/oniq_blinker_session.json")
+LOCK_FILE = Path("/tmp/oniq_blinker_session.lock")
 
 
 def now_ns() -> int:
@@ -82,6 +90,33 @@ def session_refusal(session: dict, side: str, now_ns: int) -> str | None:
   if session.get(side, 0) >= MAX_PER_SIDE:
     return f"{MAX_PER_SIDE} {side} requests already this session"
   return None
+
+
+def inactive(cp_bytes: bytes | None, panda_state) -> str | None:
+  """why the piggyback is not active in this onroad session (None: active). cp_bytes: Params CarParams, which card writes
+  at each onroad start with the flag set or cleared (cleared at the onroad transition); panda_state: pandaStates[0]"""
+  from opendbc.car.structs import car
+  if not cp_bytes:
+    return "no CarParams for this onroad session"
+  try:
+    with car.CarParams.from_bytes(cp_bytes) as cp:
+      sc = cp.safetyConfigs[-1] if len(cp.safetyConfigs) else None
+      cp_model, cp_param = (str(sc.safetyModel), sc.safetyParam) if sc is not None else (None, 0)
+  except Exception:
+    return "CarParams unreadable"
+  if cp_model != "hyundaiCanfd" or not cp_param & SPAS_PIGGYBACK:
+    return "card started this session without the piggyback (CarParams)"
+  if str(panda_state.safetyModel) != "hyundaiCanfd" or not panda_state.safetyParam & SPAS_PIGGYBACK:
+    return "the panda runs without the piggyback (pandaStates)"
+  return None
+
+
+def record_attempt(session: dict, side: str, now: int) -> None:
+  """the attempt, written before the request (atomic: a failed write leaves the old file)"""
+  data = {**session, "last_ns": now, side: session.get(side, 0) + 1}
+  tmp = SESSION_FILE.with_name(SESSION_FILE.name + ".tmp")
+  tmp.write_text(json.dumps(data))
+  os.replace(tmp, SESSION_FILE)
 
 
 @dataclass
@@ -204,19 +239,37 @@ class StopCheck:
 
 
 def main(argv: list[str]) -> int:
-  import openpilot.cereal.messaging as messaging
-  from openpilot.common.params import Params
-
   req = parse_test(" ".join(argv))
   if req is None or req[0] == "cancel":
     print("usage: monitor left|right <100-3000 ms>")
     return 2
-  side, ms = req
+  try:
+    lock = open(LOCK_FILE, "a")
+  except OSError as e:
+    print(f"refused: cannot open {LOCK_FILE}: {e}")
+    return 2
+  with lock:
+    try:
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+      print("refused: another monitor is running")
+      return 2
+    return run(*req)  # the lock is released when the file closes, after run returned or raised
+
+
+def run(side: str, ms: int) -> int:
+  import openpilot.cereal.messaging as messaging
+  from openpilot.common.params import Params
+
   params = Params()
   if read_mode(params) != MODE_TEST:
     print(f"refused: {PARAM_MODE} is not 1 (test requests only); set it and restart onroad")
     return 2
-  session = json.loads(SESSION_FILE.read_text()) if SESSION_FILE.exists() else {}
+  try:
+    session = json.loads(SESSION_FILE.read_text()) if SESSION_FILE.exists() else {}
+  except (OSError, ValueError) as e:
+    print(f"refused: session file unreadable: {e}")
+    return 2
   if (why := session_refusal(session, side, now_ns())) is not None:
     print(f"refused: {why}")
     return 2
@@ -234,6 +287,9 @@ def main(argv: list[str]) -> int:
   now = now_ns()
   if not sm.seen["pandaStates"] or not len(sm["pandaStates"]) or sm["pandaStates"][0].controlsAllowed:
     print("refused: no pandaStates, or the panda allows controls")
+    return 2
+  if (why := inactive(params.get("CarParams"), sm["pandaStates"][0])) is not None:
+    print(f"refused: piggyback not active: {why}; set {PARAM_MODE} to 1 and restart onroad")
     return 2
   if not sm.seen["carState"] or not sm["carState"].canValid:
     print("refused: no carState, or canValid false")
@@ -256,27 +312,36 @@ def main(argv: list[str]) -> int:
   if early := stops.panda_reasons(now_ns(), stops.start, PS.txBufferOverflow, sm.logMonoTime["pandaStates"]):
     print("refused: just before the request: " + ", ".join(early))
     return 2
-  params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on
-  session.update(last_ns=now, **{side: session.get(side, 0) + 1})
-  SESSION_FILE.write_text(json.dumps(session))
-  print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items())
-        + f"; TX watched on bus {sorted(stops.tx_buses)}, txBufferOverflow {stops.start_overflow}")
+  # review r1: the attempt is recorded before the request is written, so a failed record writes nothing
+  try:
+    record_attempt(session, side, now)
+  except OSError as e:
+    print(f"refused: cannot record the attempt in {SESSION_FILE}: {e}")
+    return 2
+  finished = False
+  try:
+    params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on
+    print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items())
+          + f"; TX watched on bus {sorted(stops.tx_buses)}, txBufferOverflow {stops.start_overflow}")
 
-  while True:
-    for m in messaging.drain_sock(can_sock, wait_for_one=True):
-      stops.can(m.logMonoTime, ((c.address, c.src, c.dat) for c in m.can))
-    sm.update(0)
-    now = now_ns()
-    CS = sm["carState"]
-    PS = sm["pandaStates"][0]
-    reasons = stops.check(now, snapshot(PS), CS.canValid, CS.leftBlinker, CS.rightBlinker, PS.txBufferOverflow,
-                          sm.logMonoTime["pandaStates"])
-    if reasons:
+    while True:
+      for m in messaging.drain_sock(can_sock, wait_for_one=True):
+        stops.can(m.logMonoTime, ((c.address, c.src, c.dat) for c in m.can))
+      sm.update(0)
+      now = now_ns()
+      CS = sm["carState"]
+      PS = sm["pandaStates"][0]
+      reasons = stops.check(now, snapshot(PS), CS.canValid, CS.leftBlinker, CS.rightBlinker, PS.txBufferOverflow,
+                            sm.logMonoTime["pandaStates"])
+      if reasons:
+        print(f"STOP (cancelling; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
+        return 1
+      if stops.done(now):
+        break
+    finished = True
+  finally:
+    if not finished:  # a stop, an exception or Ctrl-C after the write: the request must not outlive the monitor
       params.put(PARAM_TEST, f"cancel {now_ns()}", block=True)
-      print(f"STOP (cancel sent; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
-      return 1
-    if stops.done(now):
-      break
   on = None if stops.lamp_on_ns is None else (stops.lamp_on_ns - stops.start_ns) / 1e6
   off = None if stops.lamp_off_ns is None else (stops.lamp_off_ns - stops.end_ns) / 1e6
   print(f"done: {stops.submitted} piggyback frames submitted to the CAN controller (not proof of transmission)")
