@@ -313,6 +313,46 @@ class TestCardPath(OpenpilotTestCase):
     self.assertEqual([[]] * 30, blinks)
 
 
+class TestCard(OpenpilotTestCase):
+  """card.py itself: the CarParams it writes, and one controls_update with a test request"""
+
+  def make_car(self, mode=None):
+    from opendbc.car.car_helpers import interfaces
+    from openpilot.selfdrive.car.card import Car
+    Params().put_bool("OpenpilotEnabledToggle", True, block=True)  # as on the device (passive otherwise)
+    if mode is not None:
+      Params().put(PARAM_MODE, mode, block=True)
+    CI = CarInterface(ioniq9_params())
+    return Car(CI, interfaces[CI.CP.carFingerprint].RadarInterface(CI.CP))
+
+  def written_param(self) -> int:
+    with car.CarParams.from_bytes(Params().get("CarParams")) as CP:
+      return CP.safetyConfigs[-1].safetyParam
+
+  def test_carparams_written_with_the_flag(self):
+    for mode, on in ((None, False), (1, True), (2, True), (0, False)):
+      c = self.make_car(mode)
+      self.assertEqual(on, bool(self.written_param() & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK), mode)
+      self.assertEqual(self.written_param() & ~HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK, 1033)  # the rest untouched
+      self.assertEqual(on, flag(c.CP))
+
+  def test_controls_update_sends_the_request(self):
+    for mode, expected in ((1, [LEFT] * 5), (0, [])):
+      c = self.make_car(mode)
+      Params().put(PARAM_TEST, "left 1000", block=True)
+      sent = []
+      c.pm.send = lambda service, dat, sent=sent: sent.append((service, dat))
+      c.sm.all_alive = lambda *a, **k: True
+      c.initialized_prev = True
+      for _ in range(5):
+        c.controls_update(car_state(), cereal_car_control())
+      blinks = []
+      for service, dat in sent:
+        self.assertEqual("sendcan", service)
+        blinks += [f.dat[16] >> 5 for f in messaging.log_from_bytes(dat).sendcan if f.address == SPAS2]
+      self.assertEqual(expected, blinks, mode)
+
+
 class TestLaneChangeLoop(unittest.TestCase):
   """Known limit of mode 2 (report): the car's blinker state comes from the lamps, so the lamp we light keeps stock
   DesireHelper in preLaneChange after the lane change, and controlsd keeps asking for the lamp. Only MAX_REQUEST_S ends it.
