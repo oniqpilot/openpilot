@@ -52,11 +52,11 @@ def pieces(text: str) -> list[str]:
 
 
 def english_texts() -> set[str]:
-  """Every string literal in the mici sources (tests aside), every static selfdrived alert text and every offroad alert
+  """Every string literal in the mici sources (tests aside), every selfdrived alert text we list and every offroad alert
   text and fixed extra, squashed: what a Korean screen may not draw."""
-  from openpilot.oniq.ko.event_texts import EVENT_TEXTS
+  from openpilot.oniq.ko.event_texts import EVENT_TEXTS, RUNTIME_EVENT_TEXTS
   from openpilot.oniq.ko.offroad_alert_texts import OFFROAD_ALERT_EXTRAS, OFFROAD_ALERT_TEXTS
-  found = set(EVENT_TEXTS) | set(OFFROAD_ALERT_TEXTS) | set(OFFROAD_ALERT_EXTRAS)
+  found = set(EVENT_TEXTS) | set(RUNTIME_EVENT_TEXTS) | set(OFFROAD_ALERT_TEXTS) | set(OFFROAD_ALERT_EXTRAS)
   for path in MICI_DIR.rglob("*.py"):
     if "tests" in path.relative_to(MICI_DIR).parts:
       continue

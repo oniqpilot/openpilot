@@ -409,7 +409,7 @@ def _onroad() -> list:
 
 def _alerts() -> list:
   """Onroad alerts drawn by the comma four alert renderer over the whole screen: the UI's own (stock calls tr() on them
-  at import, so they are built here per language) and every static selfdrived alert."""
+  at import, so they are built here per language), every static selfdrived alert and the runtime ones with a catalog key."""
   from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer, IconSide
   from openpilot.selfdrive.ui.onroad import alert_renderer as stock
   from openpilot.system.ui.widgets import Widget
@@ -434,7 +434,7 @@ def _alerts() -> list:
   # pair, and per side for the lane change events that draw an icon.
   # Both tables: the comma four's (events.py replaces some alerts there) first, then the PC's.
   from openpilot.cereal import log
-  from openpilot.oniq.ko.event_texts import DEVICE_TYPES, events_on
+  from openpilot.oniq.ko.event_texts import DEVICE_TYPES, events_on, runtime_alerts
   sides = {"preLaneChangeLeft": (None,), "preLaneChangeRight": (None,),
            "laneChange": (IconSide.left, IconSide.right), "laneChangeBlocked": (IconSide.left, IconSide.right)}
   seen = set()
@@ -452,6 +452,10 @@ def _alerts() -> list:
     for side in sides.get(name, (None,)):
       cards.append(Screen(stock.Alert(text1=alert.alert_text_1, text2=alert.alert_text_2, size=alert.alert_size,
                                       status=alert.alert_status, alert_type=alert_type), side))
+  # the runtime texts with a catalog key (event_texts.RUNTIME_EVENT_TEXTS), built as selfdrived builds them for our car
+  for alert_type, _, alert in runtime_alerts(events_on("mici")):
+    cards.append(Screen(stock.Alert(text1=alert.alert_text_1, text2=alert.alert_text_2, size=alert.alert_size,
+                                    status=alert.alert_status, alert_type=alert_type)))
   return cards
 
 
