@@ -268,9 +268,9 @@ class TestReplay(unittest.TestCase):
     self.assertAlmostEqual(st['seconds']['ours_engaged_stale'], 8.0, delta=0.2)
     self.assertEqual(st['b4'], [])
 
-  def test_engaged_mode_with_zero_accel_passes_without_controls_and_never_stalls(self):
-    # after the panda's exit the logged openpilot holds aReq 0: the panda accepts our ACCMode 1 frames (it checks the accel
-    # only), the bench counts them, and no stall starts on them
+  def test_engaged_mode_with_zero_accel_is_refused_without_controls_and_never_stalls(self):
+    # after the panda's exit the logged openpilot holds aReq 0: the accel check alone would pass our ACCMode 1 frames; the
+    # angle mode's ACCMode rule refuses them, the bench counts them apart, and no stall starts on them
     r = Route()
     r.step(150)
     r.panda_on()
@@ -283,8 +283,41 @@ class TestReplay(unittest.TestCase):
     r.cc['actuators.accel'] = 0.
     r.step(800)
     st = r.run(stall=True)
-    self.assertGreater(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 300)
+    self.assertGreater(st['b2']['REFUSED_ONLY_FOR_ACCMODE'], 300)
+    self.assertEqual(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 0)
     self.assertEqual(st['b4'], [])
+
+  def test_camera_main_gate_counted(self):
+    # the camera's MAIN off: the driver's SET is refused; on: granted; switched off while engaged: the camera's frame exits
+    r = Route()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0, 'ACCMode': 0})
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.press_set()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1})
+    r.step(10)
+    r.engage()
+    r.step(100)
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0})
+    r.step(10)
+    st = r.run()
+    self.assertEqual(st['gate']['set_release_REFUSED_main_off'], 1)
+    self.assertEqual(st['gate']['set_release_granted'], 1)
+    self.assertEqual(st['gate']['exit_camera_main_off'], 1)
+    self.assertEqual([e.get('exit', e.get('refused')) for e in st['gate_examples']], ['set_release', 'camera_main_off'])
+
+  def test_stale_camera_scc_exit_counted(self):
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    r.step(100)
+    r.camera_scc = False
+    r.step(20)
+    st = r.run()
+    self.assertEqual(st['gate']['exit_camera_scc_stale'], 1)
 
   def test_stall_cut_by_the_end_of_input_is_reported(self):
     # review r2 :532: the input ends after a stall started and before our next SCC: the stall is reported, not dropped
