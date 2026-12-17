@@ -3,6 +3,7 @@ what the Ioniq 9 controller sends for them (checked against the panda safety lib
 import re
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import opendbc
 from opendbc.car import gen_empty_fingerprint
@@ -11,7 +12,12 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR, HyundaiSafetyFlags
 from opendbc.car.structs import car
 
+import openpilot.cereal.messaging as messaging
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
+from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import piggyback
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.oniq.blinker.piggyback import LEFT, RIGHT, BlinkerPiggyback, PARAM_MODE, PARAM_TEST
 
 CANFD_H = (Path(opendbc.__file__).parent / "safety" / "modes" / "hyundai_canfd.h").read_text()
@@ -219,9 +225,8 @@ class TestController(unittest.TestCase):
   """the Ioniq 9 controller's SPAS2 for the requests, and the panda accepting them"""
 
   def frames(self, mode, blinks):
-    CP = ioniq9_params()
-    BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: mode}))
-    CI = CarInterface(CP)
+    CI = CarInterface(ioniq9_params())
+    BlinkerPiggyback(CI.CP, FakeParams(**{PARAM_MODE: mode}))  # card's order: the interface first, then the flag on CI.CP
     out = []
     for i, b in enumerate(blinks):
       _, sends = CI.apply(car_control(left=b == LEFT, right=b == RIGHT), i * FRAME)
@@ -265,6 +270,79 @@ class TestController(unittest.TestCase):
         msg = libsafety_py.make_CANPacket(SPAS2, bus, dat)
         self.assertTrue(safety.safety_tx_hook(msg))
         self.assertTrue(safety.safety_tx_held(msg))
+
+
+def cereal_car_control(enabled=False, left=False, right=False):
+  """CarControl as card gets it (sm['carControl'], a cereal reader)"""
+  msg = messaging.new_message("carControl")
+  msg.carControl.enabled, msg.carControl.leftBlinker, msg.carControl.rightBlinker = enabled, left, right
+  return msg.as_reader().carControl
+
+
+class TestCardPath(OpenpilotTestCase):
+  """card's calls with real Params and cereal CarControl: start, then update() into CI.apply each frame"""
+
+  def run_card(self, CS, CC, n, test=None):
+    params = Params()
+    params.put(PARAM_MODE, 1, block=True)
+    if test is not None:
+      params.put(PARAM_TEST, test, block=True)
+    CI = CarInterface(ioniq9_params())
+    bp = BlinkerPiggyback(CI.CP, params)
+    blinks = []
+    for i in range(n):
+      _, sends = CI.apply(bp.update(CS, CC, 1_000 * MS + i * FRAME), i * FRAME)
+      blinks.append([dat[16] >> 5 for addr, dat, bus in sends if addr == SPAS2])
+    return params, blinks
+
+  def test_param_defaults(self):
+    params = Params()
+    self.assertEqual(0, params.get(PARAM_MODE, return_default=True))
+    self.assertIsNone(params.get(PARAM_TEST))
+    CI = CarInterface(ioniq9_params())
+    self.assertEqual(0, BlinkerPiggyback(CI.CP, params).mode)
+    self.assertFalse(flag(CI.CP))
+
+  def test_test_request(self):
+    params, blinks = self.run_card(car_state(), cereal_car_control(), 50, "left 300")
+    self.assertIsNone(params.get(PARAM_TEST))  # consumed
+    self.assertEqual([[LEFT]] * 30 + [[0]] + [[]] * 19, blinks)
+
+  def test_lane_change_masked(self):
+    _, blinks = self.run_card(car_state(gear="drive", standstill=False), cereal_car_control(enabled=True, left=True), 30)
+    self.assertEqual([[]] * 30, blinks)
+
+
+class TestLaneChangeLoop(unittest.TestCase):
+  """Known limit of mode 2 (report): the car's blinker state comes from the lamps, so the lamp we light keeps stock
+  DesireHelper in preLaneChange after the lane change, and controlsd keeps asking for the lamp. Only MAX_REQUEST_S ends it.
+  Mode 2 must not go on the road before the trigger decision fixes this; mode 1 (parked E1-A) cannot reach it."""
+
+  def test_own_lamp_holds_pre_lane_change_until_the_cap(self):
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    dh = DesireHelper()
+    blink, starts, rows = 0, 0, []
+    for i in range(int(30 / DT_MDL)):
+      t = i * DT_MDL
+      lever = 1.0 <= t < 2.0
+      lamp = lever or blink == LEFT  # the lamp signals, as carstate reads them (no 0.5 s hold here)
+      CS = SimpleNamespace(vEgo=25.0, leftBlinker=lamp, rightBlinker=False, steeringPressed=1.5 <= t < 1.6, steeringTorque=1.0,
+                           leftBlindspot=False, rightBlindspot=False, gearShifter="drive", standstill=False, brakePressed=False)
+      prob = 1.0 if dh.lane_change_state == LaneChangeState.laneChangeStarting and dh.lane_change_timer < 2.0 else 0.0
+      prev = dh.lane_change_state
+      dh.update(CS, True, prob)
+      starts += prev != LaneChangeState.laneChangeStarting and dh.lane_change_state == LaneChangeState.laneChangeStarting
+      on = dh.lane_change_state != LaneChangeState.off  # controlsd: blinkers while lane changing
+      CC = SimpleNamespace(enabled=True, leftBlinker=on and dh.lane_change_direction == LaneChangeDirection.left, rightBlinker=False)
+      blink = bp.requested(CS, CC, int(t * 1e9))
+      rows.append((t, lamp, dh.lane_change_state, blink))
+
+    self.assertEqual(1, starts)  # one lane change, started by the driver's nudge
+    at = {round(t, 2): (lamp, state, b) for t, lamp, state, b in rows}
+    self.assertEqual((True, LaneChangeState.preLaneChange, LEFT), at[8.0])  # lever released at 2 s: held by our own lamp
+    cap = 1.0 + piggyback.MAX_REQUEST_S
+    self.assertTrue(all(b == 0 for t, _, _, b in rows if t >= cap + 0.01))
+    self.assertTrue(all(state == LaneChangeState.off for t, _, state, _ in rows if t >= cap + 0.2))
 
 
 if __name__ == "__main__":

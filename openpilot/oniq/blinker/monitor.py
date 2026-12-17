@@ -1,0 +1,180 @@
+"""One E1-A lamp request with its stop conditions watched (lane-change report §8 E1-A, §14): run on the device over ssh,
+
+  python -m openpilot.oniq.blinker.monitor left 1000
+
+It refuses unless OniqBlinkerPiggyback is 1, the panda does not allow controls, every watched stock message is fresh and the
+session limits hold (30 s since the last request, at most 3 per side; kept in SESSION_FILE until reboot). Then it snapshots
+the panda CAN counters, writes OniqBlinkerTest (card gates the start: P, standstill, not engaged, no lamp, no brake), and
+watches until 5 s after the request's end. On any stop condition it writes "cancel" at once and exits 1:
+  - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
+    not already passive at the snapshot;
+  - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB (by log time of the CAN batch, so up to ~10 ms coarse);
+  - carState.canValid false;
+  - a lamp on the side not asked for, or a lamp still on 1.5 s after the request ends.
+What it cannot see (the cluster, the lever, a person touching the car) stays a manual stop. It prints the lamp edges.
+"""
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from openpilot.oniq.blinker.piggyback import MODE_TEST, PARAM_MODE, PARAM_TEST, parse_test, read_mode
+
+WATCH_ADDRS = (0x16A, 0xEA, 0x1A0, 0x12A, 0xCB)
+GAP_NS = 50_000_000
+AFTER_NS = 5_000_000_000
+LAMP_OFF_NS = 1_500_000_000
+COOLDOWN_NS = 30_000_000_000
+MAX_PER_SIDE = 3
+SESSION_FILE = Path("/tmp/oniq_blinker_session.json")
+
+
+def now_ns() -> int:
+  """the clock of pandad's logMonoTime (CLOCK_BOOTTIME; monotonic where there is none)"""
+  return time.clock_gettime_ns(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic_ns()
+
+
+@dataclass(frozen=True)
+class Bus:
+  total_error: int
+  tx_lost: int
+  bus_off: bool
+  error_passive: bool
+
+
+def snapshot(panda_state) -> dict[int, Bus]:
+  out = {}
+  for bus in range(3):
+    s = getattr(panda_state, f"canState{bus}")
+    out[bus] = Bus(s.totalErrorCnt, s.totalTxLostCnt, s.busOff, s.errorPassive)
+  return out
+
+
+def session_refusal(session: dict, side: str, now_ns: int) -> str | None:
+  last = session.get("last_ns")
+  if last is not None and now_ns - last < COOLDOWN_NS:
+    return f"cooldown: {(COOLDOWN_NS - (now_ns - last)) / 1e9:.0f} s left"
+  if session.get(side, 0) >= MAX_PER_SIDE:
+    return f"{MAX_PER_SIDE} {side} requests already this session"
+  return None
+
+
+@dataclass
+class StopCheck:
+  side: str              # "left" or "right"
+  start: dict[int, Bus]  # counters just before the request
+  start_ns: int
+  end_ns: int            # the request's own end
+  last_seen: dict[int, int] = field(default_factory=dict)
+  lamp_on_ns: int | None = None
+  lamp_off_ns: int | None = None
+
+  def can(self, now_ns: int, frames) -> None:
+    """frames: (address, src) pairs of one CAN batch; only received frames (src 0-2) count"""
+    for addr, src in frames:
+      if src < 3 and addr in WATCH_ADDRS:
+        self.last_seen[addr] = now_ns
+
+  def stale(self, now_ns: int) -> list[str]:
+    out = []
+    for addr in WATCH_ADDRS:
+      seen = self.last_seen.get(addr)
+      if seen is None or now_ns - seen > GAP_NS:
+        out.append(f"0x{addr:X} gap {'never seen' if seen is None else f'{(now_ns - seen) / 1e6:.0f} ms'}")
+    return out
+
+  def check(self, now_ns: int, buses: dict[int, Bus], can_valid: bool, left_lamp: bool, right_lamp: bool) -> list[str]:
+    """the stop conditions met now (empty: go on)"""
+    out = []
+    for bus, b in buses.items():
+      s = self.start[bus]
+      if b.total_error > s.total_error:
+        out.append(f"bus {bus} totalErrorCnt {s.total_error} -> {b.total_error}")
+      if b.tx_lost > s.tx_lost:
+        out.append(f"bus {bus} totalTxLostCnt {s.tx_lost} -> {b.tx_lost}")
+      if b.bus_off:
+        out.append(f"bus {bus} busOff")
+      if b.error_passive and not s.error_passive:
+        out.append(f"bus {bus} errorPassive")
+    out += self.stale(now_ns)
+    if not can_valid:
+      out.append("carState.canValid false")
+
+    asked, other = (left_lamp, right_lamp) if self.side == "left" else (right_lamp, left_lamp)
+    if other:
+      out.append("lamp on the other side")
+    if asked and self.lamp_on_ns is None and now_ns <= self.end_ns:
+      self.lamp_on_ns = now_ns
+    if not asked and self.lamp_on_ns is not None and self.lamp_off_ns is None and now_ns > self.end_ns:
+      self.lamp_off_ns = now_ns
+    if asked and now_ns > self.end_ns + LAMP_OFF_NS:
+      out.append("lamp still on 1.5 s after the request")
+    return out
+
+  def done(self, now_ns: int) -> bool:
+    return now_ns >= self.end_ns + AFTER_NS
+
+
+def main(argv: list[str]) -> int:
+  import openpilot.cereal.messaging as messaging
+  from openpilot.common.params import Params
+
+  req = parse_test(" ".join(argv))
+  if req is None or req[0] == "cancel":
+    print("usage: monitor left|right <100-3000 ms>")
+    return 2
+  side, ms = req
+  params = Params()
+  if read_mode(params) != MODE_TEST:
+    print(f"refused: {PARAM_MODE} is not 1 (test requests only); set it and restart onroad")
+    return 2
+  session = json.loads(SESSION_FILE.read_text()) if SESSION_FILE.exists() else {}
+  if (why := session_refusal(session, side, now_ns())) is not None:
+    print(f"refused: {why}")
+    return 2
+
+  sm = messaging.SubMaster(["pandaStates", "carState"])
+  can_sock = messaging.sub_sock("can", conflate=False, timeout=100)  # no CAN must not stall the stop checks
+  stops = StopCheck(side, {}, 0, 0)
+  t0 = now_ns()
+  while now_ns() - t0 < 1_000_000_000:  # one second of traffic before deciding
+    for m in messaging.drain_sock(can_sock, wait_for_one=True):
+      stops.can(m.logMonoTime, ((c.address, c.src) for c in m.can))
+    sm.update(0)
+  now = now_ns()
+  if not sm.seen["pandaStates"] or not len(sm["pandaStates"]) or sm["pandaStates"][0].controlsAllowed:
+    print("refused: no pandaStates, or the panda allows controls")
+    return 2
+  if (stale := stops.stale(now)):
+    print("refused: " + ", ".join(stale))
+    return 2
+
+  stops.start = snapshot(sm["pandaStates"][0])
+  stops.start_ns, stops.end_ns = now, now + ms * 1_000_000
+  params.put(PARAM_TEST, f"{side} {ms}", block=True)
+  session.update(last_ns=now, **{side: session.get(side, 0) + 1})
+  SESSION_FILE.write_text(json.dumps(session))
+  print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items()))
+
+  while True:
+    for m in messaging.drain_sock(can_sock, wait_for_one=True):
+      stops.can(m.logMonoTime, ((c.address, c.src) for c in m.can))
+    sm.update(0)
+    now = now_ns()
+    CS = sm["carState"]
+    reasons = stops.check(now, snapshot(sm["pandaStates"][0]), CS.canValid, CS.leftBlinker, CS.rightBlinker)
+    if reasons:
+      params.put(PARAM_TEST, "cancel", block=True)
+      print("STOP (cancel sent): " + "; ".join(reasons))
+      return 1
+    if stops.done(now):
+      break
+  on = None if stops.lamp_on_ns is None else (stops.lamp_on_ns - stops.start_ns) / 1e6
+  off = None if stops.lamp_off_ns is None else (stops.lamp_off_ns - stops.end_ns) / 1e6
+  print(f"done: lamp on after {on} ms, off {off} ms after the end; no stop condition")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main(sys.argv[1:]))

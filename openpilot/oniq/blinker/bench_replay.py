@@ -315,14 +315,16 @@ def main(argv=None):
     seg_report["ok"] = seg_ok
     report[seg.name] = seg_report
     s = checks["stats"]
-    print(f"{seg.name}: ok={seg_ok} rx={seg_report['frames_rx']} sendcan={seg_report['frames_sendcan']} "
-          f"A/B off={seg_report['ab_base_vs_off']['identical']} idle={seg_report['ab_base_vs_on_idle']['identical']} "
-          f"request={seg_report['ab_base_vs_on_request']['identical']} sent off/idle={seg_report['sent_off']}/{seg_report['sent_on_idle']} "
-          f"sent={s.get('sent', 0)} followed {s.get('followed_requested_idle', 0)}/{s.get('stock_requested_idle', 0)} "
-          f"parking {s.get('followed_parking_active', 0)}/{s.get('stock_parking_active', 0)} "
-          f"no-request {s.get('followed_no_request', 0)}/{s.get('stock_no_request', 0)} "
-          f"pre-mode {s.get('followed_before_canfd_mode', 0)}/{s.get('stock_before_canfd_mode', 0)} "
-          f"counter gaps={s.get('output_counter_gaps', 0)} problems={len(checks['problems'])}")
+    print(" ".join([
+      f"{seg.name}: ok={seg_ok} rx={seg_report['frames_rx']} sendcan={seg_report['frames_sendcan']}",
+      f"A/B off={seg_report['ab_base_vs_off']['identical']} idle={seg_report['ab_base_vs_on_idle']['identical']}",
+      f"request={seg_report['ab_base_vs_on_request']['identical']} sent off/idle={seg_report['sent_off']}/{seg_report['sent_on_idle']}",
+      f"sent={s.get('sent', 0)} followed {s.get('followed_requested_idle', 0)}/{s.get('stock_requested_idle', 0)}",
+      f"parking {s.get('followed_parking_active', 0)}/{s.get('stock_parking_active', 0)}",
+      f"no-request {s.get('followed_no_request', 0)}/{s.get('stock_no_request', 0)}",
+      f"pre-mode {s.get('followed_before_canfd_mode', 0)}/{s.get('stock_before_canfd_mode', 0)}",
+      f"counter gaps={s.get('output_counter_gaps', 0)} problems={len(checks['problems'])}",
+    ]))
   if args.json:
     args.json.write_text(json.dumps(report, indent=1, default=str))
   return 0 if ok else 1

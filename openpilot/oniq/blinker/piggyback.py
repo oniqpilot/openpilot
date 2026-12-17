@@ -9,7 +9,7 @@ User decision 2026-12-17 (card blinker-option-a): build the output only. When to
 so the only sources are a one-shot test request and, opted in, openpilot's own lane change. No navigation trigger.
 
 Settings:
-  OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behaviour change).
+  OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
     1 test requests only (the parked E1-A test): openpilot's lane-change blinkers are masked.
     2 test requests and openpilot's lane change (CarControl as controlsd set it: laneChangeDirection while a lane
       change is on).
@@ -43,7 +43,7 @@ PARAM_READ_NS = 100_000_000  # the test param is read at 10 Hz
 
 
 def eligible(CP) -> bool:
-  """the panda honours the flag only on hyundaiCanfd with angle steering on the camera-SCC harness"""
+  """the panda accepts the flag only on hyundaiCanfd with angle steering on the camera-SCC harness"""
   if CP.passive or not len(CP.safetyConfigs):
     return False
   sc = CP.safetyConfigs[-1]
@@ -161,4 +161,4 @@ class BlinkerPiggyback:
       return CC
     CC = CC.as_builder()
     CC.leftBlinker, CC.rightBlinker = left, right
-    return CC
+    return CC.as_reader()  # the controller calls as_builder() on the fields: it needs a reader, like card's own CC
