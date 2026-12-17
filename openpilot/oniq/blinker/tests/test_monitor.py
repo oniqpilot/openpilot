@@ -9,7 +9,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import monitor
-from openpilot.oniq.blinker.monitor import TX_STALL_NS, WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot, tx_moving
+from openpilot.oniq.blinker.monitor import TX_STALL_NS, WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, parse_test
 
 MS = 1_000_000
@@ -119,10 +119,14 @@ class TestStopCheck(unittest.TestCase):
     self.assertEqual({0: Bus(0, 10, False, False, 20, 30), 1: Bus(1, 11, True, False, 21, 31), 2: Bus(2, 12, False, True, 22, 32)},
                      snapshot(ps))
 
-  def test_tx_moving(self):
-    later = {**CLEAN, 0: replace(CLEAN[0], total_tx=5), 2: replace(CLEAN[2], total_tx=1, total_rx=9)}
-    self.assertEqual(frozenset({0, 2}), tx_moving(CLEAN, later))
-    self.assertEqual(frozenset(), tx_moving(CLEAN, {**CLEAN, 1: replace(CLEAN[1], total_rx=99)}))  # RX alone is not TX
+  def test_track(self):
+    s = StopCheck("left", {}, 0, 0)
+    s.track(CLEAN, 100 * MS)
+    self.assertEqual(set(), s.tx_moved)  # one sample shows no movement
+    s.track({**CLEAN, 0: replace(CLEAN[0], total_tx=5, total_rx=7), 1: replace(CLEAN[1], total_rx=99)}, 200 * MS)
+    s.track({**CLEAN, 0: replace(CLEAN[0], total_tx=5, total_rx=9), 1: replace(CLEAN[1], total_rx=99)}, 300 * MS)
+    self.assertEqual({0}, s.tx_moved)  # RX alone (core 1) is not TX
+    self.assertEqual((5, 7, 200 * MS), s.tx_last[0])  # the sample where TX last moved, with its RX then
 
 
 class TestTxStall(unittest.TestCase):
@@ -158,27 +162,45 @@ class TestTxStall(unittest.TestCase):
     self.assertEqual([], self.check(400 * MS, tx=10, rx=40))
     self.assertEqual(["bus 0 TX stalled: totalTxCnt 10 for 301 ms while totalRxCnt rose"], self.check(401 * MS, tx=10, rx=60))
 
-  def test_stall_measured_from_the_snapshot_sample(self):
-    # the snapshot's pandaStates was logged 50 ms after the request's start time: the interval starts there
-    s = StopCheck("left", dict(CLEAN), 0, 1000 * MS, tx_buses=frozenset({0}), start_ps_ns=50 * MS)
-    moved = {**CLEAN, 0: replace(CLEAN[0], total_rx=9)}
-    self.assertEqual([], [r for r in s.check(350 * MS, moved, True, False, False, 0, 350 * MS) if "TX" in r])
-    self.assertIn("bus 0 TX stalled: totalTxCnt 0 for 301 ms while totalRxCnt rose", s.check(351 * MS, moved, True, False, False, 0, 351 * MS))
-
   def test_arm(self):
     def ps(tx, overflow):
       cs = {f"canState{i}": SimpleNamespace(totalErrorCnt=0, totalTxLostCnt=0, busOff=False, errorPassive=False, totalTxCnt=tx * (i != 1),
                                             totalRxCnt=tx) for i in range(3)}
       return SimpleNamespace(txBufferOverflow=overflow, **cs)
-    first = snapshot(ps(5, 2))
+    still = StopCheck("left", {}, 0, 0)
+    still.track(snapshot(ps(5, 2)), 50 * MS)
+    still.track(snapshot(ps(5, 2)), 950 * MS)
+    self.assertFalse(still.arm(ps(5, 2), 1000 * MS, 200))  # no TX in the preflight: refuse
+    self.assertFalse(StopCheck("left", {}, 0, 0).arm(ps(9, 2), 1000 * MS, 200))  # no preflight sample
     s = StopCheck("left", {}, 0, 0)
-    self.assertFalse(s.arm(ps(5, 2), 950 * MS, first, 1000 * MS, 200))  # no TX since the first sample: refuse
-    self.assertTrue(s.arm(ps(9, 2), 950 * MS, first, 1000 * MS, 200))
-    self.assertEqual((frozenset({0, 2}), 2, 950 * MS, 1000 * MS, 1200 * MS), (s.tx_buses, s.start_overflow, s.start_ps_ns, s.start_ns, s.end_ns))
-    self.assertFalse(StopCheck("left", {}, 0, 0).arm(ps(9, 2), 950 * MS, None, 1000 * MS, 200))  # no preflight sample
-    # the stall interval starts at the snapshot's own log time (950 ms), not at the request's start (1000 ms)
+    s.track(snapshot(ps(5, 2)), 50 * MS)
+    s.track(snapshot(ps(9, 2)), 950 * MS)
+    self.assertTrue(s.arm(ps(9, 2), 1000 * MS, 200))
+    self.assertEqual((frozenset({0, 2}), 2, 1000 * MS, 1200 * MS), (s.tx_buses, s.start_overflow, s.start_ns, s.end_ns))
+    # the stall interval starts at the sample where TX last moved (950 ms), not at the request's start (1000 ms)
     held = {**s.start, 0: replace(s.start[0], total_rx=99)}
     self.assertIn("bus 0 TX stalled: totalTxCnt 9 for 301 ms while totalRxCnt rose", s.check(1251 * MS, held, True, False, False, 2, 1251 * MS))
+
+  def test_before_the_request(self):
+    # review r8: what main asks right before writing the request, against the snapshot sample itself
+    def armed(samples):
+      s = StopCheck("left", {}, 0, 0)
+      for t, tx, rx in samples:
+        s.track({**CLEAN, 0: replace(CLEAN[0], total_tx=tx, total_rx=rx)}, t * MS)
+      self.assertTrue(s.arm(SimpleNamespace(txBufferOverflow=0, **{f"canState{i}": SimpleNamespace(
+        totalErrorCnt=b.total_error, totalTxLostCnt=b.tx_lost, busOff=b.bus_off, errorPassive=b.error_passive,
+        totalTxCnt=samples[-1][1] if i == 0 else b.total_tx, totalRxCnt=samples[-1][2] if i == 0 else b.total_rx)
+        for i, b in CLEAN.items()}), 1010 * MS, 200))
+      return s
+    # TX moves through 400 ms, then pandaStates stops: at 1010 ms the snapshot sample is 610 ms old
+    s = armed([(0, 0, 0), (100, 10, 10), (200, 20, 20), (300, 30, 30), (400, 40, 40)])
+    self.assertEqual(["no pandaStates for 610 ms"], s.panda_reasons(1010 * MS, s.start, 0, 400 * MS))
+    self.assertEqual([], s.panda_reasons(900 * MS, s.start, 0, 400 * MS))  # 500 ms old: not over
+    # pandaStates goes on, but TX stopped at 400 ms while RX rose: the stall began in the preflight
+    s = armed([(0, 0, 0), (200, 20, 20), (400, 40, 40), (600, 40, 60), (800, 40, 80), (1000, 40, 100)])
+    self.assertEqual(["bus 0 TX stalled: totalTxCnt 40 for 600 ms while totalRxCnt rose"], s.panda_reasons(1010 * MS, s.start, 0, 1000 * MS))
+    s = armed([(0, 0, 0), (200, 20, 20), (400, 40, 40), (700, 40, 70)])
+    self.assertEqual([], s.panda_reasons(1010 * MS, s.start, 0, 700 * MS))  # 300 ms: not over
 
   def test_no_pandastates(self):
     self.assertEqual([], self.check(600 * MS, tx=0, rx=0, ps_ns=100 * MS))
@@ -281,7 +303,9 @@ class FakeCar(threading.Thread):
 
 
 class TestLive(OpenpilotTestCase):
-  """main() end to end against fake publishers (the device's messaging and Params, not the car)"""
+  """main() end to end against fake publishers (the device's messaging and Params, not the car). main's 1 s preflight
+  starts ~2 ms after FakeCar: faults meant for after the request come at 1.4 s (not near the preflight's end), faults
+  meant for the preflight at 0.4 s or earlier"""
 
   def run_main(self, argv, **car):
     old = monitor.SESSION_FILE, monitor.AFTER_NS
@@ -306,7 +330,7 @@ class TestLive(OpenpilotTestCase):
 
   def test_stop_writes_cancel(self):
     Params().put(PARAM_MODE, 1, block=True)
-    self.assertEqual(1, self.run_main(["right", "500"], error_at=1.2))
+    self.assertEqual(1, self.run_main(["right", "1000"], error_at=1.4))
     self.assertRegex(Params().get(PARAM_TEST), r"^cancel [0-9]+$")
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
 
@@ -329,20 +353,33 @@ class TestLive(OpenpilotTestCase):
         self.assertIsNone(Params().get(PARAM_TEST))
 
   def test_tx_stall_writes_cancel(self):
-    # bus 0 TX stops 1.3 s in (the request starts after the 1 s preflight): no error counter moves, the stall check stops it
+    # bus 0 TX stops 1.4 s in (the request starts after the 1 s preflight): no error counter moves, the stall check stops it
     Params().put(PARAM_MODE, 1, block=True)
-    self.assertEqual(1, self.run_main(["left", "1000"], tx_stall_at=1.3))
+    self.assertEqual(1, self.run_main(["left", "1000"], tx_stall_at=1.4))
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
 
   def test_overflow_writes_cancel(self):
     Params().put(PARAM_MODE, 1, block=True)
-    self.assertEqual(1, self.run_main(["left", "1000"], overflow_at=1.3))
+    self.assertEqual(1, self.run_main(["left", "1000"], overflow_at=1.4))
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
 
   def test_pandastates_stopping_writes_cancel(self):
     Params().put(PARAM_MODE, 1, block=True)
-    self.assertEqual(1, self.run_main(["left", "1000"], ps_stop_at=1.3))
+    self.assertEqual(1, self.run_main(["left", "1000"], ps_stop_at=1.4))
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+
+  def test_stale_pandastates_before_the_request_refuses(self):
+    # review r8: TX moves, then pandaStates stops 0.4 s into the 1 s preflight: the snapshot sample is ~0.6 s old at the
+    # write. Refused: nothing written, no session attempt used
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], ps_stop_at=0.4))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+
+  def test_tx_stall_in_the_preflight_refuses(self):
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], tx_stall_at=0.4))
+    self.assertIsNone(Params().get(PARAM_TEST))
 
   def test_overflow_before_the_request_is_not_a_stop(self):
     # txBufferOverflow counts since the panda booted: only a rise against the snapshot stops
