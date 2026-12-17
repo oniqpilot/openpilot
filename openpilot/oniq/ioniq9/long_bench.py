@@ -22,9 +22,14 @@ Checks (all per route; `aggregate` sums routes):
   B1  camera 0x160: frames forwarded / blocked, the non-idle (FCA) ones apart; our 0x160 TX (expected none).
   B2  our 0x1A0: every DBC signal's values against 12.16's sent frames (src 128) and the camera's own (src 2), counter
       +1 per frame, checksum, accel inside the panda's [-3.5, 2.0]; values 12.16 never sent are listed.
-  B3  camera-visible exposure: a conservative camera SCC model (CameraModel) against our replayed ACCMode; run lengths of
-      "ours active, camera not engaged" against the 2.76 s that 12.16 shows the camera tolerated. The same metric on the
-      logged camera state (12.16's own, kept engaged by brake hiding and synthetic buttons) calibrates the method.
+  B3  camera-visible exposure: a camera SCC model (CameraModel) against our accepted ACCMode; run lengths of "ours active,
+      camera not engaged" against the 2.76 s that 12.16 shows the camera tolerated. Two brackets: the camera MAIN as the
+      driver's real presses leave it (b3_model: these drivers never pressed MAIN, 12.16 did) and MAIN always on
+      (b3_model_main_on). The model is a bracket, not a bound: it re-engages on every SET / RES release (the stock drive
+      shows one ignored RES), checks no held brake at re-engage, and knows none of the camera's own refusals. 12.16's own
+      sent ACCMode 1 against the logged camera 0 / 4 (b3_1216, b3_1216_cam4) must give the report's 13 runs / 24.2 s /
+      2.76 s and 0 s: that calibrates the run accounting. `seconds` gives, per route, how much of 12.16's engaged time our
+      accepted frames cover (the panda here engages on the driver's buttons, 12.16's did not always).
   B4  (--stall) card stalls of 1, 3, 10, 50 of our 0x1A0 frames while engaged: the camera's 0x1A0 stays blocked (a gap,
       not a takeover) and what our first frame after the stall carries.
   B5  every real brake rising edge while ours is active: the panda drops controls on that frame, and our next 0x1A0 is
@@ -216,7 +221,7 @@ def extract(path, with_cc):
     elif w == 'carControl' and with_cc:
       rec = ('cc', ev.logMonoTime, {f: _plain(ev.carControl, f) for f in CC_FIELDS})
     elif w == 'pandaStates':
-      rec = ('ps', ev.logMonoTime, [str(p.safetyModel) for p in ev.pandaStates])
+      rec = ('ps', ev.logMonoTime, [(str(p.safetyModel), bool(p.controlsAllowed)) for p in ev.pandaStates])
     else:
       continue
     pickle.dump(rec, out, protocol=pickle.HIGHEST_PROTOCOL)
@@ -267,16 +272,20 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   assert not CP.dashcamOnly and CP.openpilotLongitudinalControl
   param = CP.safetyConfigs[-1].safetyParam
   CI = CarInterface(CP)
+  split_prev, last_button = False, None
   initialized = False  # the panda runs from the logged panda's first hyundaiCanfd state: before it the harness relay is
                       # open and the camera's own frames are on bus 0 (a relay malfunction for a panda already in the mode)
 
   st = {'route': os.path.basename(prefix), 'param': param, 'segments': len(segs), 'truncated': [], 'steps': 0,
         'b1': Counter(), 'b2': Counter(), 'b4': [], 'b5': Counter(), 'b5_fail': [], 'tx': Counter(), 'tx_refused': Counter(),
-        'engage_speeds': [], 'cc_vs_1216': Counter()}
-  ours_v, sent_v, cam_v = Values(), Values(), Values()  # our 0x1A0, 12.16's (src 128), the camera's (src 2), engaged
+        'engage_speeds': [], 'cc_vs_1216': Counter(), 'engage_split_examples': [], 'controls_logged_vs_ours': Counter(), 'seconds': Counter()}
+  # our accepted 0x1A0, 12.16's (src 128), the camera's (src 2); engaged (ACCMode 1/2) and not (the ESC gets those too)
+  ours_v, sent_v, cam_v = Values(), Values(), Values()
+  ours_off, sent_off, cam_off = Values(), Values(), Values()
   ours_vs_cam = Counter()  # signal -> frames ours differs from the camera's latest frame
   exposure_model, exposure_logged = Runs(TOLERATED_S), Runs(TOLERATED_S)
-  exposure_1216 = Runs(TOLERATED_S)  # 12.16's own sent ACCMode against the logged camera: the report's 24.2 s / 2.76 s
+  # 12.16's own sent ACCMode 1 against the logged camera 0 / 4: the report's 13 runs, 24.2 s, longest 2.76 s / 0 s
+  exposure_1216, exposure_1216_cam4 = Runs(TOLERATED_S), Runs(TOLERATED_S)
   cam_on_ours_off = Runs(TOLERATED_S)
   sent_mode = 0
   model, model_main_on = CameraModel(v_engage_min), CameraModel(v_engage_min, main_on=True)
@@ -290,7 +299,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   pending_brake = None    # B5: a brake edge waiting for our next 0x1A0
   stall_left, stall_plan, stall_cur, backlog = 0, list(STALL_FRAMES) if stall else [], None, []
   engaged_since = None
-  t0 = None
+  t0 = prev_ts = None
 
   for seg_i, path in enumerate(segs):
     records = first if seg_i == 0 else read_segment(path, not camera_only)
@@ -300,11 +309,19 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
     for kind, t, rec in sorted((r for r in records if r[0] != 'truncated'), key=lambda r: (r[1], order[r[0]])):
       t0 = t0 or t
       if kind == 'ps':
-        if not initialized and rec and rec[0] == 'hyundaiCanfd':
+        if not initialized and rec and rec[0][0] == 'hyundaiCanfd':
           assert lib.set_safety_hooks(structs.CarParams.SafetyModel.hyundaiCanfd, param) == 0
           lib.set_alternative_experience(0)  # card sets CP.alternativeExperience = 0
           initialized = True
           st['panda_from_s'] = round((t - t0) / 1e9, 2)
+        elif initialized and rec:  # the logged panda (12.16's safety) against ours: where engagement differs
+          ours_ca = bool(lib.get_controls_allowed())
+          st['controls_logged_vs_ours'][f'logged={rec[0][1]},ours={ours_ca}'] += 1
+          split = rec[0][1] and not ours_ca
+          if split and not split_prev and len(st['engage_split_examples']) < 60:
+            st['engage_split_examples'].append({'seg': seg_i, 't': round((t - t0) / 1e9, 2), 'last_button': last_button,
+                                                'brake': brake_prev, 'camera': int(cam['ACCMode']), 'sent_1216': sent_mode})
+          split_prev = split
         continue
       if kind == 'cc':
         fork_cc = rec
@@ -332,13 +349,11 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           sigs = decode(scc_msg, d)
           cam.update(sigs)
           cam_last = sigs
-          if sigs['ACCMode'] in ENGAGED:
-            cam_v.add(sigs)
+          (cam_v if sigs['ACCMode'] in ENGAGED else cam_off).add(sigs)
         elif s == 128 and a == SCC_CONTROL:
           sigs = decode(scc_msg, d)
           sent_mode = int(sigs['ACCMode'])
-          if sent_mode in ENGAGED:
-            sent_v.add(sigs)
+          (sent_v if sent_mode in ENGAGED else sent_off).add(sigs)
         if s <= 2:
           lib.safety_rx_hook(libsafety_py.make_CANPacket(a, s, d))
       ca_after = bool(lib.get_controls_allowed())
@@ -355,6 +370,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       set_release = any(not be.pressed and str(be.type) in ('accelCruise', 'decelCruise', 'resumeCruise', 'setCruise')
                         for be in CS.buttonEvents)
       main_press = any(be.pressed and str(be.type) == 'mainCruise' for be in CS.buttonEvents)
+      for be in CS.buttonEvents:
+        last_button = (str(be.type), bool(be.pressed), round(ts, 2))
 
       # B3 inputs, and the camera's own engage speeds (stock drive: our port's vEgo when the camera goes to 1/2)
       logged = int(cam['ACCMode'])
@@ -412,6 +429,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
         prev_mode, ours_mode = ours_mode, (int(sigs['ACCMode']) if ok else 0)
+        if ok and ours_mode not in ENGAGED:
+          ours_off.add(sigs)
         if ours_mode in ENGAGED:
           ours_v.add(sigs)
           if cam_last:
@@ -448,15 +467,25 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       exposure_main_on.step(ts, ours_active and cam_state_main_on not in ENGAGED,
                             {'seg': seg_i, 'cause': model_main_on.cause, 'v_ego': round(CS.vEgo, 1), 'logged_cam': logged})
       exposure_logged.step(ts, ours_active and logged not in ENGAGED, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
-      exposure_1216.step(ts, sent_mode in ENGAGED and logged not in ENGAGED, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216.step(ts, sent_mode == 1 and logged == 0, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216_cam4.step(ts, sent_mode == 1 and logged == 4, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      dt = 0.01 if prev_ts is None else min(ts - prev_ts, 0.1)
+      prev_ts = ts
+      st['seconds']['1216_sent_engaged'] += dt * (sent_mode in ENGAGED)
+      st['seconds']['ours_accepted_engaged'] += dt * ours_active
+      st['seconds']['both'] += dt * (sent_mode in ENGAGED and ours_active)
+      st['seconds']['1216_only'] += dt * (sent_mode in ENGAGED and not ours_active)
+      st['seconds']['ours_only'] += dt * (ours_active and sent_mode not in ENGAGED)
       cam_on_ours_off.step(ts, cam_state in ENGAGED and not ours_active, {'seg': seg_i})
     print(st['route'], seg_i, dict(st['tx_refused']), flush=True)
 
-  for r in (exposure_model, exposure_main_on, exposure_logged, exposure_1216, cam_on_ours_off):
+  for r in (exposure_model, exposure_main_on, exposure_logged, exposure_1216, exposure_1216_cam4, cam_on_ours_off):
     r.finish()
   st.update({'b2_ours': ours_v.to_json(), 'b2_sent_1216': sent_v.to_json(), 'b2_camera': cam_v.to_json(),
+             'b2_ours_off': ours_off.to_json(), 'b2_sent_1216_off': sent_off.to_json(), 'b2_camera_off': cam_off.to_json(),
              'b2_ours_vs_camera_frames': dict(ours_vs_cam), 'b3_model': exposure_model.summary(),
-             'b3_model_main_on': exposure_main_on.summary(), 'b3_logged': exposure_logged.summary(), 'b3_1216': exposure_1216.summary(),
+             'b3_model_main_on': exposure_main_on.summary(), 'b3_logged': exposure_logged.summary(),
+             'b3_1216': exposure_1216.summary(), 'b3_1216_cam4': exposure_1216_cam4.summary(),
              'b3_camera_on_ours_off': cam_on_ours_off.summary()})
   return st
 
@@ -465,13 +494,14 @@ def aggregate(paths):
   """Sum per-route JSONs into the B1-B5 verdict lines."""
   routes = [json.load(open(p)) for p in paths]
   out = {'routes': [r['route'] for r in routes], 'segments': sum(r['segments'] for r in routes)}
-  for key in ('b1', 'b2', 'b5', 'tx', 'tx_refused'):
+  for key in ('b1', 'b2', 'b5', 'tx', 'tx_refused', 'controls_logged_vs_ours', 'seconds', 'cc_vs_1216'):
     c = Counter()
     for r in routes:
       c.update(r[key])
-    out[key] = dict(c)
+    out[key] = {k: round(v, 2) if isinstance(v, float) else v for k, v in c.items()}
+  out['seconds_by_route'] = {r['route']: {k: round(v, 1) for k, v in r['seconds'].items()} for r in routes}
   merged = {}
-  for name in ('b2_ours', 'b2_sent_1216', 'b2_camera'):
+  for name in ('b2_ours', 'b2_sent_1216', 'b2_camera', 'b2_ours_off', 'b2_sent_1216_off', 'b2_camera_off'):
     m: dict = {}
     for r in routes:
       for k, v in r.get(name, {}).items():
@@ -482,7 +512,9 @@ def aggregate(paths):
     out[name + '_ranges'] = {k: [e['min'], e['max'], len(e['values'])] for k, e in merged[name].items()}
   out['b2_unseen_vs_1216'] = unseen(merged['b2_ours'], merged['b2_sent_1216'])
   out['b2_unseen_vs_camera'] = unseen(merged['b2_ours'], merged['b2_camera'])
-  for name in ('b3_model', 'b3_model_main_on', 'b3_logged', 'b3_1216', 'b3_camera_on_ours_off'):
+  out['b2_off_unseen_vs_1216'] = unseen(merged['b2_ours_off'], merged['b2_sent_1216_off'])
+  out['b2_off_unseen_vs_camera'] = unseen(merged['b2_ours_off'], merged['b2_camera_off'])
+  for name in ('b3_model', 'b3_model_main_on', 'b3_logged', 'b3_1216', 'b3_1216_cam4', 'b3_camera_on_ours_off'):
     rs = [r[name] for r in routes if name in r]
     hist = Counter()
     for x in rs:
