@@ -41,7 +41,8 @@ SIGNAL_HOLD_S = 3.0         # after a blinker, lane change or desire
 STEER_HOLD_S = 1.0          # after driver torque
 INPUT_FRESH_S = 0.1         # carState / carControl must be this recent at the model frame
 CAL_FRESH_S = 1.0           # extrinsicsCalibration is 4 Hz
-FRAME_GAP_S = 0.15          # model frames are 0.05 s apart: one missed frame is not a gap, two are
+GAP_S = 0.125               # model frames are 0.05 s apart: one missed frame (0.10 s) is not a gap, two (0.15 s) are;
+                            # the boundary is midway so neither float rounding nor publish jitter decides it
 DISAGREE_MAX = 0.10         # m, |camera - model| offset
 SIGN_DEADBAND = 0.03        # m: outside it both rulers must put the car on the same side
 
@@ -90,6 +91,7 @@ class Frame:
   right_std: float
   model_curvature: float       # action.desiredCurvature, 1/m
   lane_change: bool            # modelV2.meta laneChangeState not off
+  model_valid: bool = True     # modelV2's Event.valid
   v_ego: float = math.nan
   steering_pressed: bool = False
   blinker: bool = False
@@ -124,19 +126,23 @@ class Gate:
   def check(self, f: Frame, offset: float, oem_offset: float, oem_problem: str | None) -> str:
     dt = math.inf if self.last_t is None else f.t - self.last_t
     self.last_t = f.t
-    gap = not (0.0 < dt <= FRAME_GAP_S)
-    # After a gap (or at the first frame) nothing shows that a signal or a driver's hand did not happen inside it.
-    self.since_signal = 0.0 if (gap or f.blinker or f.lane_change) else self.since_signal + dt
-    self.since_steer = 0.0 if (gap or f.steering_pressed) else self.since_steer + dt
-    if gap or not math.isfinite(offset):
+    gap = not (0.0 < dt < GAP_S)
+    # After a gap, the first frame or an invalid model frame, nothing shows that a signal or a driver's hand did not
+    # happen meanwhile, and the lane-centre history is broken.
+    broken = gap or not f.model_valid
+    self.since_signal = 0.0 if (broken or f.blinker or f.lane_change) else self.since_signal + dt
+    self.since_steer = 0.0 if (broken or f.steering_pressed) else self.since_steer + dt
+    if broken or not math.isfinite(offset):
       self.centers = []
-    if math.isfinite(offset):
+    if f.model_valid and math.isfinite(offset):
       self.centers = (self.centers + [-offset])[-CENTER_FRAMES:]
 
     if gap:
       return "gap"
-    if f.cal_status != CAL_CALIBRATED or f.cal_age > CAL_FRESH_S:
-      return "calibration"
+    if not f.model_valid:
+      return "stale"
+    if f.cal_status != CAL_CALIBRATED or f.cal_age > CAL_FRESH_S or f.rpy is None or not all(map(math.isfinite, f.rpy)):
+      return "calibration"  # a calibrated pose that is not three finite angles is no pose to learn under
     if f.inputs_age > INPUT_FRESH_S:
       return "stale"
     if not f.lat_active:
@@ -184,12 +190,13 @@ class Window:
 
 
 class Windows:
-  """Disjoint 1 s windows of eligible frames, after WARMUP_FRAMES of continuous eligibility.
+  """Disjoint 1 s windows of eligible frames, after WARMUP_FRAMES of unbroken eligibility.
 
-  A lapse of at most SOFT_MISS_FRAMES in a lane-quality gate (SOFT_REASONS: a line's confidence or width dipping, the
-  camera missing a frame) skips those frames but keeps the run; anything else (a disagreement, a bad camera frame, a
-  curve, a driver), or a longer lapse, discards the partial window and starts the warm-up again. Tuned on the four
-  logged drives: windows 48/27/21 -> 107/47/51 on routes 9/11/13, estimates -10.8/-7.4/-5.1 -> -9.9/-6.1/-6.0 cm."""
+  Once the warm-up is complete, a lapse of at most SOFT_MISS_FRAMES in a lane-quality gate (SOFT_REASONS: a line's
+  confidence or width dipping, the camera missing a frame) skips those frames but keeps the run; anything else (a
+  disagreement, a bad camera frame, a curve, a driver), a longer lapse, or any lapse during the warm-up discards the
+  partial window and starts the warm-up again. On the logged drives (routes 9/11/13) the allowance takes the windows
+  from 48/27/21 to 83/33/38, estimates -10.8/-7.4/-5.1 -> -10.7/-6.0/-4.8 cm."""
 
   def __init__(self):
     self.run_frames = 0
@@ -197,7 +204,7 @@ class Windows:
     self.model: list[float] = []
     self.oem: list[float] = []
 
-  def _restart(self) -> None:
+  def restart(self) -> None:
     self.run_frames = self.misses = 0
     self.model, self.oem = [], []
 
@@ -208,10 +215,10 @@ class Windows:
   def add(self, reason: str, offset: float, oem_offset: float) -> tuple[str, Window | None]:
     """Returns (result, window): result is "warmup" during the first WARMUP_FRAMES of a run, else a WINDOW_RESULTS name."""
     if reason != "ok":
-      if reason in SOFT_REASONS and self.running and self.misses < SOFT_MISS_FRAMES:
-        self.misses += 1
+      if reason in SOFT_REASONS and self.run_frames >= WARMUP_FRAMES and self.misses < SOFT_MISS_FRAMES:
+        self.misses += 1  # the warm-up must be one unbroken eligible stretch; only a run past it may skip frames
       else:
-        self._restart()
+        self.restart()
       return "none", None
     self.misses = 0
     self.run_frames += 1
@@ -344,11 +351,14 @@ class LaneCenterShadow:
     self.gate = Gate()
     self.windows = Windows()
     self.learner = learner if learner is not None else Learner()
-    self.dirty = False   # the learner changed since the last save
+    self.generation = 0  # bumped on every change to the learner; the daemon saves when it is ahead of the last save
+
+  def changed(self) -> None:
+    self.generation += 1
 
   def _calibration(self, f: Frame) -> None:
     """A restarted calibration (uncalibrated, recalibrating) or a different one than the estimate was learned under
-    wipes the estimate: it described the old camera pose."""
+    wipes the estimate, and the frames waiting in the current window with it: they were all under the old pose."""
     if f.cal_status is None or f.cal_age > CAL_FRESH_S:
       return
     restarted = f.cal_status in (CAL_UNCALIBRATED, CAL_RECALIBRATING)
@@ -356,7 +366,8 @@ class LaneCenterShadow:
              max(abs(f.rpy[1] - self.learner.rpy[1]), abs(f.rpy[2] - self.learner.rpy[2])) > RPY_RESET)
     if (restarted and (self.learner.n > 0 or self.learner.rpy is not None)) or moved:
       self.learner.reset()
-      self.dirty = True
+      self.windows.restart()
+      self.changed()
 
   def step(self, f: Frame) -> Output:
     self._calibration(f)
@@ -371,7 +382,7 @@ class LaneCenterShadow:
       self.learner.end_run()
     if w is not None:
       self.learner.add(w, f.rpy)
-      self.dirty = True
+      self.changed()
     L = self.learner
     return Output(model_offset=offset, oem_offset=oem_offset, reason=reason, window=result, estimate=L.mean,
                   estimate_oem=L.mean_oem, estimate_se=L.se, estimate_valid=L.confident, windows=L.n, runs=L.runs,

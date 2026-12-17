@@ -8,7 +8,8 @@ the <prefix>--<n> directories (rlog: qlogs carry almost no CAN, so no camera lin
 both read through oniq/compat.
 
 Open loop: the logged drive is fed frame by frame through the same build_frame + LaneCenterShadow the daemon runs,
-with each input the newest logged at or before the model frame. Per route it prints
+with each input the newest logged at or before the model frame, absent when that newest one is marked invalid (as
+the daemon reads SubMaster.valid). Per route it prints
   known bias   median model offset on openpilot-steered straights (report section 3 filter: >= 20 km/h, both lines
                >= 0.8, width 2.7-4.3 m, no blinker or lane change, latActive, no steeringPressed, |curvature| < 0.001),
                with the camera's median on the same frames
@@ -19,12 +20,14 @@ with each input the newest logged at or before the model frame. Per route it pri
 and with --chain the same learner carried route to route in the order given (persistence through Params, no decay).
 """
 import argparse
+import gzip
 import hashlib
 import json
 import math
-import pickle
+import os
 import re
 import sys
+import tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
@@ -44,53 +47,83 @@ NS = 1e-9
 
 # ---------------------------------------------------------------- extraction
 
-def _model(m) -> SimpleNamespace:
-  return SimpleNamespace(
-    laneLines=[SimpleNamespace(x=list(ln.x), y=list(ln.y)) for ln in list(m.laneLines)[:3]],
-    laneLineProbs=list(m.laneLineProbs), laneLineStds=list(m.laneLineStds),
-    action=SimpleNamespace(desiredCurvature=float(m.action.desiredCurvature)),
-    meta=SimpleNamespace(laneChangeState=enum_int(m.meta.laneChangeState)))
+KINDS = ("model", "cs", "cc", "cal", "can")
+CACHE_VERSION = "v2"  # v1 was pickle and is never read
 
 
-def extract(path: Path) -> list[tuple]:
-  """The few fields this tool needs, as (t, kind, payload) sorted by log time; kinds: model, cs, cc, cal, can."""
+def _model(m) -> dict:
+  return {"laneLines": [{"x": list(ln.x), "y": list(ln.y)} for ln in list(m.laneLines)[:3]],
+          "laneLineProbs": list(m.laneLineProbs), "laneLineStds": list(m.laneLineStds),
+          "action": {"desiredCurvature": float(m.action.desiredCurvature)},
+          "meta": {"laneChangeState": enum_int(m.meta.laneChangeState)}}
+
+
+def extract(path: Path) -> list[list]:
+  """The few fields this tool needs, as [t, kind, valid, payload] sorted by log time (kinds: KINDS; valid is the
+  event's Event.valid). Plain JSON values only, so a cached extract is exactly the extract."""
   out = []
   for ev in events(path):
     w = SERVICE_RENAMES.get(ev.which(), ev.which())  # fork logs name some services differently (same ordinal)
-    t = ev.logMonoTime * NS
+    t, valid = ev.logMonoTime * NS, bool(ev.valid)
     if w == "modelV2":
-      out.append((t, "model", _model(ev.modelV2)))
+      out.append([t, "model", valid, _model(ev.modelV2)])
     elif w == "carState":
       cs = ev.carState
-      out.append((t, "cs", SimpleNamespace(vEgo=cs.vEgo, steeringPressed=cs.steeringPressed,
-                                           leftBlinker=cs.leftBlinker, rightBlinker=cs.rightBlinker)))
+      out.append([t, "cs", valid, {"vEgo": float(cs.vEgo), "steeringPressed": bool(cs.steeringPressed),
+                                   "leftBlinker": bool(cs.leftBlinker), "rightBlinker": bool(cs.rightBlinker)}])
     elif w == "carControl":
-      out.append((t, "cc", SimpleNamespace(latActive=ev.carControl.latActive)))
+      out.append([t, "cc", valid, {"latActive": bool(ev.carControl.latActive)}])
     elif w == "extrinsicsCalibration":
       cal = getattr(ev, ev.which())
-      out.append((t, "cal", SimpleNamespace(calStatus=enum_int(cal.calStatus), rpyCalib=list(cal.rpyCalib))))
+      out.append([t, "cal", valid, {"calStatus": enum_int(cal.calStatus), "rpyCalib": [float(x) for x in cal.rpyCalib]}])
     elif w == "can":
       for c in ev.can:
         if c.address == oem_mod.ADDR:
-          out.append((t, "can", (c.src, bytes(c.dat))))
+          out.append([t, "can", valid, [int(c.src), bytes(c.dat).hex()]])
   out.sort(key=lambda r: r[0])
   return out
 
 
-def extract_cached(path: Path, cache: Path | None) -> list[tuple]:
+def _well_formed(recs) -> bool:
+  return isinstance(recs, list) and all(isinstance(r, list) and len(r) == 4 and isinstance(r[0], float) and
+                                        r[1] in KINDS and isinstance(r[2], bool) for r in recs)
+
+
+def extract_cached(path: Path, cache: Path | None) -> list[list]:
+  """extract(), kept as gzipped JSON in `cache`. Reading a cache file runs no code (JSON, never pickle); a file that is
+  unreadable or not an extract is a miss and is rewritten. Each writer uses its own temporary file, then an atomic
+  rename, so concurrent replays of one segment cannot trip over each other."""
   if cache is None:
     return extract(path)
   st = path.stat()
-  key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|v1".encode()).hexdigest()[:16]
-  f = cache / f"{path.parent.name}-{key}.pkl"
-  if f.exists():
-    return pickle.loads(f.read_bytes())
+  key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{CACHE_VERSION}".encode()).hexdigest()[:16]
+  f = cache / f"{path.parent.name}-{key}.json.gz"
+  try:
+    recs = json.loads(gzip.decompress(f.read_bytes()))
+    if _well_formed(recs):
+      return recs
+  except (OSError, ValueError, EOFError):
+    pass
   recs = extract(path)
   cache.mkdir(parents=True, exist_ok=True)
-  tmp = f.with_suffix(".tmp")
-  tmp.write_bytes(pickle.dumps(recs))
-  tmp.replace(f)
+  fd, tmp = tempfile.mkstemp(dir=cache, prefix=f.name + ".", suffix=".tmp")
+  try:
+    with os.fdopen(fd, "wb") as out:
+      out.write(gzip.compress(json.dumps(recs, separators=(",", ":")).encode(), compresslevel=3))
+    os.replace(tmp, f)
+  except BaseException:
+    Path(tmp).unlink(missing_ok=True)
+    raise
   return recs
+
+
+def _ns(x):
+  """JSON payload -> the attribute access build_frame uses on capnp readers."""
+  if isinstance(x, dict):
+    return SimpleNamespace(**{k: _ns(v) for k, v in x.items()})
+  if isinstance(x, list):
+    return [_ns(v) for v in x]
+  return x
 
 
 def segment_logs(prefix: str, segments: set[int] | None = None) -> list[Path]:
@@ -149,24 +182,27 @@ class RouteResult:
   bad_crc: int = 0
 
 
-def replay_records(name: str, segs: list[list[tuple]], learner: Learner | None = None) -> RouteResult:
+def replay_records(name: str, segs: list[list[list]], learner: Learner | None = None) -> RouteResult:
   core = LaneCenterShadow(learner)
   dec = oem_mod.OemDecoder()
   res = RouteResult(name, segments=len(segs))
-  last: dict[str, tuple[float, object]] = {}
+  last: dict[str, tuple] = {}  # kind -> (t, payload) of the newest message, (None, None) when it was marked invalid
   t0 = None
   for recs in segs:
-    for t, kind, p in recs:
+    for t, kind, valid, p in recs:
       if kind == "can":
-        dec.feed(oem_mod.ADDR, p[1], p[0], t)
+        if valid:  # the daemon skips an invalid can event the same way
+          dec.feed(oem_mod.ADDR, bytes.fromhex(p[1]), p[0], t)
         continue
       if kind != "model":
-        last[kind] = (t, p)
+        last[kind] = (t, _ns(p)) if valid else (None, None)
         continue
       t0 = t if t0 is None else t0
-      cs, cc, cal = last.get("cs"), last.get("cc"), last.get("cal")
-      f = build_frame(p, t, cs[1] if cs else None, cs[0] if cs else None, cc[1] if cc else None, cc[0] if cc else None,
-                      cal[1] if cal else None, cal[0] if cal else None, dec.latest)
+      args = []
+      for k in ("cs", "cc", "cal"):
+        tk, pk = last.get(k, (None, None))
+        args += [pk, tk]
+      f = build_frame(_ns(p), t, *args, dec.latest, model_valid=valid)
       out = core.step(f)
       res.frames += 1
       res.reasons[out.reason] += 1
@@ -235,29 +271,31 @@ def parse_segments(spec: str | None) -> set[int] | None:
   return out
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("routes", nargs="+", help="route prefixes; ROUTE:SEGMENTS limits segments, e.g. prefix:11-21")
   ap.add_argument("--cache", type=Path, help="directory for per-segment extracts (fast reruns)")
   ap.add_argument("--jobs", type=int, default=4)
   ap.add_argument("--chain", action="store_true", help="also carry one learner through the routes in order")
   ap.add_argument("--json", type=Path, help="write the summaries (and traces) here")
-  args = ap.parse_args()
+  args = ap.parse_args(argv)
 
-  plan = []
+  plan = []  # (label, files) in the order given; kept by position, so two selections of one route stay two inputs
   for spec in args.routes:
     prefix, _, segs = spec.partition(":") if re.search(r":\d", spec) else (spec, "", "")
     files = segment_logs(prefix, parse_segments(segs))
     if not files:
       sys.exit(f"no rlog segments for {spec}")
-    plan.append((Path(prefix).name, files))
+    plan.append((Path(prefix).name + (f":{segs}" if segs else ""), files))
 
+  flat = [f for _, files in plan for f in files]
   with ProcessPoolExecutor(args.jobs) as ex:
-    extracted = {name: list(ex.map(extract_cached, files, [args.cache] * len(files))) for name, files in plan}
+    done = iter(list(ex.map(extract_cached, flat, [args.cache] * len(flat))))
+  extracted = [[next(done) for _ in files] for _, files in plan]
 
   out = {"routes": [], "chain": []}
-  for name, _ in plan:
-    r = replay_records(name, extracted[name])
+  for (name, _), segs in zip(plan, extracted, strict=True):
+    r = replay_records(name, segs)
     s = summary(r)
     print_summary(s)
     out["routes"].append({**s, "trace": r.trace})
@@ -265,10 +303,10 @@ def main() -> None:
     print("\nchained (one learner through the routes in order, saved and loaded between them):")
     learner = None
     now = 0.0
-    for name, _ in plan:
+    for (name, _), segs in zip(plan, extracted, strict=True):
       if learner is not None:
         learner = Learner.from_dict(json.loads(json.dumps(learner.to_dict(now))), now)
-      r = replay_records(name, extracted[name], learner)
+      r = replay_records(name, segs, learner)
       learner = r.learner
       s = summary(r)
       print_summary(s, " (chained)")

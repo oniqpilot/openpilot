@@ -24,9 +24,10 @@ def _arr(xyzt, attr: str) -> np.ndarray:
 
 
 def build_frame(model, t_model: float, cs=None, t_cs: float | None = None, cc=None, t_cc: float | None = None,
-                cal=None, t_cal: float | None = None, oem: OemLanes | None = None) -> Frame:
+                cal=None, t_cal: float | None = None, oem: OemLanes | None = None, model_valid: bool = True) -> Frame:
   """model: modelV2; cs: carState; cc: carControl; cal: extrinsicsCalibration (its fork-log twin has the same fields).
-  A missing input leaves the Frame's defaults, which the gate rejects (absent is not zero)."""
+  A missing input leaves the Frame's defaults, which the gate rejects (absent is not zero). Callers pass an input whose
+  producer marked it invalid as missing, and model_valid=False for an invalid modelV2."""
   lines = list(model.laneLines)
   probs = list(model.laneLineProbs)
   stds = list(model.laneLineStds)
@@ -39,7 +40,7 @@ def build_frame(model, t_model: float, cs=None, t_cs: float | None = None, cc=No
   f = Frame(t=t_model, line_x=line_x, left_y=left_y, right_y=right_y, left_prob=float(left_prob),
             right_prob=float(right_prob), left_std=float(left_std), right_std=float(right_std),
             model_curvature=float(model.action.desiredCurvature),
-            lane_change=enum_int(model.meta.laneChangeState) != OFF, oem=oem)
+            lane_change=enum_int(model.meta.laneChangeState) != OFF, oem=oem, model_valid=bool(model_valid))
   if cs is not None and cc is not None and t_cs is not None and t_cc is not None:
     f.v_ego = float(cs.vEgo)
     f.steering_pressed = bool(cs.steeringPressed)

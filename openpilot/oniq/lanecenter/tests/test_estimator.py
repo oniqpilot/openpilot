@@ -199,7 +199,7 @@ class TestCalibration(unittest.TestCase):
         d = self.learned()
         d.run(1, offset=-0.08, cal_status=status)
         L = d.learner
-        assert (L.n, L.mean, L.trim, L.runs, L.resets) == (0, 0.0, 0.0, 0, 1) and d.core.dirty
+        assert (L.n, L.mean, L.trim, L.runs, L.resets) == (0, 0.0, 0.0, 0, 1) and d.core.generation > 0
         d.run(100, offset=-0.08, cal_status=status)
         assert d.learner.resets == 1  # once, not every frame
 
@@ -268,3 +268,78 @@ class TestSchema(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def until(d: Drive, pred, limit: int = 2000, **kw) -> E.Output:
+  """Step one frame at a time until pred(output); returns that output."""
+  for _ in range(limit):
+    out = d.run(1, **kw)[0]
+    if pred(out):
+      return out
+  raise AssertionError("never happened")
+
+
+class TestReviewR1(unittest.TestCase):
+  """Review r1 repros (.work/reviews/feature-lane-center-shadow-r1.md)."""
+
+  def test_pose_reset_drops_the_pending_window(self):
+    # estimator.py:367 -- learned at -8 cm, 19 old-pose frames pending, then a fresh calibrated frame at -1.5 cm with
+    # yaw moved 0.6 deg: the reset must not let that frame complete the mixed window
+    d = Drive()
+    until(d, lambda o: o.window == "accepted", offset=-0.08)
+    d.run(E.WINDOW_FRAMES - 1, offset=-0.08)
+    assert len(d.core.windows.model) == E.WINDOW_FRAMES - 1
+    out = d.run(1, offset=-0.015, rpy=(0.0, 0.0, math.radians(0.6)))[0]
+    assert d.learner.resets == 1 and d.learner.n == 0 and d.learner.mean == 0.0 and out.window == "none"
+    after = d.run(E.WARMUP_FRAMES, offset=-0.015, rpy=(0.0, 0.0, math.radians(0.6)))
+    assert all(o.window == "none" for o in after) and d.learner.n == 0  # warm-up again under the new pose
+
+  def test_nonfinite_pose_never_reaches_the_record(self):
+    # estimator.py:285 -- calibrated, fresh, rpyCalib [0, 0, NaN]
+    for rpy in ((0.0, 0.0, math.nan), (math.inf, 0.0, 0.0), None):
+      with self.subTest(rpy=rpy):
+        d = Drive()
+        out = d.run(400, rpy=rpy)
+        assert d.learner.n == 0 and all(o.reason == "calibration" for o in out[1:])
+        rec = d.learner.to_dict(0.0)
+        assert E.Learner.from_dict(rec, 0.0) == d.learner
+
+  def test_two_missed_frames_are_a_gap_whatever_the_rounding(self):
+    # estimator.py:127 -- 16.000 then 16.150 (two 20 Hz frames missing); 16.15 - 16.0 < 0.15 in floating point
+    assert 16.15 - 16.0 < 0.15
+    core = E.LaneCenterShadow()
+    for i in range(300, 0, -1):
+      core.step(frame(16.0 - (i - 1) * E.DT))
+    assert core.windows.running
+    out = core.step(frame(16.15))
+    assert out.reason == "gap" and not core.windows.running and core.gate.since_steer == 0.0
+
+  def test_one_missed_frame_with_jitter_is_not_a_gap(self):
+    for dt in (0.08, 0.10, 0.12):
+      with self.subTest(dt=dt):
+        d = Drive()
+        d.run(200)
+        d.t += dt - E.DT
+        after = d.run(5)
+        assert after[0].reason == "ok"
+
+  def test_no_soft_miss_before_the_warmup_is_complete(self):
+    # estimator.py:211 -- 39 eligible frames after the holds expire, one low-confidence frame, two eligible frames
+    d = Drive()
+    until(d, lambda o: o.reason == "warmup")
+    d.run(E.WARMUP_FRAMES - 2)
+    assert d.core.windows.run_frames == E.WARMUP_FRAMES - 1
+    d.run(1, left_prob=0.5)
+    after = d.run(2)
+    assert [o.reason for o in after] == ["warmup", "warmup"] and d.core.windows.model == []
+    after = d.run(E.WARMUP_FRAMES)
+    assert after[E.WARMUP_FRAMES - 3].reason == "warmup" and after[-1].reason == "ok"
+
+  def test_soft_miss_after_the_warmup_keeps_the_run(self):
+    d = Drive()
+    until(d, lambda o: o.reason == "warmup")
+    d.run(E.WARMUP_FRAMES - 1)
+    assert d.core.windows.run_frames == E.WARMUP_FRAMES
+    d.run(1, left_prob=0.5)
+    after = d.run(2)
+    assert [o.reason for o in after] == ["ok", "ok"] and len(d.core.windows.model) == 2

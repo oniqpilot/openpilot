@@ -5,12 +5,15 @@ Runs only when Params LaneCenterShadow is set (process_config.lane_center_shadow
   Params().put_bool("LaneCenterShadow", True)
 and it starts at the next onroad transition.
 
-It must never die: stock selfdrived raises processNotRunning (a soft disable while engaged) when any managed process
-that should run is not running, and the manager does not restart a process that exited (ManagerProcess.start returns
-while proc is set). So every frame's work is caught: a failed frame publishes reason=error with the exception text,
-the in-progress window is dropped, and the next frame starts clean. A failed setup idles instead of exiting. Only the
-manager's stop signal ends it.
+Its exit cannot disable openpilot: the manager runs it as an OptionalProcess (oniq/lanecenter/process.py), which
+never reports shouldBeRunning, so selfdrived's processNotRunning never names it, and which restarts it after a death.
+It still keeps itself up: every frame's work is caught (a failed frame publishes reason=error with the exception
+text, the in-progress window is dropped, the next frame starts clean) and a failed setup idles instead of exiting.
+
+Inputs a producer marked invalid (Event.valid) count as absent. The learned record has one writer, Saver.
 """
+import json
+import threading
 import time
 import traceback
 
@@ -24,7 +27,9 @@ from openpilot.oniq.lanecenter.oem import OemDecoder
 PARAM_ON = "LaneCenterShadow"
 PARAM_STATE = "LaneCenterShadowState"
 SAVE_EVERY_S = 60.0
+FLUSH_TIMEOUT_S = 3.0   # the last save as the process stops; the manager sends SIGKILL 5 s after SIGINT
 NS = 1e-9
+INPUTS = ("carState", "carControl", "extrinsicsCalibration")
 
 
 def load(params: Params) -> Learner:
@@ -35,40 +40,102 @@ def load(params: Params) -> Learner:
     return Learner()
 
 
-def save(params: Params, core: LaneCenterShadow, block: bool = False) -> None:
-  """Periodic saves do not block the 20 Hz loop; the last one, as the process stops, waits for the disk."""
-  try:
-    params.put(PARAM_STATE, core.learner.to_dict(time.time()), block=block)  # noqa: TID251  (see load)  # the last save runs as the process stops
-    core.dirty = False
-  except Exception:
-    cloudlog.exception("lanecenterd: could not save state")
+def _same(a, b) -> bool:
+  return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+class Saver:
+  """The one writer of LaneCenterShadowState, on its own thread so the 20 Hz loop never waits for the disk.
+
+  Writes are serialised and newest-wins: a request replaces any snapshot not yet written, so an older snapshot can
+  never land after a newer one (Params' own async queue would let a periodic write overtake the final one). A write
+  counts only when it is read back: Params.put drops the native write status, so a full or read-only volume would
+  otherwise pass for saved. `saved` is the newest learner generation known to be on disk."""
+
+  def __init__(self, params: Params, saved: int = 0):
+    self.params = params
+    self.saved = saved
+    self._cv = threading.Condition()
+    self._pending: tuple[int, dict] | None = None
+    self._writing = False
+    threading.Thread(target=self._loop, name="lanecenterd-saver", daemon=True).start()
+
+  def request(self, generation: int, record: dict) -> None:
+    with self._cv:
+      if self._pending is None or generation >= self._pending[0]:
+        self._pending = (generation, record)
+      self._cv.notify_all()
+
+  def idle(self) -> bool:
+    with self._cv:
+      return self._pending is None and not self._writing
+
+  def flush(self, generation: int, record: dict, timeout: float) -> bool:
+    """Write this snapshot after anything already queued; True once it is on disk."""
+    self.request(generation, record)
+    deadline = time.monotonic() + timeout
+    with self._cv:
+      while self.saved < generation and (self._pending is not None or self._writing):
+        left = deadline - time.monotonic()
+        if left <= 0:
+          break
+        self._cv.wait(left)
+      return self.saved >= generation
+
+  def _write(self, record: dict) -> bool:
+    try:
+      self.params.put(PARAM_STATE, record, block=True)
+      if _same(self.params.get(PARAM_STATE), record):
+        return True
+      cloudlog.error("lanecenterd: state write did not persist")
+    except Exception:
+      cloudlog.exception("lanecenterd: could not save state")
+    return False
+
+  def _loop(self) -> None:
+    while True:
+      with self._cv:
+        while self._pending is None:
+          self._cv.wait()
+        generation, record = self._pending
+        self._pending = None
+        self._writing = True
+      ok = self._write(record)
+      with self._cv:
+        self._writing = False
+        if ok:
+          self.saved = max(self.saved, generation)
+        self._cv.notify_all()
 
 
 class Daemon:
   def __init__(self, sm, can_sock, pm, params: Params):
     self.sm, self.can_sock, self.pm, self.params = sm, can_sock, pm, params
     self.core = LaneCenterShadow(load(params))
+    self.saver = Saver(params)
     self.decoder = OemDecoder()
     self.last_save = time.monotonic()
     self.errors = 0
 
+  def record(self) -> dict:
+    return self.core.learner.to_dict(time.time())  # noqa: TID251  (see load)
+
   def _step(self) -> Output:
     for ev in messaging.drain_sock(self.can_sock):
+      if not ev.valid:
+        continue
       t = ev.logMonoTime * NS
       for c in ev.can:
         if c.address == 0x1B5:
           self.decoder.feed(c.address, c.dat, c.src, t)
     sm = self.sm
-    seen = sm.recv_frame
-
-    def t_of(name):
-      return sm.logMonoTime[name] * NS if seen[name] > 0 else None
-
-    frame = build_frame(sm["modelV2"], sm.logMonoTime["modelV2"] * NS,
-                        sm["carState"] if seen["carState"] else None, t_of("carState"),
-                        sm["carControl"] if seen["carControl"] else None, t_of("carControl"),
-                        sm["extrinsicsCalibration"] if seen["extrinsicsCalibration"] else None, t_of("extrinsicsCalibration"),
-                        self.decoder.latest)
+    # the newest message of each input, or nothing when there is none yet or its producer marked it invalid
+    usable = {k: sm.recv_frame[k] > 0 and sm.valid[k] for k in INPUTS}
+    args = []
+    for k in INPUTS:
+      args += [sm[k], sm.logMonoTime[k] * NS] if usable[k] else [None, None]
+    frame = build_frame(sm["modelV2"], sm.logMonoTime["modelV2"] * NS, *args, self.decoder.latest,
+                        model_valid=sm.valid["modelV2"])
     return self.core.step(frame)
 
   def tick(self) -> None:
@@ -92,9 +159,20 @@ class Daemon:
       self.pm.send(SERVICE, msg)
     except Exception:
       cloudlog.exception("lanecenterd: publish failed")
-    if self.core.dirty and time.monotonic() - self.last_save > SAVE_EVERY_S:
-      save(self.params, self.core)
+    if self.core.generation > self.saver.saved and time.monotonic() - self.last_save > SAVE_EVERY_S:
       self.last_save = time.monotonic()
+      try:
+        self.saver.request(self.core.generation, self.record())
+      except Exception:
+        cloudlog.exception("lanecenterd: could not snapshot state")
+
+  def stop(self) -> None:
+    """The last save, after any periodic one still in flight; a failed periodic save is retried here."""
+    try:
+      if self.core.generation > self.saver.saved and not self.saver.flush(self.core.generation, self.record(), FLUSH_TIMEOUT_S):
+        cloudlog.error("lanecenterd: final state save failed")
+    except Exception:
+      cloudlog.exception("lanecenterd: final state save failed")
 
   def run(self) -> None:
     try:
@@ -108,13 +186,11 @@ class Daemon:
         if self.sm.updated["modelV2"]:
           self.tick()
     finally:
-      if self.core.dirty:
-        save(self.params, self.core, block=True)
+      self.stop()
 
 
 def idle() -> None:
-  """Setup failed: stay alive (the manager does not restart a dead process, and a dead one soft-disables) until the
-  manager stops us."""
+  """Setup failed: stay alive until the manager stops us rather than exit into its restart loop."""
   while True:
     time.sleep(1.0)
 

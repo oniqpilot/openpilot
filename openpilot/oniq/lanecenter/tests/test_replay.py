@@ -1,26 +1,34 @@
 """The replay tool on synthetic logs (stock 1.x and fork 0.x): it finds the bias it was given, both the descriptive
 known bias and the estimator's, reads the camera lines from bus 0 only, and keeps a route's segments in order."""
+import gzip
+import json
+import pickle
 import tempfile
+import threading
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.compat import logs
 from openpilot.oniq.compat.view import SERVICE_RENAMES
 from openpilot.oniq.lanecenter.estimator import DT
 from openpilot.oniq.lanecenter.oem import ADDR, BUS
+from openpilot.oniq.lanecenter import replay
 from openpilot.oniq.lanecenter.replay import extract, extract_cached, replay_records, segment_logs, summary
 from openpilot.oniq.lanecenter.tests.helpers import LINE_X, fr_cmr_03, isclose
 
 
-def _event(schema, mono: int, which: str, size: int | None = None):
+def _event(schema, mono: int, which: str, size: int | None = None, invalid: tuple = ()):
   e = schema.Event.new_message()
   e.logMonoTime = mono
-  e.valid = True
+  e.valid = which not in invalid
   return e, (e.init(which) if size is None else e.init(which, size))
 
 
 def _segment(schema, version: str, seconds: float, offset: float, t0: float = 0.0, cam_offset: float | None = None,
-             wrong_bus_offset: float | None = None) -> bytes:
+             wrong_bus_offset: float | None = None, invalid: tuple = ()) -> bytes:
   """A calibrated openpilot-steered straight at 72 km/h, the car `offset` m right of centre (model and camera)."""
   cal_name = "extrinsicsCalibration"
   if not version.startswith("1."):
@@ -33,25 +41,25 @@ def _segment(schema, version: str, seconds: float, offset: float, t0: float = 0.
   for i in range(int(seconds / DT)):
     t = 10.0 + t0 + i * DT  # log time must stay positive with the inputs logged just before the model
     mono = int(t * 1e9) + 2
-    e, cs = _event(schema, mono - 5_000_000, "carState")
+    e, cs = _event(schema, mono - 5_000_000, "carState", invalid=invalid)
     cs.vEgo = 20.0
     out.append(e)
-    e, cc = _event(schema, mono - 5_000_000, "carControl")
+    e, cc = _event(schema, mono - 5_000_000, "carControl", invalid=invalid)
     cc.latActive = True
     out.append(e)
     if i % 5 == 0:
-      e, cal = _event(schema, mono - 10_000_000, cal_name)
+      e, cal = _event(schema, mono - 10_000_000, cal_name, invalid=invalid)
       cal.calStatus = "calibrated"
       cal.rpyCalib = [0.0, 0.0, 0.0]
       out.append(e)
-    e, can = _event(schema, mono - 20_000_000, "can", 2)
+    e, can = _event(schema, mono - 20_000_000, "can", 2, invalid=invalid)
     frames = ((BUS, cam), (130, cam if wrong_bus_offset is None else wrong_bus_offset))
     for k, (src, o) in enumerate(frames):
       can[k].address = ADDR
       can[k].src = src
       can[k].dat = fr_cmr_03(-1.8 - o, 1.8 - o, i % 256)
     out.append(e)
-    e, m = _event(schema, mono, "modelV2")
+    e, m = _event(schema, mono, "modelV2", invalid=invalid)
     m.init("laneLines", 4)
     for k, y in enumerate((-5.4, -1.8 - offset, 1.8 - offset, 5.4)):
       m.laneLines[k].x = LINE_X.tolist()
@@ -99,6 +107,103 @@ class TestReplay(OpenpilotTestCase):
       cache = Path(tmp) / "cache"
       first = [extract_cached(f, cache) for f in files[:2]]
       again = [extract_cached(f, cache) for f in files[:2]]
-      assert len(list(cache.glob("*.pkl"))) == 2 and [len(x) for x in first] == [len(x) for x in again]
+      assert len(list(cache.glob("*.json.gz"))) == 2 and first == again == [extract(f) for f in files[:2]]
       r = replay_records("r", [extract(f) for f in files])
       assert r.learner is not None and r.learner.runs == 11  # each segment is its own stretch (60 s apart)
+
+
+class TestReviewR1Replay(OpenpilotTestCase):
+  write = TestReplay.write
+
+  def test_cache_file_is_data_never_code(self):
+    # replay.py:87 -- a cache file someone else put there must not run anything
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      prefix = self.write(root, "00000001--abcdef0123", [_segment(logs.stock_schema(), "1.0", 10, -0.08)])
+      seg = segment_logs(prefix)[0]
+      cache = root / "cache"
+      extract_cached(seg, cache)
+      (f,) = cache.glob("*.json.gz")
+      marker = root / "pwned"
+
+      class Evil:
+        def __reduce__(self):
+          return (Path.touch, (marker,))
+
+      for payload in (pickle.dumps(Evil()), gzip.compress(pickle.dumps(Evil())), gzip.compress(b'{"not": "an extract"}'),
+                      b"", gzip.compress(b"[[1.0, \"model\", true]]")):
+        f.write_bytes(payload)
+        assert extract_cached(seg, cache) == extract(seg) and not marker.exists()
+        assert json.loads(gzip.decompress(f.read_bytes())) == extract(seg)  # rewritten
+
+  def test_concurrent_misses_do_not_collide(self):
+    # replay.py:90 -- two replays of one segment, both missing before either renames
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      prefix = self.write(root, "00000001--abcdef0123", [_segment(logs.stock_schema(), "1.0", 10, -0.08)])
+      seg = segment_logs(prefix)[0]
+      cache = root / "cache"
+      real = replay.extract
+      both = threading.Barrier(2)
+
+      def slow(path):
+        recs = real(path)
+        both.wait(5)
+        return recs
+
+      results, errors = [], []
+
+      def go():
+        try:
+          results.append(extract_cached(seg, cache))
+        except Exception as e:
+          errors.append(e)
+
+      with mock.patch.object(replay, "extract", side_effect=slow):
+        threads = [threading.Thread(target=go) for _ in range(2)]
+        for t in threads:
+          t.start()
+        for t in threads:
+          t.join(30)
+      assert errors == [] and len(results) == 2 and results[0] == results[1] == real(seg)
+      assert len(list(cache.glob("*.json.gz"))) == 1 and list(cache.glob("*.tmp")) == []
+
+  def run_main(self, argv: list[str]) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+      out = Path(tmp) / "out.json"
+      with redirect_stdout(StringIO()):
+        replay.main(argv + ["--jobs", "2", "--json", str(out)])
+      return json.loads(out.read_text())
+
+  def test_two_selections_of_one_route_stay_two_inputs(self):
+    # replay.py:256 -- drive:0-1 and drive:2-3 were both replayed as 2-3
+    with tempfile.TemporaryDirectory() as tmp:
+      schema = logs.stock_schema()
+      segs = [_segment(schema, "1.0", 30, o, t0=60.0 * n) for n, o in enumerate((-0.08, -0.08, -0.02, -0.02))]
+      prefix = self.write(Path(tmp), "00000001--abcdef0123", segs)
+      out = self.run_main([prefix + ":0-1", prefix + ":2-3", "--chain"])
+    a, b = out["routes"]
+    assert a["route"].endswith(":0-1") and b["route"].endswith(":2-3")
+    assert isclose(a["estimate_cm"], -8.0, 0.01) and isclose(b["estimate_cm"], -2.0, 0.01)
+    assert out["chain"][1]["runs"] == a["runs"] + b["runs"] == 4
+
+  def test_chain_carries_one_learner_across_routes(self):
+    # replay.py:264 -- the CLI --chain path over two distinct routes
+    with tempfile.TemporaryDirectory() as tmp:
+      schema = logs.stock_schema()
+      r1 = self.write(Path(tmp) / "a", "00000001--abcdef0123", [_segment(schema, "1.0", 30, -0.08)])
+      r2 = self.write(Path(tmp) / "b", "00000002--abcdef0123", [_segment(schema, "1.0", 30, -0.04)])
+      out = self.run_main([r1, r2, "--chain"])
+    (s1, s2), (c1, c2) = out["routes"], out["chain"]
+    assert c1["n_windows"] == s1["n_windows"] > 0 and c1["estimate_cm"] == s1["estimate_cm"]
+    assert c2["n_windows"] == s1["n_windows"] + s2["n_windows"] and c2["runs"] == s1["runs"] + s2["runs"]
+    assert -8.0 < c2["estimate_cm"] < -4.0 and isclose(s2["estimate_cm"], -4.0, 0.01)
+    assert c2["trace"][0][3] == s1["n_windows"] + 1  # the second route's first window adds to the first route's
+
+  def test_invalid_inputs_are_absent_as_in_the_daemon(self):
+    for which in ("carState", "carControl", "modelV2", "extrinsicsCalibration", "can"):
+      with self.subTest(which=which), tempfile.TemporaryDirectory() as tmp:
+        prefix = self.write(Path(tmp), "00000001--abcdef0123",
+                            [_segment(logs.stock_schema(), "1.0", 30, -0.08, invalid=(which,))])
+        s = summary(replay_records("r", [extract(p) for p in segment_logs(prefix)]))
+        assert s["eligible_frames"] == 0 and s["n_windows"] == 0, s["reasons"]

@@ -34,4 +34,4 @@ openpilot/common/params_keys.h   # lever-only lane change: LaneChangeNeedTorque 
 openpilot/cereal/custom.capnp   # lane-centre shadow estimator: CustomReserved3 renamed LaneCenterShadow (id kept), the log message of oniq/lanecenter
 openpilot/cereal/log.capnp   # lane-centre shadow estimator: Event customReserved3 @110 -> laneCenterShadow (type and ordinal of the reserved slot; 0-2 avoided, old fork logs carry carrot types there)
 openpilot/cereal/services.py   # lane-centre shadow estimator: register laneCenterShadow (20 Hz, logged; qlog 1 Hz)
-openpilot/system/manager/process_config.py   # lane-centre shadow estimator: lanecenterd, only onroad and only with Params LaneCenterShadow (opt-in); publishes a log, nothing reads it to steer
+openpilot/system/manager/process_config.py   # lane-centre shadow estimator: lanecenterd, only onroad and only with Params LaneCenterShadow (opt-in); publishes a log, nothing reads it to steer; an OptionalProcess (oniq/lanecenter/process.py): never reported as required, so its exit cannot raise processNotRunning, and restarted after a death
