@@ -254,6 +254,24 @@ class TestReviewR2Replay(OpenpilotTestCase):
           f.write_bytes(gzip.compress(json.dumps(recs).encode()))
           self.check_rebuilt(seg, cache, f, fresh)
 
+  def test_numbers_that_do_not_fit_a_float_are_rebuilt(self):
+    # replay.py:100 (review r3) -- carState vEgo 10**309 with carControl invalid: float() would overflow in build_frame
+    with tempfile.TemporaryDirectory() as tmp:
+      seg, cache, f, fresh = self.cached(Path(tmp))
+      recs = json.loads(gzip.decompress(f.read_bytes()))
+      for r in recs:
+        if r[1] == "cs":
+          r[3]["vEgo"] = 10**309
+        elif r[1] == "cc":
+          r[2] = False
+      f.write_bytes(gzip.compress(json.dumps(recs).encode()))
+      self.check_rebuilt(seg, cache, f, fresh)
+      for key, value in (("laneLineProbs", [10**309]), ("laneLineStds", [1])):
+        recs = json.loads(gzip.decompress(f.read_bytes()))
+        next(r for r in recs if r[1] == "model")[3][key] = value
+        f.write_bytes(gzip.compress(json.dumps(recs).encode()))
+        self.check_rebuilt(seg, cache, f, fresh)
+
   def test_corrupt_deflate_is_rebuilt(self):
     # the reviewer's case: a standard gzip header, byte 10 low three bits set to 111 (a reserved DEFLATE block type)
     with tempfile.TemporaryDirectory() as tmp:

@@ -431,8 +431,11 @@ class TestReviewR1Persistence(OpenpilotTestCase):
     d = self.learned(Params())
     path.chmod(0o500)
     try:
-      assert not d.saver.flush(d.core.generation, d.record(), 5.0)
-      assert d.saver.saved < d.core.generation and d.saver.idle()
+      assert not d.saver.flush(d.core.generation, d.record(), 0.5)
+      deadline = time.monotonic() + 5
+      while not d.saver.idle() and time.monotonic() < deadline:  # the last retry may still be in flight
+        time.sleep(0.01)
+      assert d.saver.saved < d.core.generation and d.saver.idle() and d.saver.failures > 1
     finally:
       path.chmod(mode)
     assert d.saver.flush(d.core.generation, d.record(), 5.0) and d.saver.saved == d.core.generation
@@ -594,9 +597,15 @@ class TestReviewR2(OpenpilotTestCase):
       feed(d, 10 + i * DT, i)
     i += 1
     feed(d, 10 + i * DT, i, blinker=True, invalid=("carState",))
-    i += 1
-    feed(d, 10 + i * DT, i)
-    assert str(d.pm.sent[-1].laneCenterShadow.reason) == "steering"
+    reasons = []
+    for _ in range(int(3.0 / DT) - 2):
+      i += 1
+      feed(d, 10 + i * DT, i)
+      reasons.append(str(d.pm.sent[-1].laneCenterShadow.reason))
+    # 1 s of steering hold, then the 3 s signal hold runs out (review r3: test_daemon.py:599)
+    hold = int(1.0 / DT)
+    assert set(reasons[:hold - 1]) == {"steering"} and set(reasons[hold + 1:]) == {"signal"}, reasons
+    assert d.core.windows.model == []
 
   def test_periodic_save_reaches_storage_while_running(self):
     # lanecenterd.py:165 -- a periodic save must happen during the drive, not only at stop
@@ -679,3 +688,61 @@ class TestReviewR2Process(OpenpilotTestCase):
     ensure_running([p], False, params, None)  # going offroad stops it without raising
     with mock.patch.object(mp.ManagerProcess, "stop", side_effect=ProcessLookupError("gone")):
       assert p.stop() is None  # a failing stop is logged, not raised into the manager
+
+
+class FailOnceParams:
+  """Real Params; the first put waits for `release`, then fails without persisting (as a full volume would)."""
+
+  def __init__(self):
+    self.p, self.release, self.started = Params(), threading.Event(), threading.Event()
+    self.puts = 0
+
+  def put(self, key, value, block=False):
+    self.puts += 1
+    if self.puts == 1:
+      self.started.set()
+      assert self.release.wait(10)
+      return  # dropped, like Params.put on a full volume
+    self.p.put(key, value, block=True)
+
+  def get(self, key):
+    return self.p.get(key)
+
+
+class TestReviewR3(OpenpilotTestCase):
+  def test_stop_retries_an_in_flight_reset_write_that_fails(self):
+    # lanecenterd.py:67 -- the immediate reset write is in flight at stop and fails once
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    for i in range(400):
+      feed(d, 10 + i * DT, i)
+    d.stop()
+    assert Params().get(lanecenterd.PARAM_STATE)["n"] > 0
+    params = d.saver.params = FailOnceParams()
+    feed(d, 10 + 400 * DT, 400, cal=CAL_RECALIBRATING)
+    assert params.started.wait(5)  # the reset write is blocked on disk
+    threading.Timer(0.3, params.release.set).start()
+    t = time.monotonic()
+    d.stop()
+    assert time.monotonic() - t < 5.0 and params.puts >= 2 and d.saver.saved == d.core.generation
+    stored = Params().get(lanecenterd.PARAM_STATE)
+    assert stored["resets"] == 1 and stored["n"] == 0
+    assert lanecenterd.load(Params()).resets == 1
+
+  def test_flush_gives_up_at_its_deadline_on_a_volume_that_never_recovers(self):
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    for i in range(400):
+      feed(d, 10 + i * DT, i)
+
+    class Refusing:
+      puts = 0
+
+      def put(self, key, value, block=False):
+        Refusing.puts += 1
+
+      def get(self, key):
+        return None
+
+    d.saver.params = Refusing()
+    t = time.monotonic()
+    assert not d.saver.flush(d.core.generation, d.record(), 0.5)
+    assert 0.4 < time.monotonic() - t < 2.0 and 1 < Refusing.puts < 100  # retried, but not in a hot loop

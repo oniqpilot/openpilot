@@ -84,7 +84,9 @@ def extract(path: Path) -> list[list]:
   return out
 
 
-# The shape of each kind's payload, as extract() writes it: a dict has exactly these keys, [x] is a list of x.
+# The shape of each kind's payload, as extract() writes it: a dict has exactly these keys, [x] is a list of x, and a
+# number is a JSON float (extract() writes every one through float(), so an integer there, which may not even fit a
+# float, is not ours).
 _NUM, _ARR = "num", ["num"]
 PAYLOAD = {
   "model": {"laneLines": [{"x": _ARR, "y": _ARR}], "laneLineProbs": _ARR, "laneLineStds": _ARR,
@@ -97,7 +99,7 @@ PAYLOAD = {
 
 def _fits(v, shape) -> bool:
   if shape == _NUM:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, float)
   if shape is int:
     return isinstance(v, int) and not isinstance(v, bool)
   if shape is bool:

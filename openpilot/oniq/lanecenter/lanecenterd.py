@@ -27,6 +27,7 @@ from openpilot.oniq.lanecenter.oem import OemDecoder
 PARAM_ON = "LaneCenterShadow"
 PARAM_STATE = "LaneCenterShadowState"
 SAVE_EVERY_S = 60.0
+FLUSH_RETRY_S = 0.05    # pause between final-save attempts on a failing volume
 FLUSH_TIMEOUT_S = 4.5   # the last save as the process stops; the manager's blocking stop sends SIGKILL after 5 s
 NS = 1e-9
 INPUTS = ("carState", "carControl", "extrinsicsCalibration")
@@ -60,6 +61,7 @@ class Saver:
     self._writing: int | None = None  # generation being written
     self.attempts = 0
     self.failures = 0
+    self._last_failed = False
     threading.Thread(target=self._loop, name="lanecenterd-saver", daemon=True).start()
 
   def request(self, generation: int, record: dict) -> None:
@@ -75,15 +77,23 @@ class Saver:
       return self._pending is None and self._writing is None
 
   def flush(self, generation: int, record: dict, timeout: float) -> bool:
-    """Write this snapshot after anything already queued; True once it is on disk."""
-    self.request(generation, record)
+    """Write this snapshot after anything already queued, and keep writing it until it reads back or the deadline
+    passes; True once it is on disk. Whatever was in flight (this generation included) may have failed, so being
+    idle without it on disk means write again, not give up."""
     deadline = time.monotonic() + timeout
     with self._cv:
-      while self.saved < generation and (self._pending is not None or self._writing is not None):
+      while self.saved < generation:
         left = deadline - time.monotonic()
         if left <= 0:
           break
-        self._cv.wait(left)
+        if self._pending is None and self._writing is None:
+          if self.attempts > 0 and self._last_failed:
+            self._cv.wait(min(left, FLUSH_RETRY_S))  # a failing volume is retried, not spun on
+            if self.saved >= generation or self._pending is not None or self._writing is not None:
+              continue
+          self._pending = (generation, record)
+          self._cv.notify_all()
+        self._cv.wait(max(min(deadline - time.monotonic(), 0.5), 0.0))
       return self.saved >= generation
 
   def _write(self, record: dict) -> bool:
@@ -108,6 +118,7 @@ class Saver:
       ok = self._write(record)
       with self._cv:
         self._writing = None
+        self._last_failed = not ok
         if ok:
           self.saved = max(self.saved, generation)
         else:
