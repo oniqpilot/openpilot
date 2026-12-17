@@ -226,6 +226,24 @@ class TestReplay(unittest.TestCase):
         st = r.run(safety_param=1033)  # 1037 without LONG: the stock-longitudinal angle mode
         self.assertGreater(st['b1']['camera_0x1a0_FORWARDED'], 0)
 
+  def test_refused_frames_keep_the_last_mode_but_count_stale_and_never_stall(self):
+    # the panda exits (CANCEL) while the logged openpilot stays engaged: our frames are refused from then on. The ESC's last
+    # frame from us was mode 1, so "ours" stays engaged, counted apart as stale, and no stall is started on refused frames
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    r.step(200)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 4
+    r.step(5)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    r.step(800)
+    st = r.run(stall=True)
+    self.assertGreater(st['b2']['REFUSED'], 300)
+    self.assertAlmostEqual(st['seconds']['ours_engaged_stale'], 8.0, delta=0.2)
+    self.assertEqual(st['b4'], [])
+
   def test_camera_model_starts_from_the_first_camera_frame(self):
     # review r1 :384: after the panda starts, batches without the camera's 0x1A0, then the camera engaged with MAIN on and
     # no driver button: the model must start engaged (camera on, ours off), not from the defaults (off)

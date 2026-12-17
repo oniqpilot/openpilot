@@ -57,6 +57,7 @@ TOLERATED_S = 2.76                     # longest "ours active, camera off" 12.16
 STALL_FRAMES = (1, 3, 10, 50)          # our 0x1A0 frames (50 Hz) a card stall drops
 ENGAGED = (1, 2)                       # SCC ACCMode: 1 active, 2 override (gas)
 DISTINCT_CAP = 256                     # a signal with more distinct values is compared by range
+STALE_S = 0.1                          # our last accepted 0x1A0 older than this: the ESC is getting none from us
 GAP_S = 0.5                            # log time without samples that ends a run (cut segment, missing data)
 
 
@@ -313,7 +314,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   cam_last: dict = {}  # also: no camera SCC frame seen yet -> the camera's state is unknown and nothing camera-based is counted
   fork_cc = None
   last_tick = None
-  ours_mode, ours_counter = 0, None
+  ours_mode, ours_counter, ours_accepted_t = 0, None, None
   brake_prev = False
   pending_brake = None    # B5: a brake edge waiting for our next 0x1A0
   stall_left, stall_plan, stall_cur, backlog = 0, list(STALL_FRAMES) if stall else [], None, []
@@ -461,6 +462,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
         prev_mode, ours_mode = ours_mode, esc_mode(ours_mode, int(sigs['ACCMode']), ok)
+        if ok:
+          ours_accepted_t = ts
         if ok and ours_mode not in ENGAGED:
           ours_off.add(sigs)
         if ok and ours_mode in ENGAGED:
@@ -486,7 +489,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           st['b4'].append(stall_cur)
           stall_cur = None
           engaged_since = ts  # the next stall waits for another 5 s engaged, also within one long engagement
-        elif (stall_plan and ours_mode in ENGAGED and engaged_since is not None and ts - engaged_since > 5 and
+        elif (stall_plan and ok and ours_mode in ENGAGED and engaged_since is not None and ts - engaged_since > 5 and
               not CS.brakePressed and not CS.gasPressed):
           n = stall_plan.pop(0)
           stall_left = 2 * n  # 100 Hz steps: our 0x1A0 goes out every second one
@@ -506,6 +509,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       prev_ts = ts
       st['seconds']['1216_sent_engaged'] += dt * (sent_mode in ENGAGED)
       st['seconds']['ours_accepted_engaged'] += dt * ours_active
+      # of that, the ESC's last frame from us is older than 0.1 s (ours refused since): engaged only as last received
+      st['seconds']['ours_engaged_stale'] += dt * (ours_active and ours_accepted_t is not None and ts - ours_accepted_t > STALE_S)
       st['seconds']['both'] += dt * (sent_mode in ENGAGED and ours_active)
       st['seconds']['1216_only'] += dt * (sent_mode in ENGAGED and not ours_active)
       st['seconds']['ours_only'] += dt * (ours_active and sent_mode not in ENGAGED)
