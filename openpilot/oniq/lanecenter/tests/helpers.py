@@ -31,7 +31,7 @@ def frame(t: float, offset: float = 0.0, oem_offset: float | None = None, oem: d
   left, right = lanes(offset, kw.pop("width", WIDTH))
   f = E.Frame(t=t, line_x=LINE_X, left_y=left, right_y=right, left_prob=0.95, right_prob=0.95, left_std=0.1,
               right_std=0.1, model_curvature=0.0, lane_change=False, v_ego=20.0, steering_pressed=False, blinker=False,
-              lat_active=True, inputs_age=0.01, cal_status=E.CAL_CALIBRATED, cal_age=0.1, rpy=(0.0, 0.0, 0.0),
+              lat_active=True, inputs_age=0.01, cs_age=0.01, cc_age=0.01, cal_status=E.CAL_CALIBRATED, cal_age=0.1, rpy=(0.0, 0.0, 0.0),
               oem=oem_lanes(t - oem_age, offset if oem_offset is None else oem_offset, **(oem or {})))
   for k, v in kw.items():
     assert hasattr(f, k), k

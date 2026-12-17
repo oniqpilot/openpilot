@@ -84,15 +84,57 @@ def extract(path: Path) -> list[list]:
   return out
 
 
+# The shape of each kind's payload, as extract() writes it: a dict has exactly these keys, [x] is a list of x.
+_NUM, _ARR = "num", ["num"]
+PAYLOAD = {
+  "model": {"laneLines": [{"x": _ARR, "y": _ARR}], "laneLineProbs": _ARR, "laneLineStds": _ARR,
+            "action": {"desiredCurvature": _NUM}, "meta": {"laneChangeState": int}},
+  "cs": {"vEgo": _NUM, "steeringPressed": bool, "leftBlinker": bool, "rightBlinker": bool},
+  "cc": {"latActive": bool},
+  "cal": {"calStatus": int, "rpyCalib": _ARR},
+}
+
+
+def _fits(v, shape) -> bool:
+  if shape == _NUM:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+  if shape is int:
+    return isinstance(v, int) and not isinstance(v, bool)
+  if shape is bool:
+    return isinstance(v, bool)
+  if isinstance(shape, list):
+    return isinstance(v, list) and all(_fits(x, shape[0]) for x in v)
+  return isinstance(v, dict) and v.keys() == shape.keys() and all(_fits(v[k], shape[k]) for k in shape)
+
+
+def _can_ok(p) -> bool:
+  if not (isinstance(p, list) and len(p) == 2 and _fits(p[0], int) and isinstance(p[1], str)):
+    return False
+  try:
+    bytes.fromhex(p[1])
+  except ValueError:
+    return False
+  return True
+
+
 def _well_formed(recs) -> bool:
-  return isinstance(recs, list) and all(isinstance(r, list) and len(r) == 4 and isinstance(r[0], float) and
-                                        r[1] in KINDS and isinstance(r[2], bool) for r in recs)
+  """Every record is [t, kind, valid, payload] with the payload extract() writes for that kind."""
+  if not isinstance(recs, list):
+    return False
+  for r in recs:
+    if not (isinstance(r, list) and len(r) == 4 and isinstance(r[0], float) and r[1] in KINDS and isinstance(r[2], bool)):
+      return False
+    if not (_can_ok(r[3]) if r[1] == "can" else _fits(r[3], PAYLOAD[r[1]])):
+      return False
+  return True
 
 
 def extract_cached(path: Path, cache: Path | None) -> list[list]:
   """extract(), kept as gzipped JSON in `cache`. Reading a cache file runs no code (JSON, never pickle); a file that is
   unreadable or not an extract is a miss and is rewritten. Each writer uses its own temporary file, then an atomic
-  rename, so concurrent replays of one segment cannot trip over each other."""
+  rename, so concurrent replays of one segment cannot trip over each other. A hit must have exactly the record shape
+  extract() writes (_well_formed), so a hand-made or damaged entry is rebuilt from the log instead of reaching
+  build_frame."""
   if cache is None:
     return extract(path)
   st = path.stat()
@@ -102,7 +144,7 @@ def extract_cached(path: Path, cache: Path | None) -> list[list]:
     recs = json.loads(gzip.decompress(f.read_bytes()))
     if _well_formed(recs):
       return recs
-  except (OSError, ValueError, EOFError):
+  except Exception:  # missing, unreadable, truncated, bad gzip or DEFLATE (zlib.error), bad JSON: all a miss
     pass
   recs = extract(path)
   cache.mkdir(parents=True, exist_ok=True)

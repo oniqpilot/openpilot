@@ -41,12 +41,16 @@ def build_frame(model, t_model: float, cs=None, t_cs: float | None = None, cc=No
             right_prob=float(right_prob), left_std=float(left_std), right_std=float(right_std),
             model_curvature=float(model.action.desiredCurvature),
             lane_change=enum_int(model.meta.laneChangeState) != OFF, oem=oem, model_valid=bool(model_valid))
-  if cs is not None and cc is not None and t_cs is not None and t_cc is not None:
+  # each input on its own: a blinker or driver torque in a usable carState counts whatever carControl says
+  if cs is not None and t_cs is not None:
     f.v_ego = float(cs.vEgo)
     f.steering_pressed = bool(cs.steeringPressed)
     f.blinker = bool(cs.leftBlinker or cs.rightBlinker)
+    f.cs_age = t_model - t_cs
+  if cc is not None and t_cc is not None:
     f.lat_active = bool(cc.latActive)
-    f.inputs_age = max(t_model - t_cs, t_model - t_cc)
+    f.cc_age = t_model - t_cc
+  f.inputs_age = max(f.cs_age, f.cc_age)
   if cal is not None and t_cal is not None:
     f.cal_status = enum_int(cal.calStatus)
     f.cal_age = t_model - t_cal

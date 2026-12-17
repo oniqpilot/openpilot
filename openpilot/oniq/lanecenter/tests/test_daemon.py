@@ -44,6 +44,8 @@ class FakeSM:
   def update(self):
     for k in self.updated:
       self.updated[k] = False
+    if not self.script:
+      raise KeyboardInterrupt  # never loop forever in a test: run() catches everything else
     step = self.script.pop(0)
     step(self)
 
@@ -56,7 +58,8 @@ class FakePM:
     self.sent.append(messaging.log_from_bytes(msg.to_bytes()))
 
 
-def drive_frame(sm: FakeSM, t: float, offset: float = -0.08, cal: int = CAL_CALIBRATED, invalid: tuple = ()) -> None:
+def drive_frame(sm: FakeSM, t: float, offset: float = -0.08, cal: int = CAL_CALIBRATED, invalid: tuple = (),
+                blinker: bool = False) -> None:
   m = messaging.new_message("modelV2").modelV2
   m.init("laneLines", 4)
   for k, y in enumerate((-5.4, -1.8 - offset, 1.8 - offset, 5.4)):
@@ -66,6 +69,7 @@ def drive_frame(sm: FakeSM, t: float, offset: float = -0.08, cal: int = CAL_CALI
   m.laneLineStds = [0.3, 0.1, 0.1, 0.3]
   cs = messaging.new_message("carState").carState
   cs.vEgo = 20.0
+  cs.leftBlinker = blinker
   cc = messaging.new_message("carControl").carControl
   cc.latActive = True
   c = messaging.new_message("extrinsicsCalibration").extrinsicsCalibration
@@ -398,11 +402,17 @@ class TestReviewR1Persistence(OpenpilotTestCase):
       frame(sm)
 
     def restore_and_stop(sm):
+      deadline = time.monotonic() + 5
+      while not holder["d"].saver.idle() and time.monotonic() < deadline:
+        time.sleep(0.01)
+      failed.append(holder["d"].saver.failures)
       path.chmod(mode)
       raise KeyboardInterrupt
 
+    failed: list = []
+    holder: dict = {}
     sm = FakeSM([frame] * 200 + [readonly] + [frame] * 200 + [restore_and_stop])
-    d = lanecenterd.Daemon(sm, None, FakePM(), Params())
+    d = holder["d"] = lanecenterd.Daemon(sm, None, FakePM(), Params())
     try:
       with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
            mock.patch.object(lanecenterd, "SAVE_EVERY_S", 0.0):
@@ -410,6 +420,7 @@ class TestReviewR1Persistence(OpenpilotTestCase):
           d.run()
     finally:
       path.chmod(mode)
+    assert failed and failed[0] > 0  # a periodic save was attempted and failed while the volume refused it
     assert d.core.learner.n > 0 and d.saver.saved == d.core.generation
     stored = Params().get(lanecenterd.PARAM_STATE)
     assert stored is not None and stored["n"] == d.core.learner.n
@@ -505,3 +516,166 @@ class TestReviewR1Process(OpenpilotTestCase):
       assert p.proc is None and self.not_running([p]) == set()
     finally:
       p.stop()
+
+
+class DelayedParams:
+  """Real Params whose every put takes `delay` s before it reaches disk."""
+
+  def __init__(self, delay: float):
+    self.p, self.delay = Params(), delay
+
+  def put(self, key, value, block=False):
+    time.sleep(self.delay)
+    self.p.put(key, value, block=True)
+
+  def get(self, key):
+    return self.p.get(key)
+
+
+def feed(d, t: float, i: int, **kw) -> None:
+  drive_frame(d.sm, t, **kw)
+  with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, kw.get("offset", -0.08), i)):
+    d.tick()
+
+
+class TestReviewR2(OpenpilotTestCase):
+  """Review r2 repros (.work/reviews/feature-lane-center-shadow-r2.md)."""
+
+  def test_calibration_reset_survives_a_slow_disk_at_stop(self):
+    # lanecenterd.py:172 -- learned estimate on disk, calibration reset, every write takes 4 s
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    for i in range(400):
+      feed(d, 10 + i * DT, i)
+    d.stop()
+    assert Params().get(lanecenterd.PARAM_STATE)["n"] > 0
+    d.saver.params = DelayedParams(4.0)
+    feed(d, 10 + 400 * DT, 400, cal=CAL_RECALIBRATING)
+    assert d.core.learner.resets == 1
+    t = time.monotonic()
+    d.stop()
+    assert time.monotonic() - t < 5.0  # inside the manager's grace before SIGKILL
+    stored = Params().get(lanecenterd.PARAM_STATE)
+    assert stored["resets"] == 1 and stored["n"] == 0
+    assert lanecenterd.load(Params()).resets == 1
+
+  def test_a_reset_is_saved_at_once_not_at_the_next_period(self):
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    for i in range(400):
+      feed(d, 10 + i * DT, i)
+    d.stop()
+    feed(d, 10 + 400 * DT, 400, cal=CAL_RECALIBRATING)  # well inside SAVE_EVERY_S of the last save
+    deadline = time.monotonic() + 5
+    while (Params().get(lanecenterd.PARAM_STATE) or {}).get("resets") != 1 and time.monotonic() < deadline:
+      time.sleep(0.01)
+    assert Params().get(lanecenterd.PARAM_STATE)["resets"] == 1
+
+  def test_blinker_from_valid_carstate_counts_when_carcontrol_is_invalid(self):
+    # messages.py:44 -- warmed-up straight, blinker on one frame whose carState is valid and carControl invalid
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    i = 0
+    for i in range(300):
+      feed(d, 10 + i * DT, i)
+    assert d.core.windows.run_frames > 40
+    i += 1
+    feed(d, 10 + i * DT, i, blinker=True, invalid=("carControl",))
+    n = d.core.learner.n
+    reasons = []
+    for _ in range(int(3.0 / DT) - 2):
+      i += 1
+      feed(d, 10 + i * DT, i)
+      reasons.append(str(d.pm.sent[-1].laneCenterShadow.reason))
+    assert set(reasons) == {"signal"} and d.core.learner.n == n and d.core.windows.model == []
+
+  def test_blinker_while_carstate_is_unknown_is_assumed(self):
+    # an invalid carState may have carried a blinker: the holds start over, as after a gap
+    d = lanecenterd.Daemon(FakeSM(), None, FakePM(), Params())
+    i = 0
+    for i in range(300):
+      feed(d, 10 + i * DT, i)
+    i += 1
+    feed(d, 10 + i * DT, i, blinker=True, invalid=("carState",))
+    i += 1
+    feed(d, 10 + i * DT, i)
+    assert str(d.pm.sent[-1].laneCenterShadow.reason) == "steering"
+
+  def test_periodic_save_reaches_storage_while_running(self):
+    # lanecenterd.py:165 -- a periodic save must happen during the drive, not only at stop
+    seen = []
+    t = [10.0]
+    counter = iter(range(10**6))
+    holder = {}
+
+    def frame(sm):
+      t[0] += DT
+      drive_frame(sm, t[0])
+
+    def check(sm):
+      deadline = time.monotonic() + 5
+      while not holder["d"].saver.idle() and time.monotonic() < deadline:
+        time.sleep(0.01)
+      seen.append(Params().get(lanecenterd.PARAM_STATE))
+      raise KeyboardInterrupt
+
+    sm = FakeSM([frame] * 400 + [check])
+    d = holder["d"] = lanecenterd.Daemon(sm, None, FakePM(), Params())
+    with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
+         mock.patch.object(lanecenterd, "SAVE_EVERY_S", 0.0), mock.patch.object(lanecenterd.Daemon, "stop") as stop:
+      with self.assertRaises(KeyboardInterrupt):
+        d.run()
+    assert stop.called and d.core.learner.n > 0
+    assert seen[0] is not None and seen[0]["n"] > 0  # on disk while running, before any stop
+
+
+class TestReviewR2Process(OpenpilotTestCase):
+  """process.py:36 -- a failed respawn must not raise into the manager loop (it would end manager_thread, and
+  manager_cleanup would stop every driving process)."""
+
+  def test_failed_respawn_never_raises_and_is_retried(self):
+    import errno
+    from openpilot.oniq.lanecenter.process import OptionalProcess
+    from openpilot.system.manager import process as mp
+    from openpilot.system.manager.process import ensure_running
+    from openpilot.system.manager.process_config import managed_processes
+    p = managed_processes["lanecenterd"]
+    params = Params()
+    params.put_bool(lanecenterd.PARAM_ON, True, block=True)
+    try:
+      with mock.patch.object(OptionalProcess, "RESTART_AFTER_S", 0.3):
+        ensure_running([p], True, params, None)
+        deadline = time.monotonic() + 10
+        while not p.proc.is_alive() and time.monotonic() < deadline:
+          time.sleep(0.01)
+        os.kill(p.proc.pid, signal.SIGKILL)
+        p.proc.join(10)
+        ensure_running([p], True, params, None)  # notices the death
+        time.sleep(0.4)  # the restart delay expires
+        with mock.patch.object(mp.Process, "start", side_effect=OSError(errno.EAGAIN, "Resource temporarily unavailable")) as start:
+          ensure_running([p], True, params, None)  # the respawn fails: must not raise
+          assert start.called and p.proc is None
+          assert TestReviewR1Process.not_running([p]) == set()
+          ensure_running([p], True, params, None)  # inside the retry delay: no new attempt
+          assert start.call_count == 1
+          p.stop()  # stopping a never-started child does not raise either
+        time.sleep(0.4)
+        ensure_running([p], True, params, None)  # fork works again: it comes back
+        deadline = time.monotonic() + 10
+        while not (p.proc is not None and p.proc.is_alive()) and time.monotonic() < deadline:
+          time.sleep(0.01)
+        assert p.proc is not None and p.proc.is_alive()
+    finally:
+      p.stop()
+
+  def test_failed_first_start_never_raises(self):
+    from openpilot.oniq.lanecenter.process import OptionalProcess
+    from openpilot.system.manager import process as mp
+    from openpilot.system.manager.process import ensure_running
+    from openpilot.system.manager.process_config import lane_center_shadow
+    p = OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow)
+    params = Params()
+    params.put_bool(lanecenterd.PARAM_ON, True, block=True)
+    with mock.patch.object(mp.Process, "start", side_effect=OSError("fork")):
+      ensure_running([p], True, params, None)
+    assert p.proc is None and TestReviewR1Process.not_running([p]) == set()
+    ensure_running([p], False, params, None)  # going offroad stops it without raising
+    with mock.patch.object(mp.ManagerProcess, "stop", side_effect=ProcessLookupError("gone")):
+      assert p.stop() is None  # a failing stop is logged, not raised into the manager

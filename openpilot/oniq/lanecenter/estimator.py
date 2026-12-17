@@ -97,6 +97,8 @@ class Frame:
   blinker: bool = False
   lat_active: bool = False
   inputs_age: float = math.inf  # s, the older of carState and carControl
+  cs_age: float = math.inf     # s, carState alone (inf when absent or marked invalid)
+  cc_age: float = math.inf
   cal_status: int | None = None
   cal_age: float = math.inf
   rpy: tuple[float, float, float] | None = None
@@ -136,10 +138,12 @@ class Gate:
     self.last_t = f.t
     gap = not (0.0 < dt < GAP_S)
     # After a gap, the first frame or an invalid model frame, nothing shows that a signal or a driver's hand did not
-    # happen meanwhile, and the lane-centre history is broken.
+    # happen meanwhile, and the lane-centre history is broken. Without a fresh carState the blinker and the driver's
+    # torque are unknown, so the holds start over too.
     broken = gap or not f.model_valid
-    self.since_signal = 0.0 if (broken or f.blinker or f.lane_change) else self.since_signal + dt
-    self.since_steer = 0.0 if (broken or f.steering_pressed) else self.since_steer + dt
+    no_cs = not (f.cs_age <= INPUT_FRESH_S)
+    self.since_signal = 0.0 if (broken or no_cs or f.blinker or f.lane_change) else self.since_signal + dt
+    self.since_steer = 0.0 if (broken or no_cs or f.steering_pressed) else self.since_steer + dt
     if broken or not math.isfinite(offset):
       self.centers = []
     if f.model_valid and math.isfinite(offset):

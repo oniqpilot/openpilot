@@ -27,7 +27,7 @@ from openpilot.oniq.lanecenter.oem import OemDecoder
 PARAM_ON = "LaneCenterShadow"
 PARAM_STATE = "LaneCenterShadowState"
 SAVE_EVERY_S = 60.0
-FLUSH_TIMEOUT_S = 3.0   # the last save as the process stops; the manager sends SIGKILL 5 s after SIGINT
+FLUSH_TIMEOUT_S = 4.5   # the last save as the process stops; the manager's blocking stop sends SIGKILL after 5 s
 NS = 1e-9
 INPUTS = ("carState", "carControl", "extrinsicsCalibration")
 
@@ -57,25 +57,29 @@ class Saver:
     self.saved = saved
     self._cv = threading.Condition()
     self._pending: tuple[int, dict] | None = None
-    self._writing = False
+    self._writing: int | None = None  # generation being written
+    self.attempts = 0
+    self.failures = 0
     threading.Thread(target=self._loop, name="lanecenterd-saver", daemon=True).start()
 
   def request(self, generation: int, record: dict) -> None:
     with self._cv:
+      if generation <= self.saved or generation == self._writing:
+        return  # already on disk, or being written
       if self._pending is None or generation >= self._pending[0]:
         self._pending = (generation, record)
       self._cv.notify_all()
 
   def idle(self) -> bool:
     with self._cv:
-      return self._pending is None and not self._writing
+      return self._pending is None and self._writing is None
 
   def flush(self, generation: int, record: dict, timeout: float) -> bool:
     """Write this snapshot after anything already queued; True once it is on disk."""
     self.request(generation, record)
     deadline = time.monotonic() + timeout
     with self._cv:
-      while self.saved < generation and (self._pending is not None or self._writing):
+      while self.saved < generation and (self._pending is not None or self._writing is not None):
         left = deadline - time.monotonic()
         if left <= 0:
           break
@@ -99,12 +103,15 @@ class Saver:
           self._cv.wait()
         generation, record = self._pending
         self._pending = None
-        self._writing = True
+        self._writing = generation
+        self.attempts += 1
       ok = self._write(record)
       with self._cv:
-        self._writing = False
+        self._writing = None
         if ok:
           self.saved = max(self.saved, generation)
+        else:
+          self.failures += 1
         self._cv.notify_all()
 
 
@@ -115,6 +122,7 @@ class Daemon:
     self.saver = Saver(params)
     self.decoder = OemDecoder()
     self.last_save = time.monotonic()
+    self.saved_resets = self.core.learner.resets
     self.errors = 0
 
   def record(self) -> dict:
@@ -159,8 +167,11 @@ class Daemon:
       self.pm.send(SERVICE, msg)
     except Exception:
       cloudlog.exception("lanecenterd: publish failed")
-    if self.core.generation > self.saver.saved and time.monotonic() - self.last_save > SAVE_EVERY_S:
+    # a calibration reset is saved at once: the stored estimate it wipes must not outlive it
+    reset = self.core.learner.resets != self.saved_resets
+    if self.core.generation > self.saver.saved and (reset or time.monotonic() - self.last_save > SAVE_EVERY_S):
       self.last_save = time.monotonic()
+      self.saved_resets = self.core.learner.resets
       try:
         self.saver.request(self.core.generation, self.record())
       except Exception:

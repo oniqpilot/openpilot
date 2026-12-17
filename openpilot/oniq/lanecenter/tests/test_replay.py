@@ -207,3 +207,62 @@ class TestReviewR1Replay(OpenpilotTestCase):
                             [_segment(logs.stock_schema(), "1.0", 30, -0.08, invalid=(which,))])
         s = summary(replay_records("r", [extract(p) for p in segment_logs(prefix)]))
         assert s["eligible_frames"] == 0 and s["n_windows"] == 0, s["reasons"]
+
+
+class TestReviewR2Replay(OpenpilotTestCase):
+  """replay.py:88 and :105 -- a damaged or hand-made cache entry is a miss: rebuilt from the log, never a crash."""
+  write = TestReplay.write
+
+  def cached(self, root: Path):
+    prefix = self.write(root, "00000001--abcdef0123", [_segment(logs.stock_schema(), "1.0", 10, -0.08)])
+    seg = segment_logs(prefix)[0]
+    cache = root / "cache"
+    fresh = extract_cached(seg, cache)
+    (f,) = cache.glob("*.json.gz")
+    return seg, cache, f, fresh
+
+  def check_rebuilt(self, seg, cache, f, fresh):
+    recs = extract_cached(seg, cache)
+    assert recs == fresh
+    summary(replay_records("r", [recs]))  # and it replays
+    assert json.loads(gzip.decompress(f.read_bytes())) == fresh
+
+  def test_malformed_payloads_are_rebuilt(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      seg, cache, f, fresh = self.cached(Path(tmp))
+      model = next(r for r in fresh if r[1] == "model")[3]
+      bad = [
+        [[1.0, "model", True, None]],  # the reviewer's entry
+        [[1.0, "model", True, {**model, "laneLines": None}]],
+        [[1.0, "model", True, {**model, "laneLines": [{"x": [0.0], "y": ["a"]}]}]],
+        [[1.0, "model", True, {**model, "action": {}}]],
+        [[1.0, "model", True, {k: v for k, v in model.items() if k != "meta"}]],
+        [[1.0, "cs", True, {"vEgo": "fast", "steeringPressed": False, "leftBlinker": False, "rightBlinker": False}]],
+        [[1.0, "cs", True, {"vEgo": 1.0}]],
+        [[1.0, "cc", True, {"latActive": 1}]],
+        [[1.0, "cal", True, {"calStatus": True, "rpyCalib": [0.0, 0.0, 0.0]}]],
+        [[1.0, "cal", True, {"calStatus": 1, "rpyCalib": [0.0, None, 0.0]}]],
+        [[1.0, "can", True, [0, "zz"]]],
+        [[1.0, "can", True, [0]]],
+        [[1.0, "can", True, ["0", "00"]]],
+        [[1.0, "can", "yes", [0, "00"]]],
+        [[True, "cc", True, {"latActive": True}]],
+        {"not": "a list"},
+      ]
+      for recs in bad:
+        with self.subTest(recs=str(recs)[:60]):
+          f.write_bytes(gzip.compress(json.dumps(recs).encode()))
+          self.check_rebuilt(seg, cache, f, fresh)
+
+  def test_corrupt_deflate_is_rebuilt(self):
+    # the reviewer's case: a standard gzip header, byte 10 low three bits set to 111 (a reserved DEFLATE block type)
+    with tempfile.TemporaryDirectory() as tmp:
+      seg, cache, f, fresh = self.cached(Path(tmp))
+      data = bytearray(f.read_bytes())
+      assert data[:3] == b"\x1f\x8b\x08" and data[3] == 0  # no optional header fields: byte 10 starts the DEFLATE data
+      data[10] |= 0b111
+      f.write_bytes(bytes(data))
+      self.check_rebuilt(seg, cache, f, fresh)
+      for damage in (lambda d: d[:len(d) // 2], lambda d: d[:-4] + b"\0\0\0\0", lambda d: d[:12]):
+        f.write_bytes(damage(f.read_bytes()))
+        self.check_rebuilt(seg, cache, f, fresh)
