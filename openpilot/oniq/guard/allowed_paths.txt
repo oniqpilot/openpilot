@@ -25,6 +25,7 @@ openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py   # 0.2 Korean: wrap "dism
 openpilot/selfdrive/ui/mici/widgets/qr.py   # 0.2 Korean: wrap "QR Code Error" in tr()
 openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # 0.2 Korean: wrap the driving view's offroad notice in tr()
 openpilot/selfdrive/ui/mici/onroad/oniq_hud.py   # Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only behind OniqHudExtras (default off); oniq/tests/test_oniq_hud.py
+openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py   # stock-navi items (limit sign, next turn, camera / bump / school zone, curve) from oniqNavi, display only behind OniqHudExtras; oniq/tests/test_oniq_navi_hud.py
 openpilot/selfdrive/ui/mici/onroad/navigation.py   # 0.2 Korean: wrap the navigation panel's status and ETA text in tr()
 openpilot/selfdrive/ui/mici/onroad/alert_renderer.py   # 0.2 Korean: translate an alert's text as it is drawn (selfdrived stays English)
 openpilot/system/hardware/hardwared.py   # go onroad unregistered: drop the registered_device startup condition (registration stays blocked by policy, see oniq/tests/test_startup_gate.py)

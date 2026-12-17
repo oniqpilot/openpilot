@@ -1569,6 +1569,10 @@ msgstr "브랜치"
 msgid "cabin camera data"
 msgstr "실내 카메라 데이터"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "camera"
+msgstr "단속 카메라"
+
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
 #: openpilot/selfdrive/ui/mici/onroad/cabin_camera_dialog.py
@@ -1648,6 +1652,10 @@ msgid ""
 msgstr ""
 "거부하고\n"
 "제거"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "curve"
+msgstr "커브"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 #: openpilot/system/ui/widgets/network.py
@@ -1847,6 +1855,10 @@ msgid ""
 msgstr ""
 "조이스틱\n"
 "디버그 모드"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "km"
+msgstr "km"
 
 #: openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py
 #: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
@@ -2187,6 +2199,10 @@ msgstr ""
 "스캔해서 기기의\n"
 "prime 설정 열기"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "school zone"
+msgstr "어린이 보호구역"
+
 #: openpilot/selfdrive/ui/mici/widgets/dialog.py
 msgid "scroll for details"
 msgstr "밀어서 자세히 보기"
@@ -2241,6 +2257,10 @@ msgstr "밀어서 삭제"
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "software"
 msgstr "소프트웨어"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "speed bump"
+msgstr "과속 방지턱"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "ssh keys"

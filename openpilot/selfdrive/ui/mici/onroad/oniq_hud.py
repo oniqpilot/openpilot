@@ -15,6 +15,7 @@ from datetime import datetime
 import raylib_nb as rl
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -78,6 +79,8 @@ class OniqHudExtras(Widget):
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_display = gui_app.font(FontWeight.DISPLAY)
+    self._navi_hud = OniqNaviHud()
+    self._navi_sm = None
 
   @property
   def on(self) -> bool:
@@ -113,6 +116,20 @@ class OniqHudExtras(Widget):
     temps = ui_state.sm['deviceState'].cpuTempC
     if ui_state.started and len(temps):
       self._text_center(self._font_medium, f"{round(max(temps))}°", 17, cx, rect.y + rect.height - 30, TEXT_DIM)
+
+  def _navi(self):
+    """The oniqNavi message from its own SubMaster (ui_state does not subscribe to it); None while the service is not up."""
+    if self._navi_sm is None:
+      from cereal import messaging
+      self._navi_sm = messaging.SubMaster(["oniqNavi"])
+    self._navi_sm.update(0)
+    return self._navi_sm["oniqNavi"] if self._navi_sm.alive["oniqNavi"] else None
+
+  def render_navi(self, rect: rl.Rectangle) -> None:
+    """Stock-navi items over the camera; call inside the camera scissor."""
+    if not self.on or not ui_state.started:
+      return
+    self._navi_hud.render(rect, navi_view(self._navi()))
 
   def render_edges(self, rect: rl.Rectangle) -> None:
     """Blind-spot bars on the camera edges; call inside the camera scissor."""

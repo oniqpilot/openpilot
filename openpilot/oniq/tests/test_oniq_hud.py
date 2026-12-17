@@ -48,7 +48,7 @@ class TestOniqHud(OpenpilotTestCase):
 
   def test_off_draws_nothing_and_reads_no_message(self):
     src = (Path(BASEDIR) / "openpilot/selfdrive/ui/mici/onroad/oniq_hud.py").read_text()
-    for name in ("_render", "render_edges"):
+    for name in ("_render", "render_edges", "render_navi"):
       body = re.search(rf"  def {name}\(.*?\n(.*?)(?=\n  def |\Z)", src, re.S).group(1)
       code = [line.strip() for line in body.split("\n") if line.strip() and not line.strip().startswith(('"""', '#'))]
       self.assertTrue(code[0].startswith("if not self.on"), name)
