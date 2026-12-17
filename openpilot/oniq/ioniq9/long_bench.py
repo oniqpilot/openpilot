@@ -382,17 +382,18 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           sent_mode = int(sigs['ACCMode'])
           (sent_v if sent_mode in ENGAGED else sent_off).add(sigs)
         if s <= 2:
-          ca_frame = bool(lib.get_controls_allowed())
+          ca_frame, main_frame = bool(lib.get_controls_allowed()), bool(lib.get_acc_main_on())
           valid = lib.safety_rx_hook(libsafety_py.make_CANPacket(a, s, d))
-          # the camera MAIN gate (panda): which frame ended controls, and SET / RES releases it refused
+          # the camera MAIN gate (panda): which frame ended controls, and SET / RES releases it refused.
+          # camera_main_unknown: this frame found the camera's MAIN stale (MDPS frames or clock) or its check invalid
           if ca_frame and not lib.get_controls_allowed():
             cause = ('rx_invalid' if not valid else 'camera_main_off' if (s, a) == (2, SCC_CONTROL) else
-                     'camera_scc_stale' if (s, a) == (0, 0xEA) else 'other')
+                     'camera_main_unknown' if main_frame and not lib.get_acc_main_on() else 'other')
             st['gate'][f'exit_{cause}'] += 1
             if cause != 'other' and len(st['gate_examples']) < 60:
               st['gate_examples'].append({'seg': seg_i, 't': round((t - t0) / 1e9, 2), 'exit': cause, 'addr': hex(a),
                                           'sent_1216': sent_mode, 'camera': int(cam.get('ACCMode', -1))})
-          if (s, a) == (0, 0x1CF):
+          if valid and (s, a) == (0, 0x1CF):  # the panda reads only valid frames: a rejected one leaves its last button
             button = d[2] & 0x7
             if button_prev in (1, 2) and button != button_prev and button != 4:  # SET / RES released
               granted = bool(lib.get_controls_allowed())
@@ -485,7 +486,9 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         if not ok:
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
-          if sigs['ACCMode'] != 0 and sigs['aReqRaw'] == 0 and sigs['aReqValue'] == 0:  # the accel check alone would pass
+          # the accel check alone would pass, and only the ACCMode rule's own case refuses: no controls, no relay fault
+          if (sigs['ACCMode'] != 0 and sigs['aReqRaw'] == 0 and sigs['aReqValue'] == 0 and not lib.get_controls_allowed() and
+              not lib.get_relay_malfunction()):
             st['b2']['REFUSED_ONLY_FOR_ACCMODE'] += 1
             if len(st['accmode_refused_examples']) < 60:
               st['accmode_refused_examples'].append({'seg': seg_i, 't': round(ts, 2), 'mode': int(sigs['ACCMode']),
@@ -571,7 +574,10 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
 
 def aggregate(paths):
   """Sum per-route JSONs into the B1-B5 verdict lines."""
-  routes = [json.load(open(p)) for p in paths]
+  routes = []
+  for p in paths:
+    with open(p) as f:
+      routes.append(json.load(f))
   out = {'routes': [r['route'] for r in routes], 'segments': sum(r['segments'] for r in routes)}
   for key in ('b1', 'b2', 'b5', 'tx', 'tx_refused', 'controls_logged_vs_ours', 'seconds', 'cc_vs_1216', 'gate'):
     c = Counter()
