@@ -10,7 +10,7 @@ from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import monitor
 from openpilot.oniq.blinker.monitor import WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot
-from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST
+from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, parse_test
 
 MS = 1_000_000
 CLEAN = {0: Bus(0, 0, False, False), 1: Bus(14454, 2, False, False), 2: Bus(0, 0, False, False)}
@@ -39,7 +39,7 @@ class TestStopCheck(unittest.TestCase):
     self.assertFalse(self.s.done(5999 * MS))
     self.assertEqual(10 * MS, self.s.lamp_on_ns)
     self.assertEqual(1310 * MS, self.s.lamp_off_ns)  # the first frame off after the request's end
-    self.assertEqual(100, self.s.sent)
+    self.assertEqual(100, self.s.submitted)
 
   def test_counters(self):
     for bus in range(3):
@@ -48,7 +48,7 @@ class TestStopCheck(unittest.TestCase):
                             (replace(b, bus_off=True), "busOff"), (replace(b, error_passive=True), "errorPassive")):
         out = self.check(10 * MS, {**CLEAN, bus: moved})
         self.assertEqual(1, len(out), (bus, reason))
-        self.assertIn(f"bus {bus} {reason}", out[0])
+        assert f"bus {bus} {reason}" in out[0]
 
   def test_passive_before_the_request_is_not_a_stop(self):
     start = {**CLEAN, 1: Bus(14454, 2, False, True)}
@@ -58,27 +58,45 @@ class TestStopCheck(unittest.TestCase):
     self.assertEqual(["bus 1 busOff"], s.check(10 * MS, {**start, 1: Bus(14454, 2, True, True)}, True, False, False))
 
   def test_gaps_between_batches(self):
-    self.feed(50 * MS, [])
-    self.assertEqual([], self.check(50 * MS))
-    self.assertEqual([], self.check(140 * MS))  # the monitor's own lag is not a gap
-    self.feed(51 * MS, [a for a in WATCH_ADDRS if a != 0xEA])
+    others = [a for a in WATCH_ADDRS if a != 0xEA]
+    for t in range(10, 60, 10):
+      self.feed(t * MS, others)
+    self.assertEqual([], self.check(50 * MS))  # 0xEA last at 0: 50 ms is not over the limit
+    self.assertEqual([], self.check(140 * MS))  # the monitor's own lag is not a gap: only batch times count
+    self.feed(51 * MS, others)
     self.assertEqual(["0xEA gap 51 ms"], self.check(51 * MS))
+    s = StopCheck("left", dict(CLEAN), 0, 1000 * MS)
+    s.can(0, [(a, 0, b"") for a in WATCH_ADDRS])
+    self.assertEqual([], s.check(100 * MS, CLEAN, True, False, False))
+    self.assertEqual(["no CAN for 101 ms"], s.check(101 * MS, CLEAN, True, False, False))
+
+  def test_gap_kept_when_the_frame_returns_before_the_check(self):
+    # review r1: SPAS2 at 0 ms, absent from the batches up to 55 ms, back at 60 ms, and the check runs only after the
+    # 60 ms batch: the 60 ms gap still stops it (found as the batch arrives, not from the last frame afterwards)
+    others = [a for a in WATCH_ADDRS if a != 0x16A]
+    for t in (10, 20, 30, 40, 50, 55):
+      self.feed(t * MS, others)
     self.feed(60 * MS)
-    self.assertEqual([], self.check(160 * MS))
-    self.assertEqual(["no CAN for 101 ms"], self.check(161 * MS))
+    self.assertEqual(["0x16A gap 60 ms"], self.check(60 * MS))
+    self.feed(70 * MS)
+    self.assertEqual(["0x16A gap 60 ms"], self.check(70 * MS))  # and stays a stop
+    s = StopCheck("left", dict(CLEAN), 0, 1000 * MS)
+    s.can(0, [(a, 0, b"") for a in WATCH_ADDRS])
+    s.can(50 * MS, [(a, 0, b"") for a in WATCH_ADDRS])  # exactly 50 ms: not a gap
+    self.assertEqual([], s.check(50 * MS, CLEAN, True, False, False))
 
   def test_only_received_frames_count(self):
     s = StopCheck("left", dict(CLEAN), 0, 1000 * MS)
     s.can(0, [(0x16A, 128, b""), (0x16A, 130, b""), (0x16A, 3, b"")])  # echoes, or a bus we do not use
-    self.assertIn("0x16A gap never seen", s.stale())
+    assert "0x16A gap never seen" in s.stale()
     self.assertEqual(["0x16A gap never seen", "0xEA gap never seen", "0x1A0 gap never seen", "0x12A gap never seen",
                       "0xCB gap never seen"], StopCheck("left", dict(CLEAN), 0, 0).stale())
 
   def test_our_frames(self):
     self.feed(10 * MS, extra=[ours(3), ours(0), (0x16A, 130, ours(3)[2]), (0x16A, 0, ours(3)[2])])
-    self.assertEqual((1, 0), (self.s.sent, self.s.sent_wrong))  # only bus-0 echoes with the side asked for
+    self.assertEqual((1, 0), (self.s.submitted, self.s.submitted_wrong))  # only bus-0 echoes with the side asked for
     self.feed(20 * MS, extra=[ours(4)])
-    self.assertEqual(["a piggyback frame for the other side went out"], self.check(20 * MS))
+    self.assertEqual(["a piggyback frame for the other side was submitted"], self.check(20 * MS))
 
   def test_can_valid(self):
     self.assertEqual(["carState.canValid false"], self.check(10 * MS, can_valid=False))
@@ -86,10 +104,12 @@ class TestStopCheck(unittest.TestCase):
   def test_lamps(self):
     self.assertEqual(["lamp on the other side"], self.check(10 * MS, right=True))
     s = StopCheck("right", dict(CLEAN), 0, 1000 * MS)
-    for t in (10, 2500, 2501):
+    for t in range(10, 2510, 10):
       s.can(t * MS, [(a, 0, b"") for a in WATCH_ADDRS])
       reasons = s.check(t * MS, CLEAN, True, False, True)
-      self.assertEqual(["lamp still on 1.5 s after the request"] if t == 2501 else [], reasons, t)
+      self.assertEqual([], reasons, t)
+    s.can(2501 * MS, [(a, 0, b"") for a in WATCH_ADDRS])
+    self.assertEqual(["lamp still on 1.5 s after the request"], s.check(2501 * MS, CLEAN, True, False, True))
 
   def test_snapshot(self):
     def can_state(i):
@@ -102,9 +122,9 @@ class TestSession(unittest.TestCase):
   def test_limits(self):
     s30 = monitor.COOLDOWN_NS
     self.assertIsNone(session_refusal({}, "left", 0))
-    self.assertIn("cooldown", str(session_refusal({"last_ns": 0}, "left", s30 - 1)))
+    assert "cooldown" in str(session_refusal({"last_ns": 0}, "left", s30 - 1))
     self.assertIsNone(session_refusal({"last_ns": 0}, "left", s30))
-    self.assertIn("3 left", str(session_refusal({"last_ns": 0, "left": 3}, "left", s30)))
+    assert "3 left" in str(session_refusal({"last_ns": 0, "left": 3}, "left", s30))
     self.assertIsNone(session_refusal({"last_ns": 0, "left": 3, "right": 2}, "right", s30))
 
   def test_usage(self):
@@ -157,13 +177,16 @@ class TestLive(OpenpilotTestCase):
   def test_clean_request(self):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(0, self.run_main(["left", "200"]))
-    self.assertEqual("left 200", Params().get(PARAM_TEST))  # written (card, not running here, would consume it)
+    value = Params().get(PARAM_TEST)  # written with a token, so card sees a change every time
+    self.assertRegex(value, r"^left 200 [0-9]+$")
+    self.assertEqual(("left", 200), parse_test(value))
     self.assertEqual(2, self.run_main(["left", "200"]))     # cooldown
 
   def test_stop_writes_cancel(self):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(1, self.run_main(["right", "500"], error_at=1.2))
-    self.assertEqual("cancel", Params().get(PARAM_TEST))
+    self.assertRegex(Params().get(PARAM_TEST), r"^cancel [0-9]+$")
+    self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
 
   def test_refusals(self):
     self.assertEqual(2, self.run_main(["left", "200"]))  # mode 0

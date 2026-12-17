@@ -28,11 +28,12 @@
 #   Branch oniq/blinker-piggyback adds the SPAS2 turn-lamp piggyback behind safety flag CANFD_SPAS_PIGGYBACK (off by
 #   default): the panda copies the parking ECU's next SPAS2 0x16A, sets only BLINKER_CONTROL and sends it right behind
 #   with counter + 1 and a fresh CRC; it needs the forked panda's fdcan.h call, without it no request is accepted
-#   (blinker-piggyback report 2026-12-17, 6afe1f0). 31 commits on top of
+#   (blinker-piggyback report 2026-12-17, 6afe1f0; review r1 expires both windows on every frame, wrap-safe, and sends
+#   nothing after a redundancy fault, acec81b). 32 commits on top of
 #   66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	6afe1f07c04e029acd22ebf1642f0c0b4363d85b	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	acec81b7f300c312eec391c0f713052087d719e8	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc

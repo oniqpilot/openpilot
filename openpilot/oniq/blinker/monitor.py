@@ -9,12 +9,16 @@ watches until 5 s after the request's end. On any stop condition it writes "canc
   - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
     not already passive at the snapshot;
   - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB, between the CAN batches' log times (the monitor's own
-    lag does not count; E0 worst case 44 ms), or no CAN batch at all for 100 ms;
+    lag does not count; E0 worst case 44 ms), recorded as each batch arrives (a frame that returns before the check does
+    not hide the gap), or no CAN batch at all for 100 ms;
   - carState.canValid false;
   - a lamp on the side not asked for, or a lamp still on 1.5 s after the request ends.
 What it cannot see (the cluster, the lever, a person touching the car) stays a manual stop. It prints the lamp edges and
-how many piggyback frames went out: the panda echoes every frame it transmits, and a 0x16A echoed on bus 0 (src 128) can
-only be ours (the stock one is received on bus 0 and echoed only as forwarded to bus 2, src 130).
+how many piggyback frames the panda handed to its CAN controller: the panda echoes a frame (src 128 + bus) when it puts it
+into the controller's TX FIFO (fdcan.h process_can), not when the frame completes on the bus, and a 0x16A echoed on bus 0
+can only be ours (the stock one is received on bus 0 and echoed only as forwarded to bus 2, src 130). So the count says
+the frame reached the controller, not that it was transmitted: a frame that fails on the bus shows as a bus-0 error count
+(a stop condition), one the panda cancels at the next stock frame (fdcan.h) shows nowhere.
 """
 import json
 import sys
@@ -74,21 +78,25 @@ class StopCheck:
   can_ns: int | None = None  # log time of the newest CAN batch
   lamp_on_ns: int | None = None
   lamp_off_ns: int | None = None
-  sent: int = 0              # our piggyback frames echoed, with the side asked for
-  sent_wrong: int = 0        # ... with the other side
+  submitted: int = 0         # our piggyback frames handed to the CAN controller (src 128 echo), side asked for
+  submitted_wrong: int = 0   # ... with the other side
+  gaps: list[str] = field(default_factory=list)  # gaps found as batches arrived
 
   def can(self, log_ns: int, frames) -> None:
     """frames: (address, src, data) of one CAN batch; received frames (src 0-2) for the gaps, src 128 0x16A echoes for ours"""
-    self.can_ns = log_ns
     blink = LEFT if self.side == "left" else RIGHT
     for addr, src, dat in frames:
       if src < 3 and addr in WATCH_ADDRS:
+        seen = self.last_seen.get(addr)
+        if seen is not None and log_ns - seen > GAP_NS:
+          self.gaps.append(f"0x{addr:X} gap {(log_ns - seen) / 1e6:.0f} ms")
         self.last_seen[addr] = log_ns
       elif src == 128 and addr == 0x16A and len(dat) > 16 and dat[16] >> 5:
         if dat[16] >> 5 == blink:
-          self.sent += 1
+          self.submitted += 1
         else:
-          self.sent_wrong += 1
+          self.submitted_wrong += 1
+    self.can_ns = log_ns
 
   def stale(self) -> list[str]:
     """watched messages missing for over GAP_NS, as of the newest CAN batch"""
@@ -112,11 +120,11 @@ class StopCheck:
         out.append(f"bus {bus} busOff")
       if b.error_passive and not s.error_passive:
         out.append(f"bus {bus} errorPassive")
-    out += self.stale()
+    out += self.gaps + self.stale()
     if self.can_ns is not None and now_ns - self.can_ns > NO_CAN_NS:
       out.append(f"no CAN for {(now_ns - self.can_ns) / 1e6:.0f} ms")
-    if self.sent_wrong:
-      out.append("a piggyback frame for the other side went out")
+    if self.submitted_wrong:
+      out.append("a piggyback frame for the other side was submitted")
     if not can_valid:
       out.append("carState.canValid false")
 
@@ -174,7 +182,7 @@ def main(argv: list[str]) -> int:
 
   stops.start = snapshot(sm["pandaStates"][0])
   stops.start_ns, stops.end_ns = now, now + ms * 1_000_000
-  params.put(PARAM_TEST, f"{side} {ms}", block=True)
+  params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on
   session.update(last_ns=now, **{side: session.get(side, 0) + 1})
   SESSION_FILE.write_text(json.dumps(session))
   print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items()))
@@ -187,14 +195,15 @@ def main(argv: list[str]) -> int:
     CS = sm["carState"]
     reasons = stops.check(now, snapshot(sm["pandaStates"][0]), CS.canValid, CS.leftBlinker, CS.rightBlinker)
     if reasons:
-      params.put(PARAM_TEST, "cancel", block=True)
-      print(f"STOP (cancel sent, {stops.sent} piggyback frames had gone out): " + "; ".join(reasons))
+      params.put(PARAM_TEST, f"cancel {now_ns()}", block=True)
+      print(f"STOP (cancel sent; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
       return 1
     if stops.done(now):
       break
   on = None if stops.lamp_on_ns is None else (stops.lamp_on_ns - stops.start_ns) / 1e6
   off = None if stops.lamp_off_ns is None else (stops.lamp_off_ns - stops.end_ns) / 1e6
-  print(f"done: {stops.sent} piggyback frames went out; lamp on after {on} ms, off {off} ms after the end; no stop condition")
+  print(f"done: {stops.submitted} piggyback frames submitted to the CAN controller (not proof of transmission)")
+  print(f"lamp on after {on} ms, off {off} ms after the end; no stop condition")
   return 0
 
 

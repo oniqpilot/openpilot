@@ -1,9 +1,8 @@
-"""SPAS2 blinker piggyback, host side: the setting, the panda flag, the one-shot test request, the lane-change source and
-what the Ioniq 9 controller sends for them (checked against the panda safety library)."""
+"""SPAS2 blinker piggyback, host side: the setting, the panda flag, the one-shot test request and what the Ioniq 9
+controller sends for it (checked against the panda safety library)."""
 import re
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 import opendbc
 from opendbc.car import gen_empty_fingerprint
@@ -14,10 +13,8 @@ from opendbc.car.structs import car
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
-from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import piggyback
-from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.oniq.blinker.piggyback import LEFT, RIGHT, BlinkerPiggyback, PARAM_MODE, PARAM_TEST
 
 CANFD_H = (Path(opendbc.__file__).parent / "safety" / "modes" / "hyundai_canfd.h").read_text()
@@ -27,19 +24,27 @@ FRAME = 10 * MS
 
 
 class FakeParams:
+  """after_test_get: called with the value just read, like another process writing right after card's read. card must
+  never write the test key (removed counts it: a remove could erase a cancel)"""
   def __init__(self, **values):
     self.values = dict(values)
     self.reads = 0
-
-  def get(self, key, return_default=False):
-    if key == PARAM_TEST:
-      self.reads += 1
-    if key == PARAM_MODE and key not in self.values and return_default:
-      return 0
-    return self.values.get(key)
+    self.removed = 0
+    self.after_test_get = None
 
   def remove(self, key):
+    self.removed += 1
     self.values.pop(key, None)
+
+  def get(self, key, return_default=False):
+    if key == PARAM_MODE and key not in self.values and return_default:
+      return 0
+    value = self.values.get(key)
+    if key == PARAM_TEST:
+      self.reads += 1
+      if self.after_test_get is not None:
+        self.after_test_get(value)
+    return value
 
 
 def ioniq9_params(lka_steering=False, alpha_long=False):
@@ -72,7 +77,7 @@ def flag(CP) -> bool:
 
 class TestFlag(unittest.TestCase):
   def test_c_and_python_agree(self):
-    self.assertIn(f"HYUNDAI_PARAM_CANFD_SPAS_PIGGYBACK = {int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)};", CANFD_H)
+    assert f"HYUNDAI_PARAM_CANFD_SPAS_PIGGYBACK = {int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)};" in CANFD_H
     # no other Hyundai safety flag, in C or python, uses the bit
     self.assertEqual(1, sum(1 for f in HyundaiSafetyFlags if f & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK))
     self.assertEqual(1, len(re.findall(r"= 8192;", CANFD_H)))
@@ -85,7 +90,8 @@ class TestFlag(unittest.TestCase):
     self.assertFalse(flag(CP))
 
   def test_modes(self):
-    for raw, mode in ((0, 0), (1, 1), (2, 2), (3, 0), (-1, 0), ("x", 0), (None, 0)):
+    # 2 was "test + openpilot's lane change", removed in review r1 (our lamp latched DesireHelper): now off
+    for raw, mode in ((0, 0), (1, 1), (2, 0), (3, 0), (-1, 0), ("x", 0), (None, 0)):
       CP = ioniq9_params()
       before = CP.safetyConfigs[-1].safetyParam
       bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: raw}))
@@ -95,15 +101,15 @@ class TestFlag(unittest.TestCase):
 
   def test_only_the_angle_camera_scc_harness(self):
     for CP in (ioniq9_params(lka_steering=True),):
-      bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2}))
+      bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 1}))
       self.assertEqual(0, bp.mode)
       self.assertFalse(flag(CP))
     CP = ioniq9_params()
     CP.safetyConfigs[-1].safetyParam |= int(HyundaiSafetyFlags.CANFD_LKA_STEER_MSG)  # the panda ignores the flag then
-    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2})).mode)
+    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 1})).mode)
     CP = ioniq9_params()
     CP.passive = True
-    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 2})).mode)
+    self.assertEqual(0, BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: 1})).mode)
 
   def test_off_passes_car_control_unchanged(self):
     bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_TEST: "left 1000"}))
@@ -136,19 +142,61 @@ class TestTestRequest(HostBase):
   def test_parse(self):
     self.assertEqual(("left", 1000), piggyback.parse_test("left 1000"))
     self.assertEqual(("right", 100), piggyback.parse_test(b" RIGHT 100 "))
+    self.assertEqual(("left", 100), piggyback.parse_test("left 00100"))
+    self.assertEqual(("right", 3000), piggyback.parse_test("right 3000 1734412345678901234"))  # with a token
     self.assertEqual(("cancel", 0), piggyback.parse_test("cancel"))
-    for bad in ("left", "left 99", "left 3001", "up 500", "left -5", "left 1e3", "", None, 5):
+    self.assertEqual(("cancel", 0), piggyback.parse_test("cancel 1734412345678901234"))
+    for bad in ("left", "left 99", "left 3001", "up 500", "left -5", "left 1e3", "", None, 5, "left  1000", "left 1000 a b",
+                "cancel now please", "left 123456", "left 1000 " + "x" * 41):
       self.assertIsNone(piggyback.parse_test(bad), bad)
+
+  def test_parse_never_raises(self):
+    # review r1: "left ²" passed str.isdigit() and int() raised in card. Anything a person or a tool can write is refused
+    for bad in ("left ²", "left ١٢٣٤", "right 1000\x00", "left \u0661\u0660\u0660", b"\xff\xfeleft 1000", b"left \xb2",
+                "left 1000\nright 1000", "ｌｅｆｔ 1000", "left 𝟏𝟎𝟎𝟎", "cancel\x00", 3.5, b"", "\ud800"):
+      self.assertIsNone(piggyback.parse_test(bad), repr(bad))
+      self.setUp()
+      self.ask(bad)
+      self.assertEqual([0] * 20, self.step(n=20), repr(bad))
 
   def test_one_request_for_its_time(self):
     self.ask("left 500")
     out = self.step(n=80)
-    self.assertNotIn(PARAM_TEST, self.params.values)  # consumed once
-    self.assertEqual([LEFT] * 50 + [0] * 30, out)
+    self.assertEqual("left 500", self.params.values[PARAM_TEST])  # card never writes the key
+    self.assertEqual([LEFT] * 50 + [0] * 30, out)  # and acts on a value once
     self.ask("right 200")
     self.assertEqual([RIGHT] * 20 + [0] * 5, self.step(n=25))
 
+  def test_acts_on_changes(self):
+    self.ask("left 300 a")
+    self.assertEqual([LEFT] * 30 + [0] * 20, self.step(n=50))
+    self.ask("left 300 a")  # written again unchanged: no new request (the monitor always writes a new token)
+    self.assertEqual([0] * 50, self.step(n=50))
+    self.ask("left 300 b")
+    self.assertEqual([LEFT] * 30, self.step(n=30))
+
+  def test_value_from_before_start_is_ignored(self):
+    params = FakeParams(**{PARAM_MODE: 1, PARAM_TEST: "left 3000 old"})
+    bp = BlinkerPiggyback(ioniq9_params(), params)
+    self.assertFalse(any(bp.update(car_state(), car_control(), i * FRAME).leftBlinker for i in range(50)))
+    params.values[PARAM_TEST] = "left 3000 new"
+    self.assertTrue(bp.update(car_state(), car_control(), 50 * FRAME).leftBlinker)
+
+  def test_cancel_written_right_after_the_read_is_kept(self):
+    # review r1: the monitor writes "cancel" between card's read of the request and its (old) remove of the key. Card no
+    # longer writes the key, so the cancel stays and is seen at the next read
+    def monitor_writes_cancel(value):
+      if value == "left 3000":
+        self.params.values[PARAM_TEST] = "cancel"
+        self.params.after_test_get = None
+    self.params.after_test_get = monitor_writes_cancel
+    self.ask("left 3000")
+    self.assertEqual([LEFT] * 10 + [0] * 40, self.step(n=50))
+    self.assertEqual("cancel", self.params.values[PARAM_TEST])
+    self.assertEqual(0, self.params.removed)
+
   def test_param_read_at_10_hz(self):
+    self.params.reads = 0  # one read at start
     self.step(n=100)
     self.assertEqual(10, self.params.reads)
 
@@ -158,8 +206,7 @@ class TestTestRequest(HostBase):
       self.setUp()
       self.ask("left 1000")
       self.assertEqual([0] * 30, self.step(CS, CC, n=30))
-      self.assertNotIn(PARAM_TEST, self.params.values)  # dropped, not deferred
-      self.assertEqual([0] * 30, self.step(n=30))
+      self.assertEqual([0] * 30, self.step(n=30))  # dropped, not deferred
 
   def test_ends_early(self):
     for CS, CC in ((car_state(gear="reverse"), None), (car_state(brake=True), None), (None, car_control(enabled=True))):
@@ -178,7 +225,10 @@ class TestTestRequest(HostBase):
   def test_invalid_is_dropped(self):
     self.ask("left 99999")
     self.assertEqual([0] * 20, self.step(n=20))
-    self.assertNotIn(PARAM_TEST, self.params.values)
+    self.ask("left 1000")
+    self.assertEqual([LEFT] * 5, self.step(n=5))
+    self.ask("left 99999 x")  # an invalid value ends nothing that runs, and starts nothing
+    self.assertEqual([LEFT] * 5, self.step(n=5))
 
   def test_own_lamp_does_not_end_it(self):
     # the request lights the lamp itself: only the other side or the hazard blocks
@@ -188,35 +238,15 @@ class TestTestRequest(HostBase):
     self.assertEqual([0] * 10, self.step(car_state(left=True, right=True), n=10))
     self.assertEqual([LEFT] * 5, self.step(car_state(left=True), n=5))
 
-  def test_lane_change_masked_in_test_mode(self):
+  def test_other_side_and_hazard_pause_it(self):
+    self.ask("right 2000")
+    self.assertEqual([RIGHT] * 5, self.step(n=5))
+    self.assertEqual([0] * 5, self.step(car_state(left=True), n=5))
+    self.assertEqual([RIGHT] * 5, self.step(car_state(right=True), n=5))
+
+  def test_lane_change_blinkers_always_masked(self):
+    # openpilot's own lane-change blinkers never reach the piggyback (review r1: our lamp fed DesireHelper back)
     self.assertEqual([0] * 10, self.step(car_state(gear="drive", standstill=False), car_control(enabled=True, left=True), n=10))
-
-
-class TestLaneChange(HostBase):
-  MODE = 2
-
-  def test_follows_car_control(self):
-    CS = car_state(gear="drive", standstill=False)
-    self.assertEqual([LEFT] * 5, self.step(CS, car_control(enabled=True, left=True), n=5))
-    self.assertEqual([RIGHT] * 5, self.step(CS, car_control(enabled=True, right=True), n=5))
-    self.assertEqual([0] * 5, self.step(CS, car_control(enabled=True), n=5))
-
-  def test_not_against_the_other_lamp_or_hazard(self):
-    CC = car_control(enabled=True, left=True)
-    self.assertEqual([0] * 5, self.step(car_state(gear="drive", right=True), CC, n=5))
-    self.assertEqual([0] * 5, self.step(car_state(gear="drive", left=True, right=True), CC, n=5))
-    self.assertEqual([LEFT] * 5, self.step(car_state(gear="drive", left=True), CC, n=5))
-
-  def test_capped(self):
-    CS, CC = car_state(gear="drive", standstill=False), car_control(enabled=True, left=True)
-    n = int(piggyback.MAX_REQUEST_S * 1e9 / FRAME)
-    self.assertEqual([LEFT] * n + [0] * 50, self.step(CS, CC, n=n + 50))
-    # the side changes: still off until the source drops
-    self.assertEqual([0] * 5, self.step(CS, car_control(enabled=True, right=True), n=5))
-    self.step(CS, car_control(enabled=True))
-    self.assertEqual([LEFT] * 5, self.step(CS, CC, n=5))
-
-  def test_test_request_wins(self):
     self.ask("right 300")
     self.assertEqual([RIGHT] * 30, self.step(car_state(), car_control(left=True), n=30))
 
@@ -246,7 +276,8 @@ class TestController(unittest.TestCase):
         self.assertEqual(bytes(15), dat[17:])
 
   def test_nothing_when_off(self):
-    self.assertEqual([[]] * 20, self.frames(0, [LEFT] * 10 + [RIGHT] * 10))
+    for mode in (0, 2):  # 2: the removed lane-change mode is off
+      self.assertEqual([[]] * 20, self.frames(mode, [LEFT] * 10 + [RIGHT] * 10))
 
   def test_panda_takes_the_controller_frames(self):
     from opendbc.car.structs import CarParams
@@ -304,8 +335,16 @@ class TestCardPath(OpenpilotTestCase):
     self.assertFalse(flag(CI.CP))
 
   def test_test_request(self):
-    params, blinks = self.run_card(car_state(), cereal_car_control(), 50, "left 300")
-    self.assertIsNone(params.get(PARAM_TEST))  # consumed
+    params = Params()
+    CI = CarInterface(ioniq9_params())
+    params.put(PARAM_MODE, 1, block=True)
+    bp = BlinkerPiggyback(CI.CP, params)
+    params.put(PARAM_TEST, "left 300 t1", block=True)  # after card started (a value from before is ignored)
+    blinks = []
+    for i in range(50):
+      _, sends = CI.apply(bp.update(car_state(), cereal_car_control(), 1_000 * MS + i * FRAME), i * FRAME)
+      blinks.append([dat[16] >> 5 for addr, dat, bus in sends if addr == SPAS2])
+    self.assertEqual("left 300 t1", params.get(PARAM_TEST))  # card never writes it
     self.assertEqual([[LEFT]] * 30 + [[0]] + [[]] * 19, blinks)
 
   def test_lane_change_masked(self):
@@ -330,16 +369,19 @@ class TestCard(OpenpilotTestCase):
       return CP.safetyConfigs[-1].safetyParam
 
   def test_carparams_written_with_the_flag(self):
-    for mode, on in ((None, False), (1, True), (2, True), (0, False)):
+    for mode, on in ((None, False), (1, True), (2, False), (0, False)):
       c = self.make_car(mode)
       self.assertEqual(on, bool(self.written_param() & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK), mode)
       self.assertEqual(self.written_param() & ~HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK, 1033)  # the rest untouched
       self.assertEqual(on, flag(c.CP))
 
   def test_controls_update_sends_the_request(self):
-    for mode, expected in ((1, [LEFT] * 5), (0, [])):
+    for mode, test, expected in ((1, "left 1000", [LEFT] * 5), (0, "left 1000", []), (1, "left ²", []), (1, b"\xffx", [])):
       c = self.make_car(mode)
-      Params().put(PARAM_TEST, "left 1000", block=True)
+      if isinstance(test, bytes):  # what a raw write to the param file (ssh) can leave: not even UTF-8
+        Path(Params().get_param_path(PARAM_TEST)).write_bytes(test)
+      else:
+        Params().put(PARAM_TEST, test, block=True)
       sent = []
       c.pm.send = lambda service, dat, sent=sent: sent.append((service, dat))
       c.sm.all_alive = lambda *a, **k: True
@@ -350,39 +392,7 @@ class TestCard(OpenpilotTestCase):
       for service, dat in sent:
         self.assertEqual("sendcan", service)
         blinks += [f.dat[16] >> 5 for f in messaging.log_from_bytes(dat).sendcan if f.address == SPAS2]
-      self.assertEqual(expected, blinks, mode)
-
-
-class TestLaneChangeLoop(unittest.TestCase):
-  """Known limit of mode 2 (report): the car's blinker state comes from the lamps, so the lamp we light keeps stock
-  DesireHelper in preLaneChange after the lane change, and controlsd keeps asking for the lamp. Only MAX_REQUEST_S ends it.
-  Mode 2 must not go on the road before the trigger decision fixes this; mode 1 (parked E1-A) cannot reach it."""
-
-  def test_own_lamp_holds_pre_lane_change_until_the_cap(self):
-    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
-    dh = DesireHelper()
-    blink, starts, rows = 0, 0, []
-    for i in range(int(30 / DT_MDL)):
-      t = i * DT_MDL
-      lever = 1.0 <= t < 2.0
-      lamp = lever or blink == LEFT  # the lamp signals, as carstate reads them (no 0.5 s hold here)
-      CS = SimpleNamespace(vEgo=25.0, leftBlinker=lamp, rightBlinker=False, steeringPressed=1.5 <= t < 1.6, steeringTorque=1.0,
-                           leftBlindspot=False, rightBlindspot=False, gearShifter="drive", standstill=False, brakePressed=False)
-      prob = 1.0 if dh.lane_change_state == LaneChangeState.laneChangeStarting and dh.lane_change_timer < 2.0 else 0.0
-      prev = dh.lane_change_state
-      dh.update(CS, True, prob)
-      starts += prev != LaneChangeState.laneChangeStarting and dh.lane_change_state == LaneChangeState.laneChangeStarting
-      on = dh.lane_change_state != LaneChangeState.off  # controlsd: blinkers while lane changing
-      CC = SimpleNamespace(enabled=True, leftBlinker=on and dh.lane_change_direction == LaneChangeDirection.left, rightBlinker=False)
-      blink = bp.requested(CS, CC, int(t * 1e9))
-      rows.append((t, lamp, dh.lane_change_state, blink))
-
-    self.assertEqual(1, starts)  # one lane change, started by the driver's nudge
-    at = {round(t, 2): (lamp, state, b) for t, lamp, state, b in rows}
-    self.assertEqual((True, LaneChangeState.preLaneChange, LEFT), at[8.0])  # lever released at 2 s: held by our own lamp
-    cap = 1.0 + piggyback.MAX_REQUEST_S
-    self.assertTrue(all(b == 0 for t, _, _, b in rows if t >= cap + 0.01))
-    self.assertTrue(all(state == LaneChangeState.off for t, _, state, _ in rows if t >= cap + 0.2))
+      self.assertEqual(expected, blinks, (mode, test))
 
 
 if __name__ == "__main__":

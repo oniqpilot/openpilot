@@ -6,23 +6,25 @@ SPAS2, sets BLINKER_CONTROL and sends it right behind (opendbc safety hyundai_ca
 host side of that: whether the flag is set, and what goes into CarControl's blinker fields.
 
 User decision 2026-12-17 (card blinker-option-a): build the output only. When to light the lamp is a separate decision,
-so the only sources are a one-shot test request and, opted in, openpilot's own lane change. No navigation trigger.
+so the only source is a one-shot test request. No navigation trigger, and no lane-change trigger: an earlier mode 2
+followed openpilot's lane change, but the car's blinker state comes from the lamps, so the lamp we lit kept stock
+DesireHelper in preLaneChange after the change until a cap ended it (review r1). It is removed until the trigger decision
+brings a lamp-independent lever signal; openpilot's own lane-change blinkers are always masked.
 
 Settings:
   OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
-    1 test requests only (the parked E1-A test): openpilot's lane-change blinkers are masked.
-    2 test requests and openpilot's lane change (CarControl as controlsd set it: laneChangeDirection while a lane
-      change is on).
-    Read once at start (the panda flag is set with the safety mode); a change needs an onroad restart.
-  OniqBlinkerTest (one-shot): "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request; "cancel" ends one.
-    Read and removed by card; a request that fails a gate when read is dropped, never deferred.
+    1 test requests (the parked E1-A test). Any other value is off. Read once at start (the panda flag is set with the
+    safety mode); a change needs an onroad restart.
+  OniqBlinkerTest: "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request, "cancel" ends one; an optional
+    last word (a token, e.g. a timestamp) makes each write distinct. card never writes the key: it acts when the value
+    changes (read at 10 Hz), so a cancel written at any moment is seen at the next read and nothing can erase it. The
+    value present when card starts is not acted on. A request that fails a gate when read is dropped, never deferred.
 
-Host gates (the panda gates the stock frame itself):
-  every request: not with both lamps on (hazard) or the other side's lamp on, at most MAX_REQUEST_S continuous, then
-    the source must drop before the next one (no silent extension);
-  test request start: gear P, standstill, openpilot not engaged, no lamp on. It ends on its time, a cancel, a gear
-    change, engagement or a brake press.
+Host gates (the panda gates the stock frame itself): start in gear P, standstill, openpilot not engaged, no lamp on, no
+brake. It ends on its time, a cancel, a gear change, engagement or a brake press, and pauses while the other side's lamp
+or the hazard is on.
 """
+import re
 from dataclasses import dataclass
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
@@ -34,16 +36,17 @@ PARAM_TEST = "OniqBlinkerTest"
 SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
 ANGLE_CAMERA_SCC = int(HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
 
-MODE_OFF, MODE_TEST, MODE_LANE_CHANGE = 0, 1, 2
+MODE_OFF, MODE_TEST = 0, 1
 LEFT, RIGHT = 3, 4
 PARK = car.CarState.GearShifter.park
 TEST_MIN_MS, TEST_MAX_MS = 100, 3000
-MAX_REQUEST_S = 12.0       # stock lane change times out after 10 s in laneChangeStarting
 PARAM_READ_NS = 100_000_000  # the test param is read at 10 Hz
+# ASCII digits only (str.isdigit() takes "²", which int() refuses); an optional token of plain characters
+TEST_RE = re.compile(r"(left|right) ([0-9]{1,5})(?: [0-9A-Za-z_.:-]{1,40})?|cancel(?: [0-9A-Za-z_.:-]{1,40})?")
 
 
 def eligible(CP) -> bool:
-  """the panda accepts the flag only on hyundaiCanfd with angle steering on the camera-SCC harness"""
+  """the panda honors the flag only on hyundaiCanfd with angle steering on the camera-SCC harness"""
   if CP.passive or not len(CP.safetyConfigs):
     return False
   sc = CP.safetyConfigs[-1]
@@ -56,23 +59,22 @@ def read_mode(params) -> int:
     mode = int(params.get(PARAM_MODE, return_default=True) or 0)
   except (TypeError, ValueError):
     mode = MODE_OFF
-  return mode if mode in (MODE_TEST, MODE_LANE_CHANGE) else MODE_OFF
+  return MODE_TEST if mode == MODE_TEST else MODE_OFF
 
 
 def parse_test(raw) -> tuple[str, int] | None:
-  """("left"|"right", ms), ("cancel", 0) or None for anything else"""
+  """("left"|"right", ms), ("cancel", 0) or None for anything else; never raises"""
   if isinstance(raw, bytes):
-    raw = raw.decode(errors="replace")
+    raw = raw.decode("ascii", errors="replace")
   if not isinstance(raw, str):
     return None
-  parts = raw.strip().lower().split()
-  if parts == ["cancel"]:
+  m = TEST_RE.fullmatch(raw.strip().lower())
+  if m is None:
+    return None
+  if m.group(1) is None:
     return ("cancel", 0)
-  if len(parts) == 2 and parts[0] in ("left", "right") and parts[1].isdigit():
-    ms = int(parts[1])
-    if TEST_MIN_MS <= ms <= TEST_MAX_MS:
-      return (parts[0], ms)
-  return None
+  ms = int(m.group(2))
+  return (m.group(1), ms) if TEST_MIN_MS <= ms <= TEST_MAX_MS else None
 
 
 @dataclass
@@ -90,9 +92,7 @@ class BlinkerPiggyback:
       sc.safetyParam = (sc.safetyParam | SPAS_PIGGYBACK) if self.mode else (sc.safetyParam & ~SPAS_PIGGYBACK)
     self.test: TestRequest | None = None
     self.last_read_ns: int | None = None
-    self.blink = 0             # what CarControl asks for this frame
-    self.source_start_ns = 0   # when the current continuous request started
-    self.capped = False        # MAX_REQUEST_S reached: nothing until the source drops
+    self.last_raw = params.get(PARAM_TEST) if self.mode else None  # a value from before this start is not acted on
     if self.mode:
       cloudlog.event("oniq_blinker_piggyback", mode=self.mode)
 
@@ -101,12 +101,14 @@ class BlinkerPiggyback:
       return
     self.last_read_ns = now_ns
     raw = self.params.get(PARAM_TEST)
+    if raw == self.last_raw:
+      return
+    self.last_raw = raw  # acted on once; the key is never written here (a cancel can not be erased)
     if raw is None:
       return
-    self.params.remove(PARAM_TEST)  # consumed once
     req = parse_test(raw)
     if req is None:
-      cloudlog.event("oniq_blinker_test", result="invalid", raw=str(raw)[:32])
+      cloudlog.event("oniq_blinker_test", result="invalid", raw=repr(raw)[:48])
     elif req[0] == "cancel":
       cloudlog.event("oniq_blinker_test", result="cancel", active=self.test is not None)
       self.test = None
@@ -115,41 +117,20 @@ class BlinkerPiggyback:
       cloudlog.event("oniq_blinker_test", result="start" if ok else "refused", side=req[0], ms=req[1],
                      gear=str(CS.gearShifter), standstill=CS.standstill, enabled=CC.enabled,
                      lamps=[CS.leftBlinker, CS.rightBlinker], brake=CS.brakePressed)
-      if ok:
-        self.test = TestRequest(LEFT if req[0] == "left" else RIGHT, now_ns + req[1] * 1_000_000)
+      self.test = TestRequest(LEFT if req[0] == "left" else RIGHT, now_ns + req[1] * 1_000_000) if ok else None
 
-  def _test_blink(self, CS, CC, now_ns: int) -> int:
+  def requested(self, CS, CC, now_ns: int) -> int:
+    """the BLINKER_CONTROL asked for this frame: 0, LEFT or RIGHT"""
+    self._read_test(CS, CC, now_ns)
     if self.test is None:
       return 0
     if now_ns >= self.test.end_ns or CS.gearShifter != PARK or CC.enabled or CS.brakePressed:
       cloudlog.event("oniq_blinker_test", result="end", timeout=now_ns >= self.test.end_ns)
       self.test = None
       return 0
-    return self.test.blink
-
-  def requested(self, CS, CC, now_ns: int) -> int:
-    """the BLINKER_CONTROL asked for this frame: 0, LEFT or RIGHT"""
-    self._read_test(CS, CC, now_ns)
-    blink = self._test_blink(CS, CC, now_ns)
-    if not blink and self.mode == MODE_LANE_CHANGE:
-      blink = LEFT if CC.leftBlinker else RIGHT if CC.rightBlinker else 0
-
-    # never against the hazard or the other side's lamp
-    other_lamp = CS.rightBlinker if blink == LEFT else CS.leftBlinker
-    if blink and (other_lamp or (CS.leftBlinker and CS.rightBlinker)):
-      blink = 0
-
-    if not blink:
-      self.capped = False
-    elif blink != self.blink:
-      self.source_start_ns = now_ns
-    if blink and not self.capped and now_ns - self.source_start_ns >= MAX_REQUEST_S * 1e9:
-      self.capped = True
-      cloudlog.event("oniq_blinker_capped", blink=blink)
-    if self.capped:
-      blink = 0
-    self.blink = blink
-    return blink
+    # never against the hazard or the other side's lamp (the request lights its own side itself)
+    other_lamp = CS.rightBlinker if self.test.blink == LEFT else CS.leftBlinker
+    return 0 if other_lamp else self.test.blink
 
   def update(self, CS, CC, now_ns: int):
     """CarControl for the controller: unchanged when off, else with the blinker fields set to the request"""
