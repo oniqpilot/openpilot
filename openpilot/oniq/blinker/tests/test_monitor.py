@@ -9,7 +9,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import monitor
-from openpilot.oniq.blinker.monitor import WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot
+from openpilot.oniq.blinker.monitor import TX_STALL_NS, WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot, tx_moving
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, parse_test
 
 MS = 1_000_000
@@ -113,9 +113,67 @@ class TestStopCheck(unittest.TestCase):
 
   def test_snapshot(self):
     def can_state(i):
-      return SimpleNamespace(totalErrorCnt=i, totalTxLostCnt=10 + i, busOff=i == 1, errorPassive=i == 2)
+      return SimpleNamespace(totalErrorCnt=i, totalTxLostCnt=10 + i, busOff=i == 1, errorPassive=i == 2, totalTxCnt=20 + i,
+                             totalRxCnt=30 + i)
     ps = SimpleNamespace(canState0=can_state(0), canState1=can_state(1), canState2=can_state(2))
-    self.assertEqual({0: Bus(0, 10, False, False), 1: Bus(1, 11, True, False), 2: Bus(2, 12, False, True)}, snapshot(ps))
+    self.assertEqual({0: Bus(0, 10, False, False, 20, 30), 1: Bus(1, 11, True, False, 21, 31), 2: Bus(2, 12, False, True, 22, 32)},
+                     snapshot(ps))
+
+  def test_tx_moving(self):
+    later = {**CLEAN, 0: replace(CLEAN[0], total_tx=5), 2: replace(CLEAN[2], total_tx=1, total_rx=9)}
+    self.assertEqual(frozenset({0, 2}), tx_moving(CLEAN, later))
+    self.assertEqual(frozenset(), tx_moving(CLEAN, {**CLEAN, 1: replace(CLEAN[1], total_rx=99)}))  # RX alone is not TX
+
+
+class TestTxStall(unittest.TestCase):
+  """a stuck TX FIFO moves no error counter: TX holding still while RX rises on a watched core, or txBufferOverflow up"""
+
+  def setUp(self):
+    self.s = StopCheck("left", dict(CLEAN), 0, 1000 * MS, tx_buses=frozenset({0}), start_overflow=4)
+    self.fed = 0
+    self.s.can(0, [(a, 0, b"") for a in WATCH_ADDRS])
+
+  def check(self, t, tx, rx, bus=0, overflow=4):
+    while self.fed < t:  # CAN batches every 10 ms up to t, so the gap checks stay quiet
+      self.fed = min(self.fed + 10 * MS, t)
+      self.s.can(self.fed, [(a, 0, b"") for a in WATCH_ADDRS])
+    return self.s.check(t, {**CLEAN, bus: replace(CLEAN[bus], total_tx=tx, total_rx=rx)}, True, False, False, overflow)
+
+  def test_moving_tx_is_clean(self):
+    for i, t in enumerate(range(100, 3000, 100), start=1):
+      self.assertEqual([], self.check(t * MS, tx=10 * i, rx=20 * i), t)
+
+  def test_stall_stops_after_the_limit(self):
+    self.assertEqual([], self.check(100 * MS, tx=10, rx=20))  # TX last moved at 100 ms
+    self.assertEqual([], self.check(200 * MS, tx=10, rx=40))
+    self.assertEqual([], self.check(100 * MS + TX_STALL_NS, tx=10, rx=60))  # 300 ms is not over the limit
+    self.assertEqual(["bus 0 TX stalled: totalTxCnt 10 for 301 ms while totalRxCnt rose"],
+                     self.check(101 * MS + TX_STALL_NS, tx=10, rx=80))
+
+  def test_stall_from_the_snapshot(self):
+    # TX never moves after the snapshot: measured from the request's start
+    self.assertEqual([], self.check(TX_STALL_NS, tx=0, rx=5))
+    self.assertEqual(["bus 0 TX stalled: totalTxCnt 0 for 301 ms while totalRxCnt rose"], self.check(TX_STALL_NS + MS, tx=0, rx=5))
+
+  def test_no_rx_is_not_a_stall(self):
+    # a stale pandaStates (both counters still) is not a stall: the "no CAN" and gap checks cover a silent bus
+    self.assertEqual([], self.check(2000 * MS, tx=0, rx=0))
+    self.assertEqual([], self.check(2100 * MS, tx=10, rx=20))  # TX moves with RX at 20 ...
+    self.assertEqual([], self.check(4000 * MS, tx=10, rx=20))  # ... then neither moves: RX is compared with its value then
+
+  def test_unwatched_core_is_not_checked(self):
+    # core 1: RX without TX before the request (nothing to forward there), so it is not in tx_buses
+    self.assertEqual([], self.check(2000 * MS, tx=0, rx=500, bus=1))
+
+  def test_tx_moving_again_resets_the_clock(self):
+    self.assertEqual([], self.check(250 * MS, tx=0, rx=10))
+    self.assertEqual([], self.check(290 * MS, tx=1, rx=11))
+    self.assertEqual([], self.check(590 * MS, tx=1, rx=30))  # 300 ms since TX moved at 290
+    self.assertEqual(["bus 0 TX stalled: totalTxCnt 1 for 301 ms while totalRxCnt rose"], self.check(591 * MS, tx=1, rx=31))
+
+  def test_overflow(self):
+    self.assertEqual([], self.check(100 * MS, tx=10, rx=20, overflow=4))
+    self.assertEqual(["txBufferOverflow 4 -> 5"], self.check(200 * MS, tx=20, rx=40, overflow=5))
 
 
 class TestSession(unittest.TestCase):
@@ -135,9 +193,11 @@ class TestSession(unittest.TestCase):
 class FakeCar(threading.Thread):
   """publishes can, pandaStates and carState at 100 Hz; error_at: seconds after start to add a bus-0 error"""
 
-  def __init__(self, error_at=None, controls_allowed=False, spas_gap=None, echo_until=None):
+  def __init__(self, error_at=None, controls_allowed=False, spas_gap=None, echo_until=None, tx_stall_at=None, overflow_at=None):
     super().__init__(daemon=True)
     self.error_at, self.controls_allowed = error_at, controls_allowed
+    self.tx_stall_at = tx_stall_at  # seconds after start from which bus 0 TX holds still (RX goes on); 0: TX never moves
+    self.overflow_at = overflow_at  # seconds after start from which txBufferOverflow is 1
     self.spas_gap = spas_gap      # (from, to) seconds after start without 0x16A
     self.echo_until = echo_until  # seconds after start with a src-128 0x16A echo in every batch
     self.stop_ev = threading.Event()
@@ -158,6 +218,13 @@ class FakeCar(threading.Thread):
       ps = messaging.new_message("pandaStates", 1)
       ps.pandaStates[0].controlsAllowed = self.controls_allowed
       ps.pandaStates[0].canState0.totalErrorCnt = int(self.error_at is not None and time.monotonic() - t0 > self.error_at)
+      n = int(t * 100)  # forwarding: one frame each way per batch
+      stalled = self.tx_stall_at is not None and t >= self.tx_stall_at
+      ps.pandaStates[0].canState0.totalTxCnt = int(self.tx_stall_at * 100) if stalled else n
+      ps.pandaStates[0].canState0.totalRxCnt = n
+      ps.pandaStates[0].canState2.totalTxCnt = 0 if self.tx_stall_at == 0 else n
+      ps.pandaStates[0].canState2.totalRxCnt = n
+      ps.pandaStates[0].txBufferOverflow = int(self.overflow_at is not None and t >= self.overflow_at)
       pm.send("pandaStates", ps)
       cs = messaging.new_message("carState")
       cs.carState.canValid = True
@@ -212,6 +279,27 @@ class TestLive(OpenpilotTestCase):
       with self.subTest(side=side):
         self.assertEqual(2, self.run_main([side, "200"], echo_until=0.5))
         self.assertIsNone(Params().get(PARAM_TEST))
+
+  def test_tx_stall_writes_cancel(self):
+    # bus 0 TX stops 1.3 s in (the request starts after the 1 s preflight): no error counter moves, the stall check stops it
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(1, self.run_main(["left", "1000"], tx_stall_at=1.3))
+    self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+
+  def test_overflow_writes_cancel(self):
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(1, self.run_main(["left", "1000"], overflow_at=1.3))
+    self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+
+  def test_overflow_before_the_request_is_not_a_stop(self):
+    # txBufferOverflow counts since the panda booted: only a rise against the snapshot stops
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(0, self.run_main(["left", "200"], overflow_at=0))
+
+  def test_no_tx_before_refuses(self):
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], tx_stall_at=0))
+    self.assertIsNone(Params().get(PARAM_TEST))
 
   def test_refusals(self):
     self.assertEqual(2, self.run_main(["left", "200"]))  # mode 0
