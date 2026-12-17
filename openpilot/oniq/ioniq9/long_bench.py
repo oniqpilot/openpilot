@@ -272,13 +272,14 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   assert not CP.dashcamOnly and CP.openpilotLongitudinalControl
   param = CP.safetyConfigs[-1].safetyParam
   CI = CarInterface(CP)
-  split_prev, last_button = False, None
+  split_prev, last_button, model_prev_agree = False, None, True
   initialized = False  # the panda runs from the logged panda's first hyundaiCanfd state: before it the harness relay is
                       # open and the camera's own frames are on bus 0 (a relay malfunction for a panda already in the mode)
 
   st = {'route': os.path.basename(prefix), 'param': param, 'segments': len(segs), 'truncated': [], 'steps': 0,
         'b1': Counter(), 'b2': Counter(), 'b4': [], 'b5': Counter(), 'b5_fail': [], 'tx': Counter(), 'tx_refused': Counter(),
-        'engage_speeds': [], 'cc_vs_1216': Counter(), 'engage_split_examples': [], 'controls_logged_vs_ours': Counter(), 'seconds': Counter()}
+        'engage_speeds': [], 'cc_vs_1216': Counter(), 'engage_split_examples': [], 'model_vs_logged': Counter(),
+        'model_disagree_examples': [], 'controls_logged_vs_ours': Counter(), 'seconds': Counter()}
   # our accepted 0x1A0, 12.16's (src 128), the camera's (src 2); engaged (ACCMode 1/2) and not (the ESC gets those too)
   ours_v, sent_v, cam_v = Values(), Values(), Values()
   ours_off, sent_off, cam_off = Values(), Values(), Values()
@@ -389,7 +390,15 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
                  'panda_was_not_allowed' if not ca_before else 'PANDA_KEPT_CONTROLS'] += 1
         pending_brake = {'t': round(ts, 2), 'seg': seg_i}
 
-      if camera_only or fork_cc is None:
+      if camera_only:  # the stock drive is the only unspoofed camera: score the model against it
+        lg = 1 if logged in ENGAGED else logged
+        st['model_vs_logged'][f'model={cam_state},logged={lg}'] += 1
+        if cam_state != lg and model_prev_agree and len(st['model_disagree_examples']) < 40:
+          st['model_disagree_examples'].append({'seg': seg_i, 't': round(ts, 2), 'model': cam_state, 'logged': lg,
+                                                'cause': model.cause, 'v_ego': round(CS.vEgo, 2), 'last_button': last_button})
+        model_prev_agree = cam_state == lg
+        continue
+      if fork_cc is None:
         continue
       CC = structs.CarControl()
       CC.enabled = bool(fork_cc['enabled'])
@@ -456,13 +465,13 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
                             'panda_controls': bool(lib.get_controls_allowed())})
           st['b4'].append(stall_cur)
           stall_cur = None
+          engaged_since = ts  # the next stall waits for another 5 s engaged, also within one long engagement
         elif (stall_plan and ours_mode in ENGAGED and engaged_since is not None and ts - engaged_since > 5 and
               not CS.brakePressed and not CS.gasPressed):
           n = stall_plan.pop(0)
           stall_left = 2 * n  # 100 Hz steps: our 0x1A0 goes out every second one
           stall_cur = {'t': round(ts, 2), 'seg': seg_i, 'frames': n, 'aReq_before': sigs['aReqValue'],
                        'camera_0x1a0_seen_during': 0, 'camera_0x1a0_forwarded_during': 0}
-          engaged_since = None  # the next stall waits for another 5 s engaged
 
       ours_active = ours_mode in ENGAGED
       exposure_model.step(ts, ours_active and cam_state not in ENGAGED,
