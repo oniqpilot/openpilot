@@ -2658,10 +2658,10 @@ struct Event {
     customReserved1 @108 :Custom.CustomReserved1;
     customReserved2 @109 :Custom.CustomReserved2;
     laneCenterShadow @110 :Custom.LaneCenterShadow;  # oniq: lane-centre shadow estimator (was customReserved3)
-    customReserved4 @111 :Custom.CustomReserved4;
-    customReserved5 @112 :Custom.CustomReserved5;
-    customReserved6 @113 :Custom.CustomReserved6;
-    customReserved7 @114 :Custom.CustomReserved7;
+    oniqNavi @111 :Custom.OniqNavi;  # oniq: stock navi receiver (oniq/navi) (was customReserved4)
+    oniqLongPlan @112 :Custom.OniqLongPlan;  # oniq: longitudinal plan pack (oniq/long) (was customReserved5)
+    hioniqBody @113 :Custom.HioniqBody;  # oniq: car body signals for the hioniq app (oniq/body) (was customReserved6)
+    hioniqFrame @114 :Custom.HioniqFrame;  # oniq: hioniq app frame (selfdrive/hioniq) (was customReserved7)
     customReserved8 @115 :Custom.CustomReserved8;
     customReserved9 @116 :Custom.CustomReserved9;
     customReserved10 @136 :Custom.CustomReserved10;
