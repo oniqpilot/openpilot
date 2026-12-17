@@ -57,13 +57,13 @@ def _route(schema=None, version="1.0", frames=60, lamp_from=30, period=1, logged
 
 
 def _timeline(points) -> bytes:
-  """A stock log from (t_s, lamp, bsd, model) points: carState + carControl at t (left lamp, left blind spot), and a
-  modelV2 of a free left lane when `model`."""
+  """A stock log from (t_s, lamp, bsd, model[, latActive]) points: carState + carControl at t (left lamp, left blind
+  spot, latActive default True), and a modelV2 of a free left lane when `model`."""
   schema = logs.stock_schema()
   e, init = _event(schema, 1, "initData")
   init.version = "1.0"
   out = [e]
-  for t, lamp, bsd, with_model in sorted(points, key=lambda p: p[0]):
+  for t, lamp, bsd, with_model, *lat in sorted(points, key=lambda p: p[0]):
     mono = int(round(t * 1e9)) + 2
     e, cs = _event(schema, mono, "carState")
     cs.vEgo = 20.0
@@ -71,7 +71,7 @@ def _timeline(points) -> bytes:
     cs.leftBlindspot = bsd
     out.append(e)
     e, cc = _event(schema, mono, "carControl")
-    cc.latActive = True
+    cc.latActive = lat[0] if lat else True
     out.append(e)
     if with_model:
       e, m = _event(schema, mono, "modelV2")
@@ -184,3 +184,18 @@ class TestReplayInputs(OpenpilotTestCase):
     pts += [(t, True, False, False) for t in grid(1.05, 2.45, DT_MDL)]
     pts += [(t, True, False, True) for t in grid(2.5, 4.0, DT_MDL)]
     assert not [t for t in self.starts(pts) if 1.0 < t < 2.5]
+
+  def test_gap_starts_the_request_over(self):
+    # the lamp edge at 1.00 s, the log stops until 2.50 s, the lamp is still on after it: the request from before the
+    # gap is not carried over (a fresh helper needs a new lamp edge while engaged), so nothing starts after the gap.
+    # Up to 6 s: past the 2 s hold that the gap's unknown blind spot leaves.
+    pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 1.0, DT_MDL)]
+    pts += [(t, True, False, True) for t in grid(2.5, 6.0, DT_MDL)]
+    assert self.starts(pts) == []
+
+  def test_lateral_disable_between_samples_is_seen(self):
+    # 5 Hz model, the lamp at the 1.00 s sample, latActive false logged at 1.02 s: no start at 1.05 s
+    pts = [(t, t >= 1.0, False, True, t < 1.0) for t in grid(0.0, 2.0, 0.2)] + [(1.02, True, False, False, False)]
+    assert self.starts(pts) == []
+    pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 2.0, 0.2)]  # the same with latActive kept: it starts
+    assert self.starts(pts)[0] < 1.2
