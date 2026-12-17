@@ -222,6 +222,14 @@ class TestTestRequest(HostBase):
     self.ask("cancel")
     self.assertEqual([0] * 10, self.step(n=10))
 
+  def test_refused_request_ends_the_running_one(self):
+    # a new request while one runs is refused (its own lamp is on) and stops it: the newest command wins, never the old one
+    self.ask("left 3000")
+    self.assertEqual([LEFT] * 10, self.step(n=10))
+    self.ask("right 1000")
+    self.assertEqual([0] * 20, self.step(car_state(left=True), n=20))
+    self.assertEqual([0] * 10, self.step(n=10))
+
   def test_invalid_is_dropped(self):
     self.ask("left 99999")
     self.assertEqual([0] * 20, self.step(n=20))
