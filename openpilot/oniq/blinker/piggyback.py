@@ -41,8 +41,9 @@ LEFT, RIGHT = 3, 4
 PARK = car.CarState.GearShifter.park
 TEST_MIN_MS, TEST_MAX_MS = 100, 3000
 PARAM_READ_NS = 100_000_000  # the test param is read at 10 Hz
-# ASCII digits only (str.isdigit() takes "²", which int() refuses); an optional token of plain characters
-TEST_RE = re.compile(r"(left|right) ([0-9]{1,5})(?: [0-9A-Za-z_.:-]{1,40})?|cancel(?: [0-9A-Za-z_.:-]{1,40})?")
+# ASCII digits only (str.isdigit() takes "²", which int() refuses), ASCII spaces or tabs between the words (\s would take
+# Unicode spaces and newlines); an optional token of plain characters
+TEST_RE = re.compile(r"(left|right)[ \t]+([0-9]{1,5})(?:[ \t]+[0-9A-Za-z_.:-]{1,40})?|cancel(?:[ \t]+[0-9A-Za-z_.:-]{1,40})?")
 
 
 def eligible(CP) -> bool:

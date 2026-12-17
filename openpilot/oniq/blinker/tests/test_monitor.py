@@ -135,18 +135,25 @@ class TestSession(unittest.TestCase):
 class FakeCar(threading.Thread):
   """publishes can, pandaStates and carState at 100 Hz; error_at: seconds after start to add a bus-0 error"""
 
-  def __init__(self, error_at=None, controls_allowed=False):
+  def __init__(self, error_at=None, controls_allowed=False, spas_gap=None, echo_until=None):
     super().__init__(daemon=True)
     self.error_at, self.controls_allowed = error_at, controls_allowed
+    self.spas_gap = spas_gap      # (from, to) seconds after start without 0x16A
+    self.echo_until = echo_until  # seconds after start with a src-128 0x16A echo in every batch
     self.stop_ev = threading.Event()
 
   def run(self):
     pm = messaging.PubMaster(["can", "pandaStates", "carState"])
     t0 = time.monotonic()
     while not self.stop_ev.is_set():
-      can = messaging.new_message("can", len(WATCH_ADDRS))
-      for c, addr in zip(can.can, WATCH_ADDRS, strict=True):
-        c.address, c.src, c.dat = addr, 0, bytes(32)
+      t = time.monotonic() - t0
+      gap = self.spas_gap is not None and self.spas_gap[0] <= t < self.spas_gap[1]
+      frames = [(a, 0, bytes(32)) for a in WATCH_ADDRS if not (gap and a == 0x16A)]
+      if self.echo_until is not None and t < self.echo_until:
+        frames.append(ours(3))
+      can = messaging.new_message("can", len(frames))
+      for c, (addr, src, dat) in zip(can.can, frames, strict=True):
+        c.address, c.src, c.dat = addr, src, dat
       pm.send("can", can)
       ps = messaging.new_message("pandaStates", 1)
       ps.pandaStates[0].controlsAllowed = self.controls_allowed
@@ -187,6 +194,20 @@ class TestLive(OpenpilotTestCase):
     self.assertEqual(1, self.run_main(["right", "500"], error_at=1.2))
     self.assertRegex(Params().get(PARAM_TEST), r"^cancel [0-9]+$")
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+
+  def test_preflight_gap_refuses(self):
+    # review r2: a 0x16A gap in the 1 s before the request, recovered by its end, refuses the request (r1 wrote it, used a
+    # session attempt and canceled it at the first check)
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["left", "200"], spas_gap=(0.2, 0.3)))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+    self.assertEqual(0, self.run_main(["left", "200"]))  # nothing used: the next clean run goes
+
+  def test_preflight_echo_refuses(self):
+    Params().put(PARAM_MODE, 1, block=True)
+    self.assertEqual(2, self.run_main(["right", "200"], echo_until=0.5))
+    self.assertIsNone(Params().get(PARAM_TEST))
 
   def test_refusals(self):
     self.assertEqual(2, self.run_main(["left", "200"]))  # mode 0

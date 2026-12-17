@@ -179,6 +179,11 @@ def main(argv: list[str]) -> int:
   if (stale := stops.stale()) or stops.can_ns is None or now - stops.can_ns > NO_CAN_NS:
     print("refused: " + (", ".join(stale) or "no CAN"))
     return 2
+  # anything the stop checks would act on that happened before the request refuses it (fail closed: nothing written, no
+  # session attempt used), so the live checks start from nothing known
+  if early := stops.gaps + [f"{n} piggyback frames already submitted" for n in [stops.submitted + stops.submitted_wrong] if n]:
+    print("refused: before the request: " + ", ".join(early))
+    return 2
 
   stops.start = snapshot(sm["pandaStates"][0])
   stops.start_ns, stops.end_ns = now, now + ms * 1_000_000

@@ -146,7 +146,13 @@ class TestTestRequest(HostBase):
     self.assertEqual(("right", 3000), piggyback.parse_test("right 3000 1734412345678901234"))  # with a token
     self.assertEqual(("cancel", 0), piggyback.parse_test("cancel"))
     self.assertEqual(("cancel", 0), piggyback.parse_test("cancel 1734412345678901234"))
-    for bad in ("left", "left 99", "left 3001", "up 500", "left -5", "left 1e3", "", None, 5, "left  1000", "left 1000 a b",
+    # review r2: any run of ASCII spaces or tabs between the words, as before r1
+    self.assertEqual(("left", 1000), piggyback.parse_test("left  1000"))
+    self.assertEqual(("right", 500), piggyback.parse_test("right\t500"))
+    self.assertEqual(("left", 1000), piggyback.parse_test("left \t 1000  \t tok"))
+    self.assertEqual(("cancel", 0), piggyback.parse_test("cancel\t\ttok"))
+    for bad in ("left", "left 99", "left 3001", "up 500", "left -5", "left 1e3", "", None, 5, "left1000", "left 1000 a b",
+                "left\u30001000", "left\u00a01000", "left\n1000", "left\v1000", "left\f1000", "cancel\u2003x",
                 "cancel now please", "left 123456", "left 1000 " + "x" * 41):
       self.assertIsNone(piggyback.parse_test(bad), bad)
 
