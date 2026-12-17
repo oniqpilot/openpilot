@@ -636,6 +636,10 @@ msgstr "삭제"
 msgid "Forget Wi-Fi Network \"{}\"?"
 msgstr "Wi‑Fi 네트워크 \"{}\"를 삭제하시겠습니까?"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Fri"
+msgstr "금"
+
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "GOOD"
 msgstr "양호"
@@ -793,6 +797,10 @@ msgstr "종량제로 두면 이 Wi‑Fi에서 대용량 업로드를 하지 않�
 #: openpilot/oniq/ko/event_texts.py
 msgid "Model uncertain at this speed"
 msgstr "이 속도에서는 모델이 불확실함"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Mon"
+msgstr "월"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Monitor the driver even when openpilot is not engaged."
@@ -1134,6 +1142,10 @@ msgstr "선택"
 msgid "SSH Keys"
 msgstr "SSH 키"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Sat"
+msgstr "토"
+
 #: openpilot/system/ui/widgets/network.py
 msgid "Scanning Wi-Fi networks..."
 msgstr "Wi‑Fi 네트워크 검색 중..."
@@ -1189,6 +1201,10 @@ msgstr "기기의 인터넷 연결을 Wi‑Fi 핫스팟으로 공유합니다."
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "Sharing your data with comma helps improve openpilot for everyone."
 msgstr "데이터를 comma와 공유하면 모두를 위한 openpilot 개선에 도움이 됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\nDisplay only. Does not change how the car drives."
+msgstr "주행 화면에 시계, 앞차와의 거리, 사각지대 경고를 표시합니다.\n표시만 하며 차의 주행에는 영향을 주지 않습니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Show touch locations and the UI frame rate."
@@ -1282,6 +1298,10 @@ msgstr "순정 AEB: 충돌 위험"
 msgid "Stock LKAS: Lane Departure Detected"
 msgstr "순정 LKAS: 차선 이탈 감지"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Sun"
+msgstr "일"
+
 #: openpilot/oniq/ko/event_texts.py
 msgid "System Initializing"
 msgstr "시스템 초기화 중"
@@ -1319,6 +1339,10 @@ msgstr "대상 브랜치"
 msgid "Tethering Password"
 msgstr "테더링 비밀번호"
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Thu"
+msgstr "목"
+
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Toggles"
 msgstr "토글"
@@ -1330,6 +1354,10 @@ msgstr "핸들을 잡으세요"
 #: openpilot/oniq/ko/event_texts.py
 msgid "Touch Steering Wheel: No Face Detected"
 msgstr "핸들을 잡으세요: 얼굴 인식 안 됨"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Tue"
+msgstr "화"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Turn Exceeds Steering Limit"
@@ -1446,6 +1474,10 @@ msgid ""
 msgstr ""
 "인식한 차선을 넘어가면 경고합니다.\n"
 "50 km/h 이상에서 방향지시등을 켜지 않았을 때만 경고합니다."
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "Wed"
+msgstr "수"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 #: openpilot/selfdrive/ui/layouts/training_guide.py
@@ -1683,6 +1715,10 @@ msgstr "주행"
 msgid "driving personality"
 msgstr "주행 성향"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "driving screen extras"
+msgstr "주행 화면 추가 표시"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"
@@ -1784,6 +1820,10 @@ msgstr "\"{}\"용"
 msgid "forgetting..."
 msgstr "삭제 중..."
 
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "ft"
+msgstr "ft"
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py
 msgid "hold QR code to camera"
 msgstr "QR 코드를 카메라에 비추세요"
@@ -1867,6 +1907,10 @@ msgid ""
 msgstr ""
 "comma four가 얼굴을\n"
 "볼 수 있게 하세요"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+msgid "m"
+msgstr "m"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py
 msgid "manage prime"
