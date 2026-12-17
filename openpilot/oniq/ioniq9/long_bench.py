@@ -273,7 +273,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   from opendbc.car.can_definitions import CanData
   from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
   from opendbc.car.hyundai.interface import CarInterface
-  from opendbc.car.hyundai.values import CAR
+  from opendbc.car.hyundai.values import CAR, HyundaiSafetyFlags
   from opendbc.safety.tests.libsafety import libsafety_py
   from openpilot.oniq.compat.ioniq9_replay import fingerprint_from, segments
 
@@ -292,6 +292,7 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, finger, [], alpha_long=True, is_release=False, docs=False)
   assert not CP.dashcamOnly and CP.openpilotLongitudinalControl
   param = CP.safetyConfigs[-1].safetyParam if safety_param is None else safety_param
+  panda_long = bool(param & HyundaiSafetyFlags.LONG)  # without it (stock long) the panda passes only a cancel, ACCMode 4
   CI = CarInterface(CP)
   split_prev, last_button, model_prev_agree = False, None, True
   initialized = False  # the panda runs from the logged panda's first hyundaiCanfd state: before it the harness relay is
@@ -300,7 +301,9 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   st = {'route': os.path.basename(prefix), 'param': param, 'segments': len(segs), 'truncated': [], 'steps': 0,
         'b1': Counter(), 'b2': Counter(), 'b4': [], 'b5': Counter(), 'b5_fail': [], 'tx': Counter(), 'tx_refused': Counter(),
         'engage_speeds': [], 'cc_vs_1216': Counter(), 'engage_split_examples': [], 'model_vs_logged': Counter(),
-        'model_disagree_examples': [], 'controls_logged_vs_ours': Counter(), 'seconds': Counter()}
+        'model_disagree_examples': [], 'controls_logged_vs_ours': Counter(), 'seconds': Counter(),
+        'gate': Counter(), 'gate_examples': [], 'accmode_refused_examples': []}
+  button_prev = 0  # the driver's CRUISE_BUTTONS as the panda last read it (0x1CF)
   # our accepted 0x1A0, 12.16's (src 128), the camera's (src 2); engaged (ACCMode 1/2) and not (the ESC gets those too)
   ours_v, sent_v, cam_v = Values(), Values(), Values()
   ours_off, sent_off, cam_off = Values(), Values(), Values()
@@ -380,7 +383,27 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           sent_mode = int(sigs['ACCMode'])
           (sent_v if sent_mode in ENGAGED else sent_off).add(sigs)
         if s <= 2:
-          lib.safety_rx_hook(libsafety_py.make_CANPacket(a, s, d))
+          ca_frame, main_frame = bool(lib.get_controls_allowed()), bool(lib.get_acc_main_on())
+          valid = lib.safety_rx_hook(libsafety_py.make_CANPacket(a, s, d))
+          # the camera MAIN gate (panda): which frame ended controls, and SET / RES releases it refused.
+          # camera_main_unknown: this frame found the camera's MAIN stale (MDPS frames or clock) or its check invalid
+          if ca_frame and not lib.get_controls_allowed():
+            cause = ('rx_invalid' if not valid else 'camera_main_off' if (s, a) == (2, SCC_CONTROL) else
+                     'camera_main_unknown' if main_frame and not lib.get_acc_main_on() else 'other')
+            st['gate'][f'exit_{cause}'] += 1
+            if cause != 'other' and len(st['gate_examples']) < 60:
+              st['gate_examples'].append({'seg': seg_i, 't': round((t - t0) / 1e9, 2), 'exit': cause, 'addr': hex(a),
+                                          'sent_1216': sent_mode, 'camera': int(cam.get('ACCMode', -1))})
+          if valid and (s, a) == (0, 0x1CF):  # the panda reads only valid frames: a rejected one leaves its last button
+            button = d[2] & 0x7
+            if button_prev in (1, 2) and button != button_prev and button != 4:  # SET / RES released
+              granted = bool(lib.get_controls_allowed())
+              st['gate']['set_release_granted' if granted else
+                         'set_release_REFUSED_main_off' if not lib.get_acc_main_on() else 'set_release_refused_other'] += 1
+              if not granted and not lib.get_acc_main_on() and len(st['gate_examples']) < 60:
+                st['gate_examples'].append({'seg': seg_i, 't': round((t - t0) / 1e9, 2), 'refused': 'set_release',
+                                            'sent_1216': sent_mode, 'camera_main': int(cam.get('MainMode_ACC', -1))})
+            button_prev = button
       ca_after = bool(lib.get_controls_allowed())
 
       packet = (t, [CanData(a, d, s) for a, d, s in rec])
@@ -464,10 +487,19 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
         if not ok:
           why = f'refused_mode={int(sigs["ACCMode"])},controls_allowed={bool(lib.get_controls_allowed())},cc_enabled={CC.enabled}'
           st['b2'][why] += 1
+          # the accel check alone would pass, and only the mode's ACCMode rule refuses (no relay fault): in long, an engaged
+          # ACCMode without controls; in stock long, any ACCMode but the cancel (4), with controls or not
+          acc_mode = int(sigs['ACCMode'])
+          mode_refused = (acc_mode != 0 and not lib.get_controls_allowed()) if panda_long else acc_mode != 4
+          if (mode_refused and sigs['aReqRaw'] == 0 and sigs['aReqValue'] == 0 and not lib.get_relay_malfunction()):
+            st['b2']['REFUSED_ONLY_FOR_ACCMODE'] += 1
+            if len(st['accmode_refused_examples']) < 60:
+              st['accmode_refused_examples'].append({'seg': seg_i, 't': round(ts, 2), 'mode': int(sigs['ACCMode']),
+                                                     'cc_enabled': CC.enabled, 'sent_1216': sent_mode})
         prev_mode, ours_mode = ours_mode, esc_mode(ours_mode, int(sigs['ACCMode']), ok)
         if ok:
           ours_accepted_t = ts
-        # the panda checks only the accel in long mode, not ACCMode: an engaged mode with aReq 0 passes without controls
+        # an engaged mode must not pass without controls; the ACCMode rule (opendbc 812eaed2) refuses it, so this stays 0
         panda_ca = bool(lib.get_controls_allowed())
         if ok and int(sigs['ACCMode']) in ENGAGED and not panda_ca:
           st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'] += 1
@@ -545,12 +577,15 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
 
 def aggregate(paths):
   """Sum per-route JSONs into the B1-B5 verdict lines."""
-  routes = [json.load(open(p)) for p in paths]
+  routes = []
+  for p in paths:
+    with open(p) as f:
+      routes.append(json.load(f))
   out = {'routes': [r['route'] for r in routes], 'segments': sum(r['segments'] for r in routes)}
-  for key in ('b1', 'b2', 'b5', 'tx', 'tx_refused', 'controls_logged_vs_ours', 'seconds', 'cc_vs_1216'):
+  for key in ('b1', 'b2', 'b5', 'tx', 'tx_refused', 'controls_logged_vs_ours', 'seconds', 'cc_vs_1216', 'gate'):
     c = Counter()
     for r in routes:
-      c.update(r[key])
+      c.update(r.get(key, {}))
     out[key] = {k: round(v, 2) if isinstance(v, float) else v for k, v in c.items()}
   out['seconds_by_route'] = {r['route']: {k: round(v, 1) for k, v in r['seconds'].items()} for r in routes}
   merged = {}
@@ -578,6 +613,8 @@ def aggregate(paths):
                  f'over_{TOLERATED_S}s': sorted(over, key=lambda o: -o['seconds'])}
   out['b4'] = [dict(s, route=r['route']) for r in routes for s in r['b4']]
   out['b5_fail'] = [dict(s, route=r['route']) for r in routes for s in r['b5_fail']]
+  out['gate_examples'] = [dict(s, route=r['route']) for r in routes for s in r.get('gate_examples', [])]
+  out['accmode_refused_examples'] = [dict(s, route=r['route']) for r in routes for s in r.get('accmode_refused_examples', [])]
   speeds = [v for r in routes for v in r['engage_speeds']]
   out['camera_engage_speeds'] = {'n': len(speeds), 'min': min(speeds, default=None)}
   return out

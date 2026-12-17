@@ -1,12 +1,16 @@
 """The alpha-long bench: its helpers (DBC decode, the camera SCC model, run accounting, envelope comparison), and the
 replay itself on synthetic Ioniq 9 routes (the car port's own test bench frames, a logged-panda state, a carControl
 stream): forward hook, stall, calibration across a cut segment, camera-model start, end of input."""
+import json
+import os
+import tempfile
 import unittest
+from collections import Counter
 
 from opendbc.can.dbc import DBC
 from opendbc.can.packer import CANPacker
 from opendbc.car.hyundai.tests.test_hyundai_ioniq9 import CAM, DT, Bench
-from openpilot.oniq.ioniq9.long_bench import CameraModel, Runs, Values, decode, esc_mode, replay, unseen
+from openpilot.oniq.ioniq9.long_bench import CameraModel, Runs, Values, aggregate, decode, esc_mode, replay, unseen
 
 
 def step(m, logged=1, logged_main=True, main_press=False, brake_edge=False, set_release=False, v=10.):
@@ -169,6 +173,9 @@ class Route:
                'cruiseControl.resume': False, 'cruiseControl.override': False, 'hudControl.setSpeed': 20.,
                'hudControl.leadDistanceBars': 2}
     self.camera_scc = True
+    self.corrupt: set = set()  # (address, src) whose frames go out with a broken checksum
+    self.freeze: set = set()   # (address, src) of 8-byte frames that repeat their last counter (a broken counter)
+    self.counters: dict = {}
     self.sent_1216 = None  # ACCMode of 12.16's own 0x1A0 (src 128), or none sent
 
   def panda_on(self):
@@ -179,6 +186,12 @@ class Route:
       self.t += DT
       frames = [(f.address, bytes(f.dat), f.src) for f in self.bench.frames()
                 if self.camera_scc or not (f.address == 0x1A0 and f.src == CAM)]
+      frames = [(a, bytes([d[0] ^ 0xFF]) + d[1:] if (a, src) in self.corrupt else d, src) for a, d, src in frames]
+      for i, (a, d, src) in enumerate(frames):
+        if (a, src) in self.freeze:
+          frames[i] = (a, d[:1] + bytes([(self.counters[(a, src)] << 4) | (d[1] & 0xF)]) + d[2:], src)
+        elif len(d) == 8:
+          self.counters[(a, src)] = d[1] >> 4
       if self.sent_1216 is not None:
         frames.append((0x1A0, self.pk.make_can_msg('SCC_CONTROL', 0, {'ACCMode': self.sent_1216})[1], 128))
       self.segs[-1].append(('cc', self.t, dict(self.cc)))
@@ -268,9 +281,9 @@ class TestReplay(unittest.TestCase):
     self.assertAlmostEqual(st['seconds']['ours_engaged_stale'], 8.0, delta=0.2)
     self.assertEqual(st['b4'], [])
 
-  def test_engaged_mode_with_zero_accel_passes_without_controls_and_never_stalls(self):
-    # after the panda's exit the logged openpilot holds aReq 0: the panda accepts our ACCMode 1 frames (it checks the accel
-    # only), the bench counts them, and no stall starts on them
+  def test_engaged_mode_with_zero_accel_is_refused_without_controls_and_never_stalls(self):
+    # after the panda's exit the logged openpilot holds aReq 0: the accel check alone would pass our ACCMode 1 frames; the
+    # angle mode's ACCMode rule refuses them, the bench counts them apart, and no stall starts on them
     r = Route()
     r.step(150)
     r.panda_on()
@@ -283,8 +296,166 @@ class TestReplay(unittest.TestCase):
     r.cc['actuators.accel'] = 0.
     r.step(800)
     st = r.run(stall=True)
-    self.assertGreater(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 300)
+    self.assertGreater(st['b2']['REFUSED_ONLY_FOR_ACCMODE'], 300)
+    self.assertEqual(st['b2']['ACCEPTED_ENGAGED_MODE_WITHOUT_CONTROLS'], 0)
     self.assertEqual(st['b4'], [])
+
+  def test_camera_main_gate_counted(self):
+    # the camera's MAIN off: the driver's SET is refused; on: granted; switched off while engaged: the camera's frame exits
+    r = Route()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0, 'ACCMode': 0})
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.press_set()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1})
+    r.step(10)
+    r.engage()
+    r.step(100)
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0})
+    r.step(10)
+    st = r.run()
+    self.assertEqual(st['gate']['set_release_REFUSED_main_off'], 1)
+    self.assertEqual(st['gate']['set_release_granted'], 1)
+    self.assertEqual(st['gate']['exit_camera_main_off'], 1)
+    self.assertEqual([e.get('exit', e.get('refused')) for e in st['gate_examples']], ['set_release', 'camera_main_off'])
+
+  def test_stale_camera_scc_exit_counted(self):
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    r.step(100)
+    r.camera_scc = False
+    r.step(20)
+    st = r.run()
+    self.assertEqual(st['gate']['exit_camera_main_unknown'], 1)
+
+  def test_invalid_camera_scc_exit_counted(self):
+    # the invalid frame itself exits (RX check); the panda's MAIN stays unknown, so the driver's SET meanwhile is refused for
+    # MAIN, not counted as granted
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.engage()
+    r.step(100)
+    r.corrupt.add((0x1A0, CAM))
+    r.press_set()
+    st = r.run()
+    self.assertEqual(st['gate']['exit_rx_invalid'], 1)
+    self.assertEqual(st['gate']['set_release_granted'], 1)  # only the engagement
+    self.assertEqual(st['gate']['set_release_REFUSED_main_off'], 1)
+
+  def test_rejected_button_frames_do_not_move_the_button_history(self):
+    # review r1 :395: the panda keeps SET as its last button while the NONE frames after it are rejected; the bench counts
+    # one release, when the first valid NONE arrives, and it is granted
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(10)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 2
+    r.step(5)
+    r.freeze.add((0x1CF, 0))  # the counter repeats from here: past the panda's wrong-counter limit while SET is still held
+    r.step(20)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    r.step(10)  # NONE, all rejected
+    r.freeze.clear()
+    r.step(10)  # the counter runs again: NONE accepted
+    st = r.run()
+    self.assertEqual(dict(st['gate']), {'set_release_granted': 1})
+
+  def test_accmode_only_refusals_exclude_a_relay_fault(self):
+    # review r1 :488: with a relay fault the panda refuses every TX; those refusals are not the ACCMode rule's
+    r = Route()
+    r.step(150)
+    r.panda_on()
+    r.step(300)  # the panda judges a relay fault only after its 1 s transition timeout
+    r.engage()
+    r.cc['actuators.accel'] = 0.
+    r.step(50)
+    r.step(1, extra=[(0x12A, r.pk.make_can_msg('LFA', 0, {})[1], 0)])
+    r.step(100)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 4  # CANCEL: the panda's controls end, the relay fault stays
+    r.step(5)
+    r.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    r.step(100)
+    st = r.run()
+    self.assertGreater(sum(v for k, v in st['b2'].items() if k.startswith('refused_mode=1,controls_allowed=True')), 30)
+    self.assertGreater(sum(v for k, v in st['b2'].items() if k.startswith('refused_mode=1,controls_allowed=False')), 30)
+    self.assertNotIn('REFUSED_ONLY_FOR_ACCMODE', st['b2'])
+    self.assertEqual(st['accmode_refused_examples'], [])
+
+  def test_accmode_only_refusals_in_the_stock_long_mode(self):
+    # review r2 :490: on the stock-long panda (1033) controls come from the camera's own engagement, and the panda passes only
+    # a cancel (ACCMode 4): our engaged zero-accel frames are refused for ACCMode alone, with controls allowed
+    r = Route()
+    r.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1, 'ACCMode': 0})
+    r.step(150)
+    r.panda_on()
+    r.step(70)
+    r.press_set()
+    r.bench.cam_values['SCC_CONTROL'].update({'ACCMode': 1})  # the camera engages right after the SET press
+    r.cc.update({'enabled': True, 'latActive': True, 'longActive': True, 'actuators.accel': 0.,
+                 'actuators.longControlState': 'pid'})
+    r.step(100)
+    st = r.run(safety_param=1033)
+    refused_with_controls = sum(v for k, v in st['b2'].items() if k.startswith('refused_mode=1,controls_allowed=True'))
+    self.assertGreater(refused_with_controls, 30)
+    # every frame we send here has aReq 0 and is refused for its ACCMode alone, before (mode 0) and after (mode 1) engaging
+    refused = sum(v for k, v in st['b2'].items() if k.startswith('refused_mode='))
+    self.assertGreater(refused - refused_with_controls, 30)
+    self.assertEqual(st['b2']['REFUSED_ONLY_FOR_ACCMODE'], refused)
+
+  def test_aggregate_sums_old_and_new_route_results(self):
+    # review r1 :576: a route JSON from before the gate (no gate counts, no example lists) sums with ones that have them
+    gate = Route()
+    gate.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0, 'ACCMode': 0})
+    gate.step(150)
+    gate.panda_on()
+    gate.step(10)
+    gate.press_set()
+    gate.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 1})
+    gate.step(10)
+    gate.engage()
+    gate.step(100)
+    gate.bench.cam_values['SCC_CONTROL'].update({'MainMode_ACC': 0})
+    gate.step(10)
+    accmode = Route()
+    accmode.step(150)
+    accmode.panda_on()
+    accmode.step(10)
+    accmode.engage()
+    accmode.step(100)
+    accmode.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 4
+    accmode.step(5)
+    accmode.bench.values['CRUISE_BUTTONS']['CRUISE_BUTTONS'] = 0
+    accmode.cc['actuators.accel'] = 0.
+    accmode.step(100)
+    new_gate, new_accmode = gate.run(), accmode.run()
+    old = json.loads(json.dumps(new_gate, default=dict))
+    for key in ('gate', 'gate_examples', 'accmode_refused_examples'):
+      del old[key]
+    results = {'old': old, 'gate': new_gate, 'accmode': new_accmode}
+    with tempfile.TemporaryDirectory() as d:
+      paths = []
+      for name, res in results.items():
+        res['route'] = name
+        paths.append(os.path.join(d, f'{name}.json'))
+        with open(paths[-1], 'w') as f:
+          json.dump(res, f, default=dict)
+      out = aggregate(paths)
+    self.assertEqual(out['routes'], ['old', 'gate', 'accmode'])
+    self.assertEqual(out['gate'], dict(Counter(new_gate['gate']) + Counter(new_accmode['gate'])))
+    self.assertEqual(out['gate']['set_release_REFUSED_main_off'], 1)
+    self.assertEqual(out['gate_examples'], [dict(e, route=n) for n in ('gate', 'accmode') for e in results[n]['gate_examples']])
+    self.assertEqual(len(out['gate_examples']), 2)
+    self.assertEqual(out['accmode_refused_examples'],
+                     [dict(e, route='accmode') for e in new_accmode['accmode_refused_examples']])
+    self.assertGreater(len(out['accmode_refused_examples']), 0)
+    self.assertEqual(out['b2']['REFUSED_ONLY_FOR_ACCMODE'], new_accmode['b2']['REFUSED_ONLY_FOR_ACCMODE'])
+    self.assertEqual(out['b2']['REFUSED'], sum(r['b2'].get('REFUSED', 0) for r in results.values()))
 
   def test_stall_cut_by_the_end_of_input_is_reported(self):
     # review r2 :532: the input ends after a stall started and before our next SCC: the stall is reported, not dropped
