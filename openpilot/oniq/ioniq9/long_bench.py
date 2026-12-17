@@ -27,8 +27,8 @@ Checks (all per route; `aggregate` sums routes):
       driver's real presses leave it (b3_model: these drivers never pressed MAIN, 12.16 did) and MAIN always on
       (b3_model_main_on). The model is a bracket, not a bound: it re-engages on every SET / RES release (the stock drive
       shows one ignored RES), checks no held brake at re-engage, and knows none of the camera's own refusals. 12.16's own
-      sent ACCMode 1 against the logged camera 0 / 4 (b3_1216, b3_1216_cam4) must give the report's 13 runs / 24.2 s /
-      2.76 s and 0 s: that calibrates the run accounting. `seconds` gives, per route, how much of 12.16's engaged time our
+      sent ACCMode 1/2 against the logged camera 0 with ACC_REQ 1, and camera 4 (b3_1216, b3_1216_cam4), must give the
+      report's 13 runs / 24.2 s / 2.76 s and 0 s: that calibrates the run accounting. `seconds` gives, per route, how much of 12.16's engaged time our
       accepted frames cover (the panda here engages on the driver's buttons, 12.16's did not always).
   B4  (--stall) card stalls of 1, 3, 10, 50 of our 0x1A0 frames while engaged: the camera's 0x1A0 stays blocked (a gap,
       not a takeover) and what our first frame after the stall carries.
@@ -284,10 +284,11 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
   ours_off, sent_off, cam_off = Values(), Values(), Values()
   ours_vs_cam = Counter()  # signal -> frames ours differs from the camera's latest frame
   exposure_model, exposure_logged = Runs(TOLERATED_S), Runs(TOLERATED_S)
-  # 12.16's own sent ACCMode 1 against the logged camera 0 / 4: the report's 13 runs, 24.2 s, longest 2.76 s / 0 s
+  # 12.16's own sent ACCMode 1/2 against the logged camera 0 with the ESC's ACC_REQ 1, and camera 4: the report's
+  # 13 runs, 24.2 s, longest 2.76 s, and 0 s (camera-fault long_runs.txt; there a run also ends at a segment boundary)
   exposure_1216, exposure_1216_cam4 = Runs(TOLERATED_S), Runs(TOLERATED_S)
   cam_on_ours_off = Runs(TOLERATED_S)
-  sent_mode = 0
+  sent_mode = acc_req = 0
   model, model_main_on = CameraModel(v_engage_min), CameraModel(v_engage_min, main_on=True)
   exposure_main_on = Runs(TOLERATED_S)
   cam = {'ACCMode': 0, 'MainMode_ACC': 0}
@@ -350,6 +351,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
           cam.update(sigs)
           cam_last = sigs
           (cam_v if sigs['ACCMode'] in ENGAGED else cam_off).add(sigs)
+        elif s == 0 and a == 0x175:  # TCS: the ESC's ACC_REQ, which the camera sees (forwarded as is)
+          acc_req = (d[8] >> 4) & 1
         elif s == 128 and a == SCC_CONTROL:
           sigs = decode(scc_msg, d)
           sent_mode = int(sigs['ACCMode'])
@@ -467,8 +470,8 @@ def replay(prefix, camera_only=False, stall=False, v_engage_min=0., max_segments
       exposure_main_on.step(ts, ours_active and cam_state_main_on not in ENGAGED,
                             {'seg': seg_i, 'cause': model_main_on.cause, 'v_ego': round(CS.vEgo, 1), 'logged_cam': logged})
       exposure_logged.step(ts, ours_active and logged not in ENGAGED, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
-      exposure_1216.step(ts, sent_mode == 1 and logged == 0, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
-      exposure_1216_cam4.step(ts, sent_mode == 1 and logged == 4, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216.step(ts, sent_mode in ENGAGED and logged == 0 and acc_req == 1, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
+      exposure_1216_cam4.step(ts, sent_mode in ENGAGED and logged == 4, {'seg': seg_i, 'v_ego': round(CS.vEgo, 1)})
       dt = 0.01 if prev_ts is None else min(ts - prev_ts, 0.1)
       prev_ts = ts
       st['seconds']['1216_sent_engaged'] += dt * (sent_mode in ENGAGED)
