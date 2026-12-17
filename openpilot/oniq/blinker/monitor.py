@@ -1,0 +1,288 @@
+"""One E1-A lamp request with its stop conditions watched (lane-change report §8 E1-A, §14): run on the device over ssh,
+
+  python -m openpilot.oniq.blinker.monitor left 1000
+
+It refuses unless OniqBlinkerPiggyback is 1, the panda does not allow controls, every watched stock message is fresh and the
+session limits hold (30 s since the last request, at most 3 per side; kept in SESSION_FILE until reboot). Then it snapshots
+the panda CAN counters, writes OniqBlinkerTest (card gates the start: P, standstill, not engaged, no lamp, no brake), and
+watches until 5 s after the request's end. On any stop condition it writes "cancel" at once and exits 1:
+  - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
+    not already passive at the snapshot;
+  - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB, between the CAN batches' log times (the monitor's own
+    lag does not count; E0 worst case 44 ms), recorded as each batch arrives (a frame that returns before the check does
+    not hide the gap), or no CAN batch at all for 100 ms;
+  - carState.canValid false;
+  - a lamp on the side not asked for, or a lamp still on 1.5 s after the request ends;
+  - a TX stall: pandaStates txBufferOverflow up against the snapshot, or a CAN core whose totalTxCnt rose in the 1 s
+    before the request (forwarding keeps it rising) holds still for over 300 ms while its totalRxCnt rises. totalTxCnt
+    counts frames written into the core's TX FIFO (fdcan.h process_can), so a stuck FIFO (TFQF after a cancel the
+    silicon mishandles) stops it and moves no error counter; this is its only automatic stop. The 300 ms are measured
+    between pandaStates samples' own log times, never against the monitor's clock, so a sample reused while no new one
+    has arrived cannot stretch the interval; the interval runs from the last TX move seen, preflight samples included.
+    The request is refused when no core's totalTxCnt rose in that second;
+  - no new pandaStates for 500 ms (pandad publishes it at 10 Hz): every counter above would go blind.
+Right before writing the request it asks the pandaStates checks once more (the snapshot sample's age, a stall that began
+in the preflight) and refuses instead of writing and cancelling (review r8).
+It cannot see the panda's late-frame latch (fdcan.h can_behind_late): no health or state field carries it, so a
+latched panda shows only as no piggyback frame submitted on requests that pass every gate.
+What it cannot see (the cluster, the lever, a person touching the car) stays a manual stop. It prints the lamp edges and
+how many piggyback frames the panda handed to its CAN controller: the panda echoes a frame (src 128 + bus) when it puts it
+into the controller's TX FIFO (fdcan.h process_can), not when the frame completes on the bus, and a 0x16A echoed on bus 0
+can only be ours (the stock one is received on bus 0 and echoed only as forwarded to bus 2, src 130). So the count says
+the frame reached the controller, not that it was transmitted: a frame that fails on the bus shows as a bus-0 error count
+(a stop condition), one the panda cancels at the next stock frame (fdcan.h) shows nowhere.
+"""
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from openpilot.oniq.blinker.piggyback import LEFT, MODE_TEST, PARAM_MODE, PARAM_TEST, RIGHT, parse_test, read_mode
+
+WATCH_ADDRS = (0x16A, 0xEA, 0x1A0, 0x12A, 0xCB)
+GAP_NS = 50_000_000
+NO_CAN_NS = 100_000_000
+AFTER_NS: int = 5_000_000_000  # tests shorten it
+LAMP_OFF_NS = 1_500_000_000
+TX_STALL_NS = 300_000_000  # pandaStates (with canState) come at 10 Hz: three updates without a TX FIFO write
+NO_PANDA_NS = 500_000_000
+COOLDOWN_NS = 30_000_000_000
+MAX_PER_SIDE = 3
+SESSION_FILE = Path("/tmp/oniq_blinker_session.json")
+
+
+def now_ns() -> int:
+  """the clock of pandad's logMonoTime (CLOCK_BOOTTIME; monotonic where there is none)"""
+  return time.clock_gettime_ns(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic_ns()
+
+
+@dataclass(frozen=True)
+class Bus:
+  total_error: int
+  tx_lost: int
+  bus_off: bool
+  error_passive: bool
+  total_tx: int = 0  # frames written into the core's TX FIFO (fdcan.h process_can), not completions on the bus
+  total_rx: int = 0
+
+
+def snapshot(panda_state) -> dict[int, Bus]:
+  out = {}
+  for bus in range(3):
+    s = getattr(panda_state, f"canState{bus}")
+    out[bus] = Bus(s.totalErrorCnt, s.totalTxLostCnt, s.busOff, s.errorPassive, s.totalTxCnt, s.totalRxCnt)
+  return out
+
+
+def session_refusal(session: dict, side: str, now_ns: int) -> str | None:
+  last = session.get("last_ns")
+  if last is not None and now_ns - last < COOLDOWN_NS:
+    return f"cooldown: {(COOLDOWN_NS - (now_ns - last)) / 1e9:.0f} s left"
+  if session.get(side, 0) >= MAX_PER_SIDE:
+    return f"{MAX_PER_SIDE} {side} requests already this session"
+  return None
+
+
+@dataclass
+class StopCheck:
+  side: str              # "left" or "right"
+  start: dict[int, Bus]  # counters just before the request
+  start_ns: int
+  end_ns: int            # the request's own end
+  last_seen: dict[int, int] = field(default_factory=dict)
+  can_ns: int | None = None  # log time of the newest CAN batch
+  lamp_on_ns: int | None = None
+  lamp_off_ns: int | None = None
+  submitted: int = 0         # our piggyback frames handed to the CAN controller (src 128 echo), side asked for
+  submitted_wrong: int = 0   # ... with the other side
+  gaps: list[str] = field(default_factory=list)  # gaps found as batches arrived
+  tx_buses: frozenset[int] = frozenset()  # cores whose TX moved before the request (track, then arm)
+  tx_moved: set[int] = field(default_factory=set)  # cores whose TX moved in the preflight samples
+  start_overflow: int = 0                 # pandaStates txBufferOverflow at the snapshot
+  tx_last: dict[int, tuple[int, int, int]] = field(default_factory=dict)  # core -> (totalTxCnt, totalRxCnt, sample time TX last moved)
+
+  def can(self, log_ns: int, frames) -> None:
+    """frames: (address, src, data) of one CAN batch; received frames (src 0-2) for the gaps, src 128 0x16A echoes for ours"""
+    blink = LEFT if self.side == "left" else RIGHT
+    for addr, src, dat in frames:
+      if src < 3 and addr in WATCH_ADDRS:
+        seen = self.last_seen.get(addr)
+        if seen is not None and log_ns - seen > GAP_NS:
+          self.gaps.append(f"0x{addr:X} gap {(log_ns - seen) / 1e6:.0f} ms")
+        self.last_seen[addr] = log_ns
+      elif src == 128 and addr == 0x16A and len(dat) > 16 and dat[16] >> 5:
+        if dat[16] >> 5 == blink:
+          self.submitted += 1
+        else:
+          self.submitted_wrong += 1
+    self.can_ns = log_ns
+
+  def stale(self) -> list[str]:
+    """watched messages missing for over GAP_NS, as of the newest CAN batch"""
+    out = []
+    for addr in WATCH_ADDRS:
+      seen = self.last_seen.get(addr)
+      if seen is None or self.can_ns is None or self.can_ns - seen > GAP_NS:
+        out.append(f"0x{addr:X} gap {'never seen' if seen is None or self.can_ns is None else f'{(self.can_ns - seen) / 1e6:.0f} ms'}")
+    return out
+
+  def track(self, buses: dict[int, Bus], sample_ns: int) -> None:
+    """a preflight pandaStates sample (sample_ns: its log time): when each core's TX last moved, so the stall check and
+    the watched cores carry over from the second before the request"""
+    for bus, b in buses.items():
+      prev = self.tx_last.get(bus)
+      if prev is None or b.total_tx != prev[0]:
+        self.tx_last[bus] = (b.total_tx, b.total_rx, sample_ns)
+        if prev is not None:
+          self.tx_moved.add(bus)
+
+  def arm(self, panda_state, now_ns: int, ms: int) -> bool:
+    """take the snapshot the checks compare against, for a request of ms starting now (track has seen panda_state, so
+    every watched core's stall interval runs from its last TX move in the preflight). False: no core's TX moved in the
+    preflight (refuse the request)"""
+    self.start = snapshot(panda_state)
+    self.tx_buses = frozenset(self.tx_moved)
+    self.start_overflow = panda_state.txBufferOverflow
+    self.start_ns, self.end_ns = now_ns, now_ns + ms * 1_000_000
+    return bool(self.tx_buses)
+
+  def panda_reasons(self, now_ns: int, buses: dict[int, Bus], overflow: int = 0, ps_ns: int | None = None) -> list[str]:
+    """the stop conditions read from pandaStates: its age, txBufferOverflow, a TX stall, the bus counters. main also asks
+    them just before writing the request, against the snapshot sample itself"""
+    out = []
+    sample_ns = now_ns if ps_ns is None else ps_ns
+    if now_ns - sample_ns > NO_PANDA_NS:
+      out.append(f"no pandaStates for {(now_ns - sample_ns) / 1e6:.0f} ms")
+    if overflow > self.start_overflow:
+      out.append(f"txBufferOverflow {self.start_overflow} -> {overflow}")
+    for bus in sorted(self.tx_buses):
+      b = buses[bus]
+      tx, rx, since = self.tx_last.get(bus, (self.start[bus].total_tx, self.start[bus].total_rx, self.start_ns))
+      if b.total_tx != tx:
+        self.tx_last[bus] = (b.total_tx, b.total_rx, sample_ns)
+      elif b.total_rx != rx and sample_ns - since > TX_STALL_NS:
+        out.append(f"bus {bus} TX stalled: totalTxCnt {tx} for {(sample_ns - since) / 1e6:.0f} ms while totalRxCnt rose")
+    for bus, b in buses.items():
+      s = self.start[bus]
+      if b.total_error > s.total_error:
+        out.append(f"bus {bus} totalErrorCnt {s.total_error} -> {b.total_error}")
+      if b.tx_lost > s.tx_lost:
+        out.append(f"bus {bus} totalTxLostCnt {s.tx_lost} -> {b.tx_lost}")
+      if b.bus_off:
+        out.append(f"bus {bus} busOff")
+      if b.error_passive and not s.error_passive:
+        out.append(f"bus {bus} errorPassive")
+    return out
+
+  def check(self, now_ns: int, buses: dict[int, Bus], can_valid: bool, left_lamp: bool, right_lamp: bool,
+            overflow: int = 0, ps_ns: int | None = None) -> list[str]:
+    """the stop conditions met now (empty: go on); overflow: pandaStates txBufferOverflow; ps_ns: that pandaStates
+    sample's log time (None: a fresh sample taken now)"""
+    out = self.panda_reasons(now_ns, buses, overflow, ps_ns)
+    out += self.gaps + self.stale()
+    if self.can_ns is not None and now_ns - self.can_ns > NO_CAN_NS:
+      out.append(f"no CAN for {(now_ns - self.can_ns) / 1e6:.0f} ms")
+    if self.submitted_wrong:
+      out.append("a piggyback frame for the other side was submitted")
+    if not can_valid:
+      out.append("carState.canValid false")
+
+    asked, other = (left_lamp, right_lamp) if self.side == "left" else (right_lamp, left_lamp)
+    if other:
+      out.append("lamp on the other side")
+    if asked and self.lamp_on_ns is None and now_ns <= self.end_ns:
+      self.lamp_on_ns = now_ns
+    if not asked and self.lamp_on_ns is not None and self.lamp_off_ns is None and now_ns > self.end_ns:
+      self.lamp_off_ns = now_ns
+    if asked and now_ns > self.end_ns + LAMP_OFF_NS:
+      out.append("lamp still on 1.5 s after the request")
+    return out
+
+  def done(self, now_ns: int) -> bool:
+    return now_ns >= self.end_ns + AFTER_NS
+
+
+def main(argv: list[str]) -> int:
+  import openpilot.cereal.messaging as messaging
+  from openpilot.common.params import Params
+
+  req = parse_test(" ".join(argv))
+  if req is None or req[0] == "cancel":
+    print("usage: monitor left|right <100-3000 ms>")
+    return 2
+  side, ms = req
+  params = Params()
+  if read_mode(params) != MODE_TEST:
+    print(f"refused: {PARAM_MODE} is not 1 (test requests only); set it and restart onroad")
+    return 2
+  session = json.loads(SESSION_FILE.read_text()) if SESSION_FILE.exists() else {}
+  if (why := session_refusal(session, side, now_ns())) is not None:
+    print(f"refused: {why}")
+    return 2
+
+  sm = messaging.SubMaster(["pandaStates", "carState"])
+  can_sock = messaging.sub_sock("can", conflate=False, timeout=100)  # no CAN must not stall the stop checks
+  stops = StopCheck(side, {}, 0, 0)
+  t0 = now_ns()
+  while now_ns() - t0 < 1_000_000_000:  # one second of traffic before deciding
+    for m in messaging.drain_sock(can_sock, wait_for_one=True):
+      stops.can(m.logMonoTime, ((c.address, c.src, c.dat) for c in m.can))
+    sm.update(0)
+    if sm.updated["pandaStates"] and len(sm["pandaStates"]):
+      stops.track(snapshot(sm["pandaStates"][0]), sm.logMonoTime["pandaStates"])
+  now = now_ns()
+  if not sm.seen["pandaStates"] or not len(sm["pandaStates"]) or sm["pandaStates"][0].controlsAllowed:
+    print("refused: no pandaStates, or the panda allows controls")
+    return 2
+  if not sm.seen["carState"] or not sm["carState"].canValid:
+    print("refused: no carState, or canValid false")
+    return 2
+  if (stale := stops.stale()) or stops.can_ns is None or now - stops.can_ns > NO_CAN_NS:
+    print("refused: " + (", ".join(stale) or "no CAN"))
+    return 2
+  # anything the stop checks would act on that happened before the request refuses it (fail closed: nothing written, no
+  # session attempt used), so the live checks start from nothing known
+  if early := stops.gaps + [f"{n} piggyback frames already submitted" for n in [stops.submitted + stops.submitted_wrong] if n]:
+    print("refused: before the request: " + ", ".join(early))
+    return 2
+
+  PS = sm["pandaStates"][0]
+  if not stops.arm(PS, now, ms):
+    print("refused: no CAN core wrote a TX frame in the 1 s before the request (forwarding should): TX already stalled?")
+    return 2
+  # review r8: the pandaStates checks once more right before the write, so a sample already too old (or a stall that
+  # began in the preflight) refuses the request instead of cancelling it at the first live check
+  if early := stops.panda_reasons(now_ns(), stops.start, PS.txBufferOverflow, sm.logMonoTime["pandaStates"]):
+    print("refused: just before the request: " + ", ".join(early))
+    return 2
+  params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on
+  session.update(last_ns=now, **{side: session.get(side, 0) + 1})
+  SESSION_FILE.write_text(json.dumps(session))
+  print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items())
+        + f"; TX watched on bus {sorted(stops.tx_buses)}, txBufferOverflow {stops.start_overflow}")
+
+  while True:
+    for m in messaging.drain_sock(can_sock, wait_for_one=True):
+      stops.can(m.logMonoTime, ((c.address, c.src, c.dat) for c in m.can))
+    sm.update(0)
+    now = now_ns()
+    CS = sm["carState"]
+    PS = sm["pandaStates"][0]
+    reasons = stops.check(now, snapshot(PS), CS.canValid, CS.leftBlinker, CS.rightBlinker, PS.txBufferOverflow,
+                          sm.logMonoTime["pandaStates"])
+    if reasons:
+      params.put(PARAM_TEST, f"cancel {now_ns()}", block=True)
+      print(f"STOP (cancel sent; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
+      return 1
+    if stops.done(now):
+      break
+  on = None if stops.lamp_on_ns is None else (stops.lamp_on_ns - stops.start_ns) / 1e6
+  off = None if stops.lamp_off_ns is None else (stops.lamp_off_ns - stops.end_ns) / 1e6
+  print(f"done: {stops.submitted} piggyback frames submitted to the CAN controller (not proof of transmission)")
+  print(f"lamp on after {on} ms, off {off} ms after the end; no stop condition")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main(sys.argv[1:]))

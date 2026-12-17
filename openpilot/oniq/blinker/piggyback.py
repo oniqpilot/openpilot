@@ -1,0 +1,146 @@
+"""Which turn lamp openpilot asks the SPAS2 blinker piggyback for (Ioniq 9, camera-SCC harness).
+
+The output path: the opendbc controller sends a SPAS2 request every frame while CarControl.leftBlinker/rightBlinker is
+set and HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK is in the panda safety param; the panda copies the parking ECU's next
+SPAS2, sets BLINKER_CONTROL and sends it right behind (opendbc safety hyundai_canfd.h, panda fdcan.h). This module is the
+host side of that: whether the flag is set, and what goes into CarControl's blinker fields.
+
+User decision 2026-12-17 (card blinker-option-a): build the output only. When to light the lamp is a separate decision,
+so the only source is a one-shot test request. No navigation trigger, and no lane-change trigger: an earlier mode 2
+followed openpilot's lane change, but the car's blinker state comes from the lamps, so the lamp we lit kept stock
+DesireHelper in preLaneChange after the change until a cap ended it (review r1). It is removed until the trigger decision
+brings a lamp-independent lever signal; openpilot's own lane-change blinkers are always masked.
+
+Settings:
+  OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
+    1 test requests (the parked E1-A test). Any other value is off. Read once at start (the panda flag is set with the
+    safety mode); a change needs an onroad restart.
+  OniqBlinkerTest: "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request, "cancel" ends one; an optional
+    last word (a token, e.g. a timestamp) makes each write distinct. card never writes the key: it acts when the value
+    changes (read at 10 Hz), so a cancel written at any moment is seen at the next read and nothing can erase it. The
+    value present when card starts is not acted on. A request that fails a gate when read is dropped, never deferred.
+
+Host gates (the panda gates the stock frame itself): start in gear P, standstill, openpilot not engaged, no lamp on, no
+brake. It ends on its time, a cancel, a gear change, engagement or a brake press, and pauses while the other side's lamp
+or the hazard is on.
+"""
+import re
+from dataclasses import dataclass
+
+from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.structs import CarParams, car
+from openpilot.common.swaglog import cloudlog
+
+PARAM_MODE = "OniqBlinkerPiggyback"
+PARAM_TEST = "OniqBlinkerTest"
+SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
+ANGLE_CAMERA_SCC = int(HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
+
+MODE_OFF, MODE_TEST = 0, 1
+LEFT, RIGHT = 3, 4
+PARK = car.CarState.GearShifter.park
+TEST_MIN_MS, TEST_MAX_MS = 100, 3000
+PARAM_READ_NS = 100_000_000  # the test param is read at 10 Hz
+# ASCII digits only (str.isdigit() takes "²", which int() refuses), ASCII spaces or tabs between the words (\s would take
+# Unicode spaces and newlines); an optional token of plain characters
+TEST_RE = re.compile(r"(left|right)[ \t]+([0-9]{1,5})(?:[ \t]+[0-9A-Za-z_.:-]{1,40})?|cancel(?:[ \t]+[0-9A-Za-z_.:-]{1,40})?")
+
+
+def eligible(CP) -> bool:
+  """the panda honors the flag only on hyundaiCanfd with angle steering on the camera-SCC harness"""
+  if CP.passive or not len(CP.safetyConfigs):
+    return False
+  sc = CP.safetyConfigs[-1]
+  return sc.safetyModel == CarParams.SafetyModel.hyundaiCanfd and (sc.safetyParam & ANGLE_CAMERA_SCC) == ANGLE_CAMERA_SCC and \
+    not sc.safetyParam & HyundaiSafetyFlags.CANFD_LKA_STEER_MSG
+
+
+def read_mode(params) -> int:
+  try:
+    mode = int(params.get(PARAM_MODE, return_default=True) or 0)
+  except (TypeError, ValueError):
+    mode = MODE_OFF
+  return MODE_TEST if mode == MODE_TEST else MODE_OFF
+
+
+def parse_test(raw) -> tuple[str, int] | None:
+  """("left"|"right", ms), ("cancel", 0) or None for anything else; never raises"""
+  if isinstance(raw, bytes):
+    raw = raw.decode("ascii", errors="replace")
+  if not isinstance(raw, str):
+    return None
+  m = TEST_RE.fullmatch(raw.strip().lower())
+  if m is None:
+    return None
+  if m.group(1) is None:
+    return ("cancel", 0)
+  ms = int(m.group(2))
+  return (m.group(1), ms) if TEST_MIN_MS <= ms <= TEST_MAX_MS else None
+
+
+@dataclass
+class TestRequest:
+  blink: int
+  end_ns: int
+
+
+class BlinkerPiggyback:
+  def __init__(self, CP, params):
+    self.params = params
+    self.mode = read_mode(params) if eligible(CP) else MODE_OFF
+    if len(CP.safetyConfigs):
+      sc = CP.safetyConfigs[-1]
+      sc.safetyParam = (sc.safetyParam | SPAS_PIGGYBACK) if self.mode else (sc.safetyParam & ~SPAS_PIGGYBACK)
+    self.test: TestRequest | None = None
+    self.last_read_ns: int | None = None
+    self.last_raw = params.get(PARAM_TEST) if self.mode else None  # a value from before this start is not acted on
+    if self.mode:
+      cloudlog.event("oniq_blinker_piggyback", mode=self.mode)
+
+  def _read_test(self, CS, CC, now_ns: int):
+    if self.last_read_ns is not None and now_ns - self.last_read_ns < PARAM_READ_NS:
+      return
+    self.last_read_ns = now_ns
+    raw = self.params.get(PARAM_TEST)
+    if raw == self.last_raw:
+      return
+    self.last_raw = raw  # acted on once; the key is never written here (a cancel can not be erased)
+    if raw is None:
+      return
+    req = parse_test(raw)
+    if req is None:
+      cloudlog.event("oniq_blinker_test", result="invalid", raw=repr(raw)[:48])
+    elif req[0] == "cancel":
+      cloudlog.event("oniq_blinker_test", result="cancel", active=self.test is not None)
+      self.test = None
+    else:
+      ok = CS.gearShifter == PARK and CS.standstill and not CC.enabled and not CS.leftBlinker and not CS.rightBlinker and not CS.brakePressed
+      cloudlog.event("oniq_blinker_test", result="start" if ok else "refused", side=req[0], ms=req[1],
+                     gear=str(CS.gearShifter), standstill=CS.standstill, enabled=CC.enabled,
+                     lamps=[CS.leftBlinker, CS.rightBlinker], brake=CS.brakePressed)
+      self.test = TestRequest(LEFT if req[0] == "left" else RIGHT, now_ns + req[1] * 1_000_000) if ok else None
+
+  def requested(self, CS, CC, now_ns: int) -> int:
+    """the BLINKER_CONTROL asked for this frame: 0, LEFT or RIGHT"""
+    self._read_test(CS, CC, now_ns)
+    if self.test is None:
+      return 0
+    if now_ns >= self.test.end_ns or CS.gearShifter != PARK or CC.enabled or CS.brakePressed:
+      cloudlog.event("oniq_blinker_test", result="end", timeout=now_ns >= self.test.end_ns)
+      self.test = None
+      return 0
+    # never against the hazard or the other side's lamp (the request lights its own side itself)
+    other_lamp = CS.rightBlinker if self.test.blink == LEFT else CS.leftBlinker
+    return 0 if other_lamp else self.test.blink
+
+  def update(self, CS, CC, now_ns: int):
+    """CarControl for the controller: unchanged when off, else with the blinker fields set to the request"""
+    if not self.mode:
+      return CC
+    blink = self.requested(CS, CC, now_ns)
+    left, right = blink == LEFT, blink == RIGHT
+    if (CC.leftBlinker, CC.rightBlinker) == (left, right):
+      return CC
+    CC = CC.as_builder()
+    CC.leftBlinker, CC.rightBlinker = left, right
+    return CC.as_reader()  # the controller calls as_builder() on the fields: it needs a reader, like card's own CC
