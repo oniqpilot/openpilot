@@ -69,16 +69,32 @@ struct LaneCenterShadow @0xda96579883444c35 {
   }
 }
 
-struct CustomReserved4 @0x80ae746ee2596b11 {
+# oniq: stock navi receiver (oniq/navi). Reserved slot 4; only the owning tab extends this struct.
+struct OniqNavi @0x80ae746ee2596b11 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved5 @0xa5cd762cd951a455 {
+# oniq: longitudinal plan pack (oniq/long). Reserved slot 5; only the owning tab extends this struct.
+struct OniqLongPlan @0xa5cd762cd951a455 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved6 @0xf98d843bfd7004a3 {
+# oniq: car body signals for the hioniq app (oniq/body). Reserved slot 6; only the owning tab extends this struct.
+struct HioniqBody @0xf98d843bfd7004a3 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved7 @0xb86e6369214c01c8 {
+# oniq: hioniq app frame (selfdrive/hioniq). Reserved slot 7; only the owning tab extends this struct.
+struct HioniqFrame @0xb86e6369214c01c8 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
 struct CustomReserved8 @0xf416ec09499d9d19 {

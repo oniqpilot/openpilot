@@ -30,8 +30,12 @@ openpilot/system/hardware/hardwared.py   # go onroad unregistered: drop the regi
 openpilot/system/athena/registration.py   # no "Device not registered" alert: our device is unregistered by policy (oniq/tests/test_registration_alerts.py)
 openpilot/selfdrive/ui/lib/prime_state.py   # "Finish setup" pairing alert only on a registered device; ours is unregistered by policy (oniq/tests/test_registration_alerts.py)
 openpilot/selfdrive/modeld/modeld.py   # lever-only lane change (user decision 2026-12-17): use oniq/lanechange LeverDesireHelper (stock DesireHelper + the 12.16 no-torque start) and pass it this frame's modelV2 for the lane-room check
-openpilot/common/params_keys.h   # lever-only lane change: LaneChangeNeedTorque (12.16 name and values; default 1 = stock torque, 0 = lever-only opt-in) and LaneChangeLeverMinKph (default 40); lane-centre shadow: LaneCenterShadow (opt-in gate, default 0) and LaneCenterShadowState (its learned record)
-openpilot/cereal/custom.capnp   # lane-centre shadow estimator: CustomReserved3 renamed LaneCenterShadow (id kept), the log message of oniq/lanecenter
-openpilot/cereal/log.capnp   # lane-centre shadow estimator: Event customReserved3 @110 -> laneCenterShadow (type and ordinal of the reserved slot; 0-2 avoided, old fork logs carry carrot types there)
-openpilot/cereal/services.py   # lane-centre shadow estimator: register laneCenterShadow (20 Hz, logged; qlog 1 Hz)
+openpilot/common/params_keys.h   # lever-only lane change: LaneChangeNeedTorque (12.16 name and values; default 1 = stock torque, 0 = lever-only opt-in) and LaneChangeLeverMinKph (default 40); lane-centre shadow: LaneCenterShadow (opt-in gate, default 0) and LaneCenterShadowState (its learned record); schema reservation: OniqNavi, OniqLongPack, HioniqBody, HioniqFrame (default off)
+openpilot/cereal/custom.capnp   # lane-centre shadow estimator: CustomReserved3 renamed LaneCenterShadow (id kept), the log message of oniq/lanecenter; schema reservation: CustomReserved4-7 renamed OniqNavi, OniqLongPlan, HioniqBody, HioniqFrame (ids kept, tiny placeholder fields)
+openpilot/cereal/log.capnp   # lane-centre shadow estimator: Event customReserved3 @110 -> laneCenterShadow (type and ordinal of the reserved slot; 0-2 avoided, old fork logs carry carrot types there); schema reservation: Event customReserved4-7 @111-114 -> oniqNavi, oniqLongPlan, hioniqBody, hioniqFrame
+openpilot/cereal/services.py   # lane-centre shadow estimator: register laneCenterShadow (20 Hz, logged; qlog 1 Hz); schema reservation: register oniqNavi, oniqLongPlan, hioniqBody, hioniqFrame (nothing publishes yet)
 openpilot/system/manager/process_config.py   # lane-centre shadow estimator: lanecenterd, only onroad and only with Params LaneCenterShadow (opt-in); publishes a log, nothing reads it to steer; an OptionalProcess (oniq/lanecenter/process.py): never reported as required, so its exit cannot raise processNotRunning, and restarted after a death
+openpilot/oniq/navi/   # reserved for the stock navi receiver tab (feature/oniq-navi)
+openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-long-pack)
+openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
+openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
