@@ -10,10 +10,26 @@
 #   ac70a57). Branch oniq/s4-override-ramp drops the angle torque-reduction gain on driver override as fast as the fork
 #   drove (20 raw a frame) and replaces the unproven 175-deg "MDPS faults above it" comments with the log evidence
 #   (1a3d5f0, steer-envelope report 2026-12-17); review r1 keeps that gain in whole raw counts so a step on the wire
-#   never exceeds 20 (5a2ade6). 20 commits on top of 66b40028. Absolute
+#   never exceeds 20 (5a2ade6). Branch oniq/s4-mdps-mirror sends the camera a copy of the real MDPS 0xEA frame whose
+#   ADASAciActvSta_Lv2 is the camera's own LFA_ALT request (the panda checks every other byte against a recent real
+#   frame; camera-fault report 2026-12-17, 56bba69; review r1 fixes a short-frame crash, a counter that jumped back after a stall, an
+#   expired camera request being revived, and LFA_ALT gating canValid, 6b87052; review r2 derives the camera-facing 0xEA counter from what the camera actually
+#   received, 6b9424b; review r3 removes the drift-bug class — the panda blocks the real 0xEA from the camera for the whole
+#   angle mode and the copy counter is a controller-owned free-running counter, cecffd9; review r4 makes the copy carry the
+#   real MDPS counter directly (no controller counter state) and replaces the whole-mode block with a safe un-block fallback
+#   (forward the real 0xEA only when no copy for 5 frames, the real is not ACTIVE, and openpilot is not steering), with the
+#   controller freshness aligned to the panda's window, ccbb8a7; r4 test-comment wording for the oniq guard, 0657f8b; review r5
+#   keeps openpilot's steer guard until real MDPS frames age it out, leaves copy freshness to the panda alone, and after a
+#   forwarded real frame accepts only a copy of that frame (counter included), 2154f7f; r5 follow-up reverts that
+#   last part (a steadily late controller never resumed the mirror while idle), keeps the counter in the copy check and pins
+#   the best-effort counter residuals in tests, 3493211; review r6 mirrors only a real MDPS frame new in this CarState update
+#   (a camera-only update re-sent a frozen frame), bed8e30; review r7 makes that marker a pending flag CarState sets and the
+#   controller consumes, so a repeated apply sends once and an update without apply keeps the copy pending, 54f5dd3).
+#   30 commits on top of
+#   66b40028. Absolute
 #   URL so a clone of any remote (device, mirror) fetches from the fork. panda stays commaai until we change it.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	5a2ade61eeec5f37eb3afda08e904b0aa5292474	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	54f5dd3ff0657ec177dfa9ec394bb1fd67dcf983	https://github.com/oniqpilot/opendbc.git
 panda	2ac5253ddb7f7533b7f082796cb7016ef71fdd1e	../../commaai/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
