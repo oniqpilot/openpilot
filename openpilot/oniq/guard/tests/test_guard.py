@@ -17,8 +17,13 @@ def run(root: Path, *args: str) -> None:
 
 class TestSchemaTables(unittest.TestCase):
   def test_stock_tree_is_v1_0(self):
-    # the stock schema on disk (cereal + the pinned opendbc car.capnp) is exactly the frozen v1.0 table
-    self.assertEqual(load_table(*STOCK_DIRS)[0], read_tsv(STOCK_TSV))
+    # the stock schema on disk (cereal + the pinned opendbc car.capnp) is the frozen v1.0 table, except where rule 1
+    # (CONTRACTS.md) lets us in: an Event customReserved slot we fill and the struct (with its nested types) it carries
+    disk, frozen = load_table(*STOCK_DIRS)[0], read_tsv(STOCK_TSV)
+    slots = {k for k, (name, _) in frozen.items() if k[0] == "Event" and name.startswith("customReserved") and disk.get(k) != frozen[k]}
+    ours = {disk[k][1] for k in slots if k in disk}
+    diff = {k for k in disk.keys() | frozen.keys() if disk.get(k) != frozen.get(k)}
+    self.assertEqual({k for k in diff if k not in slots and k[0].split(".")[0] not in ours}, set())
 
   def test_vendored_fork_schema_is_release(self):
     # compat/ decodes old logs with this copy: it must be the release b5f3039c schema, ordinal for ordinal
@@ -136,8 +141,8 @@ class TestPathsAndPins(unittest.TestCase):
 
   def test_stock_file_change_fails(self):
     allowed = guard.read_allowed()
-    self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/cereal/log.capnp"], allowed),
-                     ["openpilot/cereal/log.capnp"])
+    self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/selfdrive/controls/controlsd.py"], allowed),
+                     ["openpilot/selfdrive/controls/controlsd.py"])
 
   def test_single_file_entries_are_exact(self):
     allowed = guard.read_allowed()

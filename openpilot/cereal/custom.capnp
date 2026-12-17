@@ -19,7 +19,54 @@ struct CustomReserved1 @0xaedffd8f31e7b55d {
 struct CustomReserved2 @0xf35cc4560bbf6ec2 {
 }
 
-struct CustomReserved3 @0xda96579883444c35 {
+# oniq: lane-centre shadow estimator (openpilot/oniq/lanecenter). A measurement log only: nothing reads it to steer.
+# Offsets in metres, + right of the lane centre; a trim is a path shift, + right.
+struct LaneCenterShadow @0xda96579883444c35 {
+  version @0 :UInt8;
+  modelOffset @1 :Float32;     # this frame, model lane lines (NaN when not measurable)
+  oemOffset @2 :Float32;       # this frame, front camera CAN 0x1B5 lines (NaN when missing or stale)
+  eligible @3 :Bool;           # every gate passed this frame
+  reason @4 :Reason;           # the first gate that failed (ok when eligible)
+  window @5 :WindowResult;     # a 1 s window closed on this frame
+  estimate @6 :Float32;        # learned persistent model offset
+  estimateOem @7 :Float32;     # the camera offset over the same windows
+  estimateStd @8 :Float32;     # standard error of estimate (NaN with no evidence)
+  estimateValid @9 :Bool;      # enough windows, runs and a small enough error to act on later
+  windows @10 :Float32;        # accepted 1 s windows behind estimate (decays with age)
+  runs @11 :UInt32;            # separate stretches of road that contributed
+  validSeconds @12 :Float32;
+  proposedTrim @13 :Float32;   # what a later active mode would apply
+  appliedTrim @14 :Float32;    # always 0 in shadow mode
+  resets @15 :UInt32;          # calibration resets that wiped the estimate
+  error @16 :Text;             # the exception that stopped this frame's step, empty when none
+
+  enum Reason {
+    ok @0;
+    inactive @1;
+    steering @2;
+    signal @3;
+    speed @4;
+    calibration @5;
+    stale @6;
+    lines @7;
+    width @8;
+    curve @9;
+    laneJump @10;
+    oemMissing @11;
+    oemInvalid @12;
+    disagree @13;
+    warmup @14;
+    notFinite @15;
+    gap @16;
+    error @17;
+  }
+
+  enum WindowResult {
+    none @0;
+    accepted @1;
+    unsteady @2;
+    saturated @3;
+  }
 }
 
 struct CustomReserved4 @0x80ae746ee2596b11 {

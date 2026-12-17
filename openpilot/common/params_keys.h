@@ -67,6 +67,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsTestedBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"JoystickDebugMode", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
+    {"LaneCenterShadow", {PERSISTENT, BOOL, "0"}},  // oniq: run the lane-centre shadow estimator (lanecenterd); a log only, opt-in
+    {"LaneCenterShadowState", {PERSISTENT, JSON}},  // oniq: the shadow estimator's learned state; removed or reset with a calibration reset
     {"LaneChangeLeverMinKph", {PERSISTENT, INT, "40"}},  // oniq: lever-only lane change needs at least this speed
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: 1 torque needed (stock, default), 0 lever only (opt-in), -1 off
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},
