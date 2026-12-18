@@ -51,3 +51,11 @@ openpilot/system/ui/spinner.py   # boot light: runs the ONIQPILOT spinner in oni
 openpilot/common/spinner.py   # boot light: finish() plays the spinner's finale on a successful build, restarts a dead spinner
 openpilot/system/manager/build.py   # boot light: calls spinner.finish() after a successful build
 openpilot/selfdrive/ui/ui.py   # boot light: starts the splash after the window opens and plays it when Home is built (oniq/boot/splash.py)
+README.md   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+README.upstream.md   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/boot-lit.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lit.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lockup-en-dark.svg   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lockup-en-light.svg   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/web-console-desktop.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/web-console-mobile.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
