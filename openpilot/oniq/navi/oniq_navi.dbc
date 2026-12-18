@@ -1,0 +1,80 @@
+CM_ "oniq/navi: the stock-navi frames navid decodes. Each BO_ block is copied unchanged from the 12.16 release (oniqpilot b5f3039cd) opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc; tests/test_provenance.py checks every block against that file.";
+VERSION ""
+
+BO_ 506 CLUSTER_SPEED_LIMIT: 32 CAM
+ SG_ SPEED_LIMIT_1 : 39|7@0+ (1,0) [0|255] "" XXX
+ SG_ SPEED_LIMIT_2 : 47|7@0+ (1,0) [0|255] "" XXX
+ SG_ SECONDARY_LIMIT_1 : 79|8@0+ (1,0) [0|127] "" XXX
+ SG_ SECONDARY_LIMIT_2 : 103|8@0+ (1,0) [0|127] "" XXX
+ SG_ SPEED_LIMIT_3 : 119|8@0+ (1,0) [0|255] "" XXX
+ SG_ ARROW_DOWN : 120|1@0+ (1,0) [0|1] "" XXX
+ SG_ ARROW_UP : 121|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_2 : 122|3@1+ (1,0) [0|7] "" XXX
+ SG_ SPEED_CHANGE_BLINKING : 129|1@1+ (1,0) [0|3] "" XXX
+ SG_ CHIME_1 : 133|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_4 : 143|8@0+ (1,0) [0|255] "" XXX
+ SG_ NEW_SIGNAL_3 : 146|3@0+ (1,0) [0|7] "" XXX
+ SG_ NEW_SIGNAL_1 : 147|7@1+ (1,0) [0|127] "" XXX
+ SG_ SCHOOL_ZONE : 155|1@0+ (1,0) [0|1] "" XXX
+ SG_ SPEED_LIMIT_4 : 215|8@0+ (1,0) [0|255] "" XXX
+ SG_ NEW_SIGNAL_5 : 223|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 896 CANFD_NAVI_STATUS_380: 24 XXX
+ SG_ CAMERA_STATUS : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ SECTION_ALERT : 84|1@1+ (1,0) [0|1] "" XXX
+ SG_ SPEED_LIMIT : 96|8@1+ (1,0) [0|255] "km/h" XXX
+
+BO_ 1187 HDA_INFO_4A3: 8 XXX
+ SG_ LinkClass : 0|3@1+ (1,0) [0|7] "" XXX
+ SG_ Frwinfo : 3|3@1+ (1,0) [0|7] "" XXX
+ SG_ SpeedUnit : 6|2@1+ (1,0) [0|3] "" XXX
+ SG_ SPEED_LIMIT : 15|8@0+ (1,0) [0|255] "" XXX
+ SG_ CountryCode : 16|10@1+ (1,0) [0|1023] "" XXX
+ SG_ MapSource : 27|3@1+ (1,0) [0|7] "" XXX
+ SG_ TollExist : 30|2@1+ (1,0) [0|3] "" XXX
+ SG_ TunnelExist : 38|2@1+ (1,0) [0|3] "" XXX
+ SG_ NEW_SIGNAL_6 : 47|24@0+ (1,0) [0|16777215] "" XXX
+
+BO_ 1204 NEW_MSG_4B4: 8 XXX
+ SG_ POS_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ POS_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
+ SG_ POS_RANGE_AVG_SPEED : 21|9@1+ (1,0) [0|511] "km/h" XXX
+
+BO_ 1209 NEW_MSG_4B9: 8 XXX
+ SG_ BYTE_1 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_2 : 15|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_3 : 23|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_4 : 31|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_5 : 39|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_6 : 47|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_7 : 55|8@0+ (1,0) [0|255] "" XXX
+ SG_ BYTE_8 : 63|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 1210 NEW_MSG_4BA: 8 XXX
+ SG_ PROSHORT_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ PROSHORT_PATH_INDEX : 13|6@1+ (1,0) [0|63] "" XXX
+ SG_ PROSHORT_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
+ SG_ PROSHORT_ACCURACY : 21|2@1+ (1,0) [0|3] "" XXX
+ SG_ PROSHORT_DISTANCE : 23|10@1+ (1,0) [0|1023] "m" XXX
+ SG_ PROSHORT_VALUE_0 : 33|10@1+ (1,0) [0|1023] "" XXX
+ SG_ PROSHORT_VALUE_1 : 43|10@1+ (1,0) [0|1023] "" XXX
+ SG_ PROSHORT_PROFILE_TYPE : 53|5@1+ (1,0) [0|31] "" XXX
+
+BO_ 1214 NEW_MSG_4BE: 8 XXX
+ SG_ PROLONG_VALUE : 0|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ PROLONG_OFFSET : 32|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ PROLONG_CYCLIC_COUNTER : 45|2@1+ (1,0) [0|3] "" XXX
+ SG_ PROLONG_UPDATE : 47|1@1+ (1,0) [0|1] "" XXX
+ SG_ PROLONG_PATH_INDEX : 48|6@1+ (1,0) [0|63] "" XXX
+ SG_ PROLONG_PROFILE_TYPE : 54|5@1+ (1,0) [0|31] "" XXX
+
+BO_ 1215 NEW_MSG_4BF: 8 XXX
+ SG_ STUB_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ STUB_PATH_INDEX : 13|6@1+ (1,0) [0|63] "" XXX
+ SG_ STUB_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
+ SG_ STUB_SUB_PATH_FLAGS : 21|3@1+ (1,0) [0|7] "" XXX
+ SG_ STUB_BRANCH_TYPE : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ STUB_ROAD_ATTR : 32|8@1+ (1,0) [0|255] "" XXX
+ SG_ STUB_TURN_ANGLE : 40|8@1- (1.40625,0) [-180|178.59375] "deg" XXX
+ SG_ STUB_LANE_FOW : 48|8@1+ (1,0) [0|255] "" XXX
+

@@ -69,16 +69,94 @@ struct LaneCenterShadow @0xda96579883444c35 {
   }
 }
 
-struct CustomReserved4 @0x80ae746ee2596b11 {
+# oniq: stock navi receiver (oniq/navi). Reserved slot 4; only the owning tab extends this struct.
+# Receive only: decoded from the car's own navigation frames on raw `can`, published for display. Nothing drives
+# control from it. Each part carries its own `valid`; a part that is not valid holds no value (absent is not zero).
+# Distances are metres ahead of the car along the road, measured with navid's own odometer.
+struct OniqNavi @0x80ae746ee2596b11 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
+
+  odometer @3 :Float32;       # m driven since navid started (vEgo integral, as 12.16 carstate totalDistance)
+  error @4 :Text;             # the exception of a failed tick, empty when none
+  hda @5 :Hda;                # 0x4A3 HDA_INFO, bus 0
+  guidance @6 :Segment;       # 0x4B9 ADASIS segment, bus 0: is a destination route being guided
+  nextTurn @7 :Turn;          # 12.16 / Carrot navi_turn.py: the next city left/right turn on the guided path
+  clusterSign @8 :Sign;       # 0x1FA byte 4 >> 1, bus 0: the limit the cluster shows
+  statusSign @9 :Sign;        # 0x380 byte 12, bus 1: the navi status limit
+  camera @10 :Spot;           # nearest speed camera ahead (0x4BE profile 16, kinds 0-2)
+  bump @11 :Spot;             # nearest speed bump ahead (0x4BE value 6)
+  schoolZone @12 :Spot;       # nearest school zone start ahead (0x4BE value 9)
+  curve @13 :Curve;           # nearest curve ahead (0x4BA PROSHORT profile 1)
+
+  struct Hda {
+    valid @0 :Bool;           # a 0x4A3 frame in the last 2 s
+    linkClass @1 :UInt8;      # road class: 0 and 5 ordinary roads, 1 freeway, 2 IC/JC ramp
+    frwInfo @2 :UInt8;        # fork warning; 1-4 within about 500 m
+    limitKph @3 :UInt8;       # SPEED_LIMIT as sent; 0 = none
+    mapSource @4 :UInt8;      # 2 = a camera / enforcement window (reading unconfirmed)
+    tunnel @5 :Bool;          # TunnelExist != 0
+  }
+
+  struct Segment {
+    valid @0 :Bool;           # a 0x4B9 segment frame in the last 600 s
+    state @1 :UInt8;          # 0 predicted path, 1 destination route, 2 reset, 3 invalid
+    pathIndex @2 :UInt8;      # the path the car is on (states 0 and 1)
+  }
+
+  enum Direction {
+    left @0;
+    right @1;
+  }
+
+  struct Turn {
+    valid @0 :Bool;
+    direction @1 :Direction;
+    distance @2 :Float32;     # m to the turn point; can go a little negative just after it
+  }
+
+  struct Sign {
+    valid @0 :Bool;           # the frame is fresh and carries a limit
+    kph @1 :UInt8;
+  }
+
+  struct Spot {
+    valid @0 :Bool;
+    distance @1 :Float32;     # m ahead, > 0
+    kph @2 :UInt8;            # the posted speed for a camera (school zone 30); 0 for a bump
+    kind @3 :UInt8;           # 0x4BE kind: camera 0-2, bump 6, school zone 9
+    onPath @4 :Bool;          # announced on the path guidance says the car is on
+  }
+
+  struct Curve {
+    valid @0 :Bool;
+    distance @1 :Float32;     # m to the curve point
+    curvature @2 :Float32;    # 1/m, + left
+    refKph @3 :Float32;       # 12.16 reference speed for 1.9 m/s^2 lateral
+    roadAllowed @4 :Bool;     # 12.16 used curves only on freeway and IC/JC (linkClass 1, 2)
+  }
 }
 
-struct CustomReserved5 @0xa5cd762cd951a455 {
+# oniq: longitudinal plan pack (oniq/long). Reserved slot 5; only the owning tab extends this struct.
+struct OniqLongPlan @0xa5cd762cd951a455 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved6 @0xf98d843bfd7004a3 {
+# oniq: car body signals for the hioniq app (oniq/body). Reserved slot 6; only the owning tab extends this struct.
+struct HioniqBody @0xf98d843bfd7004a3 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved7 @0xb86e6369214c01c8 {
+# oniq: hioniq app frame (selfdrive/hioniq). Reserved slot 7; only the owning tab extends this struct.
+struct HioniqFrame @0xb86e6369214c01c8 {
+  version @0 :UInt8;
+  enabled @1 :Bool;
+  ts @2 :UInt64;  # monotonic ns when produced
 }
 
 struct CustomReserved8 @0xf416ec09499d9d19 {

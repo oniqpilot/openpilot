@@ -96,6 +96,10 @@ _services: dict[str, tuple] = {
   "livestreamCabinEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "customReservedRawData0": (True, 0.),
   "laneCenterShadow": (True, 20., 20),  # oniq: lane-centre shadow estimator, a log only
+  "oniqNavi": (True, 10., 10),  # oniq: stock navi receiver (oniq/navi navid, opt-in OniqNavi); 10 Hz for the turn countdown, qlog 1 Hz
+  "oniqLongPlan": (True, 20., 20),  # oniq: longitudinal plan pack (reserved, nothing publishes yet)
+  "hioniqBody": (True, 10., 10),  # oniq: car body signals for the hioniq app (reserved, nothing publishes yet)
+  "hioniqFrame": (False, 10.),  # oniq: hioniq app frame, never logged (reserved, nothing publishes yet)
 }
 SERVICE_LIST = {name: Service(*vals) for
                 idx, (name, vals) in enumerate(_services.items())}
