@@ -35,6 +35,8 @@ class TestOniqHud(OpenpilotTestCase):
     self.assertIsNone(lead_info(False, 30.0, 0.0, True))
     self.assertIsNone(lead_info(True, 0.0, 0.0, True))
     self.assertIsNone(lead_info(True, float("nan"), 0.0, True))
+    self.assertIsNone(lead_info(True, 30.0, float("-inf"), True))  # round() of an infinite closing speed would raise
+    self.assertIsNone(lead_info(True, 30.0, float("nan"), True))
 
   def test_lead_info_imperial(self):
     info = lead_info(True, 30.0, 5.0, False)

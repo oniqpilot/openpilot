@@ -49,9 +49,9 @@ def clock_texts(now: datetime) -> tuple[str, str]:
   return now.strftime("%H:%M"), f"{now:%m-%d}({weekdays[now.weekday()]})"
 
 
-def lead_info(status: bool, d_rel: float, v_rel: float, is_metric: bool) -> LeadInfo | None:
+def lead_info(present: bool, d_rel: float, v_rel: float, is_metric: bool) -> LeadInfo | None:
   """v_rel is m/s, negative while the gap closes. Closing is flagged from 1 m/s; fast and near is under 3 s to contact."""
-  if not status or not math.isfinite(d_rel) or d_rel <= 0:
+  if not present or not math.isfinite(d_rel) or not math.isfinite(v_rel) or d_rel <= 0:
     return None
   if is_metric:
     distance, unit, speed_factor = d_rel, tr("m"), CV.MS_TO_KPH
@@ -105,7 +105,7 @@ class OniqHudExtras(Widget):
 
     if ui_state.started and ui_state.received_since_started('radarState'):
       lead = ui_state.sm['radarState'].leadOne
-      info = lead_info(lead.status, lead.dRel, lead.vRel, ui_state.is_metric)
+      info = lead_info(lead.present, lead.dRel, lead.vRel, ui_state.is_metric)
       if info is not None:
         color = (TEXT, LEAD_WARN_COLOR, LEAD_NEAR_COLOR)[info.level]
         self._text_center(self._font_display, info.distance, 54, cx, rect.y + 84, color)
@@ -120,7 +120,7 @@ class OniqHudExtras(Widget):
   def _navi(self):
     """The oniqNavi message from its own SubMaster (ui_state does not subscribe to it); None while the service is not up."""
     if self._navi_sm is None:
-      from cereal import messaging
+      from openpilot.cereal import messaging
       self._navi_sm = messaging.SubMaster(["oniqNavi"])
     self._navi_sm.update(0)
     return self._navi_sm["oniqNavi"] if self._navi_sm.alive["oniqNavi"] else None
