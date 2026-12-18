@@ -129,16 +129,12 @@ EVENT_TEXTS = (
   tr_noop("turn exceeds limit"),
 )
 
-# Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key.
-# belowSteerSpeed: events.py below_steer_speed_alert formats CP.minSteerSpeed. The Ioniq 9's 12 km/h (opendbc
-# hyundai/values.py) reads "12 km/h" metric and "7 mph" imperial. The alert stays on while the port's low-speed gate is
-# closed (carstate.py: closes below 13 km/h, opens at 15 km/h), so the Korean names where steering stops and where it
-# comes back. tests/test_ko_catalog.py (test_runtime_alert_texts_follow_the_car) rebuilds both texts from the real
-# CarParams and checks those numbers.
-RUNTIME_EVENT_TEXTS = (
-  tr_noop("Steer Assist Unavailable Below 12 km/h"),
-  tr_noop("Steer Assist Unavailable Below 7 mph"),
-)
+# Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key. None now:
+# belowSteerSpeed (events.py below_steer_speed_alert formats CP.minSteerSpeed) was the Ioniq 9's "12 km/h" / "7 mph";
+# since 2026-12-19 the Ioniq 9 has no minSteerSpeed (it steers down to 0.3 m/s, as stock v1.0) and its CarState never
+# raises lowSpeedAlert, so the alert never fires. tests/test_ko_catalog.py (test_runtime_alert_texts_follow_the_car)
+# fails if the car gets a minSteerSpeed again, so its texts come back here with Korean.
+RUNTIME_EVENT_TEXTS: tuple[str, ...] = ()
 
 
 def events_on(device_type: str) -> ModuleType:
@@ -157,10 +153,12 @@ DEVICE_TYPES = ("pc", "mici")  # every other device builds the same table as a P
 
 def runtime_alerts(events: ModuleType) -> list[tuple[str, bool, object]]:
   """The alerts RUNTIME_EVENT_TEXTS stands for, built by selfdrived's own function (events: a module from events_on) from
-  the Ioniq 9's real CarParams, metric and imperial: [(alert_type, metric, Alert)]."""
+  the Ioniq 9's real CarParams, metric and imperial: [(alert_type, metric, Alert)]. None while it has no minSteerSpeed."""
   from opendbc.car import gen_empty_fingerprint
   from opendbc.car.hyundai.interface import CarInterface
   from opendbc.car.hyundai.values import CAR
   CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, gen_empty_fingerprint(), [], alpha_long=False, is_release=False, docs=False)
+  if CP.minSteerSpeed <= 0.:
+    return []
   return [("belowSteerSpeed/warning", metric, events.below_steer_speed_alert(CP, None, None, metric, 0, None))
           for metric in (True, False)]
