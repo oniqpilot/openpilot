@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import datetime
 import math
 
 from openpilot.cereal import log
 from openpilot.oniq.boot.lang import brand_name
-from openpilot.system.ui.lib.multilang import multilang
+from openpilot.system.ui.lib.multilang import multilang, tr
 import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.widgets import Widget
@@ -14,12 +13,11 @@ from openpilot.system.ui.widgets.icon_widget import IconWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
-from openpilot.common.version import RELEASE_BRANCHES
-from openpilot.oniq.update.home import is_release_channel, release_line
+from openpilot.selfdrive.hioniq.bridged import IFACE, iface_ipv4, usable_ipv4
+from openpilot.oniq.update.home import release_line
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
-ALERTS_ZONE_WIDTH = 180
 
 # wake animation: (start, duration, slide distance) in seconds and px
 WAKE_TITLE = (0.0, 0.8, 44)
@@ -133,6 +131,9 @@ class MiciHomeLayout(Widget):
   def __init__(self):
     super().__init__()
     self._on_settings_click: Callable | None = None
+    self._on_hioniq: Callable | None = None
+    self._symbol_rect = None
+    self._pressed_target = None
     self._on_alerts_click: Callable | None = None
     self._alert_count_callback: Callable[[], int] | None = None
 
@@ -162,11 +163,9 @@ class MiciHomeLayout(Widget):
     self._symbol_source = rl.Rectangle(25, 44, 120, 82)
     title = brand_name("ko" if multilang.language == "ko" else "en")
     self._openpilot_label = UnifiedLabel(title, font_size=55, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
-    self._version_label = UnifiedLabel("", font_size=36, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
-    self._large_version_label = UnifiedLabel("", font_size=64, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
-    self._date_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
-    self._branch_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, scroll=True)
-    self._version_commit_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
+    self._version_label = UnifiedLabel("", font_size=30, font_weight=FontWeight.ROMAN, scroll=True)
+    self._ip_label = UnifiedLabel("", font_size=26, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
+    self._next_ip_refresh = 0.0
 
     self._wake_pending = True  # greet on boot
     self._wake_start: float | None = None
@@ -187,36 +186,35 @@ class MiciHomeLayout(Widget):
 
   def set_callbacks(self, on_settings: Callable | None = None, on_alerts: Callable | None = None,
                     alert_count_callback: Callable[[], int] | None = None,
-                    alert_icon_callback: Callable[[], rl.Texture | None] | None = None):
+                    alert_icon_callback: Callable[[], rl.Texture | None] | None = None,
+                    on_hioniq: Callable | None = None):
+    self._on_hioniq = on_hioniq
     self._on_settings_click = on_settings
     self._on_alerts_click = on_alerts
     self._alert_count_callback = alert_count_callback
     self._alerts_pill.set_alert_count_callback(alert_count_callback, alert_icon_callback)
 
+  def _target_at(self, mouse_pos: MousePos):
+    point = rl.Vector2(mouse_pos.x, mouse_pos.y)
+    if self._symbol_rect is not None and rl.check_collision_point_rec(point, self._symbol_rect):
+      return self._on_hioniq
+    if self._alert_count_callback and self._alert_count_callback() > 0 and rl.check_collision_point_rec(point, self._alerts_pill.rect):
+      return self._on_alerts_click
+    return self._on_settings_click
+
+  def _handle_mouse_press(self, mouse_pos: MousePos):
+    self._pressed_target = self._target_at(mouse_pos)
+
   def _handle_mouse_release(self, mouse_pos: MousePos):
-    if mouse_pos.x - self.rect.x > self.rect.width - ALERTS_ZONE_WIDTH:
-      if self._on_alerts_click and self._alert_count_callback and self._alert_count_callback() > 0:
-        self._on_alerts_click()
-    elif self._on_settings_click:
-      self._on_settings_click()
+    target, self._pressed_target = self._pressed_target, None
+    if target is not None and target is self._target_at(mouse_pos):
+      target()
 
-  def _get_version_text(self) -> tuple[str, str, str, str] | None:
-    version = ui_state.params.get("Version")
+  def _get_version_text(self) -> str:
     branch = ui_state.params.get("GitBranch")
-    commit = ui_state.params.get("GitCommit")
-
-    if not all((version, branch, commit)):
-      return None
-
-    commit_date_raw = ui_state.params.get("GitCommitDate")
-    try:
-      # GitCommitDate format from get_commit_date(): '%ct %ci' e.g. "'1708012345 2024-02-15 ...'"
-      unix_ts = int(commit_date_raw.strip("'").split()[0])
-      date_str = datetime.datetime.fromtimestamp(unix_ts).strftime("%b %d")
-    except (ValueError, IndexError, TypeError, AttributeError):
-      date_str = ""
-
-    return release_line(branch, version), branch, commit[:7], date_str  # oniqpilot: 'Release 2026.12.17' on the update channel
+    # The installer checks out the flattened release as oniq-device.
+    channel = "release" if branch == "oniq-device" else branch
+    return release_line(channel, ui_state.params.get("Version")) or "-"
 
   def _render(self, _):
     # start once home is actually on screen, e.g. after swiping past boot alerts
@@ -233,34 +231,22 @@ class MiciHomeLayout(Widget):
     self._openpilot_label.render()
     self._fade_in(rl.Rectangle(self.rect.x, title_y, self.rect.width, self._openpilot_label.font_size + 16), title_progress)
 
-    if self._version_text is not None:
-      # release branch
-      release_branch = self._version_text[1] in RELEASE_BRANCHES or is_release_channel(self._version_text[1])
-      version_progress = self._wake_progress(*WAKE_VERSION[:2])
-      version_y = text_pos.y + self._openpilot_label.font_size + 16 + WAKE_VERSION[2] * (1.0 - version_progress) ** 3
-      version_pos = rl.Rectangle(text_pos.x, version_y, 100, 44)
-      self._version_label.set_text(self._version_text[0])
-      self._version_label.set_position(version_pos.x, version_pos.y)
-      self._version_label.render()
+    now = rl.get_time()
+    if now >= self._next_ip_refresh:
+      self._ip_label.set_text(usable_ipv4(iface_ipv4(IFACE)) or tr("No Wi-Fi"))
+      self._next_ip_refresh = now + 5.0
 
-      self._date_label.set_text(" " + self._version_text[3])
-      self._date_label.set_position(version_pos.x + self._version_label.text_width + 10, version_pos.y)
-      self._date_label.render()
-
-      if not is_release_channel(self._version_text[1]):  # oniqpilot: the release line already names the channel
-        self._branch_label.set_max_width(gui_app.width - self._version_label.text_width - self._date_label.text_width - 32)
-        self._branch_label.set_text(" " + ("release" if release_branch else self._version_text[1]))
-        self._branch_label.set_position(version_pos.x + self._version_label.text_width + self._date_label.text_width + 20, version_pos.y)
-        self._branch_label.render()
-
-      if not release_branch:
-        # 2nd line
-        self._version_commit_label.set_text(self._version_text[2])
-        self._version_commit_label.set_position(version_pos.x, version_pos.y + self._date_label.font_size + 7)
-        self._version_commit_label.render()
-
-      version_h = self._date_label.font_size * (1 if release_branch else 2) + 7
-      self._fade_in(rl.Rectangle(self.rect.x, version_y, self.rect.width, version_h), version_progress)
+    progress = self._wake_progress(*WAKE_VERSION[:2])
+    version_y = text_pos.y + self._openpilot_label.font_size + 14 + WAKE_VERSION[2] * (1.0 - progress) ** 3
+    self._version_label.set_text(self._version_text)
+    self._version_label.set_max_width(self.rect.width - 2 * HOME_PADDING)
+    self._version_label.set_position(text_pos.x, version_y)
+    self._version_label.render()
+    ip_y = version_y + self._version_label.font_size + 12
+    self._ip_label.set_max_width(self.rect.width - HOME_PADDING - 130 - 12)
+    self._ip_label.set_position(text_pos.x, ip_y)
+    self._ip_label.render()
+    self._fade_in(rl.Rectangle(self.rect.x, version_y, self.rect.width, ip_y - version_y + 34), progress)
 
     # ***** Center-aligned bottom section icons *****
     usb_connected = ui_state.usb_connected
@@ -281,7 +267,9 @@ class MiciHomeLayout(Widget):
     self._status_bar_layout.render(footer_rect)
 
     symbol = rl.Rectangle(self.rect.x + self.rect.width - 130, self.rect.y + self.rect.height - 90, 120, 82)
+    self._symbol_rect = None
     if all(w.rect.x + w.rect.width + 12 <= symbol.x for w in self._status_bar_layout.widgets if w.is_visible):
+      self._symbol_rect = symbol
       rl.draw_texture_pro(self._symbol, self._symbol_source, symbol, rl.Vector2(0, 0), 0.0,
                           rl.Color(255, 255, 255, int(255 * 0.35 * title_progress)))
 
