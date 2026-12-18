@@ -65,3 +65,11 @@ openpilot/selfdrive/ui/translations/app_ko.po   # device update stack: Korean fo
 openpilot/selfdrive/ui/mici/layouts/home.py   # device update stack: on the update channel the version line reads 'Release 2026.12.17' from the running tree's RELEASE.json (oniq/update/home.py) and the branch label is not drawn; any other branch keeps stock's text
 openpilot/selfdrive/ui/layouts/settings/software.py   # device update stack, large-screen UI (tici/tizi): Install writes the apply request (oniq/update/parked.py request_apply) instead of DoReboot, so the launcher's approval exists and the manager checks parked/off
 openpilot/selfdrive/ui/widgets/offroad_alerts.py   # device update stack, large-screen UI: Reboot and Update writes the apply request instead of HARDWARE.reboot() (same path as 재부팅해서 적용)
+README.md   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+README.upstream.md   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/boot-lit.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lit.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lockup-en-dark.svg   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/lockup-en-light.svg   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/web-console-desktop.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
+docs/assets/oniqpilot/web-console-mobile.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)

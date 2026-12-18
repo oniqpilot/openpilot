@@ -40,10 +40,16 @@ class BootSplash(Widget):
     return True
 
   def paint_first_frame(self) -> None:
+    scale = gui_app._scale  # the render loop draws in logical units under this scale; so must this frame
     rl.begin_drawing()
     try:
       rl.clear_background(rl.BLACK)
+      if scale != 1.0:
+        rl.rl_push_matrix()
+        rl.rl_scalef(scale, scale, 1.0)
       self._spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+      if scale != 1.0:
+        rl.rl_pop_matrix()
     finally:
       rl.end_drawing()
 
