@@ -1,0 +1,146 @@
+"""oniq: Carrot-style driving-screen extras for the comma four (mici). Display only, default off (param OniqHudExtras).
+
+Shows what cereal already carries, in the empty right side panel and on the camera edges:
+  - clock and date (Carrot hud_renderer `_draw_wheel_side_info`, show_date_time)
+  - lead car distance and closing speed (radarState.leadOne)
+  - blind-spot warning bars (carState.leftBlindspot / rightBlindspot, Carrot BSD display)
+  - device temperature, a small debug line (Carrot show_debug_ui)
+It reads no navi or long-plan message yet; those join when oniqNavi / oniqLongPlan exist.
+"""
+import math
+import time
+from dataclasses import dataclass
+from datetime import datetime
+
+import raylib_nb as rl
+from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+
+PARAM = "OniqHudExtras"
+PARAM_REFRESH_S = 1.0
+
+BSD_ORANGE = (255, 115, 0)
+BSD_BAR_WIDTH = 18
+LEAD_WARN_COLOR = rl.Color(255, 115, 0, 255)
+LEAD_NEAR_COLOR = rl.Color(255, 0, 21, 255)
+TEXT = rl.Color(255, 255, 255, 235)
+TEXT_DIM = rl.Color(255, 255, 255, 170)
+
+M_TO_FT = 3.28084
+
+
+@dataclass(frozen=True)
+class LeadInfo:
+  distance: str   # "42"
+  distance_unit: str  # "m" / "ft"
+  closing: str    # "-12" km/h or mph, signed, "" when steady
+  level: int      # 0 normal, 1 closing, 2 closing fast and near
+
+
+def clock_texts(now: datetime) -> tuple[str, str]:
+  """('HH:MM', 'MM-DD(요일)'); the weekday goes through tr() so the Korean catalog supplies it and the font atlas has its glyph."""
+  weekdays = (tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun"))
+  return now.strftime("%H:%M"), f"{now:%m-%d}({weekdays[now.weekday()]})"
+
+
+def lead_info(present: bool, d_rel: float, v_rel: float, is_metric: bool) -> LeadInfo | None:
+  """v_rel is m/s, negative while the gap closes. Closing is flagged from 1 m/s; fast and near is under 3 s to contact."""
+  if not present or not math.isfinite(d_rel) or not math.isfinite(v_rel) or d_rel <= 0:
+    return None
+  if is_metric:
+    distance, unit, speed_factor = d_rel, tr("m"), CV.MS_TO_KPH
+  else:
+    distance, unit, speed_factor = d_rel * M_TO_FT, tr("ft"), CV.MS_TO_MPH
+  closing_speed = v_rel * speed_factor
+  closing = f"{round(closing_speed):+d}" if abs(v_rel) >= 0.5 else ""
+  level = 0
+  if v_rel <= -1.0:
+    level = 2 if d_rel / -v_rel < 3.0 else 1
+  return LeadInfo(f"{round(distance)}", unit, closing, level)
+
+
+def blindspot_sides(left: bool, right: bool, left_blinker: bool, right_blinker: bool) -> tuple[float, float]:
+  """Bar strength per side: full when the matching blinker is on (a lane change is being asked for), faint otherwise."""
+  return (1.0 if left_blinker else 0.45) if left else 0.0, (1.0 if right_blinker else 0.45) if right else 0.0
+
+
+class OniqHudExtras(Widget):
+  def __init__(self):
+    super().__init__()
+    self._params = Params()
+    self._enabled_until = 0.0
+    self._on = False
+    self._font_bold = gui_app.font(FontWeight.BOLD)
+    self._font_medium = gui_app.font(FontWeight.MEDIUM)
+    self._font_display = gui_app.font(FontWeight.DISPLAY)
+    self._navi_hud = OniqNaviHud()
+    self._navi_sm = None
+
+  @property
+  def on(self) -> bool:
+    now = time.monotonic()
+    if now >= self._enabled_until:
+      self._enabled_until = now + PARAM_REFRESH_S
+      self._on = self._params.get_bool(PARAM)
+    return self._on
+
+  def _text_center(self, font: rl.Font, text: str, size: int, cx: float, y: float, color: rl.Color) -> None:
+    w = measure_text_cached(font, text, size)
+    rl.draw_text_ex(font, text, rl.Vector2(cx - w.x / 2, y), size, 0, color)
+
+  def _render(self, rect: rl.Rectangle) -> None:
+    """The right side panel: clock, date, lead car, device temperature, top to bottom."""
+    if not self.on:
+      return
+    cx = rect.x + rect.width / 2
+    time_text, date_text = clock_texts(datetime.now())
+    self._text_center(self._font_bold, time_text, 30, cx, rect.y + 14, TEXT)
+    self._text_center(self._font_medium, date_text, 17, cx, rect.y + 48, TEXT_DIM)
+
+    if ui_state.started and ui_state.received_since_started('radarState'):
+      lead = ui_state.sm['radarState'].leadOne
+      info = lead_info(lead.present, lead.dRel, lead.vRel, ui_state.is_metric)
+      if info is not None:
+        color = (TEXT, LEAD_WARN_COLOR, LEAD_NEAR_COLOR)[info.level]
+        self._text_center(self._font_display, info.distance, 54, cx, rect.y + 84, color)
+        self._text_center(self._font_medium, info.distance_unit, 20, cx, rect.y + 140, TEXT_DIM)
+        if info.closing:
+          self._text_center(self._font_bold, info.closing, 26, cx, rect.y + 164, color)
+
+    temps = ui_state.sm['deviceState'].cpuTempC
+    if ui_state.started and len(temps):
+      self._text_center(self._font_medium, f"{round(max(temps))}°", 17, cx, rect.y + rect.height - 30, TEXT_DIM)
+
+  def _navi(self):
+    """The oniqNavi message from its own SubMaster (ui_state does not subscribe to it); None while the service is not up."""
+    if self._navi_sm is None:
+      from openpilot.cereal import messaging
+      self._navi_sm = messaging.SubMaster(["oniqNavi"])
+    self._navi_sm.update(0)
+    return self._navi_sm["oniqNavi"] if self._navi_sm.alive["oniqNavi"] else None
+
+  def render_navi(self, rect: rl.Rectangle) -> None:
+    """Stock-navi items over the camera; call inside the camera scissor."""
+    if not self.on or not ui_state.started:
+      return
+    self._navi_hud.render(rect, navi_view(self._navi()))
+
+  def render_edges(self, rect: rl.Rectangle) -> None:
+    """Blind-spot bars on the camera edges; call inside the camera scissor."""
+    if not self.on or not ui_state.started or not ui_state.received_since_started('carState'):
+      return
+    car_state = ui_state.sm['carState']
+    left, right = blindspot_sides(car_state.leftBlindspot, car_state.rightBlindspot, car_state.leftBlinker, car_state.rightBlinker)
+    pulse = 0.75 + 0.25 * math.sin(rl.get_time() * 8.0)
+    clear = rl.Color(*BSD_ORANGE, 0)
+    if left:
+      rl.draw_rectangle_gradient_h(int(rect.x), int(rect.y), BSD_BAR_WIDTH, int(rect.height), rl.Color(*BSD_ORANGE, int(220 * left * pulse)), clear)
+    if right:
+      rl.draw_rectangle_gradient_h(int(rect.x + rect.width) - BSD_BAR_WIDTH, int(rect.y), BSD_BAR_WIDTH, int(rect.height), clear,
+                                   rl.Color(*BSD_ORANGE, int(220 * right * pulse)))
