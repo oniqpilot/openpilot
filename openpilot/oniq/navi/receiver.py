@@ -16,7 +16,8 @@ Two changes from 12.16, both from current Carrot:
     route and dropped its curves;
   - the curve path state lives 600 s after a 0x4B9 frame (Carrot :168), not 2 s.
 And one of ours: every 0x4B9 / 0x4BA / 0x4BE sample in a frame is used, in receipt order (navi_turn's own
-accepted_navigation_batch), where 12.16 read only the newest of each per 10 ms frame. A school zone (0x4BE value 9) is
+accepted_navigation_batch), where 12.16 read only the newest of each per 10 ms frame; frames sharing one CAN event's
+time are all used, since each batch is compared with the newest time of the batch before. A school zone (0x4BE value 9) is
 kept as an event; 12.16 kept it only on the GV80 frame family.
 """
 import math
@@ -162,8 +163,9 @@ class NaviReceiver:
 
   def _segments(self) -> None:
     """12.16 :2097-2125, legacy 0x4B9 only, every sample in receipt order (12.16 read the newest per frame)."""
+    since = self.segment_timestamp  # frames of one CAN event share its time: compare against the previous batch
     for timestamp, values in accepted_navigation_batch(self.cp, 0x4B9, "BYTE_1"):
-      if timestamp <= self.segment_timestamp or d.is_padding(values):
+      if timestamp <= since or d.is_padding(values):
         continue
       self.segment_timestamp = timestamp
       segment = d.decode_segment(values)
@@ -182,8 +184,9 @@ class NaviReceiver:
 
   def _proshort(self) -> None:
     """12.16 :1381-1393 _consume_vehicle_navi_proshort_values, profile 1 (curves) from 0x4BA."""
+    since = self.proshort_timestamp
     for timestamp, values in accepted_navigation_batch(self.cp, 0x4BA, "PROSHORT_OFFSET"):
-      if timestamp <= self.proshort_timestamp:
+      if timestamp <= since:
         continue
       self.proshort_timestamp = timestamp
       if timestamp <= self.route_reset_timestamp:
@@ -196,8 +199,9 @@ class NaviReceiver:
     """12.16 :1813-1844 _handle_vehicle_navi_profile without its control gates (VehicleNaviCanControl, section and
     school latches): camera, bump and school-zone events with the controlled-access filter 12.16 applied to all."""
     on_controlled_access_road = self._is_controlled_access_road()
+    since = self.profile_timestamp
     for timestamp, values in accepted_navigation_batch(self.cp, 0x4BE, "PROLONG_OFFSET"):
-      if timestamp <= self.profile_timestamp:
+      if timestamp <= since:
         continue
       self.profile_timestamp = timestamp
       if timestamp <= self.route_reset_timestamp:

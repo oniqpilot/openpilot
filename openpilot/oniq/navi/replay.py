@@ -37,13 +37,13 @@ def run(paths: list[str], receiver: NaviReceiver | None = None) -> Iterator[tupl
   """(carState logMonoTime ns, vEgo, output) per carState frame. A segment that cannot be read is skipped."""
   receiver = receiver or NaviReceiver()
   last_t = None
+  pending = []  # `can` after a segment's last carState belongs to the next segment's first carState, as live
   for path in paths:
     try:
       events = read_log(path).events
     except Exception as e:
       print(f"skip {path}: {e}")
       continue
-    pending = []
     for ev in sorted(events, key=lambda e: e.logMonoTime):
       which = ev.which()
       if which == "can":

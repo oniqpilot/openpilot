@@ -8,7 +8,7 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.navi import navid
 from openpilot.oniq.navi.messages import SERVICE, fill
 from openpilot.oniq.navi.receiver import Curve, NaviOutput, Spot
-from openpilot.oniq.navi.tests.helpers import camera_value, hda, position, profile, segment, stub
+from openpilot.oniq.navi.tests.helpers import camera_value, can_event, hda, position, profile, segment, stub
 
 PATH = 8
 
@@ -27,14 +27,6 @@ class FakePM:
 
   def send(self, service, msg):
     self.sent.append(messaging.log_from_bytes(msg.to_bytes()))
-
-
-def can_event(t_ns: int, frames) -> log.Event:
-  ev = messaging.new_message("can", len(frames))
-  ev.logMonoTime = t_ns
-  for i, (address, dat, src) in enumerate(frames):
-    ev.can[i].address, ev.can[i].dat, ev.can[i].src = address, dat, src
-  return messaging.log_from_bytes(ev.to_bytes())
 
 
 class TestGate(OpenpilotTestCase):

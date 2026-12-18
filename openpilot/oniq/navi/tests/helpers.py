@@ -1,5 +1,6 @@
 """Synthetic stock-navi frames packed with oniq_navi.dbc, and a small clock that feeds a receiver like navid."""
 from opendbc.can.packer import CANPacker
+from openpilot.cereal import log, messaging
 from openpilot.oniq.navi.receiver import DBC_PATH, NaviReceiver
 
 PACKER = CANPacker(DBC_PATH)
@@ -57,6 +58,21 @@ def cluster_sign(kph: int) -> tuple[int, bytes, int]:
 
 def status_sign(kph: int, bus: int = 1, size: int = 24) -> tuple[int, bytes, int]:
   return frame("CANFD_NAVI_STATUS_380", {"SPEED_LIMIT": kph}, bus=bus, size=size)
+
+
+def can_event(t_ns: int, frames) -> log.Event:
+  ev = messaging.new_message("can", len(frames))
+  ev.logMonoTime = t_ns
+  for i, (address, dat, src) in enumerate(frames):
+    ev.can[i].address, ev.can[i].dat, ev.can[i].src = address, dat, src
+  return messaging.log_from_bytes(ev.to_bytes())
+
+
+def car_state_event(t_ns: int, v_ego: float = 0.0) -> log.Event:
+  ev = messaging.new_message("carState")
+  ev.logMonoTime = t_ns
+  ev.carState.vEgo = v_ego
+  return messaging.log_from_bytes(ev.to_bytes())
 
 
 class Clock:

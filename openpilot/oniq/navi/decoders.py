@@ -151,7 +151,8 @@ def add_curve(target_list, curve, total_distance, *, is_ramp=False):
 
 def add_event(events, event_type, speed, kind, offset, total_distance, path_index):
   """12.16 :1846-1863 _add_vehicle_navi_event (self.totalDistance passed in). Each event also keeps the 0x4BE path
-  it was announced on, which 12.16 read only to gate control (route-gated modes, :1770-1783)."""
+  it was announced on, which 12.16 read only to gate control (route-gated modes, :1770-1783). The list is re-sorted
+  after an update too (12.16 sorted only on insert), so a moved event cannot leave a farther one first."""
   target = total_distance + offset
   for event in events:
     if event["type"] == event_type and event["speed"] == speed and event["kind"] == kind and abs(event["target"] - target) < 20:
@@ -162,11 +163,11 @@ def add_event(events, event_type, speed, kind, offset, total_distance, path_inde
         if offset < prev_min - VEHICLE_NAVI_GV80_BUMP_RECONFIRM_DELTA:
           event["reconfirmed"] = True
         event["min_offset"] = min(prev_min, offset)
-      return
-
-  new_event = {"type": event_type, "speed": speed, "kind": kind, "target": target, "path_index": path_index}
-  if event_type == "bump":
-    new_event["min_offset"] = offset
-  events.append(new_event)
+      break
+  else:
+    new_event = {"type": event_type, "speed": speed, "kind": kind, "target": target, "path_index": path_index}
+    if event_type == "bump":
+      new_event["min_offset"] = offset
+    events.append(new_event)
   events.sort(key=lambda event: event["target"])
   del events[VEHICLE_NAVI_MAX_EVENTS:]

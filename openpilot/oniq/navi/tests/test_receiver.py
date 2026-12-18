@@ -135,6 +135,24 @@ class TestSpots(unittest.TestCase):
     self.assertAlmostEqual(out.bump.distance, 120, delta=0.5)
     self.assertEqual((out.school_zone.kind, out.school_zone.kph), (9, 30))
 
+  def test_camera_and_bump_in_one_can_event_are_both_kept(self):
+    c = Clock()
+    guided(c)
+    out = c.tick((profile(camera_value(50), 300, PATH), profile(6, 120, PATH)) + LIVE)
+    self.assertEqual(out.camera.kph, 50)
+    self.assertAlmostEqual(out.camera.distance, 300, delta=0.5)
+    self.assertAlmostEqual(out.bump.distance, 120, delta=0.5)
+
+  def test_moved_camera_does_not_hide_a_nearer_one(self):
+    c = Clock()
+    guided(c)
+    c.tick((profile(camera_value(50), 100, PATH),) + LIVE)
+    c.tick((profile(camera_value(60), 110, PATH),) + LIVE)
+    out = c.tick((profile(camera_value(50), 115, PATH),) + LIVE)  # the 50 camera moves past the 60 one
+    self.assertEqual(out.camera.kph, 60)
+    self.assertAlmostEqual(out.camera.distance, 110, delta=0.5)
+    self.assertEqual([e["speed"] for e in out.events], [60, 50])
+
   def test_no_bump_on_a_freeway(self):
     c = Clock()
     live = (hda(link_class=1), position())
@@ -170,11 +188,25 @@ class TestCurve(unittest.TestCase):
     self.assertTrue(out.curve.road_allowed)
     self.assertAlmostEqual(out.curve.distance, 400, delta=0.5)
 
+  def test_two_curves_in_one_can_event_are_both_kept(self):
+    c = Clock()
+    live = (hda(link_class=1), position())
+    c.tick((segment(1, PATH),) + live)
+    out = c.tick((proshort_curve(400, PATH, 511 + 50), proshort_curve(200, PATH, 511 - 50)) + live)
+    self.assertAlmostEqual(out.curve.distance, 200, delta=0.5)
+    self.assertEqual(len(c.rx.curves), 2)
+
   def test_curve_on_another_path_is_ignored(self):
     c = Clock()
     guided(c)
     c.tick((proshort_curve(400, PATH + 1, 511 - 50),) + LIVE)
     self.assertIsNone(c.run(0.3, 0.2, LIVE).curve)
+
+  def test_second_segment_in_one_can_event_is_applied(self):
+    c = Clock()
+    guided(c)
+    out = c.tick((segment(1, PATH), segment(1, PATH + 1)) + LIVE)
+    self.assertEqual((out.segment_state, out.path_index), (1, PATH + 1))
 
   def test_route_state_lives_600_s_not_2_s(self):
     c = Clock()

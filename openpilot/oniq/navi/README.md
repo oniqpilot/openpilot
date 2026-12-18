@@ -52,6 +52,7 @@ Scripts outside this repo (they read fork field names, which the name guard forb
 Speed-camera policy, `VehicleNaviCanControl` route gating, section and school-zone latches, curve target speeds,
 the 0x2A3 TBT decoder (never on this car's buses), and other cars' frame families (wrapped 0x09x, 0x4B5/0x4B8/0x4DE).
 Differences on purpose: 0x4B9 all-FF padding is skipped and the route state lives 600 s (both from current Carrot);
-every 0x4B9/0x4BA/0x4BE sample in a frame is used, not only the newest; school zones are kept as events;
+every 0x4B9/0x4BA/0x4BE sample in a frame is used, not only the newest (several in one CAN event included);
+the event list is re-sorted when an announcement moves an event, not only on insert; school zones are kept as events;
 the odometer integrates vEgo over carState time (SubMaster conflates, so navid can skip frames), not 10 ms per frame;
 spots are the nearest still ahead (12.16 `upcoming`).
