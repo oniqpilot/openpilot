@@ -1,7 +1,7 @@
 import pytest
 
-from openpilot.selfdrive.ui.mici import boot_splash
-from openpilot.system.ui.spinner_animation import Stage, WelcomeLight
+from openpilot.oniq.boot import splash as boot_splash
+from openpilot.oniq.boot.spinner_animation import Stage, WelcomeLight
 
 
 @pytest.mark.parametrize("onroad, uptime, force, expected", [

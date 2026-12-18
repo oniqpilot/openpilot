@@ -47,3 +47,7 @@ openpilot/cereal/custom.capnp   # hioniq body state: HioniqBody fields 3-18 (the
 openpilot/common/params_keys.h   # hioniq app bridge: the 12.16 keys it keeps (HioniqBridgeToken DONT_LOG, HioniqBridgeStatus, HioniqBridgeTripped, HioniqBridgeStarts, HioniqBridgeLaunches; HioniqFrameLog default off here); HioniqFrame (reserved) is its on switch
 openpilot/system/manager/process_config.py   # hioniq app bridge: hioniq_bridged, only onroad and only with Params HioniqFrame (opt-in), then bridged.may_run (tripped latch, launch budget); an OptionalProcess (never required, restarted after a death)
 openpilot/system/manager/process_config.py   # hioniq body state: bodyd, only onroad and only with Params HioniqBody (opt-in); display only, reads `can`, sends nothing; an OptionalProcess (never required, restarted after a death)
+openpilot/system/ui/spinner.py   # boot light: runs the ONIQPILOT spinner in oniq/boot (one-line shim)
+openpilot/common/spinner.py   # boot light: finish() plays the spinner's finale on a successful build, restarts a dead spinner
+openpilot/system/manager/build.py   # boot light: calls spinner.finish() after a successful build
+openpilot/selfdrive/ui/ui.py   # boot light: starts the splash after the window opens and plays it when Home is built (oniq/boot/splash.py)

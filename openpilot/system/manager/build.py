@@ -64,5 +64,7 @@ def build() -> None:
         t.wait_for_exit()
     sys.exit(1)
 
+  spinner.finish()  # plays the ONIQPILOT finale, then closes
+
 if __name__ == "__main__":
   build()

@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from openpilot.system.ui.lib import ionpilot_lang as lang
+from openpilot.oniq.boot import lang
 
 DEFAULT_LABEL = "시작 준비 중"
 DEFAULT_LABEL_EN = "Getting ready"

@@ -2,9 +2,9 @@ import os
 
 import pytest
 
-from openpilot.system.ui.spinner import _stdin_lines
-from openpilot.system.ui.spinner_animation import BODY, FADE_COLORS, SCAN_COLOR, SCAN_PAIRS, Stage, WelcomeLight
-from openpilot.system.ui.spinner_status import GLYPHS, MOTTOS, SpinnerStatus
+from openpilot.oniq.boot.spinner import _stdin_lines
+from openpilot.oniq.boot.spinner_animation import BODY, FADE_COLORS, SCAN_COLOR, SCAN_PAIRS, Stage, WelcomeLight
+from openpilot.oniq.boot.spinner_status import GLYPHS, MOTTOS, SpinnerStatus
 
 
 @pytest.mark.parametrize("finish_at", [320, 2160, 3400])

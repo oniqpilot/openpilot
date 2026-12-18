@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 DRIVER = Path(__file__).with_name("spinner_render_driver.py")
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[4]
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("DISPLAY"),
                                 reason="needs a display for a hidden raylib window")
@@ -54,7 +54,7 @@ def test_zoom_one_and_a_half_logo_clears_the_motto(drawn):
 
 
 def test_the_cache_lock_error_is_drawn_in_full_instead_of_the_bar(drawn):
-  from openpilot.system.tests.spinner_render_driver import CACHE_LOCK
+  from openpilot.oniq.boot.tests.spinner_render_driver import CACHE_LOCK
   error = drawn["error"]
   assert error["bar"] == [error["corner"]] * 4
   assert error["texts"][:2] == ["192.0.2.1:6999", "빌드 캐시를 쓸 수 없어요"]

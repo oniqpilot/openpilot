@@ -11,8 +11,8 @@ import raylib_nb as rl
 from openpilot.common.spinner import FINISH
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.spinner import Spinner
-from openpilot.system.ui.spinner_animation import Stage
+from openpilot.oniq.boot.spinner import Spinner
+from openpilot.oniq.boot.spinner_animation import Stage
 from openpilot.system.ui.widgets import Widget
 
 FORCE_ENV = "ONIQ_BOOT_SPLASH"  # 1 plays regardless of uptime (desktop checks), 0 turns the splash off
@@ -40,9 +40,11 @@ class BootSplash(Widget):
 
   def paint_first_frame(self) -> None:
     rl.begin_drawing()
-    rl.clear_background(rl.BLACK)
-    self._spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
-    rl.end_drawing()
+    try:
+      rl.clear_background(rl.BLACK)
+      self._spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+    finally:
+      rl.end_drawing()
 
   def play(self) -> None:
     """Home is built: restart the clock so the light-up plays in full over the first Home frame, then release."""
@@ -59,7 +61,9 @@ class BootSplash(Widget):
       cloudlog.exception("boot splash failed while drawing; showing Home")
       done = True
     if done:
-      gui_app.pop_widget()  # the splash is the top of the stack until it leaves
+      stack = gui_app._nav_stack  # a nav tick may have pushed a dialog above us: pop ourselves, not the top
+      if self in stack:
+        gui_app.pop_widget(stack.index(self))
 
 
 def start_boot_splash(params) -> BootSplash | None:

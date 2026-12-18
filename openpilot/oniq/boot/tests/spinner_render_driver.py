@@ -11,11 +11,12 @@ import raylib_nb as rl
 from fontTools.ttLib import TTFont
 from PIL import Image
 
-from openpilot.system.ui import spinner as sp
-from openpilot.system.ui.lib.application import FONT_DIR, gui_app
-from openpilot.system.ui.spinner_animation import BODY, EYES, HEIGHT, WIDTH, ZOOM_FRAMES, Stage
-from openpilot.system.ui.spinner_status import BOOT_MOTTOS, MOTTOS, MOTTOS_EN
+from openpilot.oniq.boot import spinner as sp
+from openpilot.system.ui.lib.application import gui_app
+from openpilot.oniq.boot.spinner_animation import BODY, EYES, HEIGHT, WIDTH, ZOOM_FRAMES, Stage
+from openpilot.oniq.boot.spinner_status import BOOT_MOTTOS, MOTTOS, MOTTOS_EN
 
+FONT_PATH = Path(__file__).parents[1] / "assets" / "Pretendard-SemiBold.ttf"
 CACHE_LOCK = "SCons cache lock failed; cache preserved. Reboot to let the launcher repair /data/scons_cache, or check for another running build."
 
 
@@ -72,7 +73,7 @@ def main() -> dict:
     return result
 
   glyphs = {char for phrase in MOTTOS + MOTTOS_EN + BOOT_MOTTOS for char in phrase}
-  cmap = TTFont(str(FONT_DIR / "Pretendard-SemiBold.ttf")).getBestCmap()
+  cmap = TTFont(str(FONT_PATH)).getBestCmap()
   missing = sorted(char for char in glyphs if ord(char) not in cmap)
   spinner.set_text("93")
   out = {"missing": missing}

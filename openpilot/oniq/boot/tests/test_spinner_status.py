@@ -1,18 +1,18 @@
+import itertools
 import math
 import string
 
 import pytest
 
-from openpilot.system.ui.spinner_status import (DEFAULT_LABEL, GLYPHS, SWING_DEGREES, SWING_PERIOD, SpinnerStatus,
+from openpilot.oniq.boot.spinner_status import (DEFAULT_LABEL, GLYPHS, SWING_DEGREES, SWING_PERIOD, SpinnerStatus,
                                                 indeterminate_span, swing_angle, wrap_words)
 
 def test_spinner_starts_with_the_english_label_from_params(monkeypatch, tmp_path):
   from openpilot.common.params import Params
-  from openpilot.system.ui import spinner
+  from openpilot.oniq.boot import spinner
 
   monkeypatch.setenv("PARAMS_ROOT", str(tmp_path))
   Params().put("LanguageSetting", "main_en")
-  monkeypatch.setattr(spinner.gui_app, "texture", lambda *args: None)
   monkeypatch.setattr(spinner, "load_font", lambda: None)
   monkeypatch.setattr(spinner, "start_ip_monitor", lambda: None)
   assert spinner.Spinner().status.label == "Getting ready"
@@ -158,7 +158,7 @@ def test_swing_is_smooth_at_the_spinner_frame_rate():
   frame = 1 / 20
   samples = [swing_angle(i * frame) for i in range(int(3 * SWING_PERIOD / frame))]
   assert max(abs(a) for a in samples) <= SWING_DEGREES + 1e-9
-  assert max(abs(b - a) for a, b in zip(samples, samples[1:], strict=False)) < 5.0
+  assert max(abs(b - a) for a, b in itertools.pairwise(samples)) < 5.0
   # It eases: slower near the ends than through upright.
   assert abs(swing_angle(SWING_PERIOD / 4) - swing_angle(SWING_PERIOD / 4 - frame)) < \
          abs(swing_angle(frame) - swing_angle(0.0))
@@ -227,7 +227,7 @@ def _fields(template: str) -> list[str]:
 
 
 def test_every_rule_has_an_english_label_with_the_same_fields():
-  from openpilot.system.ui.spinner_status import _RULES
+  from openpilot.oniq.boot.spinner_status import _RULES
   assert _RULES
   for pattern, _kind, ko, en in _RULES:
     assert en.isascii() and en.strip() and ko != en, pattern.pattern

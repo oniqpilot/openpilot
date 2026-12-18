@@ -2,7 +2,7 @@
 import math
 from enum import Enum, auto
 
-from openpilot.system.ui.lib.ionpilot_brand import PIXEL_ROWS
+from openpilot.oniq.boot.brand import PIXEL_ROWS
 
 WIDTH, HEIGHT = 536, 240
 BACKGROUND = (5, 7, 11)
