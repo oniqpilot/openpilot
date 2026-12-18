@@ -1920,7 +1920,7 @@ msgstr ""
 "comma four가 얼굴을\n"
 "볼 수 있게 하세요"
 
-#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
 msgid "m"
 msgstr "m"
 

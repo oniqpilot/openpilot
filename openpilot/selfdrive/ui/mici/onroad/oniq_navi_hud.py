@@ -18,7 +18,7 @@ BUMP_SHOW_M = 300.0
 SPOT_PAST_M = -30.0   # navid keeps a spot down to -30 m once the car is past it; the screen drops it at the spot
 CURVE_SHOW_M = 500.0
 
-SPOT_CAMERA, SPOT_BUMP, SPOT_SCHOOL = "camera", "bump", "school"
+SPOT_CAMERA, SPOT_BUMP, SPOT_SCHOOL = "speed_camera", "bump", "school"
 RED = rl.Color(230, 20, 30, 255)
 AMBER = rl.Color(255, 160, 0, 255)
 WHITE = rl.Color(255, 255, 255, 240)
