@@ -25,6 +25,13 @@ function agnos_init {
   fi
 }
 
+# oniq: the staged build installs only if it is whole, for the update channel, and approved by the user for exactly that
+# build (재부팅해서 적용; openpilot/oniq/update/staged_record.py checks and consumes the approval). Anything else (no
+# approval, a bad record, no python3, a crash, a hang past 60 s) keeps the installed tree and boots it.
+function oniq_update_approved {
+  PYTHONPATH="${DIR}" timeout 60 python3 -m openpilot.oniq.update.staged_record "${STAGING_ROOT}/finalized" "${DIR}"
+}
+
 function launch {
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
@@ -45,18 +52,22 @@ function launch {
     else
       if [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
         if [ ! -d /data/safe_staging/old_openpilot ]; then
-          echo "Valid overlay update found, installing"
-          LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
+          if oniq_update_approved; then
+            echo "Valid overlay update found, installing"
+            LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
 
-          mv "$DIR" /data/safe_staging/old_openpilot
-          mv "${STAGING_ROOT}/finalized" "$DIR"
-          cd "$DIR"
-          # releases before the openpilot/ move can't swap AGNOS on newer AGNOS, use ours
-          [ ! -L system/hardware/tici/agnos.json ] && /data/safe_staging/old_openpilot/openpilot/common/hardware/comma/agnos.py --verify system/hardware/tici/agnos.json && sudo reboot
+            mv "$DIR" /data/safe_staging/old_openpilot
+            mv "${STAGING_ROOT}/finalized" "$DIR"
+            cd "$DIR"
+            # releases before the openpilot/ move can't swap AGNOS on newer AGNOS, use ours
+            [ ! -L system/hardware/tici/agnos.json ] && /data/safe_staging/old_openpilot/openpilot/common/hardware/comma/agnos.py --verify system/hardware/tici/agnos.json && sudo reboot
 
-          echo "Restarting launch script ${LAUNCHER_LOCATION}"
-          unset AGNOS_VERSION
-          exec "${LAUNCHER_LOCATION}"
+            echo "Restarting launch script ${LAUNCHER_LOCATION}"
+            unset AGNOS_VERSION
+            exec "${LAUNCHER_LOCATION}"
+          else
+            echo "staged update not approved by the user, keeping ${DIR}"
+          fi
         else
           echo "openpilot backup found, not updating"
           # TODO: restore backup? This means the updater didn't start after swapping
