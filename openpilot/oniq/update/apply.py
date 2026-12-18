@@ -36,7 +36,7 @@ class Staged:
 
 @dataclass(frozen=True)
 class ApplyState:
-  later: tuple[str, str] | None = None  # the staged build the user chose 「나중에」 for
+  later: frozenset[tuple[str, str]] = frozenset()  # every staged build the user chose 「나중에」 for, this UI session
   applying: bool = False
 
 
@@ -45,7 +45,7 @@ def phase(state: ApplyState, staged: Staged | None, offroad: bool) -> Phase:
     return Phase.APPLYING
   if staged is None:
     return Phase.NOT_READY
-  if offroad and state.later != staged.key:
+  if offroad and staged.key not in state.later:
     return Phase.PROMPTED
   return Phase.READY
 
@@ -54,7 +54,7 @@ def choose_later(state: ApplyState, staged: Staged | None) -> ApplyState:
   """「나중에」: not asked again for this staged build. The notice and the settings card stay."""
   if staged is None or state.applying:
     return state
-  return replace(state, later=staged.key)
+  return replace(state, later=state.later | {staged.key})
 
 
 def confirm(state: ApplyState, staged_now: Staged | None, offroad: bool) -> ApplyState:
