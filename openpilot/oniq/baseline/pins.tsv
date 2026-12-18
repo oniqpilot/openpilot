@@ -71,10 +71,11 @@
 #   slots of each TX queue to the host (dropped and counted past that), a host frame for a full queue is dropped before
 #   the safety hook, and control request 0xc7 reports queue depth and drops (07f9755a); an SPI CAN write is ACKed only
 #   when every bus it has frames for has room for all of them, and a write that completes no frame always is (review
-#   r1, 343b827b); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7).
+#   r1, 343b827b; pandad sends each bus as its own write, so a stuck bus refuses only its own frames, dd408860 tests
+#   it); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	343b827b080d076f557d07fbe7b1cb753b35d657	https://github.com/oniqpilot/panda.git
+panda	dd408860b8aa6a2451b920844e9b5c7bc1784004	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

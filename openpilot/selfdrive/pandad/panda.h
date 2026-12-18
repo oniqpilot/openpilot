@@ -86,8 +86,10 @@ protected:
   uint32_t receive_buffer_size = 0;
 
   Panda() {}
+  // only_bus: pack only the frames for that bus (ALL_BUSES: every frame for this panda)
+  static constexpr uint8_t ALL_BUSES = 0xFF;
   void pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data_list,
-                         std::function<void(uint8_t *, size_t)> write_func);
+                         std::function<void(uint8_t *, size_t)> write_func, uint8_t only_bus = ALL_BUSES);
   bool unpack_can_buffer(uint8_t *data, uint32_t &size, std::vector<can_frame> &out_vec);
   uint8_t calculate_checksum(uint8_t *data, uint32_t len);
 };

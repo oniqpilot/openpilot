@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdint>
 
 #include "common/tests/native_test.h"
@@ -28,5 +29,11 @@ int main() {
     // the NACK deadline is the same instant, on millis_since_boot()'s scale
     CHECK(sendcan_age::nack_deadline_ms(t0) == 5000.0 * 1000.0 + 40.0);
     CHECK(sendcan_age::nack_deadline_ms(0) == 40.0);
+
+    // a bus write is given up 5 ms after it starts, or when its message is too old, whichever is first
+    CHECK(sendcan_age::BUS_NACK_BUDGET_MS == 5.0);
+    CHECK(sendcan_age::bus_nack_deadline_ms(1000.0, 1040.0) == 1005.0);
+    CHECK(sendcan_age::bus_nack_deadline_ms(1038.0, 1040.0) == 1040.0);
+    CHECK(sendcan_age::bus_nack_deadline_ms(1000.0, INFINITY) == 1005.0);
   });
 }

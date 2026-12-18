@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 // How old a sendcan message may be and still go to the panda (P0 2026-12-18, route 0000000f--a5e20c612b seg 30).
@@ -26,6 +27,20 @@ inline bool stale(uint64_t now_ns, uint64_t log_mono_ns) {
 // millis_since_boot() past which a refused write of this message is given up (same clock as nanos_since_boot())
 inline double nack_deadline_ms(uint64_t log_mono_ns) {
   return static_cast<double>(log_mono_ns + MAX_AGE_NS) * 1e-6;
+}
+
+// Each bus's frames go to the panda as their own write (Panda::can_send), and the panda takes a write only if all of
+// its frames fit, so a bus with a full TX queue refuses only its own frames. A refused bus write is given up after
+// this long, so a bus that doesn't drain (camera not ACKing: the queue fills with the host's own copies) holds up the
+// next buses and the next message by at most this. Forwarded frames never fill a queue (the panda keeps 186 slots for
+// the host), so a refusal means the host's own frames are stuck there. A bus that drains at all frees a slot in
+// well under 1 ms (one CAN-FD frame), and a write needs only one control cycle's frames, so 5 ms only gives up on
+// a stuck bus. With one stuck bus a 10 ms control cycle still leaves half the cycle free.
+constexpr double BUS_NACK_BUDGET_MS = 5.0;
+
+// millis_since_boot() past which a refused write for one bus is given up, for a write started at now_ms
+inline double bus_nack_deadline_ms(double now_ms, double msg_nack_deadline_ms) {
+  return std::min(msg_nack_deadline_ms, now_ms + BUS_NACK_BUDGET_MS);
 }
 
 }  // namespace sendcan_age
