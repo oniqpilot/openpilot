@@ -90,13 +90,14 @@ def manager_init() -> None:
                        dirty=build_metadata.openpilot.is_dirty,
                        device=HARDWARE.get_device_type())
 
-def manager_cleanup() -> None:
+def manager_cleanup(keep: tuple[str, ...] = ()) -> None:
+  procs = [p for name, p in managed_processes.items() if name not in keep]  # oniq: keep = the update reboot's witnesses
   # send signals to kill all procs
-  for p in managed_processes.values():
+  for p in procs:
     p.stop(block=False)
 
   # ensure all are killed
-  for p in managed_processes.values():
+  for p in procs:
     p.stop(block=True)
 
   cloudlog.info("everything is dead")
@@ -199,13 +200,18 @@ def main() -> None:
     traceback.print_exc()
     cloudlog.exception("crash")
   finally:
-    manager_cleanup()
+    manager_cleanup(keep=manager_gate.reboot_witnesses(Params()))
 
   params = Params()
   if params.get_bool("DoUninstall"):
     cloudlog.warning("uninstalling")
     HARDWARE.uninstall()
   elif params.get_bool("DoReboot"):
+    if not manager_gate.confirm_reboot(params, FINALIZED):  # oniq: the car left Park during cleanup: no reboot, no install
+      manager_cleanup()
+      os.execv(sys.executable, [sys.executable, *sys.argv])
+      return
+    manager_cleanup()  # oniq: the witnesses kept for that check
     cloudlog.warning("reboot")
     HARDWARE.reboot()
   elif params.get_bool("DoShutdown"):

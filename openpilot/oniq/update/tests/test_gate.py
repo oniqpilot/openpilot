@@ -1,5 +1,6 @@
 import shutil
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -74,7 +75,7 @@ def test_a_failing_gate_does_not_run_updated(params, screen):
 
 def test_a_failing_apply_never_reboots(params):
   params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": "a" * 40}, block=True)
-  assert UpdatedGate.apply(None, params, "/nonexistent") is False
+  assert UpdatedGate().apply(None, params, "/nonexistent") is False
   assert not params.get_bool("DoReboot")
 
 
@@ -97,7 +98,7 @@ def staged(tmp_path, monkeypatch):
 def test_apply(params, staged, sample, reboot):
   finalized, head = staged
   params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": head}, block=True)
-  assert UpdatedGate.apply(FakeSM(**sample), params, finalized) is reboot
+  assert UpdatedGate().apply(FakeSM(**sample), params, finalized) is reboot
   assert params.get_bool("DoReboot") is reboot
   assert params.get(APPLY_KEY) is None
 
@@ -106,7 +107,7 @@ def test_apply_refuses_a_stale_overlay(params, staged, monkeypatch):
   finalized, head = staged
   monkeypatch.setattr(gate, "overlay_fresh", lambda basedir: False)  # the installed tree changed since the overlay
   params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": head}, block=True)
-  assert not UpdatedGate.apply(FakeSM(started=False, ignition=False, car_state=False), params, finalized)
+  assert not UpdatedGate().apply(FakeSM(started=False, ignition=False, car_state=False), params, finalized)
 
 
 class LoopSM(FakeSM):
@@ -170,3 +171,84 @@ def test_manager_loop_runs_updated_by_the_gate_and_reboots_only_on_an_accepted_a
     assert reboots == [False] * 5
   finally:
     shutil.rmtree(params.get_param_path(), ignore_errors=True)
+
+
+class Proc:
+  def __init__(self, name, log):
+    self.name, self.log = name, log
+
+  def stop(self, block=True):
+    self.log.append((self.name, block))
+
+
+class SeqSM(FakeSM):
+  """A SubMaster whose every waiting update() (confirm_reboot's) yields the next sample: the vehicle after cleanup."""
+
+  def __init__(self, samples):
+    self.samples = list(samples)
+    super().__init__(**self.samples[0])
+
+  def update(self, timeout=0):
+    if timeout and len(self.samples) > 1:
+      self.samples.pop(0)
+    fresh = FakeSM(**self.samples[0])
+    self.data, self.logMonoTime, self.valid, self.seen = fresh.data, fresh.logMonoTime, fresh.valid, fresh.seen
+
+
+def run_main(monkeypatch, params, finalized, head, after_cleanup):
+  """manager.main() with an accepted apply: returns (stop log, rebooted, re-executed)."""
+  from openpilot.oniq.update.staged_record import APPROVAL
+  from openpilot.system.manager import manager
+  log, done = [], {"reboot": False, "exec": False}
+  procs = {name: Proc(name, log) for name in ("controlsd", "card", "pandad", "updated")}
+  g = UpdatedGate()
+
+  def thread():
+    sm = SeqSM([{"started": False, "ignition": False, "car_state": False}] + after_cleanup)
+    params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": head}, block=True)
+    assert g.apply(sm, params, finalized)
+    assert (Path(finalized) / APPROVAL).is_file()
+
+  monkeypatch.setattr(manager, "manager_gate", g)
+  monkeypatch.setattr(manager, "managed_processes", procs)
+  monkeypatch.setattr(manager, "manager_init", lambda: None)
+  monkeypatch.setattr(manager, "manager_thread", thread)
+  monkeypatch.setattr(manager, "Params", lambda: params)
+  monkeypatch.setattr(manager, "FINALIZED", finalized)
+  monkeypatch.setattr(manager.HARDWARE, "reboot", lambda: done.__setitem__("reboot", True))
+  monkeypatch.setattr(manager.os, "execv", lambda *a: done.__setitem__("exec", True))
+  monkeypatch.setattr(gate, "CONFIRM_TIMEOUT_S", 0.3)
+  manager.main()
+  return log, done
+
+
+def test_reboot_is_checked_again_after_cleanup_while_the_witnesses_still_run(monkeypatch, params, staged):
+  finalized, head = staged
+  log, done = run_main(monkeypatch, params, finalized, head, [{"started": False, "ignition": False, "car_state": False}])
+  assert done == {"reboot": True, "exec": False}
+  first = [name for name, block in log[:4]]
+  assert "card" not in first and "pandad" not in first  # the vehicle's witnesses outlive the first cleanup
+  assert ("card", True) in log and ("pandad", True) in log  # and stop before the reboot
+
+
+def test_a_car_that_moves_during_cleanup_is_not_rebooted_and_the_approval_is_withdrawn(monkeypatch, params, staged):
+  from openpilot.oniq.update.staged_record import APPROVAL
+  finalized, head = staged
+  moving = {"started": True, "ignition": True, "gear": "drive", "speed": 5.0}
+  _, done = run_main(monkeypatch, params, finalized, head, [moving])
+  assert done == {"reboot": False, "exec": True}  # openpilot comes back instead of the device rebooting
+  assert not (Path(finalized) / APPROVAL).exists()  # the launcher will not install it later
+  assert not params.get_bool("DoReboot")
+
+
+def test_a_reboot_that_is_not_an_update_apply_is_stock(monkeypatch, params, staged):
+  from openpilot.system.manager import manager
+  log, done = [], {"reboot": False}
+  monkeypatch.setattr(manager, "manager_gate", UpdatedGate())
+  monkeypatch.setattr(manager, "managed_processes", {"card": Proc("card", log)})
+  monkeypatch.setattr(manager, "manager_init", lambda: None)
+  monkeypatch.setattr(manager, "manager_thread", lambda: params.put_bool("DoReboot", True, block=True))
+  monkeypatch.setattr(manager, "Params", lambda: params)
+  monkeypatch.setattr(manager.HARDWARE, "reboot", lambda: done.__setitem__("reboot", True))
+  manager.main()
+  assert done["reboot"] and log[:2] == [("card", False), ("card", True)]
