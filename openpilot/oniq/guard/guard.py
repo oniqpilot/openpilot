@@ -34,7 +34,10 @@ ALLOWED_PATHS = HERE / "allowed_paths.txt"
 
 # Where fork names belong: the fork schema and its tables, the decoder for old fork logs, this guard, and the contract
 # tests that assert the fork fields are absent from stock.
-NAME_EXEMPT = ("openpilot/oniq/schema/", "openpilot/oniq/compat/", "openpilot/oniq/guard/", "openpilot/oniq/tests/test_contracts.py")
+# selfdrive/hioniq/: the 12.16 hioniq bridge, brought over (CONTRACTS rule 2): its pinned package and the 12.16 code around
+# it read fork names by design, and read stock only through compat/view (selfdrive/hioniq/stock.py).
+NAME_EXEMPT = ("openpilot/oniq/schema/", "openpilot/oniq/compat/", "openpilot/oniq/guard/", "openpilot/oniq/tests/test_contracts.py",
+               "openpilot/selfdrive/hioniq/")
 SCANNED_SUFFIXES = (".py", ".pyx", ".pxd", ".c", ".cc", ".cpp", ".h", ".hpp", ".capnp", ".sh", ".toml", ".json", ".yaml", ".yml")
 MIN_TOKEN = 4  # shorter names are not searchable as words
 GENERIC_FILES = 3  # a fork-only name already in this many v1.0 files is ordinary English (route, mode): not searched

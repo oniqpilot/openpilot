@@ -67,6 +67,18 @@ def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the hioniq app's body state (oniq/body) is opt-in (Params HioniqBody); display only, it reads `can` and sends nothing
   return started and params.get_bool("HioniqBody")
 
+def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, read-only, LAN on wlan0 with a token.
+  # Its own gate (bridged.may_run: tripped latch, launch budget) is imported only once it is on. Never raises.
+  if not (started and params.get_bool("HioniqFrame")):
+    return False
+  try:
+    from openpilot.selfdrive.hioniq.bridged import may_run
+    p = managed_processes["hioniq_bridged"]
+    return may_run(params, running=p.proc is not None and not p.shutting_down)
+  except Exception:
+    return False
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -117,6 +129,7 @@ procs = [
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
+  OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),

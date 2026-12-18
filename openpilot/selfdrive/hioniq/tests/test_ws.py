@@ -1,0 +1,273 @@
+"""ws.py, the bridge's standard-library WebSocket transport: the 12.16 wire, the token, and what a LAN peer cannot do."""
+import asyncio
+import base64
+import json
+import os
+import struct
+import threading
+import unittest
+from dataclasses import dataclass
+
+from openpilot.selfdrive.hioniq import ws
+from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
+
+TOKEN = "t0ken-for-tests"
+
+
+@dataclass(frozen=True)
+class Frame:
+  n: int
+  carStateAgeMs: int | None = None
+  stream: int = 0
+
+  def to_json(self) -> str:
+    return json.dumps({"n": self.n, "carStateAgeMs": self.carStateAgeMs})
+
+
+def client_frame(opcode: int, payload: bytes = b"", masked: bool = True, fin: bool = True) -> bytes:
+  head = bytes([(0x80 if fin else 0) | opcode])
+  n = len(payload)
+  mask_bit = 0x80 if masked else 0
+  if n < 126:
+    head += bytes([mask_bit | n])
+  elif n < 1 << 16:
+    head += bytes([mask_bit | 126]) + struct.pack("!H", n)
+  else:
+    head += bytes([mask_bit | 127]) + struct.pack("!Q", n)
+  if not masked:
+    return head + payload
+  key = os.urandom(4)
+  return head + key + bytes(b ^ key[i % 4] for i, b in enumerate(payload))
+
+
+async def read_server_frame(reader):
+  b0, b1 = await reader.readexactly(2)
+  n = b1 & 0x7F
+  if n == 126:
+    n = struct.unpack("!H", await reader.readexactly(2))[0]
+  elif n == 127:
+    n = struct.unpack("!Q", await reader.readexactly(8))[0]
+  assert not b1 & 0x80, "server frames are never masked"
+  return b0 & 0x0F, await reader.readexactly(n)
+
+
+class Server:
+  """A broadcaster behind a WsServer on an ephemeral loopback port."""
+
+  def __init__(self, out, **kw):
+    self.out = out
+    self.server = ws.WsServer(out.handle, **kw)
+
+  async def __aenter__(self):
+    await self.server.start("127.0.0.1", 0)
+    self.port = self.server._server.sockets[0].getsockname()[1]
+    return self
+
+  async def __aexit__(self, *exc):
+    await self.out.close(drain_s=0)
+    await self.server.cleanup()
+
+  async def connect(self, query="?token=" + TOKEN, headers=(), key=None, raw_head=None):
+    reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+    key = key or base64.b64encode(os.urandom(16)).decode()
+    lines = [f"GET /{query} HTTP/1.1", "Host: x", "Upgrade: websocket", "Connection: Upgrade",
+             f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13", *headers]
+    writer.write(raw_head if raw_head is not None else ("\r\n".join(lines) + "\r\n\r\n").encode())
+    await writer.drain()
+    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
+    status = int(head.split(b" ", 2)[1])
+    hdrs = {}
+    for line in head.decode().split("\r\n")[1:]:
+      if ":" in line:
+        k, v = line.split(":", 1)
+        hdrs[k.strip().lower()] = v.strip()
+    if status == 101:
+      self.assert_accept(key, hdrs)
+    return status, hdrs, reader, writer
+
+  @staticmethod
+  def assert_accept(key, hdrs):
+    assert hdrs["sec-websocket-accept"] == ws.accept_key(key)
+
+
+def run(coro):
+  return asyncio.run(asyncio.wait_for(coro, 10))
+
+
+class TestHandshake(unittest.TestCase):
+  def test_accept_key_is_rfc6455(self):
+    self.assertEqual(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")  # RFC 6455 1.3
+
+  def test_a_wrong_or_missing_token_gets_401_before_any_upgrade(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        for query in ("", "?token=", "?token=wrong", "?token=" + TOKEN + "x", "?token=a&token=" + TOKEN):
+          status, _, _, w = await s.connect(query)
+          self.assertEqual(status, 401, query)
+          w.close()
+        self.assertEqual(s.out.count, 0)
+    run(go())
+
+  def test_the_right_token_upgrades_and_frames_flow(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        status, _, reader, writer = await s.connect()
+        self.assertEqual(status, 101)
+        for _ in range(50):
+          if s.out.count:
+            break
+          await asyncio.sleep(0.01)
+        s.out.offer(Frame(1), asyncio.get_running_loop().time())
+        opcode, payload = await read_server_frame(reader)
+        self.assertEqual((opcode, json.loads(payload)["n"]), (ws.OP_TEXT, 1))
+        writer.close()
+    run(go())
+
+  def test_bad_requests(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        status, *_ = await s.connect(raw_head=b"POST / HTTP/1.1\r\n\r\n")
+        self.assertEqual(status, 400)
+        status, *_ = await s.connect(raw_head=f"GET /?token={TOKEN} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        self.assertEqual(status, 400)  # no upgrade
+        status, *_ = await s.connect(query="other?token=" + TOKEN)
+        self.assertEqual(status, 400)  # only "/"
+    run(go())
+
+  def test_an_oversized_or_slow_head_is_dropped(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        reader, writer = await asyncio.open_connection("127.0.0.1", s.port)
+        writer.write(b"GET /?token=" + b"a" * (ws.MAX_HEAD * 2))
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")  # closed, nothing sent
+    run(go())
+
+  def test_too_many_clients_get_503(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN), max_clients=2) as s:
+        open_ = [await s.connect() for _ in range(2)]
+        status, *_ = await s.connect()
+        self.assertEqual(status, 503)
+        for *_, w in open_:
+          w.close()
+    run(go())
+
+
+class TestClientFrames(unittest.TestCase):
+  def test_ping_is_answered_and_text_dropped(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        _, _, reader, writer = await s.connect()
+        writer.write(client_frame(ws.OP_TEXT, b"anything at all") + client_frame(ws.OP_PING, b"p1"))
+        await writer.drain()
+        self.assertEqual(await read_server_frame(reader), (ws.OP_PONG, b"p1"))
+        writer.write(client_frame(ws.OP_CLOSE, struct.pack("!H", 1000)))
+        await writer.drain()
+        self.assertEqual((await read_server_frame(reader))[0], ws.OP_CLOSE)
+    run(go())
+
+  def test_protocol_violations_close_the_connection(self):
+    cases = {
+      "unmasked": client_frame(ws.OP_TEXT, b"x", masked=False),
+      "oversized": client_frame(ws.OP_BINARY, b"x" * (ws.MAX_FRAME + 1)),
+      "fragmented ping": client_frame(ws.OP_PING, b"x", fin=False),
+      "unknown opcode": client_frame(0x3, b""),
+    }
+
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        for name, data in cases.items():
+          _, _, reader, writer = await s.connect()
+          writer.write(data)
+          await writer.drain()
+          opcode, payload = await read_server_frame(reader)
+          self.assertEqual((opcode, struct.unpack("!H", payload)[0]), (ws.OP_CLOSE, 1002), name)
+          self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"", name)
+    run(go())
+
+  def test_a_silent_peer_misses_the_heartbeat(self):
+    async def go():
+      reader = asyncio.StreamReader()
+      reader.feed_data(b"")
+
+      class Writer:
+        closed = False
+        sent: list = []
+
+        def write(self, data):
+          self.sent.append(data)
+
+        async def drain(self):
+          pass
+
+        def close(self):
+          self.closed = True
+
+      writer = Writer()
+      sock = ws.WebSocket(reader, writer, "peer", heartbeat_s=0.05)
+      await asyncio.wait_for(sock._heartbeat(), 2)
+      self.assertTrue(sock.closed and writer.closed)
+      self.assertEqual(writer.sent[0][0] & 0x0F, ws.OP_PING)
+    run(go())
+
+
+class TestProtocolNegotiation(unittest.TestCase):
+  """DiagnosticBroadcaster.handle: the 12.16 Hioniq-Protocol headers, now on ws.py."""
+
+  def test_v2_v1_and_refusals(self):
+    async def go():
+      async with Server(DiagnosticBroadcaster(TOKEN)) as s:
+        status, hdrs, _, w = await s.connect(headers=("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 5"))
+        self.assertEqual((status, hdrs["hioniq-protocol"], hdrs["hioniq-capabilities"]), (101, "2", CAPABILITIES))
+        w.close()
+        status, hdrs, _, w = await s.connect(headers=("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 1"))
+        self.assertEqual((status, hdrs["hioniq-protocol"]), (101, "1"))
+        self.assertNotIn("hioniq-capabilities", hdrs)
+        w.close()
+        for headers, want in (((("Hioniq-Protocol-Min: 3", "Hioniq-Protocol-Max: 4")), 426),
+                              ((("Hioniq-Protocol-Min: 2", "Hioniq-Protocol-Max: 1")), 400),
+                              ((("Hioniq-Protocol-Min: x", "Hioniq-Protocol-Max: 2")), 400),
+                              ((("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2")), 400)):
+          status, *_ = await s.connect(headers=headers)
+          self.assertEqual(status, want, headers)
+        status, *_ = await s.connect(query="?token=no", headers=("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2"))
+        self.assertEqual(status, 401)
+    run(go())
+
+
+class TestInterop(unittest.TestCase):
+  def test_websocket_client_library(self):
+    """stock's own websocket-client (pyproject) talks to it: a third-party client implementation, not ours."""
+    import websocket
+    started, done = threading.Event(), threading.Event()
+    holder = {}
+
+    async def serve():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        holder["port"] = s.port
+        started.set()
+        while not done.is_set():
+          if s.out.count:
+            s.out.offer(Frame(7, carStateAgeMs=5), asyncio.get_running_loop().time())
+          await asyncio.sleep(0.02)
+
+    thread = threading.Thread(target=lambda: asyncio.run(serve()))
+    thread.start()
+    try:
+      started.wait(5)
+      conn = websocket.create_connection(f"ws://127.0.0.1:{holder['port']}/?token={TOKEN}", timeout=5)
+      body = json.loads(conn.recv())
+      self.assertEqual(body["n"], 7)
+      self.assertGreaterEqual(body["carStateAgeMs"], 5)
+      conn.ping(b"x")
+      conn.close()
+      with self.assertRaises(websocket.WebSocketBadStatusException):
+        websocket.create_connection(f"ws://127.0.0.1:{holder['port']}/?token=bad", timeout=5)
+    finally:
+      done.set()
+      thread.join(5)
+
+
+if __name__ == "__main__":
+  unittest.main()

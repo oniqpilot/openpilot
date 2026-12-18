@@ -21,8 +21,8 @@ held up to PENDING_MAX and then dropped and counted ("drop"); it is never writte
 plannerSignal / cameraCalibration / intent and with version 1; see Fidelity). "in" says what that frame was built from: each new input
 message's age at the tick ("src", microseconds: logMonoTime = mono - 1000 * age, the rlog join key), stale optional
 inputs, and the raw values the frame rounds or filters away (model lines' y, z and std, the x grid when it changes, every
-radar track, calibration, nav messages, the signal display packet, Params). Fidelity: when a v2 websocket client is connected, "frame" is the payload the bridge actually
-sent it for that tick (its first sender's: diagnostics aged and dropped at the real send time, carStateAgeMs with the send lag),
+radar track, calibration, nav messages, the signal display packet, Params). Fidelity: when a v2 websocket client is connected, "frame" is the
+payload the bridge actually sent it for that tick (its first sender's: diagnostics aged and dropped at the real send time, carStateAgeMs with the send lag),
 taken from the sender with no extra serialization (Broadcaster.on_sent -> FrameRecorder.sent). With no v2 client (nothing was
 shown) it is built by the writer from the frame at the reader tick, ages as of that tick; a payload is recorded only once its
 send_str has completed (the first completed send wins; a failed send neither writes nor erases anything), so a payload that
@@ -72,8 +72,8 @@ ZSTD_LEVEL = 3
 NAV_MIN_GAP_NS = 1_000_000_000  # nav messages are recorded at most once a second, and only when new
 ROUTE = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}")
 UPLOAD_ATTR = ("user.upload", b"1")  # loggerd's uploader skips files marked uploaded: this file never leaves the device
-PRIVACY = ("frames carry GPS and navigation text unredacted (the app draws them, a replay needs them); they stay on the "
-           "device and the NAS like rlog, and the file is marked uploaded so loggerd's uploader skips it")
+PRIVACY = " ".join(("frames carry GPS and navigation text unredacted (the app draws them, a replay needs them); they stay on the",
+                    "device and the NAS like rlog, and the file is marked uploaded so loggerd's uploader skips it"))
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 HERE = Path(__file__).resolve().parent
 
@@ -84,11 +84,11 @@ LIMITS_NS = {"radarState": 500_000_000, "liveTracks": 500_000_000, "selfdriveSta
 
 
 def enabled(params_dir: Path) -> bool:
-  """HioniqFrameLog, read from its Params file: on unless it says 0."""
+  """HioniqFrameLog, read from its Params file: on only when it says 1 (oniq: off by default; 12.16 was on unless 0)."""
   try:
-    return (params_dir / ENABLE_KEY).read_text().strip() != "0"
+    return (params_dir / ENABLE_KEY).read_text().strip() == "1"
   except OSError:
-    return True
+    return False
 
 
 class SegmentLocator:
@@ -517,7 +517,8 @@ class FrameRecorder:
     self.file_cap, self.min_free, self.cpu_limit, self.cpu_window_s = file_cap, min_free, cpu_limit, cpu_window_s
     self.encode = encode
     self.min_gap_ns = int(0.75e9 / hz)  # 20 Hz ticks jitter; every second one is taken at 10 Hz
-    self.state = "waiting"  # waiting (no segment yet) | recording | idle | full (segment over the cap) | unreadable (its old log cannot be read) | disk | cpu | error | stopped
+    # waiting (no segment yet) | recording | idle | full (segment over the cap) | unreadable (its old log cannot be read) | disk | cpu | error | stopped
+    self.state = "waiting"
     self.cpu_s = 0.0  # the writer thread's CPU seconds, taken out of the bridge's own CPU guard
     self.seq = 0
     self.dropped_total = 0

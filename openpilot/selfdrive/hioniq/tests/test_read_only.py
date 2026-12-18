@@ -1,6 +1,6 @@
 """The bridge only reads openpilot: no publishing, no CAN, and Params writes only to its own Hioniq* keys.
 
-The guard walks the code that ships (bridged.py and the vendored hioniq_bridge/, not these tests) and flags:
+The guard walks the code that ships (bridged.py, ws.py, stock.py, the vendored hioniq_bridge/, ...; not these tests) and flags:
 - PubMaster, PubSocket, pub_sock: anything that can publish on msgq;
 - sendcan, as a name or inside a string;
 - a Params write (put*, remove, clear_all) whose key is not a string literal starting with "Hioniq",
@@ -9,20 +9,15 @@ The guard walks the code that ships (bridged.py and the vendored hioniq_bridge/,
 A Params write is a write method called on Params(...) or on a name or attribute containing "params".
 """
 import ast
+import unittest
 from pathlib import Path
-
-import pytest
 
 HERE = Path(__file__).resolve().parents[1]
 PUBLISHERS = {"PubMaster", "PubSocket", "pub_sock"}
 WRITES = {"put", "put_bool", "put_int", "put_float", "put_nonblocking", "put_bool_nonblocking", "remove", "clear_all"}
 OWN_PREFIX = "Hioniq"
-# Files here that are not the bridge, and the only other keys each may write.
-OTHER_KEYS = {
-  "release_info.py": frozenset({"IonpilotNewRelease"}),
-  # adopt_target copies the slot into the adopted pick; reseed_target puts it back into the slot at manager_init
-  "update_policy.py": frozenset({"IonpilotTargetBranch", "UpdaterTargetBranch"}),
-}
+# Files here that are not the bridge, and the only other keys each may write (12.16 had the updater's; not ported).
+OTHER_KEYS: dict[str, frozenset[str]] = {}
 
 
 def _is_params_call(node: ast.AST) -> bool:
@@ -86,34 +81,7 @@ def shipped_files() -> list[Path]:
   return sorted(p for p in HERE.rglob("*.py") if "tests" not in p.relative_to(HERE).parts)
 
 
-def test_the_guard_covers_the_daemon_and_the_vendored_package():
-  names = {p.relative_to(HERE).as_posix() for p in shipped_files()}
-  assert {"bridged.py", "hioniq_bridge/server.py", "hioniq_bridge/live.py", "hioniq_bridge/__main__.py"} <= names
-
-
-@pytest.mark.parametrize("path", shipped_files(), ids=lambda p: p.relative_to(HERE).as_posix())
-def test_shipped_code_cannot_publish_send_can_or_write_other_params(path):
-  assert violations(path.read_text(), OTHER_KEYS.get(path.relative_to(HERE).as_posix(), frozenset())) == []
-
-
-def test_release_info_is_guarded_and_may_write_only_its_own_keys():
-  assert "release_info.py" in {p.relative_to(HERE).as_posix() for p in shipped_files()}
-  keys = OTHER_KEYS["release_info.py"]
-  assert violations("params.put('IonpilotNewRelease', v)\nparams.remove('IonpilotNewRelease')", keys) == []
-  for snippet in ("params.put('IonpilotUpdateMode', 1)", "params.put('UpdaterTargetBranch', b)", "params.put(key, v)"):
-    assert violations(snippet, keys), snippet
-  assert violations("params.put('IonpilotNewRelease', v)"), "the bridge itself may not write it"
-
-
-def test_update_policy_may_write_only_the_adopted_pick_and_the_slot():
-  assert "update_policy.py" in {p.relative_to(HERE).as_posix() for p in shipped_files()}
-  keys = OTHER_KEYS["update_policy.py"]
-  assert violations("params.put('IonpilotTargetBranch', b)\nparams.put('UpdaterTargetBranch', b)", keys) == []
-  for snippet in ("params.put('IonpilotCheckedPick', b)", "params.put('IonpilotUpdateMode', 1)", "params.put(key, v)"):
-    assert violations(snippet, keys), snippet
-
-
-@pytest.mark.parametrize("snippet", [
+CAUGHT = [
   "from openpilot.cereal.messaging import PubMaster",
   "pm = messaging.PubMaster(['carState'])",
   "messaging.PubSocket()",
@@ -131,12 +99,9 @@ def test_update_policy_may_write_only_the_adopted_pick_and_the_slot():
   "p = Params()",
   "use(Params())",
   "def f(p: Params): pass",
-])
-def test_the_guard_catches_each_kind_of_write(snippet):
-  assert violations(snippet), snippet
+]
 
-
-@pytest.mark.parametrize("snippet", [
+ALLOWED = [
   "params.put('HioniqBridgeStatus', status)",
   "self.params.put_bool('HioniqBridgeTripped', True)",
   "params.remove('HioniqBridgeStatus')",
@@ -147,6 +112,30 @@ def test_the_guard_catches_each_kind_of_write(snippet):
   "self.remove(ws)",
   "slot.put_nowait(frame)",
   "messaging.sub_sock('carState', conflate=True)",
-])
-def test_the_guard_lets_reads_and_own_keys_through(snippet):
-  assert violations(snippet) == [], snippet
+]
+
+
+class TestReadOnly(unittest.TestCase):
+  def test_the_guard_covers_the_daemon_the_transport_and_the_vendored_package(self):
+    names = {p.relative_to(HERE).as_posix() for p in shipped_files()}
+    self.assertLessEqual({"bridged.py", "ws.py", "stock.py", "diagnostics.py", "frame_log.py", "hioniq_bridge/server.py",
+                          "hioniq_bridge/live.py", "hioniq_bridge/__main__.py"}, names)
+
+  def test_shipped_code_cannot_publish_send_can_or_write_other_params(self):
+    for path in shipped_files():
+      with self.subTest(path.relative_to(HERE).as_posix()):
+        self.assertEqual(violations(path.read_text(), OTHER_KEYS.get(path.relative_to(HERE).as_posix(), frozenset())), [])
+
+  def test_the_guard_catches_each_kind_of_write(self):
+    for snippet in CAUGHT:
+      with self.subTest(snippet):
+        self.assertTrue(violations(snippet))
+
+  def test_the_guard_lets_reads_and_own_keys_through(self):
+    for snippet in ALLOWED:
+      with self.subTest(snippet):
+        self.assertEqual(violations(snippet), [])
+
+
+if __name__ == "__main__":
+  unittest.main()

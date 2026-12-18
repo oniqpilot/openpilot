@@ -1,0 +1,397 @@
+"""The bridge's WebSocket transport on the standard library: stock v1.0's Python has no aiohttp (kcomma4, AGNOS 20.8,
+probed 2026-12-18: aiohttp, websockets and tornado all missing), so the hash-pinned hioniq_bridge/server.py cannot be
+imported on the car. This module carries the parts of it the bridge used, with the same wire:
+
+  GET /?token=<token>  then an RFC 6455 upgrade; frames go out as text, one JSON frame each.
+
+Display-only and read-only, as server.py was. What a client may do, and nothing more:
+  - connect with the right token (constant-time compare). A wrong or missing token gets 401 before any upgrade; the
+    token is never logged (no access log, the request line is not logged);
+  - answer pings and send pings (both are answered or dropped), close;
+  - send anything else: it is read and dropped unparsed. Nothing a client sends reaches openpilot.
+Limits a LAN peer cannot push past: the request head is at most MAX_HEAD bytes and must arrive within HEAD_TIMEOUT_S;
+a client frame larger than MAX_FRAME closes the connection; unmasked client frames close it (RFC 6455 5.1); at most
+MAX_CLIENTS connections are served at once, the rest get 503. A peer that does not answer the heartbeat ping within
+HEARTBEAT_S is closed, as aiohttp's heartbeat=10 did.
+
+Broadcaster, token_ok and play_live are server.py's (hioniq 08b0e7e2), unchanged in behaviour: each client has a
+one-frame slot that a newer frame replaces, a slow client only falls behind itself.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import logging
+import math
+import random
+import struct
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+log = logging.getLogger("hioniq_bridge")
+
+GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_HEAD = 8192
+HEAD_TIMEOUT_S = 5.0
+MAX_FRAME = 4096  # clients send nothing the bridge reads; pings and close frames are tiny
+MAX_CLIENTS = 8
+HEARTBEAT_S = 10.0
+DRAIN_S = 1.0
+STREAMS = 1 << 31  # the app reads the stream as a signed 32-bit int
+
+OP_CONT, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
+
+
+def token_ok(expected: str, given: str | None) -> bool:
+  return given is not None and hmac.compare_digest(expected.encode(), given.encode())
+
+
+def accept_key(key: str) -> str:
+  return base64.b64encode(hashlib.sha1(key.encode() + GUID).digest()).decode()  # RFC 6455 handshake
+
+
+def encode_frame(opcode: int, payload: bytes = b"") -> bytes:
+  """One unmasked, unfragmented server frame."""
+  n = len(payload)
+  head = bytes([0x80 | opcode])
+  if n < 126:
+    head += bytes([n])
+  elif n < 1 << 16:
+    head += bytes([126]) + struct.pack("!H", n)
+  else:
+    head += bytes([127]) + struct.pack("!Q", n)
+  return head + payload
+
+
+class ProtocolError(Exception):
+  pass
+
+
+async def read_frame(reader: asyncio.StreamReader, max_frame: int = MAX_FRAME) -> tuple[bool, int, bytes]:
+  """(fin, opcode, unmasked payload) of one client frame. Raises ProtocolError on an unmasked or oversized frame,
+  asyncio.IncompleteReadError when the peer goes away."""
+  b0, b1 = await reader.readexactly(2)
+  fin, opcode, masked, n = bool(b0 & 0x80), b0 & 0x0F, bool(b1 & 0x80), b1 & 0x7F
+  if b0 & 0x70:
+    raise ProtocolError("reserved bits set")
+  if not masked:
+    raise ProtocolError("unmasked client frame")
+  if n == 126:
+    n = struct.unpack("!H", await reader.readexactly(2))[0]
+  elif n == 127:
+    n = struct.unpack("!Q", await reader.readexactly(8))[0]
+  if opcode >= 0x8 and (n > 125 or not fin):
+    raise ProtocolError("bad control frame")
+  if n > max_frame:
+    raise ProtocolError("frame too large")
+  mask = await reader.readexactly(4)
+  data = await reader.readexactly(n)
+  return fin, opcode, bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+@dataclass
+class Request:
+  path: str
+  query: dict[str, str]
+  headers: dict[str, list[str]]  # lower-case name -> every value
+  remote: str
+
+  def header(self, name: str) -> str | None:
+    values = self.headers.get(name.lower(), [])
+    return values[0] if len(values) == 1 else None
+
+
+def parse_head(head: bytes, remote: str) -> Request | None:
+  """The request line and headers, or None when they are not a GET we can read."""
+  try:
+    lines = head.decode("latin-1").split("\r\n")
+    method, target, version = lines[0].split(" ")
+  except ValueError:
+    return None
+  if method != "GET" or not version.startswith("HTTP/1."):
+    return None
+  headers: dict[str, list[str]] = {}
+  for line in lines[1:]:
+    if not line:
+      continue
+    name, sep, value = line.partition(":")
+    if not sep:
+      return None
+    headers.setdefault(name.strip().lower(), []).append(value.strip())
+  url = urlsplit(target)
+  query = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items() if len(v) == 1}
+  return Request(url.path, query, headers, remote)
+
+
+def http_response(status: int, reason: str, text: str = "", headers: dict[str, str] | None = None) -> bytes:
+  body = text.encode()
+  lines = [f"HTTP/1.1 {status} {reason}", "Content-Type: text/plain; charset=utf-8", f"Content-Length: {len(body)}",
+           "Connection: close", *(f"{k}: {v}" for k, v in (headers or {}).items())]
+  return ("\r\n".join(lines) + "\r\n\r\n").encode() + body
+
+
+class WebSocket:
+  """One upgraded client. send_str is the only way out; run() reads (and drops) what the client sends."""
+
+  def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str,
+               heartbeat_s: float = HEARTBEAT_S) -> None:
+    self.reader, self.writer, self.remote = reader, writer, remote
+    self.heartbeat_s = heartbeat_s
+    self.closed = False
+    self._last_pong = time.monotonic()
+    self._write_lock = asyncio.Lock()
+
+  async def _write(self, data: bytes) -> None:
+    if self.closed:
+      raise ConnectionResetError("closed")
+    async with self._write_lock:
+      self.writer.write(data)
+      await self.writer.drain()
+
+  async def send_str(self, text: str) -> None:
+    await self._write(encode_frame(OP_TEXT, text.encode()))
+
+  async def close(self, code: int = 1000) -> None:
+    if not self.closed:
+      try:
+        await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), 1.0)
+      except (OSError, ConnectionError, TimeoutError, RuntimeError):
+        pass
+    self.closed = True
+    self.writer.close()
+
+  async def _heartbeat(self) -> None:
+    while not self.closed:
+      await asyncio.sleep(self.heartbeat_s)
+      if time.monotonic() - self._last_pong > 2 * self.heartbeat_s:
+        log.info("client %s missed the heartbeat", self.remote)
+        await self.close(1001)
+        return
+      try:
+        await self._write(encode_frame(OP_PING, b"hb"))
+      except (OSError, ConnectionError, RuntimeError):
+        await self.close(1001)
+        return
+
+  async def run(self) -> None:
+    """Until the client closes, errs or misses the heartbeat. Text and binary frames are dropped unread."""
+    heartbeat = asyncio.create_task(self._heartbeat())
+    try:
+      while not self.closed:
+        _, opcode, payload = await read_frame(self.reader)
+        if opcode == OP_PING:
+          await self._write(encode_frame(OP_PONG, payload))
+        elif opcode == OP_PONG:
+          self._last_pong = time.monotonic()
+        elif opcode == OP_CLOSE:
+          await self.close()
+        elif opcode not in (OP_CONT, OP_TEXT, OP_BINARY):
+          raise ProtocolError("unknown opcode")
+    except ProtocolError as e:
+      log.info("client %s: %s", self.remote, e)
+      await self.close(1002)
+    except (asyncio.IncompleteReadError, OSError, ConnectionError, RuntimeError):
+      pass
+    finally:
+      heartbeat.cancel()
+      self.closed = True
+      self.writer.close()
+
+
+@dataclass
+class Upgrade:
+  """A handler's answer: upgrade with these extra response headers, then `on_open(ws)` runs for the connection."""
+  on_open: Callable[[WebSocket], Awaitable[None]]
+  headers: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Reject:
+  status: int
+  reason: str
+  text: str
+
+
+Handler = Callable[[Request], "Upgrade | Reject"]
+
+
+class WsServer:
+  """asyncio.start_server on one address; every connection goes through `handler` before any upgrade."""
+
+  def __init__(self, handler: Handler, max_clients: int = MAX_CLIENTS) -> None:
+    self.handler = handler
+    self.max_clients = max_clients
+    self.connections = 0
+    self._server: asyncio.Server | None = None
+    self._tasks: set[asyncio.Task] = set()
+
+  async def start(self, host: str, port: int) -> None:
+    self._server = await asyncio.start_server(self._accept, host, port, limit=MAX_HEAD, reuse_address=True)
+
+  async def cleanup(self) -> None:
+    if self._server is not None:
+      self._server.close()
+    for task in list(self._tasks):
+      task.cancel()
+    await asyncio.gather(*self._tasks, return_exceptions=True)
+    if self._server is not None:
+      try:
+        await asyncio.wait_for(self._server.wait_closed(), 1.0)
+      except TimeoutError:
+        pass
+
+  async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    task = asyncio.current_task()
+    if task is not None:
+      self._tasks.add(task)
+    self.connections += 1
+    try:
+      await self._serve(reader, writer)
+    except (OSError, ConnectionError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ValueError):
+      pass
+    finally:
+      self.connections -= 1
+      writer.close()
+      if task is not None:
+        self._tasks.discard(task)
+
+  async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    peer = writer.get_extra_info("peername")
+    remote = str(peer[0]) if isinstance(peer, tuple) and peer else "?"
+    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_S)
+    request = parse_head(head[:-4], remote)
+    if request is None:
+      writer.write(http_response(400, "Bad Request", "bad request\n"))
+      return
+    if self.connections > self.max_clients:
+      writer.write(http_response(503, "Service Unavailable", "too many clients\n"))
+      return
+    answer = self.handler(request)
+    if isinstance(answer, Reject):
+      writer.write(http_response(answer.status, answer.reason, answer.text))
+      await writer.drain()
+      return
+    key = request.header("sec-websocket-key")
+    upgrade = (request.header("upgrade") or "").lower()
+    if request.path != "/" or key is None or upgrade != "websocket" or request.header("sec-websocket-version") != "13":
+      writer.write(http_response(400, "Bad Request", "websocket upgrade required\n"))
+      return
+    lines = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+             f"Sec-WebSocket-Accept: {accept_key(key)}", *(f"{k}: {v}" for k, v in answer.headers.items())]
+    writer.write(("\r\n".join(lines) + "\r\n\r\n").encode())
+    await writer.drain()
+    await answer.on_open(WebSocket(reader, writer, remote))
+
+
+class Broadcaster:
+  """server.py's Broadcaster: each client gets its own sender task and a one-frame slot, so a new frame replaces an
+  unsent one and a peer with a full write buffer only falls behind itself."""
+
+  def __init__(self, token: str | None = None) -> None:
+    self.token = token
+    self._slots: dict[object, asyncio.Queue] = {}
+    self._senders: dict[object, asyncio.Task[None]] = {}
+    self.on_sent: Callable[[Any, str], None] | None = None  # sees each payload after its send completed (frame log tap)
+
+  @property
+  def count(self) -> int:
+    return len(self._slots)
+
+  def add(self, ws) -> None:
+    slot: asyncio.Queue = asyncio.Queue(maxsize=1)
+    self._slots[ws] = slot
+    self._senders[ws] = asyncio.create_task(self._pump(ws, slot))
+
+  def remove(self, ws) -> None:
+    self._slots.pop(ws, None)
+    task = self._senders.pop(ws, None)
+    if task is not None:
+      task.cancel()
+
+  async def _pump(self, ws, slot: asyncio.Queue) -> None:
+    while True:
+      frame, scheduled_at = await slot.get()
+      try:
+        if frame.carStateAgeMs is not None:
+          # producer/scheduler lag and this peer's queue wait, once; only this field (server.py)
+          late_ms = math.ceil(max(0.0, time.monotonic() - scheduled_at) * 1000)
+          frame = replace(frame, carStateAgeMs=frame.carStateAgeMs + late_ms)
+        text = frame.to_json()
+        await ws.send_str(text)
+        self._tap(frame, text)
+      except (ConnectionResetError, RuntimeError, OSError):
+        self._slots.pop(ws, None)
+        self._senders.pop(ws, None)
+        return
+      finally:
+        slot.task_done()
+
+  def _tap(self, frame: Any, text: str) -> None:
+    if self.on_sent is not None:
+      try:
+        self.on_sent(frame, text)
+      except Exception:
+        self.on_sent = None  # a tap that fails never touches the client's stream
+
+  def offer(self, frame: Any, scheduled_at: float) -> None:
+    for slot in list(self._slots.values()):
+      if slot.full():
+        slot.get_nowait()
+        slot.task_done()
+      slot.put_nowait((frame, scheduled_at))
+
+  async def close(self, drain_s: float = DRAIN_S) -> None:
+    slots = list(self._slots.values())
+    if slots:
+      try:
+        await asyncio.wait_for(asyncio.gather(*(slot.join() for slot in slots)), timeout=drain_s)
+      except TimeoutError:
+        log.info("closing with frames still queued for a slow client")
+    tasks = list(self._senders.values())
+    clients = list(self._slots)
+    for ws in clients:
+      self.remove(ws)
+    await asyncio.gather(*tasks, return_exceptions=True)
+    for ws in clients:
+      if isinstance(ws, WebSocket):
+        await ws.close(1001)
+
+  async def serve_client(self, ws: WebSocket) -> None:
+    self.add(ws)
+    log.info("client connected %s (%d total)", ws.remote, self.count)
+    try:
+      await ws.run()
+    finally:
+      self.remove(ws)
+      log.info("client left %s (%d total)", ws.remote, self.count)
+
+  def handle(self, request: Request) -> Upgrade | Reject:
+    """server.py's Broadcaster.handle: a token, then the upgrade."""
+    if self.token is not None and not token_ok(self.token, request.query.get("token")):
+      log.warning("rejected client %s: %s token", request.remote, "wrong" if request.query.get("token") else "no")
+      return Reject(401, "Unauthorized", "token required\n")
+    return Upgrade(self.serve_client)
+
+
+async def play_live(source, out: Broadcaster) -> None:
+  """server.py's play_live: sends each frame as the reader thread makes it. Each run between stalls is a stream."""
+  first_stream = random.randrange(STREAMS)
+  aloop = asyncio.get_running_loop()
+
+  def read() -> None:
+    for frame, tick_ns in source.ticks():
+      frame = replace(frame, stream=(first_stream + frame.stream) % STREAMS)
+      try:
+        aloop.call_soon_threadsafe(out.offer, frame, tick_ns / 1e9)
+      except RuntimeError:  # the loop closed under us
+        return
+
+  try:
+    await asyncio.to_thread(read)
+  finally:
+    source.stop()

@@ -1,4 +1,10 @@
-"""Read-only diagnostics from device cereal services, separate from the vendored v1 scene."""
+"""Read-only diagnostics from device cereal services, separate from the vendored v1 scene.
+
+oniq (stock v1.0 core): the wire is selfdrive/hioniq/ws.py (no aiohttp on the car), the bus is stock.StockBus. The
+planner signal and intent read carrot planner fields stock does not have (longitudinalPlan.trafficState / xState,
+carrotMan): on stock they are absent, so signal() and intent() return None and the v2 frame carries neither. Camera
+calibration maps to stock extrinsicsCalibration.
+"""
 from __future__ import annotations
 
 import json
@@ -7,11 +13,11 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-from aiohttp import WSMsgType, web
-
+from openpilot.oniq.compat.view import AbsentField
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
-from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, CerealBus, LiveSource
-from openpilot.selfdrive.hioniq.hioniq_bridge.server import Broadcaster, token_ok
+from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
+from openpilot.selfdrive.hioniq.stock import StockBus
+from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade, token_ok
 
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
@@ -158,19 +164,11 @@ def read_param_m(params_dir: Path, key: str, bounds: tuple[float, float]) -> flo
   return value if bounds[0] <= value <= bounds[1] else None
 
 
-class DiagnosticBus(CerealBus):
-  """Own the extra conflated sockets alongside the other shared bus subscriptions."""
+class DiagnosticBus(StockBus):
+  """The scene's stock bus plus the diagnostic services stock has (conflated); carrotMan has no stock service."""
 
   def __init__(self, addr: str):
-    super().__init__(addr)
-    self.diagnostic_sockets = [self._messaging.sub_sock(service, addr=addr, conflate=True) for service in SERVICES]
-
-  def receive(self) -> list[Any]:
-    events = super().receive()
-    for sock in self.diagnostic_sockets:
-      if (raw := sock.receive(non_blocking=True)) is not None:
-        events.append(self._messaging.log_from_bytes(raw))
-    return events
+    super().__init__(addr, extra=SERVICES)
 
 
 def read_signal_mode(params_dir: Path) -> int:
@@ -252,6 +250,12 @@ class Diagnostics:
     return scene_events
 
   def signal(self, tick_ns: int) -> PlannerSignal | None:
+    try:
+      return self._signal(tick_ns)
+    except AbsentField:  # stock planner: no carrot signal fields
+      return None
+
+  def _signal(self, tick_ns: int) -> PlannerSignal | None:
     event = self.samples.get("longitudinalPlan")
     if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
       return None
@@ -315,6 +319,12 @@ class Diagnostics:
     return car is not None and car.carState.softHoldActive > 0
 
   def intent(self, tick_ns: int) -> Intent | None:
+    try:
+      return self._intent(tick_ns)
+    except AbsentField:  # stock planner: no carrot xState
+      return None
+
+  def _intent(self, tick_ns: int) -> Intent | None:
     event = self.samples.get("longitudinalPlan")
     if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
       return None
@@ -430,33 +440,26 @@ class DiagnosticBroadcaster(Broadcaster):
     await super().close(drain_s)
     await self.v2.close(drain_s)
 
-  async def handle(self, request: web.Request) -> web.StreamResponse:
-    minimum = request.headers.getall("Hioniq-Protocol-Min", [])
-    maximum = request.headers.getall("Hioniq-Protocol-Max", [])
+  def handle(self, request: Request) -> Upgrade | Reject:
+    """The 12.16 protocol negotiation on ws.py: no Hioniq-Protocol headers is v1 (Broadcaster.handle); otherwise the
+    token, then one decimal Min and Max each, v2 when the range allows it."""
+    minimum = request.headers.get("hioniq-protocol-min", [])
+    maximum = request.headers.get("hioniq-protocol-max", [])
     if not minimum and not maximum:
-      return await super().handle(request)
+      return super().handle(request)
     if not token_ok(self.token, request.query.get("token")):
-      return web.Response(status=401, text="token required\n")
+      return Reject(401, "Unauthorized", "token required\n")
     if not all(len(values) == 1 and values[0].isascii() and values[0].isdecimal() and len(values[0]) <= 9
                for values in (minimum, maximum)):
-      return web.Response(status=400, text="invalid protocol range\n")
+      return Reject(400, "Bad Request", "invalid protocol range\n")
     lo, hi = int(minimum[0]), int(maximum[0])
     if lo <= 0 or hi < lo:
-      return web.Response(status=400, text="invalid protocol range\n")
+      return Reject(400, "Bad Request", "invalid protocol range\n")
     version = min(hi, 2)
     if version < lo:
-      return web.Response(status=426, text="unsupported protocol range\n")
-    ws = web.WebSocketResponse(heartbeat=10.0)
-    ws.headers.update({"Hioniq-Protocol-Min": "1", "Hioniq-Protocol-Max": "2", "Hioniq-Protocol": str(version)})
+      return Reject(426, "Upgrade Required", "unsupported protocol range\n")
+    headers = {"Hioniq-Protocol-Min": "1", "Hioniq-Protocol-Max": "2", "Hioniq-Protocol": str(version)}
     if version == 2:
-      ws.headers["Hioniq-Capabilities"] = CAPABILITIES
+      headers["Hioniq-Capabilities"] = CAPABILITIES
     clients = self.v2 if version == 2 else self
-    await ws.prepare(request)
-    clients.add(ws)
-    try:
-      async for msg in ws:
-        if msg.type == WSMsgType.ERROR:
-          break
-    finally:
-      clients.remove(ws)
-    return ws
+    return Upgrade(clients.serve_client, headers)

@@ -5,17 +5,19 @@ Display-only and read-only. It composes the vendored hioniq_bridge package (neve
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
 own CPU. Its only writes are the Hioniq* params and the frame log (frame_log.py: what the app was sent, beside the
-segment's logs; HioniqFrameLog, on by default). While wlan0 has no address it still reads the bus for the frame log, with
-no listening socket.
+segment's logs; HioniqFrameLog). While wlan0 has no address it still reads the bus for the frame log, with no listening
+socket.
 
-It never exits on its own while the manager wants it running. This fork's manager restarts any process that exits
-(process.py ensure_running reaps it and starts it again), and the managerState sent between an exit and that reap
-reads running=False, shouldBeRunning=True, which selfdrived turns into processNotRunning (NO_ENTRY + SOFT_DISABLE).
-So to stop for good it sets the HioniqBridgeTripped latch, process_config's gate turns false, the manager sends
-SIGINT, and it exits 0 at once. The latch clears on the next onroad transition.
-
-For a hard crash (segfault, OOM kill) selfdrived ignores this process, so it can't disengage, and the gate allows at
-most MAX_STARTS launches that opened msgq subscriptions per drive, so restarts can't use up msgq's reader slots.
+oniq (stock v1.0 core), what changed from 12.16 (release b5f3039c):
+  - Params HioniqFrame turns it on (12.16: HioniqBridgeEnabled); off by default. HioniqFrameLog is off by default too.
+  - the wire is ws.py on the standard library (the car's Python has no aiohttp), the bus is stock.StockBus, and the
+    pinned live reader reads stock CarParams (stock.install()).
+  - the manager runs it as an OptionalProcess (oniq/lanecenter/process.py): never reported as required, so its exit
+    cannot raise processNotRunning, and restarted after a death. Stock's selfdrived needs no ignore hook for that.
+The stop latch stays as 12.16 had it: to stop for good it sets HioniqBridgeTripped, process_config's gate turns false,
+the manager sends SIGINT, and it exits 0 at once. The latch clears on the next onroad transition. Every launch that
+opened msgq subscriptions counts against MAX_STARTS per drive, so restarts can't use up msgq's reader slots (stock
+msgq has 25 per queue, msgq_repo/msgq/msgq.h NUM_READERS).
 """
 from __future__ import annotations
 
@@ -46,9 +48,8 @@ CPU_LIMIT = 0.30  # of one core; the device has 8 and its own load average is ~1
 # Measured 2026-12-07: 5 of 5 trips in the device log came in the first full window after a boot, with no client connected
 # (startup: imports, msgq subscriptions, first bind, a device at load ~12 on 8 cores). Those seconds are not judged.
 CPU_STARTUP_GRACE_S = 60.0
-SHUTDOWN_TIMEOUT_S = 0.5  # open WebSocket handlers when a session stops
 # Launches per drive that opened the msgq subscriptions (HioniqBridgeStarts). Opening them claims a reader slot on each
-# of the queues the bridge reads; msgq never frees a slot, even after a clean exit, and once a queue's 40 are used the
+# of the queues the bridge reads; msgq never frees a slot, even after a clean exit, and once a queue's 25 are used the
 # next subscriber evicts every reader of it, openpilot's own included (msgq_repo/msgq/msgq.h NUM_READERS, msgq.cc
 # msgq_init_subscriber). So the count never goes down in a drive, and at MAX_STARTS the gate refuses a new launch; a
 # running bridge is never stopped by it. 3 leaves openpilot's readers 2 slots more than a normal drive's 1 per queue.
@@ -57,6 +58,7 @@ MAX_STARTS = 3
 # would otherwise relaunch on every manager tick with a crash report each time. Same rule: only refuses a new launch.
 MAX_LAUNCHES = 10
 TOKEN_BYTES = 12
+ENABLE_KEY = "HioniqFrame"  # 12.16: HioniqBridgeEnabled
 RECORDER_CLOSE_S = 0.25  # the frame log's share of a manager stop: the manager joins a dying child in its loop
 
 SIOCGIFADDR = 0xC0206921 if platform.system() == "Darwin" else 0x8915
@@ -81,6 +83,11 @@ def usable_ipv4(addr: str | None) -> str | None:
   return addr if ip.version == 4 and not ip.is_unspecified else None
 
 
+def _count(params: Any, key: str) -> int:
+  """Stock v1.0 Params has no get_int (12.16 did): an INT key reads back as int, or None when unset."""
+  return int(params.get(key) or 0)
+
+
 def may_run(params: Any, running: bool) -> bool:
   """process_config's gate. `running`: the manager's handle holds a live process that isn't being stopped.
 
@@ -89,11 +96,12 @@ def may_run(params: Any, running: bool) -> bool:
   fail it leaves things as they are.
   """
   try:
-    if not params.get_bool("HioniqBridgeEnabled") or params.get_bool("HioniqBridgeTripped"):
+    if not params.get_bool(ENABLE_KEY) or params.get_bool("HioniqBridgeTripped"):
       return False
-    if running or (params.get_int("HioniqBridgeStarts") < MAX_STARTS and params.get_int("HioniqBridgeLaunches") < MAX_LAUNCHES):
+    if running or (_count(params, "HioniqBridgeStarts") < MAX_STARTS and _count(params, "HioniqBridgeLaunches") < MAX_LAUNCHES):
       return True
     if (params.get("HioniqBridgeStatus") or {}).get("state") != "limit":
+      # manager loop: never block here (the status is advisory)
       params.put("HioniqBridgeStatus", {"state": "limit", "addr": "", "port": PORT, "clients": 0, "since": round(time.monotonic(), 3)})
   except Exception:
     cloudlog.exception("hioniq bridge: gate failed")
@@ -103,15 +111,15 @@ def may_run(params: Any, running: bool) -> bool:
 
 def count_launch(params: Any) -> int:
   """One more launch this drive, whatever happens next. Never decremented."""
-  launches = params.get_int("HioniqBridgeLaunches") + 1
-  params.put_int("HioniqBridgeLaunches", launches)
+  launches = _count(params, "HioniqBridgeLaunches") + 1
+  params.put("HioniqBridgeLaunches", launches, block=True)  # stock put is async unless block: a crash right after must still count
   return launches
 
 
 def count_start(params: Any) -> int:
   """One more launch that opened the msgq subscriptions this drive. Never decremented: the slots stay claimed."""
-  starts = params.get_int("HioniqBridgeStarts") + 1
-  params.put_int("HioniqBridgeStarts", starts)
+  starts = _count(params, "HioniqBridgeStarts") + 1
+  params.put("HioniqBridgeStarts", starts, block=True)
   return starts
 
 
@@ -119,7 +127,7 @@ def ensure_token(params: Any) -> str:
   token = params.get("HioniqBridgeToken")
   if not token:
     token = secrets.token_urlsafe(TOKEN_BYTES)
-    params.put("HioniqBridgeToken", token)
+    params.put("HioniqBridgeToken", token, block=True)
   return token
 
 
@@ -210,21 +218,16 @@ class Session:
     self._play: asyncio.Task | None = None
 
   async def start(self) -> None:
-    from aiohttp import web
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
-    from openpilot.selfdrive.hioniq.hioniq_bridge.server import play_live
+    from openpilot.selfdrive.hioniq.ws import WsServer, play_live
 
     self._out = DiagnosticBroadcaster(self.token, self.recorder)
     if self.host is None:
       self._play = asyncio.create_task(play_live(self.source, self._out))
       return
-    app = web.Application()
-    app.router.add_get("/", self._out.handle)
-    # No access log: it prints each request line, ?token= included.
-    self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
-    await self._runner.setup()
+    self._runner = WsServer(self._out.handle)  # no access log: the request line carries the token
     try:
-      await web.TCPSite(self._runner, self.host, self.port).start()
+      await self._runner.start(self.host, self.port)
     except BaseException:
       await self._runner.cleanup()
       raise
@@ -426,8 +429,8 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
   recorder: Any = None
   _exit_on_signal(params, lambda: failed or (bridge is not None and bridge.stopped), lambda: recorder)
   try:
-    import aiohttp  # noqa: F401  fail here, inside the guard, not at the first bind
-    from openpilot.selfdrive.hioniq.hioniq_bridge import live, server  # noqa: F401
+    from openpilot.selfdrive.hioniq import diagnostics, stock, ws  # noqa: F401  fail here, inside the guard, not at the first bind
+    stock.install()
     token = ensure_token(params)
     from openpilot.selfdrive.hioniq.frame_log import make_recorder
     recorder = make_recorder(Path(params.get_param_path()))  # None when off or unavailable; never raises
@@ -436,7 +439,7 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
   except Exception:
     cloudlog.exception("hioniq bridge could not start; stopped until the next drive")
     failed = True
-    params.put("HioniqBridgeStatus", {"state": "error", "addr": "", "port": port, "clients": 0, "since": round(time.monotonic(), 3)})
+    params.put("HioniqBridgeStatus", {"state": "error", "addr": "", "port": port, "clients": 0, "since": round(time.monotonic(), 3)}, block=True)
     params.put_bool("HioniqBridgeTripped", True)
     while True:
       signal.pause()
