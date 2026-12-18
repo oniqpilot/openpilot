@@ -361,3 +361,11 @@ def test_home_shows_the_release_line_on_the_channel(screen):
   assert page._version_text[0].startswith("Release 20")
   screen.ui_.params.put("GitBranch", "master", block=True)
   assert MiciHomeLayout()._get_version_text()[0] == "2026.12.17"  # stock text off the channel
+
+
+def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):
+  from openpilot.oniq.update.ui import screen as screen_mod
+  monkeypatch.delenv("NOBOARD", raising=False)
+  ui.frames(2)
+  assert screen_mod.update_allowed() is False  # ui_state.sm has heard no panda or car: no evidence, no update
+  assert screen_mod.update_allowed_now() is False

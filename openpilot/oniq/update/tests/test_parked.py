@@ -125,3 +125,45 @@ def test_apply_is_refused(params, staged, case):
 def test_no_request_no_reboot(params, staged):
   assert not accept_apply(params, lambda: True, staged[0], lambda: staged[1])
   assert not params.get_bool("DoReboot")
+
+
+def test_update_allowed_with_a_real_submaster(params):
+  """The real cereal SubMaster, as the manager and ui_state hold it: no publisher yet, then real messages."""
+  import time
+  from openpilot.cereal import messaging
+  from openpilot.common.prefix import OpenpilotPrefix
+
+  with OpenpilotPrefix():
+    services = ["deviceState", "pandaStates", "carState"]
+    pm = messaging.PubMaster(services)
+    sm = messaging.SubMaster(services)
+    sm.update(0)
+    assert parked.update_allowed(sm, params) is False  # nothing heard: no evidence of park or ignition off
+
+    def publish(started: bool, ignition: bool, gear: str | None):
+      ds = messaging.new_message("deviceState", valid=True)
+      ds.deviceState.started = started
+      pm.send("deviceState", ds)
+      boot_ns = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+      ps = messaging.new_message("pandaStates", 1, valid=True, logMonoTime=boot_ns)  # pandad stamps in the boot clock
+      ps.pandaStates[0].pandaType = "tres"
+      ps.pandaStates[0].ignitionLine = ignition
+      pm.send("pandaStates", ps)
+      if gear is not None:
+        cs = messaging.new_message("carState", valid=True)
+        cs.carState.gearShifter = gear
+        cs.carState.vEgo = 0.0
+        pm.send("carState", cs)
+
+    def allowed(started, ignition, gear) -> bool:
+      for _ in range(50):  # until every message sent has arrived
+        publish(started, ignition, gear)
+        time.sleep(0.01)
+        sm.update(0)
+        if all(sm.updated[s] or sm.seen[s] for s in services if gear is not None or s != "carState"):
+          break
+      return parked.update_allowed(sm, params)
+
+    assert allowed(False, False, None) is True     # off: the panda reports no ignition
+    assert allowed(True, True, "drive") is False   # onroad in Drive
+    assert allowed(True, True, "park") is True     # onroad, parked at standstill
