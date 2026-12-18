@@ -125,6 +125,15 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)
+    {"OniqAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // oniq update: updated's automatic download is in progress (the update screen does not keep it alive)
+    {"OniqNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {branch, commit, version, notes, notes_en} of the pending remote release
+    {"OniqNoAutoOnMetered", {PERSISTENT, BOOL, "1"}},  // oniq update: no automatic download on a metered network (phone hotspot), default on
+    {"OniqUpdateApplyRequest", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {time, branch, commit} of the user's 재부팅해서 적용, consumed by the manager
+    {"OniqUpdateAuto", {PERSISTENT, BOOL, "0"}},  // oniq update: 1 = download automatically when parked or off; anything else = manual (check, then 받기)
+    {"OniqUpdateRequest", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {id, kind: check|fetch, pick} from the update screen
+    {"OniqUpdateScreen", {CLEAR_ON_MANAGER_START, INT}},  // oniq update: the update screen's lease in shm params, monotonic milliseconds
+    {"OniqUpdateTaken", {CLEAR_ON_MANAGER_START, INT}},  // oniq update: the request id updated's pass took, written before it checks
+    {"OniqUpdaterPass", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {done, pick, ok, remote} of updated's last finished pass
     {"OnroadCycleRequested", {CLEAR_ON_MANAGER_START, BOOL}},
     {"OpenpilotEnabledToggle", {PERSISTENT, BOOL, "1"}},
     {"PandaHeartbeatLost", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},

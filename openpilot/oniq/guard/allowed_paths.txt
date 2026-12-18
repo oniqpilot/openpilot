@@ -51,3 +51,4 @@ openpilot/system/ui/spinner.py   # boot light: runs the ONIQPILOT spinner in oni
 openpilot/common/spinner.py   # boot light: finish() plays the spinner's finale on a successful build, restarts a dead spinner
 openpilot/system/manager/build.py   # boot light: calls spinner.finish() after a successful build
 openpilot/selfdrive/ui/ui.py   # boot light: starts the splash after the window opens and plays it when Home is built (oniq/boot/splash.py)
+openpilot/common/params_keys.h   # device update stack (oniq/update): OniqUpdateAuto (default 0 = manual), OniqNoAutoOnMetered (default 1), and the update screen / updated / manager handshake keys OniqUpdateRequest, OniqUpdateTaken, OniqUpdaterPass, OniqNewRelease, OniqUpdateScreen (shm lease), OniqUpdateApplyRequest, OniqAutoFetch (all CLEAR_ON_MANAGER_START)
