@@ -11,7 +11,8 @@ Display-only and read-only, as server.py was. What a client may do, and nothing 
   - send anything else: it is read and dropped unparsed. Nothing a client sends reaches openpilot.
 Limits a LAN peer cannot push past: the request head is at most MAX_HEAD bytes and must arrive within HEAD_TIMEOUT_S;
 a client frame larger than MAX_FRAME closes the connection; unmasked client frames close it (RFC 6455 5.1); at most
-MAX_CLIENTS connections are served at once, the rest get 503. A peer that does not answer the heartbeat ping within
+MAX_CLIENTS connections are served at once, the rest get 503; past MAX_CLIENTS + MAX_PENDING open sockets (served or
+still sending their head, so before any token check) a new one is closed unread. A peer that does not answer the heartbeat ping within
 HEARTBEAT_S is closed, as aiohttp's heartbeat=10 did.
 
 Broadcaster, token_ok and play_live are server.py's (hioniq 08b0e7e2), unchanged in behaviour: each client has a
@@ -40,6 +41,7 @@ MAX_HEAD = 8192
 HEAD_TIMEOUT_S = 5.0
 MAX_FRAME = 4096  # clients send nothing the bridge reads; pings and close frames are tiny
 MAX_CLIENTS = 8
+MAX_PENDING = 8  # sockets past the served ones that may sit in their HEAD_TIMEOUT_S, unauthenticated
 HEARTBEAT_S = 10.0
 DRAIN_S = 1.0
 STREAMS = 1 << 31  # the app reads the stream as a signed 32-bit int
@@ -223,9 +225,10 @@ Handler = Callable[[Request], "Upgrade | Reject"]
 class WsServer:
   """asyncio.start_server on one address; every connection goes through `handler` before any upgrade."""
 
-  def __init__(self, handler: Handler, max_clients: int = MAX_CLIENTS) -> None:
+  def __init__(self, handler: Handler, max_clients: int = MAX_CLIENTS, max_pending: int = MAX_PENDING) -> None:
     self.handler = handler
     self.max_clients = max_clients
+    self.max_pending = max_pending
     self.connections = 0
     self._server: asyncio.Server | None = None
     self._tasks: set[asyncio.Task] = set()
@@ -251,7 +254,8 @@ class WsServer:
       self._tasks.add(task)
     self.connections += 1
     try:
-      await self._serve(reader, writer)
+      if self.connections <= self.max_clients + self.max_pending:
+        await self._serve(reader, writer)
     except (OSError, ConnectionError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ValueError):
       pass
     finally:

@@ -154,6 +154,20 @@ class TestHandshake(unittest.TestCase):
     run(go())
 
 
+  def test_silent_sockets_past_the_pending_cap_are_closed_unread(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN), max_clients=1, max_pending=2) as s:
+        silent = [await asyncio.open_connection("127.0.0.1", s.port) for _ in range(3)]  # no head: still unauthenticated
+        reader, writer = await asyncio.open_connection("127.0.0.1", s.port)
+        self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")  # closed at once, nothing read or sent
+        for _, w in (*silent, (reader, writer)):
+          w.close()
+        await asyncio.sleep(0.05)
+        status, *_ = await s.connect()  # the slots come back
+        self.assertEqual(status, 101)
+    run(go())
+
+
 class TestClientFrames(unittest.TestCase):
   def test_ping_is_answered_and_text_dropped(self):
     async def go():

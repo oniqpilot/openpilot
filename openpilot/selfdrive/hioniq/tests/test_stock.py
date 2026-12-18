@@ -8,6 +8,7 @@ from pathlib import Path
 
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.body.bodyd import build as build_body
 from openpilot.oniq.body.decode import BodyReading
 from openpilot.oniq.compat.view import AbsentField
@@ -157,11 +158,8 @@ class TestCarParams(unittest.TestCase):
 
 class TestGate(unittest.TestCase):
   def setUp(self):
+    self.enterContext(OpenpilotPrefix())  # a params dir of its own: the runner runs test files in parallel
     self.params = Params()
-    for key in ("HioniqFrame", "HioniqBridgeTripped", "HioniqBridgeStarts", "HioniqBridgeLaunches", "HioniqBridgeStatus"):
-      self.params.remove(key)
-
-  tearDown = setUp
 
   def test_registered_optional_and_off_by_default(self):
     from openpilot.oniq.lanecenter.process import OptionalProcess

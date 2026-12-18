@@ -3,6 +3,7 @@ import unittest
 
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.body import bodyd
 from openpilot.oniq.body.decode import BodyReading
 
@@ -38,8 +39,8 @@ class TestGate(unittest.TestCase):
   def test_off_by_default_and_onroad_only(self):
     from openpilot.system.manager import process_config
     from openpilot.oniq.lanecenter.process import OptionalProcess
+    self.enterContext(OpenpilotPrefix())
     params = Params()
-    params.remove("HioniqBody")
     proc = process_config.managed_processes["bodyd"]
     self.assertIsInstance(proc, OptionalProcess)
     self.assertFalse(proc.should_run(True, params, None))

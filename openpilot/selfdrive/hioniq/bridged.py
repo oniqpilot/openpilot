@@ -283,7 +283,9 @@ def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any =
   shared = bus or SharedBus()
 
   def make(host: str | None, port: int, token: str) -> Session:
+    from openpilot.selfdrive.hioniq import stock
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
+    stock.install()  # the pinned reader's own CarParams lookup wants a fork cereal: every live session reads stock's
     return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
                    recorder=recorder)
   return make
@@ -397,7 +399,7 @@ class Bridge:
     self.stopped = True
     self.status.set(now, state=state, clients=0)
     self.status.flush(now, force=True)
-    self.params.put_bool("HioniqBridgeTripped", True)
+    self.params.put_bool("HioniqBridgeTripped", True, block=True)  # the latch must outlive an os._exit right after
 
 
 def _exit_on_signal(params: Any, keep_status: Callable[[], bool], recorder: Callable[[], Any] = lambda: None) -> None:
@@ -440,7 +442,7 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
     cloudlog.exception("hioniq bridge could not start; stopped until the next drive")
     failed = True
     params.put("HioniqBridgeStatus", {"state": "error", "addr": "", "port": port, "clients": 0, "since": round(time.monotonic(), 3)}, block=True)
-    params.put_bool("HioniqBridgeTripped", True)
+    params.put_bool("HioniqBridgeTripped", True, block=True)
     while True:
       signal.pause()
   asyncio.run(bridge.run(tick_s=min(TICK_S, check_s)))
