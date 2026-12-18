@@ -65,6 +65,50 @@ class TestLength(unittest.TestCase):
     self.assertEqual((1, 1), (out["stats"]["stock_requested_idle"], out["stats"]["followed_requested_idle"]))
 
 
+  def test_short_output_behind_a_valid_stock_frame(self):
+    # bundle-3 review r1 (3): the length problem is reported; the counter pass does not index the short output
+    dat = stock(7)
+    for out in (b"", bytes(2)):
+      with self.subTest(n=len(out)):
+        sent = {**behind(20 * MS, dat), "out": out.hex()}
+        events = [Event(0, "mode", mode=MODE), Event(20 * MS, "can", [(SPAS2, 0, dat)]), Event(40 * MS, "can", [(SPAS2, 0, stock(8))])]
+        res = check_sent(events, [sent, behind(40 * MS, stock(8))])
+        self.assertEqual([("length", sent)], res["problems"])
+        self.assertEqual(0, res["stats"]["output_counter_gaps"])  # the output stream restarts after it
+        self.assertFalse(segment_ok(seg(res["stats"], res["problems"])))
+
+
+class TestStockChecksum(unittest.TestCase):
+  """bundle-3 review r1 (2): a stock SPAS2 with a bad CRC is not eligible, and a frame sent behind it fails the segment"""
+
+  def corrupt(self, counter: int) -> bytes:
+    dat = bytearray(stock(counter))
+    dat[0] ^= 0x01
+    return bytes(dat)
+
+  def test_corrupt_stock_frame_is_not_eligible(self):
+    events = [Event(0, "mode", mode=MODE)]
+    for i, dat in enumerate((stock(1), self.corrupt(2), stock(5))):
+      events.append(Event((i + 1) * 20 * MS, "can", [(SPAS2, 0, dat)]))
+    out = check_sent(events, [])
+    st = out["stats"]
+    self.assertEqual(1, st["stock_bad_checksum"])
+    self.assertEqual(2, st["stock_requested_idle"])
+    self.assertNotIn("stock_counter_jumps", st)  # the stream restarts after a corrupt frame: 1 -> 5 across it is no jump
+    self.assertEqual([], out["problems"])
+
+  def test_frame_sent_behind_a_corrupt_one_fails(self):
+    dat = self.corrupt(7)
+    sent = behind(20 * MS, dat)  # the output's own CRC is valid
+    out = check_sent([Event(0, "mode", mode=MODE), Event(20 * MS, "can", [(SPAS2, 0, dat)])], [sent])
+    self.assertEqual([("stock_checksum", sent)], out["problems"])
+    self.assertEqual(1, out["stats"]["followed_bad_checksum"])
+    self.assertNotIn("followed_requested_idle", out["stats"])
+    self.assertFalse(segment_ok(seg(out["stats"], out["problems"])))
+    # the count alone fails it, without the problem
+    self.assertFalse(segment_ok(seg({"followed_bad_checksum": 1, "stock_requested_idle": 5, "followed_requested_idle": 5})))
+
+
 class TestNoOutput(unittest.TestCase):
   """review r1 (6): requests that met eligible stock frames but produced no frame fail the run"""
 

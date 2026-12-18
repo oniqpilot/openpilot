@@ -30,7 +30,8 @@ condition it writes "cancel" at once and exits 1; any other way out after the wr
     The request is refused when no core's totalTxCnt rose in that second;
   - no new pandaStates for 500 ms (pandad publishes it at 10 Hz): every counter above would go blind.
 Right before writing the request it asks the pandaStates checks once more (the snapshot sample's age, a stall that began
-in the preflight) and refuses instead of writing and cancelling (review r8).
+in the preflight) and refuses instead of writing and cancelling (review r8); again on the newest sample after the attempt
+is recorded and stdout flushed, the last step before the write (bundle-3 review r1).
 It cannot see the panda's late-frame latch (fdcan.h can_behind_late): no health or state field carries it, so a
 latched panda shows only as no piggyback frame submitted on requests that pass every gate.
 What it cannot see (the cluster, the lever, a person touching the car) stays a manual stop. It prints the lamp edges and
@@ -387,6 +388,16 @@ def run(side: str, ms: int) -> int:
     print(f"refused: cannot record the attempt in {SESSION_DIR}: {e}")
     return 2
   sys.stdout.flush()  # what is buffered goes out now, while blocking on it is still harmless
+  # bundle-3 review r1 (1): the record and the flush can take long (a slow /tmp, a full pipe), so the pandaStates checks
+  # run once more on the newest sample right before the write; a sample that aged out meanwhile refuses (the attempt
+  # stays counted: fail closed)
+  sm.update(0)
+  PS = sm["pandaStates"][0] if len(sm["pandaStates"]) else None
+  late = ["no pandaStates"] if PS is None else \
+    stops.panda_reasons(now_ns(), snapshot(PS), PS.txBufferOverflow, sm.logMonoTime["pandaStates"])
+  if late:
+    print("refused: after recording the attempt: " + ", ".join(late))
+    return 2
   finished = cancelled = False
   try:
     params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on

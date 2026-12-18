@@ -44,14 +44,14 @@
 #   (blinker-piggyback report 2026-12-17, 6afe1f0; review r1 expires both windows on every frame, wrap-safe, and sends
 #   nothing after a redundancy fault, acec81b). Branch oniq/s-integrate-blinker merges it with the low-speed gate
 #   (b66ad9da; conflicts only in additive lines); branch oniq/s-integrate-blinker-agree merges that with oniq/start-agree
-#   (7fa5cde5; no conflicts: start-agree changes the controller's angle path, the piggyback adds its own lines).
-#   49 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
+#   (7fa5cde5; no conflicts: start-agree changes the controller's angle path, the piggyback adds its own lines); merge
+#   review r1: a piggyback test with openpilot longitudinal (8591c4a5). 50 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
 # panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	7fa5cde55d1643415d1c645ea3f6cdb6cade6f06	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	8591c4a57db2d12c61119cb98b581df42455e4c3	https://github.com/oniqpilot/opendbc.git
 panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc

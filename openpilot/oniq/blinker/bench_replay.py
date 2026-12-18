@@ -225,6 +225,8 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
       problems.append(("gate", s))
     if int.from_bytes(out[:2], "little") != spas2_checksum(out):
       problems.append(("checksum", s))
+    if int.from_bytes(stock[:2], "little") != spas2_checksum(stock):  # the panda follows only a valid stock frame (merge r1)
+      problems.append(("stock_checksum", s))
 
   # stock SPAS2 on bus 0 while the piggyback mode was on and a request was due: followed, or which gate stopped it
   from opendbc.car.structs import CarParams
@@ -252,14 +254,23 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
         nxt = next(sent_iter, None) if followed else nxt
         last_counter, last_out_counter = None, None
         continue
+      if int.from_bytes(dat[:2], "little") != spas2_checksum(dat):  # corrupt: not eligible, its counter not trusted (merge r1)
+        stats["stock_bad_checksum"] += 1
+        stats["followed_bad_checksum"] += followed
+        nxt = next(sent_iter, None) if followed else nxt
+        last_counter, last_out_counter = None, None
+        continue
       if last_counter is not None and dat[2] != (last_counter + 1) % 256:
         stats["stock_counter_jumps"] += 1
       last_counter = dat[2]
       if followed:
-        out_counter = bytes.fromhex(nxt["out"])[2]
-        if last_out_counter is not None and out_counter != (last_out_counter + 1) % 256:
-          gaps.append(ev.t)
-        last_out_counter = out_counter
+        out = bytes.fromhex(nxt["out"])
+        if len(out) != SPAS2_LEN:  # already a length problem (first pass): no counter to read, the output stream restarts
+          last_out_counter = None
+        else:
+          if last_out_counter is not None and out[2] != (last_out_counter + 1) % 256:
+            gaps.append(ev.t)
+          last_out_counter = out[2]
         nxt = next(sent_iter, None)
       else:
         last_out_counter = None
@@ -296,7 +307,7 @@ def segment_ok(seg_report: dict) -> bool:
           seg_report["ab_base_vs_on_request"]["identical"] and not seg_report["sent_off"] and
           not seg_report["sent_on_idle"] and not seg_report["held_logged"] and not checks["problems"] and
           not st.get("followed_before_canfd_mode") and not st.get("followed_no_request") and
-          not st.get("followed_parking_active") and not st.get("followed_bad_length") and
+          not st.get("followed_parking_active") and not st.get("followed_bad_length") and not st.get("followed_bad_checksum") and
           not st.get("followed_stock_lamp_request") and
           (st.get("followed_requested_idle", 0) > 0 or not st.get("stock_requested_idle")))
 

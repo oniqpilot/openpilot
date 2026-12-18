@@ -400,7 +400,7 @@ class TestLive(OpenpilotTestCase):
 
   def run_main(self, argv, cp=None, **car):
     Params().put("CarParams", car_params() if cp is None else cp, block=True)  # what card wrote at this onroad start
-    fake = FakeCar(**car)
+    fake = self.fake = FakeCar(**car)
     fake.start()
     try:
       return monitor.main(argv)
@@ -471,6 +471,41 @@ class TestLive(OpenpilotTestCase):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(1, self.run_main(["left", "1000"], ps_stop_at=1.4))
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
+
+  def test_pandastates_aging_out_during_the_record_refuses(self):
+    # bundle-3 review r1 (1): every check before the record passes; pandaStates stops as the attempt is recorded, which
+    # then takes 0.6 s. The newest sample is over 0.5 s old at the write: refused, nothing written
+    Params().put(PARAM_MODE, 1, block=True)
+    real = monitor.record_attempt
+
+    def slow(*a):
+      self.fake.ps_stop_at = 0.  # no pandaStates from now on
+      real(*a)
+      time.sleep(0.6)
+    monitor.record_attempt = slow
+    out = io.StringIO()
+    try:
+      with redirect_stdout(out):
+        self.assertEqual(2, self.run_main(["left", "1000"]))
+    finally:
+      monitor.record_attempt = real
+    self.assertIn("refused: after recording the attempt: no pandaStates for", out.getvalue())
+    self.assertIsNone(Params().get(PARAM_TEST))
+
+  def test_slow_record_with_fresh_pandastates_goes_on(self):
+    # bundle-3 review r1 (1): the check after the record reads the newest sample, so a slow record alone refuses nothing
+    Params().put(PARAM_MODE, 1, block=True)
+    real = monitor.record_attempt
+
+    def slow(*a):
+      real(*a)
+      time.sleep(0.6)
+    monitor.record_attempt = slow
+    try:
+      self.assertEqual(0, self.run_main(["left", "200"]))
+    finally:
+      monitor.record_attempt = real
+    self.assertEqual(("left", 200), parse_test(Params().get(PARAM_TEST)))
 
   def test_stale_pandastates_before_the_request_refuses(self):
     # review r8: TX moves, then pandaStates stops 0.4 s into the 1 s preflight: the snapshot sample is ~0.6 s old at the
