@@ -5,6 +5,7 @@ from enum import IntEnum
 from collections.abc import Callable
 
 from openpilot.common.time_helpers import system_time_valid
+from openpilot.oniq.update.ui.screen import OniqUpdateBigButton
 from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import EngagedConfirmationButton
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
@@ -260,6 +261,7 @@ class SoftwareLayoutMici(NavScroller):
     # oniqpilot update stack: no stock check / install / target branch here. Updates go through 설정 → 장치 → 오닉파일럿 / 버전
     # (oniq/update/ui): one channel, the user's approval for the staged build, and a reboot only parked or off.
     self._scroller.add_widgets([
+      OniqUpdateBigButton(),
       SoftwareInfoLayoutMici(),
       uninstall_openpilot_btn,
     ])

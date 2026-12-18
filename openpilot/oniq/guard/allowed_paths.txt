@@ -76,3 +76,6 @@ docs/assets/oniqpilot/lockup-en-light.svg   # ONIQPILOT README, upstream referen
 docs/assets/oniqpilot/web-console-desktop.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
 docs/assets/oniqpilot/web-console-mobile.png   # ONIQPILOT README, upstream reference and local preview assets (documentation only)
 .gitattributes   # keep ONIQPILOT documentation and Korean font assets in Git without upstream LFS
+openpilot/selfdrive/assets/ionpilot/symbol.png   # Restore the 12.16 home mark and Hioniq pairing UI
+openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py   # Restore the 12.16 home mark and Hioniq pairing UI
+openpilot/selfdrive/ui/mici/tests/test_hioniq.py   # Restore the 12.16 home mark and Hioniq pairing UI

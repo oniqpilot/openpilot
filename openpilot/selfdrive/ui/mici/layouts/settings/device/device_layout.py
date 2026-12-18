@@ -1,4 +1,7 @@
 import os
+import re
+from pathlib import Path
+from openpilot.common.hardware.hw import Paths
 import raylib_nb as rl
 from collections.abc import Callable
 from typing import Union
@@ -93,10 +96,23 @@ class EngagedConfirmationButton(BigButton):
     self.set_click_callback(lambda: _engaged_confirmation_click(callback, action_text, icon, exit_on_confirm=exit_on_confirm, red=red))
 
 
+def display_dongle_id(current: str | None) -> str:
+  # Display only. Registration and uploads must still see the configured DongleId.
+  if current and current != UNREGISTERED_DONGLE_ID:
+    return current
+  try:
+    saved = (Path(Paths.persist_root()) / "comma/dongle_id").read_text(encoding="ascii").strip()
+    if re.fullmatch(r"[0-9a-f]{16}", saved):
+      return saved
+  except (OSError, UnicodeError):
+    pass
+  return "N/A"
+
+
 class DeviceInfoLayoutMici(InfoLayoutMici):
   def __init__(self):
     params = Params()
-    super().__init__(tr("device ID"), params.get("DongleId") or 'N/A', tr("serial"), params.get("HardwareSerial") or 'N/A', width=380)
+    super().__init__(tr("device ID"), display_dongle_id(params.get("DongleId")), tr("serial"), params.get("HardwareSerial") or 'N/A', width=380)
 
 
 class PairBigButton(BigButton):

@@ -979,6 +979,7 @@ msgstr ""
 
 #: openpilot/selfdrive/ui/mici/widgets/qr.py
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "QR Code Error"
 msgstr "QR 코드 오류"
 
@@ -2637,3 +2638,75 @@ msgstr "{} · {}"
 msgid "{} -> {}"
 msgstr "{} → {}"
 
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+msgid "Connect Hioniq"
+msgstr "하이오닉 연결"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Hioniq bridge is off"
+msgstr "하이오닉 연결 꺼짐"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Stopped for this drive: high CPU use"
+msgstr "CPU 사용량이 높아 이번 운행 중 중지됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Stopped after an error"
+msgstr "오류로 중지됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Stopped for this drive: restart limit reached"
+msgstr "재시작 횟수 초과로 이번 운행 중 중지됨"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Starts when the car is on"
+msgstr "시동을 켜면 시작합니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "No Wi-Fi"
+msgstr "와이파이 연결 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connected phones"
+msgstr "연결된 휴대폰"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Waiting for a connection"
+msgstr "연결 대기 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Starting"
+msgstr "시작 중"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connect to Wi-Fi to show the QR code"
+msgstr "QR 코드를 보려면 와이파이에 연결하세요"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Hioniq bridge"
+msgstr "하이오닉 연결"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Connect the Hioniq app on the same Wi-Fi network."
+msgstr "같은 와이파이에서 하이오닉 앱을 연결하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "connection status"
+msgstr "연결 상태"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "address"
+msgstr "주소"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "token"
+msgstr "토큰"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "tap to show"
+msgstr "눌러서 보기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Turn on the Hioniq bridge to show the QR code"
+msgstr "QR 코드를 보려면 하이오닉 연결을 켜세요"
