@@ -40,10 +40,10 @@ DT_MDL = 0.05
 LANE_CHANGE_STARTING = log.LaneChangeState.laneChangeStarting
 DIRECTIONS = {log.LaneChangeDirection.left: LEFT, log.LaneChangeDirection.right: RIGHT}
 
-TURN_ON = 0.5          # desirePrediction probability; drive replay 2026-12-18: report §4
+TURN_ON = 0.8          # desirePrediction probability, held 1 s: the 12-17/12-18 sweep (report §4; 0.5 / 0.5 s fired 3x as often)
 TURN_MAX_MS = 50 / 3.6
 TURN_HORIZONS = (0, 1)
-AVOID_ON_M = 0.6       # m off the lane centre at 2 s; the 12-17/12-18 drives: |offset| p99 0.37 m engaged (report §4)
+AVOID_ON_M = 0.5       # m off the lane centre at 2 s; the 12-17/12-18 drives: |offset| p99 0.37 m, no episode at 0.5 (report §4)
 AVOID_T = 2.0          # s along the plan
 AVOID_MIN_MS = 15 / 3.6
 LINE_PROB_MIN = 0.7
@@ -144,7 +144,7 @@ class Source:
 
 SOURCES = (
   Source(Reason.laneChange, "OniqBlinkerLaneChange", lane_change, 0.0, 0.5),
-  Source(Reason.turn, "OniqBlinkerTurn", turn, 0.5, 1.0),
+  Source(Reason.turn, "OniqBlinkerTurn", turn, 1.0, 1.0),
   Source(Reason.avoid, "OniqBlinkerAvoid", avoid, 0.5, 1.0),
   Source(Reason.navi, "OniqBlinkerNavi", navi, 0.0, 0.5),
 )

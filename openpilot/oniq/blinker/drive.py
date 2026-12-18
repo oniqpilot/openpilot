@@ -204,9 +204,7 @@ class DriveOwner:
 
     if self.state == ON:
       if self.driver_ns is not None and self.driver_ns >= self.since:
-        self._end(i.now, "driver")
-        if self.driver_side in (0, self.side):  # hazard or the same side: the lamp is the driver's now
-          self._idle(i.now, "driver owns the lamp")
+        self._end(i.now, "driver")  # the tail below hands a hazard or same-side lamp to the driver in this step
       elif other_lamp:
         self._end(i.now, "lamp on the other side (driver)")
       elif want != self.side:

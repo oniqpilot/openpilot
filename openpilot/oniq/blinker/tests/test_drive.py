@@ -7,7 +7,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.blinker import drive
-from openpilot.oniq.blinker.drive import (IDLE, LATCHED, LEFT, ON, RIGHT, TAIL, DriveOwner, Inputs, lever_crc, parse_hazard,
+from openpilot.oniq.blinker.drive import (IDLE, LATCHED, LEFT, TAIL, DriveOwner, Inputs, lever_crc, parse_hazard,
                                           parse_lever)
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, BlinkerPiggyback
 from openpilot.oniq.blinker.tests.test_piggyback import FakeParams, ioniq9_params
@@ -51,7 +51,7 @@ class Sim:
     self.hazard = False
     self.panda = panda()
     self.tx, self.rx = [100, 0, 100], [100, 100, 100]
-    self.kw = dict(can_valid=True, drive=True, engaged=True)
+    self.kw = {"can_valid": True, "drive": True, "engaged": True}
     self.wants: tuple[int, ...] = ()
     self.n = 0
 
@@ -117,7 +117,7 @@ class TestStart(unittest.TestCase):
 
   def test_refusals(self):
     cases = {
-      "not engaged": dict(engaged=False), "not in D": dict(drive=False), "canValid": dict(can_valid=False),
+      "not engaged": {"engaged": False}, "not in D": {"drive": False}, "canValid": {"can_valid": False},
     }
     for name, kw in cases.items():
       s = Sim().warm()
@@ -148,7 +148,7 @@ class TestStart(unittest.TestCase):
     self.assertEqual(LEFT, s.run(60, wants=(WANT_LEFT,))[-1])
 
   def test_panda(self):
-    for name, kw in (("no piggyback bit", dict(param=1033)), ("busOff", dict(bus_off=(False, True, False)))):
+    for name, kw in (("no piggyback bit", {"param": 1033}), ("busOff", {"bus_off": (False, True, False)})):
       s = Sim().warm()
       s.panda = panda(**kw)
       self.assertEqual(0, s.o.step(Inputs(s.t + STEP, (False, False), True, True, True, (WANT_LEFT,), s.panda, s.t)), name)
@@ -195,7 +195,7 @@ class TestEnd(unittest.TestCase):
     self.assertEqual(0, out[-1])
 
   def test_gate_ends_it(self):
-    for kw in (dict(engaged=False), dict(drive=False)):
+    for kw in ({"engaged": False}, {"drive": False}):
       s = self.lit()
       self.assertEqual(0, s.step(**kw))
       self.assertEqual(TAIL, s.o.state)
@@ -217,7 +217,7 @@ class TestDriver(unittest.TestCase):
     return out
 
   def test_same_side_lever_takes_the_lamp(self):
-    for kw in (dict(left=True), dict(tap_left=True)):
+    for kw in ({"left": True}, {"tap_left": True}):
       s = self.lit()
       s.lever = lever_frame(**kw)
       outs = [s.step() for _ in range(20)]
@@ -225,6 +225,15 @@ class TestDriver(unittest.TestCase):
       i = outs.index(0)
       self.assertEqual([LEFT] * i, outs[:i])
       self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks), kw)  # the driver's lamp reads as the driver's
+
+  def test_one_tap_frame_takes_the_lamp_at_once(self):
+    s = self.lit()
+    s.lever = lever_frame(tap_left=True)
+    while s.n % 20 != 19:
+      s.step()
+    s.step()  # the only tap frame; the driver's 5 flashes run on from it
+    s.lever = lever_frame()
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
 
   def test_other_side_lever(self):
     s = self.lit()
@@ -271,8 +280,8 @@ class TestLatch(unittest.TestCase):
     self.latched(s, "canValid")
 
   def test_bus_counters(self):
-    for kw, reason in ((dict(errors=(1, 0, 0)), "totalErrorCnt"), (dict(overflow=1), "txBufferOverflow"),
-                       (dict(bus_off=(False, False, True)), "busOff"), (dict(errors=(0, 5, 0)), "bus 1")):
+    for kw, reason in (({"errors": (1, 0, 0)}, "totalErrorCnt"), ({"overflow": 1}, "txBufferOverflow"),
+                       ({"bus_off": (False, False, True)}, "busOff"), ({"errors": (0, 5, 0)}, "bus 1")):
       s = TestEnd().lit()
       out = s.run(10, panda_kw=kw)
       self.assertEqual(0, out[-1], reason)
@@ -283,7 +292,7 @@ class TestLatch(unittest.TestCase):
     s.wants = ()
     s.step()
     self.assertEqual(TAIL, s.o.state)
-    s.run(10, panda_kw=dict(errors=(1, 0, 0)))
+    s.run(10, panda_kw={"errors": (1, 0, 0)})
     self.latched(s, "totalErrorCnt")
 
   def test_tx_stall(self):
@@ -301,9 +310,9 @@ class TestLatch(unittest.TestCase):
 
   def test_idle_counters_are_not_ours(self):
     s = Sim().warm()
-    s.run(10, panda_kw=dict(errors=(3, 3, 3)))  # e.g. the boot burst on bus 1
+    s.run(10, panda_kw={"errors": (3, 3, 3)})  # e.g. the boot burst on bus 1
     s.wants = (WANT_LEFT,)
-    self.assertEqual(LEFT, s.run(5, panda_kw=dict(errors=(3, 3, 3)))[-1])
+    self.assertEqual(LEFT, s.run(5, panda_kw={"errors": (3, 3, 3)})[-1])
 
 
 def can_list(frames):

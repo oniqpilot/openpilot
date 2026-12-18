@@ -11,12 +11,14 @@ import traceback
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.cereal import custom
 from openpilot.oniq.blinker.triggers import SOURCES, Frame, Triggers, avoid_offset, navi_distance, turn_probs
 
 SERVICE = "oniqBlinker"
 VERSION = 1
 PARAMS_PERIOD_S = 5.0
 NAVI_FRESH_NS = 500_000_000  # oniqNavi comes at 10 Hz
+REASON_NAMES = {v: k for k, v in custom.OniqBlinker.Reason.schema.enumerants.items()}
 
 
 def read_enabled(params) -> set[int]:
@@ -34,7 +36,7 @@ def fill(msg, frame: Frame | None, triggers: Triggers, wants, error: str = "") -
   msg.version = VERSION
   msg.ts = time.monotonic_ns()
   msg.engaged = bool(frame and frame.engaged)
-  msg.enabled = sorted(triggers.enabled)
+  msg.enabled = [REASON_NAMES[r] for r in sorted(triggers.enabled)]
   out = msg.init("wants", len(wants))
   for w, (side, reason) in zip(out, wants, strict=True):
     w.side = side - 1  # triggers LEFT 1 / RIGHT 2 -> Side left 0 / right 1
