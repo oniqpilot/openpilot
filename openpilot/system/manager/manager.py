@@ -207,13 +207,16 @@ def main() -> None:
     cloudlog.warning("uninstalling")
     HARDWARE.uninstall()
   elif params.get_bool("DoReboot"):
+    cloudlog.warning("checking reboot")
     if not manager_gate.confirm_reboot(params, FINALIZED):  # oniq: the car left Park during cleanup: no reboot, no install
       manager_cleanup()
       os.execv(sys.executable, [sys.executable, *sys.argv])
       return
-    manager_cleanup()  # oniq: the witnesses kept for that check
-    cloudlog.warning("reboot")
-    HARDWARE.reboot()
+    # Keep vehicle state live through the reboot call. Stopping the witnesses can block for seconds.
+    try:
+      HARDWARE.reboot()
+    finally:
+      manager_cleanup()
   elif params.get_bool("DoShutdown"):
     cloudlog.warning("shutdown")
     HARDWARE.shutdown()

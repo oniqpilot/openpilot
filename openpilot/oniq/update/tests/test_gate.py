@@ -215,7 +215,11 @@ def run_main(monkeypatch, params, finalized, head, after_cleanup):
   monkeypatch.setattr(manager, "manager_thread", thread)
   monkeypatch.setattr(manager, "Params", lambda: params)
   monkeypatch.setattr(manager, "FINALIZED", finalized)
-  monkeypatch.setattr(manager.HARDWARE, "reboot", lambda: done.__setitem__("reboot", True))
+  def reboot():
+    log.append(("reboot", False))
+    done["reboot"] = True
+
+  monkeypatch.setattr(manager.HARDWARE, "reboot", reboot)
   monkeypatch.setattr(manager.os, "execv", lambda *a: done.__setitem__("exec", True))
   monkeypatch.setattr(gate, "CONFIRM_TIMEOUT_S", 0.3)
   manager.main()
@@ -226,9 +230,10 @@ def test_reboot_is_checked_again_after_cleanup_while_the_witnesses_still_run(mon
   finalized, head = staged
   log, done = run_main(monkeypatch, params, finalized, head, [{"started": False, "ignition": False, "car_state": False}])
   assert done == {"reboot": True, "exec": False}
-  first = [name for name, block in log[:4]]
-  assert "card" not in first and "pandad" not in first  # the vehicle's witnesses outlive the first cleanup
-  assert ("card", True) in log and ("pandad", True) in log  # and stop before the reboot
+  before_reboot = log[:log.index(("reboot", False))]
+  assert {name for name, block in before_reboot if block} == {"controlsd", "updated"}
+  assert not any(name in ("card", "pandad") for name, _ in before_reboot)
+  assert ("card", True) in log and ("pandad", True) in log  # cleanup if the reboot call returns
 
 
 def test_a_car_that_moves_during_cleanup_is_not_rebooted_and_the_approval_is_withdrawn(monkeypatch, params, staged):
