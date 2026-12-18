@@ -33,8 +33,10 @@ PINS_TSV = ROOT / "openpilot" / "oniq" / "baseline" / "pins.tsv"
 ALLOWED_PATHS = HERE / "allowed_paths.txt"
 
 # Where fork names belong: the fork schema and its tables, the decoder for old fork logs, this guard, and the contract
-# tests that assert the fork fields are absent from stock.
-NAME_EXEMPT = ("openpilot/oniq/schema/", "openpilot/oniq/compat/", "openpilot/oniq/guard/", "openpilot/oniq/tests/test_contracts.py")
+# tests that assert the fork fields are absent from stock. Plus fork code brought over unchanged and pinned by hash
+# (CONTRACTS rule 2): oniq/navi/navi_turn.py (Carrot 34c677ef6, oniq/navi/tests/test_provenance.py).
+NAME_EXEMPT = ("openpilot/oniq/schema/", "openpilot/oniq/compat/", "openpilot/oniq/guard/", "openpilot/oniq/tests/test_contracts.py",
+               "openpilot/oniq/navi/navi_turn.py")
 SCANNED_SUFFIXES = (".py", ".pyx", ".pxd", ".c", ".cc", ".cpp", ".h", ".hpp", ".capnp", ".sh", ".toml", ".json", ".yaml", ".yml")
 MIN_TOKEN = 4  # shorter names are not searchable as words
 GENERIC_FILES = 3  # a fork-only name already in this many v1.0 files is ordinary English (route, mode): not searched
