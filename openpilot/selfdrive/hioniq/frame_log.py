@@ -429,10 +429,48 @@ class Unreadable(OSError):
   """An existing log could not be read back to check its tail: its content is unknown, so it is left exactly as it is."""
 
 
+class Unmarked(OSError):
+  """The log could not be marked uploaded (e.g. ENOTSUP): stock's uploader would send it, GPS and all. Not recorded."""
+
+
+def _mark(path: Path) -> None:
+  from openpilot.system.loggerd.xattr_cache import _setxattr  # uncached: stock's, macOS included
+  _setxattr(str(path), *UPLOAD_ATTR)
+
+
+def _is_marked(path: Path) -> bool:
+  from openpilot.system.loggerd.xattr_cache import _getxattr
+  try:
+    return _getxattr(str(path), UPLOAD_ATTR[0]) == UPLOAD_ATTR[1]
+  except OSError:
+    return False
+
+
+def _create_marked(path: Path) -> None:
+  """A new log appears under its name already marked. It is made as <name>.lock: the uploader skips a whole folder
+  holding a *.lock (and caches what it reads, so it must never see the file unmarked), marked, then renamed."""
+  tmp = path.with_name(path.name + ".lock")
+  tmp.unlink(missing_ok=True)  # left by a kill between create and rename
+  os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+  try:
+    _mark(tmp)
+  except OSError as e:
+    tmp.unlink(missing_ok=True)
+    raise Unmarked(f"{path}: cannot set {UPLOAD_ATTR[0]}: {e}") from e
+  os.rename(tmp, path)
+
+
 class _File:
   def __init__(self, path: Path, key: tuple[str, int]) -> None:
     self.path, self.key = path, key
-    self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    if not path.exists():
+      _create_marked(path)
+    elif not _is_marked(path):  # an older file left unmarked: mark it before a byte more goes in
+      try:
+        _mark(path)
+      except OSError as e:
+        raise Unmarked(f"{path}: cannot set {UPLOAD_ATTR[0]}: {e}") from e
+    self.fd = os.open(path, os.O_WRONLY | os.O_APPEND)  # no O_CREAT: a file deleted meanwhile is not remade unmarked
     try:
       self.bytes = os.fstat(self.fd).st_size
       if self.bytes:
@@ -443,10 +481,6 @@ class _File:
     self.frames = 0
     self.dropped = 0
     self.last_mono: int | None = None
-    try:
-      os.setxattr(path, *UPLOAD_ATTR)  # type: ignore[attr-defined]
-    except (AttributeError, OSError):
-      pass
 
   def _repair(self) -> int:
     """A file that ends in a torn zstd frame (power cut or kill mid-write) gets cut back to its last complete frame, so
@@ -517,7 +551,8 @@ class FrameRecorder:
     self.file_cap, self.min_free, self.cpu_limit, self.cpu_window_s = file_cap, min_free, cpu_limit, cpu_window_s
     self.encode = encode
     self.min_gap_ns = int(0.75e9 / hz)  # 20 Hz ticks jitter; every second one is taken at 10 Hz
-    # waiting (no segment yet) | recording | idle | full (segment over the cap) | unreadable (its old log cannot be read) | disk | cpu | error | stopped
+    # waiting (no segment yet) | recording | idle | full (segment over the cap) | unreadable (its old log cannot be read) |
+    # unmarked (cannot be kept from the uploader) | disk | cpu | error | stopped
     self.state = "waiting"
     self.cpu_s = 0.0  # the writer thread's CPU seconds, taken out of the bridge's own CPU guard
     self.seq = 0
@@ -615,7 +650,7 @@ class FrameRecorder:
       self.step()
     self._close_file(reason)
     self._done = True
-    if self.state not in ("disk", "cpu", "error"):
+    if self.state not in ("disk", "cpu", "error", "unmarked"):
       self.state = "stopped"
 
   def step(self) -> None:
@@ -662,7 +697,8 @@ class FrameRecorder:
           continue  # recording is stopped: the rest of the groups are released the same way
         self._open(key)
         if self._file is None:
-          self.state = self._full_state
+          if not self._done:  # unreadable: this segment only; unmarked stopped the drive and keeps its state
+            self.state = self._full_state
           self._release(group)
           continue
       self._write_frames(group)
@@ -765,6 +801,10 @@ class FrameRecorder:
     except Unreadable:
       log.exception("frame log: cannot read back %s; not recording this segment, the file is left untouched", folder / FILENAME)
       self._full_key, self._full_state = (route, n), "unreadable"
+      return
+    except Unmarked:
+      log.exception("frame log: cannot keep the log from the uploader; recording stopped for this drive")
+      self.state, self._done = "unmarked", True
       return
     self._inputs.reset()
     try:

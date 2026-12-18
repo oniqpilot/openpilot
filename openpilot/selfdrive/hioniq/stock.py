@@ -157,6 +157,29 @@ class RadarStateView:
     return getattr(self._radar, name)
 
 
+def nav_speed_limit_for_pinned(speed_limit_ms: float) -> float:
+  """Stock navInstruction.speedLimit is m/s, always. The pinned nav.nav_instruction_speed_limit_kph guesses the unit
+  (carrot sent km/h there): it takes values >= 45 as km/h and anything below 30 as m/s, so a stock 30.0 m/s would show
+  as 30 km/h instead of 108. This gives it a value it reads back as exactly round(m/s * 3.6) km/h: the km/h figure when
+  that is >= 45, else the km/h figure in m/s (< 12.5, read as m/s). Not finite or <= 0.1 passes through (no limit)."""
+  if not math.isfinite(speed_limit_ms) or speed_limit_ms <= 0.1:
+    return speed_limit_ms
+  kph = round(speed_limit_ms * 3.6)
+  return float(kph) if kph >= 45 else kph / 3.6
+
+
+class NavInstructionView:
+  def __init__(self, nav: StructView) -> None:
+    self._nav = nav
+
+  @property
+  def speedLimit(self) -> float:
+    return nav_speed_limit_for_pinned(float(self._nav.speedLimit))
+
+  def __getattr__(self, name: str) -> Any:
+    return getattr(self._nav, name)
+
+
 class AdaptedEvent:
   """A fork_view event whose member is replaced by one of the views above."""
   __slots__ = ("_event", "_member")
@@ -218,6 +241,8 @@ class StockAdapter:
         out.append(AdaptedEvent(view, TracksView(view.liveTracks)))
       elif fork == "radarState":
         out.append(AdaptedEvent(view, RadarStateView(view.radarState)))
+      elif fork == "navInstruction":
+        out.append(AdaptedEvent(view, NavInstructionView(view.navInstruction)))
       else:
         out.append(view)
     return out

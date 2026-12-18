@@ -3,10 +3,13 @@ import asyncio
 import base64
 import json
 import os
+import socket
 import struct
 import threading
 import unittest
 from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest import mock
 
 from openpilot.selfdrive.hioniq import ws
 from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
@@ -231,10 +234,63 @@ class TestClientFrames(unittest.TestCase):
           self.closed = True
 
       writer = Writer()
+      writer.transport = SimpleNamespace(get_write_buffer_size=lambda: 0)
       sock = ws.WebSocket(reader, writer, "peer", heartbeat_s=0.05)
       await asyncio.wait_for(sock._heartbeat(), 2)
       self.assertTrue(sock.closed and writer.closed)
       self.assertEqual(writer.sent[0][0] & 0x0F, ws.OP_PING)
+    run(go())
+
+
+@dataclass(frozen=True)
+class BigFrame:
+  carStateAgeMs: int | None = None
+  stream: int = 0
+
+  def to_json(self) -> str:
+    return "x" * (256 << 10)
+
+
+class TestSlowReader(unittest.TestCase):
+  def test_a_phone_that_stops_reading_is_dropped_and_frees_its_slot(self):
+    async def go():
+      out = ws.Broadcaster(TOKEN)
+      async with Server(out, max_clients=1) as s:
+        status, _, _, writer = await s.connect()
+        self.assertEqual(status, 101)
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        while s.server.clients or out.count:  # never read: the server's send buffer fills, then its drain stalls
+          self.assertLess(loop.time() - t0, 5, "the stuck client was never dropped")
+          out.offer(BigFrame(), loop.time())
+          await asyncio.sleep(0.01)
+        status, *_, w = await s.connect()  # its slot is free again (max_clients=1)
+        self.assertEqual(status, 101)
+        w.close()
+        writer.close()
+    with mock.patch.object(ws, "WRITE_TIMEOUT_S", 0.3):
+      run(go())
+
+  def test_a_stuck_send_does_not_hold_the_heartbeat(self):
+    async def go():
+      reader = asyncio.StreamReader()
+      aborted = []
+
+      class Writer:
+        transport = SimpleNamespace(abort=lambda: aborted.append(True), get_write_buffer_size=lambda: 1)
+
+        def write(self, data):
+          pass
+
+        async def drain(self):
+          await asyncio.sleep(3600)  # the peer never reads
+
+      sock = ws.WebSocket(reader, Writer(), "peer", heartbeat_s=0.05, write_timeout_s=0.1)
+      with self.assertRaises(ConnectionResetError):
+        await asyncio.wait_for(sock.send_str("frame"), 2)
+      self.assertTrue(sock.closed and aborted)
+      await asyncio.wait_for(sock._heartbeat(), 2)  # returns at once: the lock is free, the socket is closed
     run(go())
 
 

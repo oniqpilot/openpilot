@@ -54,12 +54,23 @@ def read_events(path: Path, body: bool = False) -> tuple[str, list[Any]]:
   return dialect, events
 
 
+def first_segment(path: Path) -> Path | None:
+  """The route's first segment folder (<route>--0) for a segment folder or a log file in one; None when the folder is
+  not named <route>--<n>, is the first segment itself, or is not there."""
+  segment = path if path.is_dir() else path.parent
+  route, sep, n = segment.name.rpartition("--")
+  if not sep or not route or not n.isdigit() or n == "0":
+    return None
+  first = segment.parent / f"{route}--0"
+  return first if first.is_dir() else None
+
+
 def car_params(path: Path, events: list[Any]) -> Any:
   """The segment's carParams, else its route's first segment's (card publishes it rarely): what live reads from Params."""
   for source in (events, None):
     if source is None:
-      first = path.parent / (path.name.rsplit("--", 1)[0] + "--0")
-      if not first.is_dir() or first == path:
+      first = first_segment(path)
+      if first is None:
         return None
       source = read_events(first)[1]
     for event in source:
@@ -99,9 +110,10 @@ def main(argv: list[str] | None = None) -> None:
         frames.append(json.loads(text))
         if sink is not None:
           sink.write(text + "\n")
-      out[path.name] = {"dialect": dialect, **summarise(frames)}
-      s = out[path.name]
-      print(f"{path.name} [{dialect}] frames {s['frames']}  cars {s['carSources']}")
+      key = str(path)  # by full path: two segments' rlog.zst share a name
+      out[key] = {"dialect": dialect, **summarise(frames)}
+      s = out[key]
+      print(f"{key} [{dialect}] frames {s['frames']}  cars {s['carSources']}")
       print(f"  car fields: {sorted(s['car'])}")
   finally:
     if sink is not None:

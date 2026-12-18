@@ -13,7 +13,8 @@ Limits a LAN peer cannot push past: the request head is at most MAX_HEAD bytes a
 a client frame larger than MAX_FRAME closes the connection; unmasked client frames close it (RFC 6455 5.1); at most
 MAX_CLIENTS connections are served at once, the rest get 503; past MAX_CLIENTS + MAX_PENDING open sockets (served or
 still sending their head, so before any token check) a new one is closed unread. A peer that does not answer the heartbeat ping within
-HEARTBEAT_S is closed, as aiohttp's heartbeat=10 did.
+HEARTBEAT_S is closed, as aiohttp's heartbeat=10 did; one whose socket takes no write for WRITE_TIMEOUT_S (it stopped
+reading) is dropped at once, so a stuck send never holds the write lock, the heartbeat or a client slot.
 
 Broadcaster, token_ok and play_live are server.py's (hioniq 08b0e7e2), unchanged in behaviour: each client has a
 one-frame slot that a newer frame replaces, a slow client only falls behind itself.
@@ -43,6 +44,7 @@ MAX_FRAME = 4096  # clients send nothing the bridge reads; pings and close frame
 MAX_CLIENTS = 8
 MAX_PENDING = 8  # sockets past the served ones that may sit in their HEAD_TIMEOUT_S, unauthenticated
 HEARTBEAT_S = 10.0
+WRITE_TIMEOUT_S = 5.0  # a peer that stops reading: its send gives up and the client is dropped (below 2 * HEARTBEAT_S)
 DRAIN_S = 1.0
 STREAMS = 1 << 31  # the app reads the stream as a signed 32-bit int
 
@@ -141,9 +143,10 @@ class WebSocket:
   """One upgraded client. send_str is the only way out; run() reads (and drops) what the client sends."""
 
   def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str,
-               heartbeat_s: float = HEARTBEAT_S) -> None:
+               heartbeat_s: float = HEARTBEAT_S, write_timeout_s: float | None = None) -> None:
     self.reader, self.writer, self.remote = reader, writer, remote
     self.heartbeat_s = heartbeat_s
+    self.write_timeout_s = WRITE_TIMEOUT_S if write_timeout_s is None else write_timeout_s
     self.closed = False
     self._last_pong = time.monotonic()
     self._write_lock = asyncio.Lock()
@@ -152,8 +155,20 @@ class WebSocket:
     if self.closed:
       raise ConnectionResetError("closed")
     async with self._write_lock:
+      if self.closed:
+        raise ConnectionResetError("closed")
       self.writer.write(data)
-      await self.writer.drain()
+      try:
+        await asyncio.wait_for(self.writer.drain(), self.write_timeout_s)
+      except TimeoutError:
+        log.info("client %s stopped reading; dropped", self.remote)
+        self._abort()
+        raise ConnectionResetError("write timed out") from None
+
+  def _abort(self) -> None:
+    """Drop the connection without flushing: the reader in run() sees it end, which frees the client slot."""
+    self.closed = True
+    self.writer.transport.abort()
 
   async def send_str(self, text: str) -> None:
     await self._write(encode_frame(OP_TEXT, text.encode()))
@@ -164,8 +179,11 @@ class WebSocket:
         await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), 1.0)
       except (OSError, ConnectionError, TimeoutError, RuntimeError):
         pass
-    self.closed = True
-    self.writer.close()
+    if self.writer.transport.get_write_buffer_size():
+      self._abort()  # a close would wait for a peer that is not reading
+    else:
+      self.closed = True
+      self.writer.close()
 
   async def _heartbeat(self) -> None:
     while not self.closed:

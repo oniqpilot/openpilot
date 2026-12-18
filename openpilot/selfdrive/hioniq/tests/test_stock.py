@@ -134,6 +134,29 @@ class TestEvents(unittest.TestCase):
       f.to_json()
 
 
+class TestNav(unittest.TestCase):
+  """Stock navInstruction.speedLimit is m/s; the pinned builder guesses units (carrot sent km/h there)."""
+
+  def test_every_stock_limit_reads_as_its_kmh(self):
+    from openpilot.selfdrive.hioniq.hioniq_bridge import nav
+    for kph in range(1, 251):
+      for ms in (kph / 3.6, kph / 3.6 + 0.1, kph / 3.6 - 0.1):
+        want = round(ms * 3.6)
+        if want < 1:
+          continue
+        self.assertEqual(nav.nav_instruction_speed_limit_kph(stock.nav_speed_limit_for_pinned(ms)), want, ms)
+    self.assertIsNone(nav.nav_instruction_speed_limit_kph(stock.nav_speed_limit_for_pinned(0.0)))
+    self.assertIsNone(nav.nav_instruction_speed_limit_kph(stock.nav_speed_limit_for_pinned(math.nan)))
+
+  def test_30_ms_is_108_kmh_in_the_frame(self):
+    from openpilot.selfdrive.hioniq.hioniq_bridge import nav
+    self.assertEqual(nav.nav_instruction_speed_limit_kph(30.0), 30, "the pinned guess this view corrects")
+    events = stock.StockAdapter().adapt([event("navInstruction", T0, speedLimit=30.0, maneuverDistance=120.0)])
+    instr = next(e for e in events if e.which() == "navInstruction").navInstruction
+    self.assertEqual(nav.build_nav(None, instr, None).speedLimit, 108)
+    self.assertEqual(instr.maneuverDistance, 120.0)
+
+
 class TestCarParams(unittest.TestCase):
   def test_reads_stock_car_params_by_fork_names(self):
     from opendbc.car.structs import car

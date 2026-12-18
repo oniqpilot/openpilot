@@ -50,6 +50,7 @@ def replay(paths: list[Path]) -> dict:
   last: BodyReading | None = None
   start_ns = next_ns = None
   for path in paths:
+    segment = path.name if path.is_dir() else path.parent.name  # rlog.zst names no segment; its folder does
     for event in can_events(path):
       t = event.logMonoTime
       if start_ns is None:
@@ -63,7 +64,7 @@ def replay(paths: list[Path]) -> dict:
           seen[name].add(None if value is None else round(value, 3) if isinstance(value, float) else value)
         if state != last:
           diff = {k: v for k, v in asdict(state).items() if last is None or getattr(last, k) != v}
-          changes.append({"t": round((next_ns - start_ns) / 1e9, 2), "segment": path.name, **diff})
+          changes.append({"t": round((next_ns - start_ns) / 1e9, 2), "segment": segment, **diff})
           last = state
         next_ns += period
       decoder.feed(event.can, t)
