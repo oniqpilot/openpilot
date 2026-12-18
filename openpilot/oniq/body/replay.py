@@ -28,13 +28,18 @@ def log_file(path: Path) -> Path:
 
 def can_events(path: Path) -> list:
   """The file's `can` events in time order, up to a truncated tail."""
+  import capnp
   from openpilot.cereal import log as stock_log
   from openpilot.oniq.compat.logs import decompress
   data = decompress(log_file(path).read_bytes())
   events = []
   try:
     for event in stock_log.Event.read_multiple_bytes(data):
-      if event.which() == "can":
+      try:
+        which = event.which()
+      except capnp.KjException:  # a fork-only union member (12.16 driverAssistance): not a `can` event, read on
+        continue
+      if which == "can":
         events.append(event)
   except Exception:  # the tail of a log cut by a power-off
     pass

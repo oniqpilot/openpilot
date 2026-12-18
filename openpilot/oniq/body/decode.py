@@ -10,6 +10,8 @@ Rules kept from 12.16:
     corner-radar frame; panda TX echoes (src >= 128) are never read;
   - a frame older than its timeout says nothing: every field it carries reads unknown (None);
   - only the values seen on the car map to a state; anything else reads unknown.
+Changed from 12.16: the headlamp byte is read bit by bit (12.16 matched three whole values and lost the hand-switched
+low beam 0x01 and the off 0x00), and the AUTO bit is passed on.
 Added here: the brake lamp inputs of the 12.16 carState.brakeLights, and four comfort candidates from one parked session
 (2026-12-18, route 09) whose level meaning is not verified: they are passed on as raw values, never interpreted.
 """
@@ -58,14 +60,21 @@ WATCHED: dict[int, tuple[int, int]] = {
 # through 0x4E / 0x36 / 0x46 while the tailgate travels, with byte 5 already 0x50)
 TAILGATE_CLOSED = 0x3
 TAILGATE_OPEN = 0x5
-HEADLAMP_OFF = 0x40
-HEADLAMP_LOW = 0x41
-HEADLAMP_HIGH = 0x45
-WINDOW_FLAG_MASK = 0x55  # 0x01 driver; 0x04 / 0x10 / 0x40 the other three, unmapped
+# 0x41A byte 5 is a bit field (logs 2026-12-12/13/17/18 show 0x00, 0x01, 0x40, 0x41, 0x45): bit 0 low beam, bit 2 high
+# beam, bit 6 the lamp stalk on AUTO. 0x01 is a low beam switched on by hand (12-17 night), 0x00 the stalk off or on the
+# position lamps (12-13). 12.16 read only 0x40 / 0x41 / 0x45, so those two read unknown there. Any bit outside these
+# three has never been seen: the whole field then reads unknown.
+HEADLAMP_LOW_BIT = 0x01
+HEADLAMP_HIGH_BIT = 0x04
+HEADLAMP_AUTO_BIT = 0x40
+HEADLAMP_KNOWN_BITS = HEADLAMP_LOW_BIT | HEADLAMP_HIGH_BIT | HEADLAMP_AUTO_BIT
+# 0x01 driver (verified); 0x04 / 0x10 / 0x40 FR / RL / RR in the order the 2026-12-12 signal run
+# opened them, not yet checked one window at a time. No other bit was ever set in byte 4.
+WINDOW_FLAG_MASK = 0x55
 SEAT_SLIDE_MAX = 127
 
 FIELDS = ("locked", "doorFrontLeft", "doorFrontRight", "doorRearLeft", "doorRearRight", "tailgate",
-          "headlampLow", "headlampHigh", "windowFlags", "driverSeatSlide", "brakeLamp",
+          "headlampLow", "headlampHigh", "headlampAuto", "windowFlags", "driverSeatSlide", "brakeLamp",
           "driverSeatHeatRaw", "driverSeatVentRaw", "passengerSeatHeatRaw", "steeringWheelHeatRaw")
 
 
@@ -89,6 +98,7 @@ class BodyReading:
   tailgate: bool | None = None
   headlampLow: bool | None = None
   headlampHigh: bool | None = None
+  headlampAuto: bool | None = None
   windowFlags: int | None = None
   driverSeatSlide: float | None = None
   brakeLamp: bool | None = None
@@ -141,9 +151,10 @@ class BodyDecoder:
       out["tailgate"] = True if state == TAILGATE_OPEN else False if state == TAILGATE_CLOSED else None
 
     lamp = self._fresh(HEADLAMP, now_ns)
-    if lamp is not None and lamp[5] in (HEADLAMP_OFF, HEADLAMP_LOW, HEADLAMP_HIGH):  # HEADLAMP_STATE: 40|8
-      out["headlampLow"] = lamp[5] != HEADLAMP_OFF  # the high beam (0x45) keeps the low-beam bit set
-      out["headlampHigh"] = lamp[5] == HEADLAMP_HIGH
+    if lamp is not None and lamp[5] & ~HEADLAMP_KNOWN_BITS == 0:  # HEADLAMP_STATE: 40|8
+      out["headlampLow"] = bool(lamp[5] & HEADLAMP_LOW_BIT)
+      out["headlampHigh"] = bool(lamp[5] & HEADLAMP_HIGH_BIT)
+      out["headlampAuto"] = bool(lamp[5] & HEADLAMP_AUTO_BIT)
 
     windows = self._fresh(WINDOWS, now_ns)
     if windows is not None:

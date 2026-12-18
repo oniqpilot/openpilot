@@ -68,9 +68,17 @@ def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display only
   return started and params.get_bool("OniqNavi")
 
+HIONIQ_BODY_CARS = ("HYUNDAI_IONIQ_9",)  # oniq: the cars oniq/body decodes (opendbc ioniq9_body.IONIQ9_BODY_CARS)
+
 def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: the hioniq app's body state (oniq/body) is opt-in (Params HioniqBody); display only, it reads `can` and sends nothing
-  return started and params.get_bool("HioniqBody")
+  # oniq: the hioniq app's body state (oniq/body); display only, it reads `can` and sends nothing. On by default on the
+  # Ioniq 9 (Params HioniqBodyOff turns it off); any other car, or no carParams yet, only with Params HioniqBody.
+  # HioniqBody is not the Ioniq 9 switch: the manager already stored its default 0 on the car.
+  if not started:
+    return False
+  if getattr(CP, "carFingerprint", "") in HIONIQ_BODY_CARS:
+    return not params.get_bool("HioniqBodyOff")
+  return params.get_bool("HioniqBody")
 
 def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, read-only, LAN on wlan0 with a token.

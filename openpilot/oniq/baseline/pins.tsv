@@ -58,13 +58,16 @@
 #   ty fixes (5da7a7c0); review r1: the display-only camera frames skip the rolling-counter check, an unset set speed stays
 #   the camera's in mph, and a blocked frame's copy may show the last accepted copy's state once, so a MAIN-off race never
 #   drops a warning frame (defddb07). The LFA icon is green only while LFA_ALT is actually sent at level 2.
-#   59 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
+#   Branch oniq/body-state, merged on top (7c3abaf1): the Ioniq 9 body decoder reads the headlamp byte 0x41A b5 bit by bit
+#   (low bit 0, high bit 2, AUTO bit 6), so the hand-switched low beam 0x01 and the off 0x00 seen 2026-12-13/17 no longer
+#   read unknown (81e91d36).
+#   61 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
 # panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	3a8bf55d3c7fa7e14e6878a25f9cac8a0584563b	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
 panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc

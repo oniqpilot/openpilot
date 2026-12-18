@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """bodyd: the Ioniq 9 body state for the hioniq app. Publishes hioniqBody (10 Hz, logged); nothing in control reads it.
 
-Runs only when Params HioniqBody is set (process_config.hioniq_body, default off) and only onroad. It reads the raw
+Runs onroad on the Ioniq 9 unless Params HioniqBodyOff is set, and on any other car only with Params HioniqBody
+(process_config.hioniq_body). It reads the raw
 `can` stream and never sends anything on the bus. Its exit cannot disable openpilot: the manager runs it as an
 OptionalProcess (oniq/lanecenter/process.py). It still keeps itself up: a failed tick publishes nothing for that tick,
 and a failed setup idles instead of exiting, so the manager never restarts it into new msgq reader slots.
@@ -17,7 +18,7 @@ SERVICE = "hioniqBody"
 VERSION = 1
 PUBLISH_HZ = 10
 _FLAGS = ("locked", "doorFrontLeft", "doorFrontRight", "doorRearLeft", "doorRearRight", "tailgate",
-          "headlampLow", "headlampHigh", "brakeLamp")
+          "headlampLow", "headlampHigh", "headlampAuto", "brakeLamp")
 _RAW = ("driverSeatHeatRaw", "driverSeatVentRaw", "passengerSeatHeatRaw", "steeringWheelHeatRaw")
 
 

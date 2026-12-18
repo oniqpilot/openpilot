@@ -77,6 +77,14 @@ class TestCarState(unittest.TestCase):
     status = bridge_frame.body_status(car_state(events))
     self.assertEqual(status, {"locked": False, "headlights": True, "highBeam": True})
 
+  def test_manual_low_beam_reaches_the_bridge(self):
+    # 0x41A b5 0x01 (2026-12-17 night, stalk not on AUTO): 12.16 read it unknown, so the app had no headlights
+    events = stock.StockAdapter().adapt([body_event(T0, headlampLow=True, headlampHigh=False, headlampAuto=False),
+                                         event("carState", T0)])
+    body = car_state(events).bodyState
+    self.assertEqual((body.lowBeam, body.highBeam, body.automaticHeadlights), ("yes", "no", "no"))
+    self.assertEqual(bridge_frame.body_status(car_state(events)), {"headlights": True, "highBeam": False})
+
   def test_other_fields_read_through(self):
     cs = car_state(stock.StockAdapter().adapt([event("carState", T0, vEgo=12.5, leftBlinker=True)]))
     self.assertEqual((cs.vEgo, cs.leftBlinker), (12.5, True))

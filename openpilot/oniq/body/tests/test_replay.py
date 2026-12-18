@@ -61,6 +61,22 @@ class TestTwoSegments(unittest.TestCase):
     self.assertEqual(self.out["ticks"], 59)  # 10 Hz from T0 up to the last frame (5.9 s)
 
 
+class TestForkLog(unittest.TestCase):
+  def test_a_fork_only_event_does_not_end_the_read(self):
+    # 12.16 logs carry customReservedRawData1, whose which() raises under the stock schema (59 times in 12-12
+    # 0000000c--41cf34b87c--38, from its 1235th event on); the `can` events after it must still be read
+    from openpilot.oniq.compat.logs import FORK, schema
+    from openpilot.oniq.body.replay import can_events
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    path = write_segment(root, 0, [(T0 + i * TICK, DOORS, LOCKED_411) for i in range(10)])
+    events = zstandard.ZstdDecompressor().decompress(path.read_bytes(), max_output_size=1 << 20)
+    fork = schema(FORK).Event.new_message(logMonoTime=T0 - 1)
+    fork.customReservedRawData1 = b"\x01\x02"
+    path.write_bytes(zstandard.ZstdCompressor().compress(fork.to_bytes() + events))
+    self.assertEqual(len(can_events(path)), 10)
+    self.assertTrue(replay([path])["values"]["locked"][-1])
+
+
 class TestLabel(unittest.TestCase):
   def test_every_input_is_told_apart(self):
     root = Path(self.enterContext(tempfile.TemporaryDirectory()))

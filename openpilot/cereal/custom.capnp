@@ -172,10 +172,10 @@ struct HioniqBody @0xf98d843bfd7004a3 {
   doorRearLeft @6 :Tri;
   doorRearRight @7 :Tri;
   tailgate @8 :Tri;               # 0x3A6, open
-  headlampLow @9 :Tri;            # 0x41A, on (also on with the high beam)
-  headlampHigh @10 :Tri;
+  headlampLow @9 :Tri;            # 0x41A b5 bit 0, on
+  headlampHigh @10 :Tri;          # 0x41A b5 bit 2, on
   windowFlagsKnown @11 :Bool;     # windowFlags below is decoded from a fresh frame
-  windowFlags @12 :UInt8;         # 0x442: one bit per window not fully closed; 0x01 is the driver's, the others unmapped
+  windowFlags @12 :UInt8;         # 0x442: one bit per window not fully closed; 0x01 driver, 0x04 / 0x10 / 0x40 FR / RL / RR (provisional)
   driverSeatSlide @13 :Float32 = -1;  # 0x388: driver seat fore/aft, 0 rearmost .. 1 foremost; -1 unknown
   brakeLamp @14 :Tri;             # 0x175 TCS BrakeLight == 1 or 0x412 STOP_LAMP (the 12.16 brakeLights lamp inputs)
   # Candidates from one parked session (2026-12-18, route 09): the 2-bit field moved with the button, the level meaning
@@ -184,6 +184,7 @@ struct HioniqBody @0xf98d843bfd7004a3 {
   driverSeatVentRaw @16 :Int8 = -1;     # 0x429 b5 bits 2-3
   passengerSeatHeatRaw @17 :Int8 = -1;  # 0x429 b3 bits 2-3
   steeringWheelHeatRaw @18 :Int8 = -1;  # 0x3F0 b3 bits 4-5 (32-byte frame, 1 Hz); weak: it also moved in a drive with no press
+  headlampAuto @19 :Tri;          # 0x41A b5 bit 6: the lamp stalk on AUTO
 
   enum Tri {
     unknown @0;

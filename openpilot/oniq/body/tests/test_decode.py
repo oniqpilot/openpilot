@@ -2,7 +2,9 @@
 
 Frames marked "rlog" are bus-0 payloads copied from the 12.16 decoder's tests (release b5f3039c,
 opendbc_repo/opendbc/car/hyundai/tests/test_body_state.py: route 0000000d--82604e0041, 2026-12-12, parked, the user
-working locks, doors, tailgate and lamps); "synthesized" ones are a recorded frame with only the named byte changed.
+working locks, doors, tailgate and lamps); "log" ones are bus-0 frames from the mgroot logs named beside them
+(scanned in .work/artifacts/hioniq-window-lamps/logscan); "synthesized" ones are a recorded frame with only the named
+byte changed.
 The comfort candidates are synthesized from the route 09 bit changes (2026-12-18, .work/artifacts/body-experiment-1218).
 """
 import unittest
@@ -19,18 +21,27 @@ UNLOCKED_411 = "6d82505000200000"        # rlog seg 2 t=232.48
 DRIVER_DOOR_411 = "68a2505100200000"     # rlog seg 13 t=858.05: b3 0x51
 REAR_LEFT_DOOR_411 = "6092505000201000"  # rlog seg 17 t=1098.81: b6 0x10
 REAR_RIGHT_DOOR_411 = "7082505000200001"  # rlog seg 11 t=728.39: b7 0x01
-PASSENGER_DOOR_411 = "6d82505004200000"  # synthesized: UNLOCKED_411 with b4.2 set
+PASSENGER_DOOR_411 = "8202505004200000"  # log 2026-12-17 00000000--a9f709fbab--1 t=109.46: b4.2
 TAILGATE_CLOSED = "725142000e300006"     # rlog seg 20 t=1289.97
 TAILGATE_OPENED = "e50141010e500006"     # rlog seg 19 t=1218.49
 TAILGATE_MOVING = "3f7140014e500006"     # rlog seg 19 t=1218.88
 TAILGATE_LOW_NIBBLE = "54a142000e310006"  # rlog seg 2 t=226.46: b5 0x31 around a lock, still closed
 TAILGATE_ODD = "725142000e700006"        # synthesized: upper nibble 7, never seen
-LAMP_OFF = "c0a0120010400000"            # rlog seg 10 t=652.95
-LAMP_LOW = "c330120050410000"            # rlog seg 2 t=226.76
-LAMP_HIGH = "c330120050450000"           # synthesized: b5 0x45 (user-verified value)
+LAMP_OFF = "c0a0120010400000"            # rlog seg 10 t=652.95: AUTO, off
+LAMP_LOW = "c330120050410000"            # rlog seg 2 t=226.76: AUTO, low beam
+LAMP_HIGH = "9f90120010450000"           # log 2026-12-12 0000000c--41cf34b87c--38 t=2334.80: AUTO, high beam
+LAMP_MANUAL_LOW = "a330120050010000"     # log 2026-12-17 00000003--1e855c59bf--10 t=601.02: night, low beam, stalk not on AUTO
+LAMP_STALK_OFF = "9520120050000000"      # log 2026-12-13 00000011--503cfbbecf--1 t=76.79: stalk not on AUTO, lamps off
+LAMP_POSITION = "5690120050001000"       # log 2026-12-17 00000004--f538553177--0 t=48.00: b6 0x10 (position lamps?), b5 0x00
+LAMP_B6_04 = "4fb0120050410400"          # log 2026-12-17 00000002--a6c937b61a--0 t=58.24: b6 0x04 beside AUTO + low (not high)
 LAMP_ODD = "c330120050420000"            # synthesized: b5 0x42, never seen
+LAMP_ODD_HIGH_BIT = "c330120050c10000"   # synthesized: b5 0xC1, bit 7 never seen
 WINDOWS_CLOSED = "3170000100303000"      # live frame 2026-12-12
-WINDOW_DRIVER_OPEN = "3170000101303000"  # synthesized: b4 0x01
+WINDOW_DRIVER_OPEN = "0580000101303000"  # log 2026-12-12 0000000c--41cf34b87c--10 t=601.24: b4 0x01
+WINDOW_04 = "d680000104303000"           # log 2026-12-12 0000000c--41cf34b87c--32 t=1949.03: b4 0x04
+WINDOW_10 = "6bb0000110303000"           # log 2026-12-12 0000000c--41cf34b87c--36 t=2206.06: b4 0x10
+WINDOW_40 = "c220000140303000"           # log 2026-12-12 0000000c--41cf34b87c--40 t=2418.69: b4 0x40
+WINDOWS_45 = "df80000145303000"          # log 2026-12-13 00000011--503cfbbecf--16 t=976.87: three at once
 WINDOWS_ALL_BITS = "31700001ff303000"    # synthesized: b4 0xFF, only the four window bits are kept
 SEAT_REAR = "1d01313230010000"           # rlog seg 10 t=652.88: b7 0x00
 SEAT_MID = "1a01313230010020"            # rlog seg 3 t=279.76: b7 0x20
@@ -81,16 +92,22 @@ class TestBodyDecoder(unittest.TestCase):
     self.assertFalse(decode((TAILGATE, TAILGATE_LOW_NIBBLE)).tailgate)
     self.assertIsNone(decode((TAILGATE, TAILGATE_ODD)).tailgate)
 
-  def test_lamps(self):
-    for payload, want in ((LAMP_OFF, (False, False)), (LAMP_LOW, (True, False)), (LAMP_HIGH, (True, True)),
-                          (LAMP_ODD, (None, None))):
-      state = decode((HEADLAMP, payload))
-      self.assertEqual((state.headlampLow, state.headlampHigh), want, payload)
+  def test_lamps_are_bits(self):
+    # (low, high, AUTO); 12.16 read LAMP_MANUAL_LOW, LAMP_STALK_OFF and LAMP_POSITION as unknown
+    for payload, want in ((LAMP_OFF, (False, False, True)), (LAMP_LOW, (True, False, True)),
+                          (LAMP_HIGH, (True, True, True)), (LAMP_MANUAL_LOW, (True, False, False)),
+                          (LAMP_STALK_OFF, (False, False, False)), (LAMP_POSITION, (False, False, False)),
+                          (LAMP_B6_04, (True, False, True)),
+                          (LAMP_ODD, (None, None, None)), (LAMP_ODD_HIGH_BIT, (None, None, None))):
+      with self.subTest(payload):
+        state = decode((HEADLAMP, payload))
+        self.assertEqual((state.headlampLow, state.headlampHigh, state.headlampAuto), want)
 
   def test_windows_keep_four_bits(self):
-    self.assertEqual(decode((WINDOWS, WINDOWS_CLOSED)).windowFlags, 0)
-    self.assertEqual(decode((WINDOWS, WINDOW_DRIVER_OPEN)).windowFlags, 0x01)
-    self.assertEqual(decode((WINDOWS, WINDOWS_ALL_BITS)).windowFlags, 0x55)
+    for payload, want in ((WINDOWS_CLOSED, 0), (WINDOW_DRIVER_OPEN, 0x01), (WINDOW_04, 0x04), (WINDOW_10, 0x10),
+                          (WINDOW_40, 0x40), (WINDOWS_45, 0x45), (WINDOWS_ALL_BITS, 0x55)):
+      with self.subTest(payload):
+        self.assertEqual(decode((WINDOWS, payload)).windowFlags, want)
 
   def test_seat(self):
     self.assertEqual(decode((SEAT, SEAT_REAR)).driverSeatSlide, 0.0)
