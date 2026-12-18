@@ -448,5 +448,34 @@ class TestCard(OpenpilotTestCase):
       self.assertEqual(not masked, CS.leftBlinker, mode)
 
 
+class TestWire(OpenpilotTestCase):
+  """blinkerd -> oniqBlinker -> card's own SubMaster, over real msgq sockets (every other test uses fakes)"""
+
+  def test_a_published_want_reaches_the_owner(self):
+    import time
+    from openpilot.cereal import messaging
+    from openpilot.oniq.blinker import blinkerd
+    from openpilot.oniq.blinker.tests import test_triggers as tt
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    seen = []
+    step = bp.owner.step
+    bp.owner.step = lambda i: seen.append(i.wants) or step(i)
+
+    def observe():
+      t = time.monotonic_ns()
+      bp.observe(TestObserve().cs(), can_list([]), TestObserve.SM(panda(), t=t))
+
+    observe()  # card subscribes before blinkerd publishes
+    d = blinkerd.Daemon(tt.FakeSM(tt.model("laneChangeStarting", "right")), messaging.PubMaster(["oniqBlinker"]),
+                        tt.FakeParams({"OniqBlinkerLaneChange"}))
+    for _ in range(50):
+      d.tick()
+      time.sleep(0.01)
+      observe()
+      if seen[-1]:
+        break
+    self.assertEqual((WANT_RIGHT,), seen[-1])
+
+
 if __name__ == "__main__":
   unittest.main()
