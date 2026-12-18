@@ -123,7 +123,7 @@ struct OniqNavi @0x80ae746ee2596b11 {
 
   struct Spot {
     valid @0 :Bool;
-    distance @1 :Float32;     # m ahead; down to -30 m once the car is past it
+    distance @1 :Float32;     # m ahead, > 0
     kph @2 :UInt8;            # the posted speed for a camera (school zone 30); 0 for a bump
     kind @3 :UInt8;           # 0x4BE kind: camera 0-2, bump 6, school zone 9
     onPath @4 :Bool;          # announced on the path guidance says the car is on

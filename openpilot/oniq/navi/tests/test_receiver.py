@@ -104,7 +104,7 @@ class TestSigns(unittest.TestCase):
 
 
 class TestSpots(unittest.TestCase):
-  def test_camera_counts_down_and_drops_30_m_past(self):
+  def test_camera_counts_down_and_drops_once_passed(self):
     c = Clock()
     guided(c)
     c.tick((profile(camera_value(50), 500, PATH),) + LIVE, 20.0)
@@ -112,10 +112,10 @@ class TestSpots(unittest.TestCase):
     self.assertIsNotNone(out.camera)
     self.assertEqual((out.camera.kph, out.camera.kind, out.camera.on_path), (50, 1, True))
     self.assertAlmostEqual(out.camera.distance, 500 - 20.0 * 1.01, delta=0.5)
-    out = c.run(25.0, 0.2, LIVE, 20.0)  # 500 m ahead, 20 m/s: 0 m at 25 s
-    self.assertTrue(-30.0 <= out.camera.distance <= 0.5)
-    out = c.run(2.0, 0.2, LIVE, 20.0)
-    self.assertIsNone(out.camera)
+    out = c.run(23.5, 0.2, LIVE, 20.0)  # 500 m ahead at 20 m/s: about 10 m left
+    self.assertAlmostEqual(out.camera.distance, 500 - 20.0 * 24.51, delta=0.5)
+    self.assertIsNone(c.run(1.0, 0.2, LIVE, 20.0).camera)
+    self.assertEqual(sum(e["type"] == "camera" for e in c.out.events), 1)  # still listed for de-duplication
 
   def test_repeated_announcement_is_one_camera(self):
     c = Clock()

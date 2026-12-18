@@ -5,7 +5,9 @@ It is the 12.16 carstate navi path (oniqpilot b5f3039cd opendbc_repo/opendbc/car
   - the parsers are stock CANParsers over oniq_navi.dbc (the 12.16 message definitions), one per bus, so nothing is
     added to the car's own parsers and canValid cannot change;
   - the turn is navi_turn.py unchanged (Carrot 34c677ef6, byte-identical in 12.16 and Carrot a8506841a);
-  - the odometer is 12.16's totalDistance: vEgo * DT_CTRL per carState frame, added after the navi update (:2820, :2435).
+  - the odometer is 12.16's totalDistance, vEgo integrated after the navi update (:2820, :2435). 12.16 added
+    vEgo * DT_CTRL inside card, which saw every frame; navid's SubMaster conflates carState, so it passes the time
+    since the carState it last saw (MAX_DT_S at most) instead.
 Left out on purpose: everything that turned these into control (speed-camera policy, VehicleNaviCanControl route
 gating, the section and school-zone latches, curve target speeds), and the other cars' frame families.
 
@@ -34,6 +36,7 @@ STATUS_MESSAGES = ("CANFD_NAVI_STATUS_380",)
 # addresses navid hands to the parsers; every other frame is dropped before parsing
 ADDRESSES = {BUS_PT: (0x4A3, 0x4B4, 0x4B9, 0x4BF, 0x4BE, 0x4BA, 0x1FA), BUS_STATUS: (0x380,)}
 SIGN_TIMEOUT_NS = 1_000_000_000  # 0x1FA runs at 10 Hz and 0x380 at 20 Hz: ten periods or more
+MAX_DT_S = 1.0  # a longer gap between carState frames is not integrated: the speed over it is unknown
 
 
 @dataclass
@@ -114,10 +117,11 @@ class NaviReceiver:
     self.cp.update(strings)
     self.cp_status.update(strings)
 
-  def step(self, v_ego: float) -> NaviOutput:
-    """After feed(): the 12.16 navi update (:2814), then the odometer (:2820 update_speed_limit, :2435)."""
+  def step(self, v_ego: float, dt: float = DT_CTRL) -> NaviOutput:
+    """After feed(): the 12.16 navi update (:2814), then the odometer (:2820 update_speed_limit, :2435) over dt s."""
     out = self._update()
-    self.total_distance += v_ego * DT_CTRL
+    if 0.0 < dt <= MAX_DT_S:
+      self.total_distance += v_ego * dt
     return out
 
   # ---------------------------------------------------------------- 12.16 pieces
@@ -214,7 +218,9 @@ class NaviReceiver:
   # ---------------------------------------------------------------- output
 
   def _spot(self, event_type: str) -> Spot | None:
-    event = next((e for e in self.events if e["type"] == event_type), None)  # sorted by target
+    """The nearest event of this type still ahead (12.16 :2357 `upcoming`; passed ones stay listed 30 m for
+    de-duplication only)."""
+    event = next((e for e in self.events if e["type"] == event_type and e["target"] > self.total_distance), None)
     if event is None:
       return None
     on_path = self.curve_route_state == 1 and event["path_index"] == self.curve_path_index

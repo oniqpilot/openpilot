@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi.messages import SERVICE, fill
 from openpilot.oniq.navi.receiver import ADDRESSES, NaviOutput, NaviReceiver
 
-PUBLISH_EVERY = 10  # carState frames (100 Hz) per message
+PUBLISH_PERIOD_NS = 95_000_000  # 10 Hz on carState time; the 5 ms slack keeps a 100 Hz stream at every 10th frame
 WANTED = {(address, bus) for bus, addresses in ADDRESSES.items() for address in addresses}
 
 
@@ -34,15 +34,20 @@ class Daemon:
   def __init__(self, sm, can_sock, pm):
     self.sm, self.can_sock, self.pm = sm, can_sock, pm
     self.receiver = NaviReceiver()
-    self.frames = 0
     self.errors = 0
+    self.last_t: int | None = None  # logMonoTime of the carState last stepped
+    self.last_publish: int | None = None
 
   def tick(self) -> None:
-    """One carState frame. Never raises an Exception."""
+    """The newest carState frame. SubMaster conflates, so frames can be skipped: the odometer integrates vEgo over the
+    carState time since the last one stepped. Never raises an Exception."""
     error = ""
+    t = self.sm.logMonoTime["carState"]
     try:
+      dt = (t - self.last_t) * 1e-9 if self.last_t is not None else 0.0
+      self.last_t = t
       self.receiver.feed(can_strings(messaging.drain_sock(self.can_sock)))
-      out = self.receiver.step(self.sm["carState"].vEgo)
+      out = self.receiver.step(self.sm["carState"].vEgo, dt)
     except Exception as e:
       self.errors += 1
       if self.errors <= 10 or self.errors % 1000 == 0:
@@ -50,14 +55,15 @@ class Daemon:
       error = "".join(traceback.format_exception_only(type(e), e)).strip()[:200]
       self.receiver = NaviReceiver()
       out = NaviOutput()
-    self.frames += 1
-    if error or self.frames % PUBLISH_EVERY == 0:
-      try:
-        msg = messaging.new_message(SERVICE, valid=error == "")
-        fill(getattr(msg, SERVICE), out, time.monotonic_ns(), error)
-        self.pm.send(SERVICE, msg)
-      except Exception:
-        cloudlog.exception("navid: publish failed")
+    if not (error or self.last_publish is None or t - self.last_publish >= PUBLISH_PERIOD_NS):
+      return
+    self.last_publish = t
+    try:
+      msg = messaging.new_message(SERVICE, valid=error == "")
+      fill(getattr(msg, SERVICE), out, time.monotonic_ns(), error)
+      self.pm.send(SERVICE, msg)
+    except Exception:
+      cloudlog.exception("navid: publish failed")
 
   def run(self) -> None:
     while True:

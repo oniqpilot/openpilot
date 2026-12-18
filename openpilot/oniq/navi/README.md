@@ -20,23 +20,38 @@ nothing in control reads it. Off unless `Params OniqNavi` is set; then it starts
 
 ## Checked on recorded drives (2026-12-18)
 
-- **Turn = the 12.16 car's own output.** Fork drives 12/13 route 13 and 12/12 route 0f were replayed from segment 0
-  and compared per carState frame with what that build logged (`carState.vehicleNaviTurnInfo/Distance`):
-  194,803 frames with a turn on both sides, same side every time, distance error max 0.02 m; 1 frame where only the
-  car had one; 0 side mismatches. The episodes match the factory-navi report's table (route 13: L 22 m, phantom L
-  137 m → −7 m, R 19 m, L from 526 m, L from 1,979 m, L 123 m). The oracle reads fork field names, so it lives outside
-  this repo: `openpilot-lab/.work/artifacts/oniq-navi/oracle.py`.
+Scripts outside this repo (they read fork field names, which the name guard forbids here):
+`openpilot-lab/.work/artifacts/oniq-navi/oracle.py` (per-frame comparison with what the fork build logged) and
+`live_msgq.py` (navid on real msgq). Results in the same folder (`oracle-r3-*.json`).
+
+- **Turn = the fork car's own output.** Fork drives 12/13 route 13 and 12/12 route 0f (builds with the 12-12 port
+  `e98216c3f`, the same navi_turn.py as 12.16), replayed from segment 0:
+  - odometer stepped 10 ms per carState frame, as card did: 194,803 frames with a turn on both sides, same side every
+    time, distance error max 0.02 m, 1 frame where only the car had one;
+  - odometer on carState time, as navid runs live: p50 0.39 / 0.20 m, p99.9 1.2 / 0.6 m; 28 frames over 5 m, 14
+    frames with the other side and 18 with only one side having a turn, all at episode edges (about 0.3 s in total).
+  The episodes match the factory-navi report's table (route 13: L 22 m, phantom L 137 m -> -7 m, R 19 m, L from 526 m,
+  L from 1,979 m, L 123 m).
 - **Stock v1.0 drive 12/17 `00000003`** (no destination set): 0 turns; 0x1FA and 0x380 limits equal in 379/379 s;
   0x4A3 limit 250 s, always MapSource 2.
-- **Live msgq**: navid as a subprocess fed 12/13 route 13 segment 42 in real time published the same turn cues.
-- **Not verified against ground truth**: camera, bump, school zone and curve. They decode on the guided drives (e.g.
-  50 km/h cameras with onPath, bumps, one school zone), but the 12.16 log gives no clean reference (its
-  `speedBumpDistance` and `speedLimit` went through speed-camera policy) and nobody has compared them with the
-  cluster. 0x4A3's MapSource 2 meaning and why limits are absent 60-70 % of the time are still open.
+- **Live msgq**: navid fed 50 s of route 13 segment 42 in real time published at 9.9 Hz; its odometer was within 0.15 %
+  of the offline replay and all 343 turn messages within 2 m of it (median 0.04 m).
+- **Camera** against the fork's `speedLimitDistance` (when > 1 m): within 2 m in 52,485 / 77,927 frames (route 13) and
+  184,123 / 213,820 (0f), median 0.6 / 0.3 m. The rest is 12.16's camera choice (the camera matching the 0x4A3 warning
+  speed, or a virtual distance, `carstate.py:2420-2464`); this publishes the nearest camera ahead of any speed.
+- **Bump** against `speedBumpDistance`: 38 / 38 frames within 2 m on route 13, 68 / 187 on 0f. The 0f misses are two
+  episodes where this shows a nearer bump (17 m, 982 m) that the fork log did not; not caused by reading every sample
+  (newest-only gives the same 68). Cause unconfirmed.
+- **Not checked at all**: school zone and curve (no fork reference; 12.16's curve state expired 2 s after each 0x4B9),
+  and any of it against what the cluster showed. 0x4A3's MapSource 2 meaning and why limits are absent 60-70 % of the
+  time are still open (factory-navi report section 4 has the guided-drive plan).
+- The fork's `carState.speedLimit` is not comparable: 12.16 overwrote it with the camera speed ahead.
 
 ## What 12.16 did that this does not
 
 Speed-camera policy, `VehicleNaviCanControl` route gating, section and school-zone latches, curve target speeds,
 the 0x2A3 TBT decoder (never on this car's buses), and other cars' frame families (wrapped 0x09x, 0x4B5/0x4B8/0x4DE).
 Differences on purpose: 0x4B9 all-FF padding is skipped and the route state lives 600 s (both from current Carrot);
-every 0x4B9/0x4BA/0x4BE sample in a frame is used, not only the newest; school zones are kept as events.
+every 0x4B9/0x4BA/0x4BE sample in a frame is used, not only the newest; school zones are kept as events;
+the odometer integrates vEgo over carState time (SubMaster conflates, so navid can skip frames), not 10 ms per frame;
+spots are the nearest still ahead (12.16 `upcoming`).

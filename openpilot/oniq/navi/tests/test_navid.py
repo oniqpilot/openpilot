@@ -15,7 +15,7 @@ PATH = 8
 
 class FakeSM:
   def __init__(self):
-    self.data, self.updated = {}, defaultdict(bool)
+    self.data, self.updated, self.logMonoTime = {}, defaultdict(bool), defaultdict(int)
 
   def __getitem__(self, k):
     return self.data[k]
@@ -68,10 +68,15 @@ class TestDaemon(OpenpilotTestCase):
     cs = messaging.new_message("carState").carState
     cs.vEgo = 10.0
     sm.data["carState"] = cs
-    return navid.Daemon(sm, None, pm), pm
+    return navid.Daemon(sm, None, pm), sm, pm
+
+  def tick(self, d, sm, t, frames=()):
+    sm.logMonoTime["carState"] = t + 5_000_000  # card publishes carState a few ms after the CAN it read
+    with mock.patch.object(navid.messaging, "drain_sock", return_value=[can_event(t, list(frames))]):
+      d.tick()
 
   def test_publishes_every_tenth_frame_with_the_turn(self):
-    d, pm = self.make()
+    d, sm, pm = self.make()
     t = 100_000_000_000
     for i in range(300):
       frames = [hda(), position()] if i % 20 == 0 else []
@@ -79,30 +84,46 @@ class TestDaemon(OpenpilotTestCase):
         frames.append(segment(1, PATH))
       if i == 20:
         frames += [stub(PATH, 300, 90.0), profile(camera_value(50), 600, PATH)]
-      with mock.patch.object(navid.messaging, "drain_sock", return_value=[can_event(t, frames)]):
-        d.tick()
+      self.tick(d, sm, t, frames)
       t += 10_000_000
     assert len(pm.sent) == 30 and all(m.which() == SERVICE and m.valid for m in pm.sent)
     last = pm.sent[-1].oniqNavi
     assert last.version == 1 and last.enabled and last.error == ""
     assert last.nextTurn.valid and last.nextTurn.direction == "right"
-    assert 300 - 10.0 * 2.8 - 1 < last.nextTurn.distance < 300 - 10.0 * 2.8 + 1
+    # the stub arrived at frame 20 (odometer 1.9 m), published at frame 290 (odometer 28.9 m)
+    assert abs(last.nextTurn.distance - (300 + 1.9 - 28.9)) < 0.01
     assert last.camera.valid and last.camera.kph == 50 and last.camera.onPath
     assert last.guidance.valid and last.guidance.state == 1 and last.guidance.pathIndex == PATH
     assert last.hda.valid and last.hda.limitKph == 50
     assert not last.clusterSign.valid and not last.statusSign.valid and not last.bump.valid and not last.curve.valid
-    assert abs(last.odometer - 10.0 * 0.01 * 299) < 1e-3  # the frame is decoded before its own vEgo step (12.16 order)
+    # published at frame 290, decoded before its own vEgo step (12.16 order): 289 steps of 10 ms
+    assert abs(last.odometer - 10.0 * 0.01 * 289) < 1e-3
+
+  def test_skipped_frames_still_count_as_distance(self):
+    # SubMaster conflates carState: navid may see only every fifth frame, the distance must not shrink
+    d, sm, pm = self.make()
+    t = 100_000_000_000
+    for i in range(101):
+      self.tick(d, sm, t, [hda(), position()] if i % 4 == 0 else [])
+      t += 50_000_000
+    assert abs(d.receiver.total_distance - 10.0 * 0.05 * 100) < 1e-6
+    assert len(pm.sent) == 51  # every 100 ms of carState time
+
+  def test_a_long_gap_is_not_integrated(self):
+    d, sm, _ = self.make()
+    self.tick(d, sm, 100_000_000_000)
+    self.tick(d, sm, 105_000_000_000)  # 5 s without carState: the speed over it is unknown
+    assert d.receiver.total_distance == 0.0
 
   def test_a_failing_frame_publishes_the_error_and_starts_clean(self):
-    d, pm = self.make()
+    d, sm, pm = self.make()
     with mock.patch.object(navid.messaging, "drain_sock", side_effect=RuntimeError("boom")):
       d.tick()
     assert d.errors == 1 and len(pm.sent) == 1
     m = pm.sent[0]
     assert not m.valid and "boom" in m.oniqNavi.error and not m.oniqNavi.nextTurn.valid
-    with mock.patch.object(navid.messaging, "drain_sock", return_value=[]):
-      for _ in range(10):
-        d.tick()
+    for i in range(1, 12):
+      self.tick(d, sm, i * 10_000_000)
     assert pm.sent[-1].valid and pm.sent[-1].oniqNavi.error == ""
 
   def test_only_wanted_frames_reach_the_parsers(self):

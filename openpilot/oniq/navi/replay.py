@@ -36,6 +36,7 @@ def segments(arg: str) -> list[str]:
 def run(paths: list[str], receiver: NaviReceiver | None = None) -> Iterator[tuple[int, float, NaviOutput]]:
   """(carState logMonoTime ns, vEgo, output) per carState frame. A segment that cannot be read is skipped."""
   receiver = receiver or NaviReceiver()
+  last_t = None
   for path in paths:
     try:
       events = read_log(path).events
@@ -51,7 +52,9 @@ def run(paths: list[str], receiver: NaviReceiver | None = None) -> Iterator[tupl
         receiver.feed(can_strings(pending))
         pending = []
         v_ego = ev.carState.vEgo
-        yield ev.logMonoTime, v_ego, receiver.step(v_ego)
+        dt = (ev.logMonoTime - last_t) * 1e-9 if last_t is not None else 0.0  # as navid: carState time
+        last_t = ev.logMonoTime
+        yield ev.logMonoTime, v_ego, receiver.step(v_ego, dt)
 
 
 def timeline(rows: Iterator[tuple[int, float, NaviOutput]]) -> dict:
