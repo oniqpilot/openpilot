@@ -67,6 +67,14 @@ def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display only
   return started and params.get_bool("OniqNavi")
 
+def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only with OniqBlinkerPiggyback 2 (default 0); it only
+  # publishes requests, card's owner decides the lamp
+  try:
+    return started and int(params.get("OniqBlinkerPiggyback", return_default=True) or 0) == 2
+  except (TypeError, ValueError):
+    return False
+
 def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the hioniq app's body state (oniq/body) is opt-in (Params HioniqBody); display only, it reads `can` and sends nothing
   return started and params.get_bool("HioniqBody")
@@ -136,6 +144,7 @@ procs = [
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, display only, never required
+  OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),

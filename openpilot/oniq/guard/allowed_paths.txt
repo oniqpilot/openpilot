@@ -53,3 +53,9 @@ openpilot/system/ui/spinner.py   # boot light: runs the ONIQPILOT spinner in oni
 openpilot/common/spinner.py   # boot light: finish() plays the spinner's finale on a successful build, restarts a dead spinner
 openpilot/system/manager/build.py   # boot light: calls spinner.finish() after a successful build
 openpilot/selfdrive/ui/ui.py   # boot light: starts the splash after the window opens and plays it when Home is built (oniq/boot/splash.py)
+openpilot/selfdrive/car/card.py   # blinker while driving (D3 2026-12-18): one more call into oniq/blinker per CAN batch (observe: drive mode 2 only; the owner reads the lever and masks our own lamp in CarState before it is published)
+openpilot/cereal/custom.capnp   # blinker while driving: CustomReserved8 renamed OniqBlinker (id kept), the trigger requests blinkerd publishes
+openpilot/cereal/log.capnp   # blinker while driving: Event customReserved8 @115 -> oniqBlinker
+openpilot/cereal/services.py   # blinker while driving: register oniqBlinker (20 Hz, logged; qlog 1 Hz)
+openpilot/common/params_keys.h   # blinker while driving: the trigger toggles OniqBlinkerLaneChange, OniqBlinkerTurn, OniqBlinkerAvoid, OniqBlinkerNavi (default off)
+openpilot/system/manager/process_config.py   # blinker while driving: blinkerd (oniq/blinker), only onroad and only with OniqBlinkerPiggyback 2; an OptionalProcess; publishes requests, sends nothing on CAN
