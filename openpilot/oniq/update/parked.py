@@ -152,7 +152,13 @@ def accept_apply(params: Params, allowed: Callable[[], bool], finalized: str, ch
         or (current["branch"], current["commit"]) != (branch, commit) or not allowed()):
       consume_approval(finalized, branch, commit)
       return False
-    params.put_bool("DoReboot", True, block=True)
+    try:
+      params.put_bool("DoReboot", True, block=True)
+    except Exception:
+      # No reboot request: no approval left behind for the launcher to find on a later, unrelated boot.
+      cloudlog.exception("oniq update: cannot request the reboot, withdrawing the approval")
+      consume_approval(finalized, branch, commit)
+      return False
     return True
   finally:
     # The UI shows progress from the request until it is rejected or DoReboot appears.

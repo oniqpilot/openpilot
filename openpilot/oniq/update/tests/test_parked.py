@@ -188,3 +188,24 @@ def unrecognized(params):
 ])
 def test_an_unrecognized_car_fails_closed_without_a_fresh_standstill(unrecognized, sample, allowed):
   assert parked.update_allowed(FakeSM(**sample), unrecognized) is allowed
+
+
+def test_a_failed_reboot_request_withdraws_the_approval(params, staged):
+  """The approval is written before DoReboot; if DoReboot cannot be written, the launcher must not find the approval on
+  some later, unrelated boot."""
+  finalized, record = staged
+  request(params, record)
+
+  class NoReboot:
+    def get(self, key):
+      return params.get(key)
+
+    def remove(self, key):
+      params.remove(key)
+
+    def put_bool(self, key, value, block=False):
+      raise OSError("read-only params")
+
+  assert not accept_apply(NoReboot(), lambda: True, finalized, lambda: record)
+  assert not (parked.Path(finalized) / APPROVAL).exists()
+  assert params.get(APPLY_KEY) is None
