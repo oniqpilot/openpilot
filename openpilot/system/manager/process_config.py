@@ -63,6 +63,10 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
   # oniq: the lane-centre shadow estimator is opt-in (Params LaneCenterShadow); it only logs
   return started and params.get_bool("LaneCenterShadow")
 
+def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display only
+  return started and params.get_bool("OniqNavi")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -112,6 +116,7 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
+  OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
