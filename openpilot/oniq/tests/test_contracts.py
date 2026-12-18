@@ -128,7 +128,10 @@ FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeS
                    "IonpilotParkedUpdate", "IonpilotTargetBranch", "IonpilotUpdateApplyRequest")
 # Fork keys a slice kept on purpose (added to params_keys.h with an allowed_paths.txt line). Same name and type as the
 # fork; LaneChangeNeedTorque's default is 1 here (fork: 0), PM decision 2026-12-17.
-KEPT_FORK_PARAM_KEYS = ("LaneChangeNeedTorque",)  # lever-only lane change, oniq/lanechange
+KEPT_FORK_PARAM_KEYS = ("LaneChangeNeedTorque",  # lever-only lane change, oniq/lanechange
+                        # hioniq app bridge, selfdrive/hioniq (HioniqFrameLog defaults to 0 here, fork: 1)
+                        "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus", "HioniqBridgeToken",
+                        "HioniqBridgeTripped", "HioniqFrameLog")
 
 
 class TestSlice69Params(unittest.TestCase):
@@ -146,7 +149,7 @@ class TestSlice69Params(unittest.TestCase):
     # what the slices choose from: each fork key they keep is added to params_keys.h on purpose
     self.assertEqual(len(self.fork_registry - self.registry) + len(KEPT_FORK_PARAM_KEYS), 336)
     self.assertLessEqual(set(KEPT_FORK_PARAM_KEYS), self.fork_registry & self.registry)
-    self.assertLessEqual(set(FORK_PARAM_KEYS), self.fork_registry - self.registry)
+    self.assertLessEqual(set(FORK_PARAM_KEYS) - set(KEPT_FORK_PARAM_KEYS), self.fork_registry - self.registry)
     self.assertIn("ExperimentalMode", self.fork_registry)
 
   def test_stock_keys_we_read(self):
@@ -156,7 +159,7 @@ class TestSlice69Params(unittest.TestCase):
 
   def test_our_keys_are_not_registered(self):
     # each one needs a params_keys.h entry: a stock file, so an allowed_paths.txt line in the slice that adds it
-    for key in FORK_PARAM_KEYS:
+    for key in set(FORK_PARAM_KEYS) - set(KEPT_FORK_PARAM_KEYS):
       self.assertNotIn(key, self.registry)
 
   def test_experimental_mode_param_is_gone(self):

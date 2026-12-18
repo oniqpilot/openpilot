@@ -67,6 +67,25 @@ def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display only
   return started and params.get_bool("OniqNavi")
 
+def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the hioniq app's body state (oniq/body) is opt-in (Params HioniqBody); display only, it reads `can` and sends nothing
+  return started and params.get_bool("HioniqBody")
+
+def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, read-only, LAN on wlan0 with a token.
+  # Its own gate (bridged.may_run: tripped latch, launch budget) is imported only once it is on. Never raises.
+  if not (started and params.get_bool("HioniqFrame")):
+    return False
+  try:
+    from openpilot.selfdrive.hioniq.bridged import may_run
+    p = managed_processes["hioniq_bridged"]
+    # stock ensure_running asks before it reaps (12.16's reaped first): a dead child is not running, so its relaunch
+    # goes through the launch caps instead of skipping them as a "running" one would
+    alive = p.proc is not None and p.proc.exitcode is None and not p.shutting_down
+    return may_run(params, running=alive)
+  except Exception:
+    return False
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -117,6 +136,8 @@ procs = [
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, display only, never required
+  OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
+  OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),

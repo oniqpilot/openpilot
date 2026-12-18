@@ -41,3 +41,7 @@ openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: 
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
+openpilot/cereal/custom.capnp   # hioniq body state: HioniqBody fields 3-18 (the 12.16 carState.bodyState names, a brake lamp, four raw comfort candidates), published by oniq/body/bodyd.py
+openpilot/common/params_keys.h   # hioniq app bridge: the 12.16 keys it keeps (HioniqBridgeToken DONT_LOG, HioniqBridgeStatus, HioniqBridgeTripped, HioniqBridgeStarts, HioniqBridgeLaunches; HioniqFrameLog default off here); HioniqFrame (reserved) is its on switch
+openpilot/system/manager/process_config.py   # hioniq app bridge: hioniq_bridged, only onroad and only with Params HioniqFrame (opt-in), then bridged.may_run (tripped latch, launch budget); an OptionalProcess (never required, restarted after a death)
+openpilot/system/manager/process_config.py   # hioniq body state: bodyd, only onroad and only with Params HioniqBody (opt-in); display only, reads `can`, sends nothing; an OptionalProcess (never required, restarted after a death)
