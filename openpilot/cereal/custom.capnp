@@ -143,6 +143,18 @@ struct OniqLongPlan @0xa5cd762cd951a455 {
   version @0 :UInt8;
   enabled @1 :Bool;
   ts @2 :UInt64;  # monotonic ns when produced
+
+  features @3 :UInt16;      # OniqLongPack feature bits in effect this drive (oniq/long/flags.py)
+  drivingMode @4 :UInt8;    # 1 eco, 2 safe, 3 normal, 4 high (Carrot DrivingMode)
+  capActive @5 :Bool;       # the lowest cap is below vCruise and its candidate is in the plan
+  capSource @6 :Text;       # vision, camera, section, bump, school, ramp, curve; empty when no cap is active
+  vCap @7 :Float32;         # m/s, the active cap (0 when none)
+  aCap @8 :Float32;         # m/s^2, the cap's accel candidate (0 when none)
+  vCruise @9 :Float32;      # m/s, the cruise speed the caps were compared with
+  aMax @10 :Float32;        # m/s^2, the accel ceiling (0 when the accel profile is off)
+  visionKph @11 :Float32;   # vision curve speed, km/h (250 no curve; 0 feature off)
+  naviKph @12 :Float32;     # lowest factory-navi target, km/h (250 none; 0 feature off)
+  naviSource @13 :Text;     # its source: camera, section, bump, school, ramp, curve; empty none
 }
 
 # oniq: car body signals for the hioniq app (oniq/body). Reserved slot 6; only the owning tab extends this struct.
