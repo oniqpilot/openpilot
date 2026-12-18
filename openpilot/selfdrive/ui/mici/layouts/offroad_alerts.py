@@ -17,7 +17,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton, BigPillButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.qr import QR
-from openpilot.common.hardware import HARDWARE
+from openpilot.oniq.update.ui.prompt import open_prompt, staged_update_notice
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -336,7 +336,8 @@ class MiciOffroadAlerts(NavScroller):
     update_alert_data = AlertData(key="UpdateAvailable", text="", severity=-1)
     self.sorted_alerts.append(update_alert_data)
     update_alert_item = AlertItem(update_alert_data)
-    update_alert_item.set_click_callback(lambda: HARDWARE.reboot())
+    # oniqpilot update stack: a tap asks 「지금 업데이트할까요?」 (oniq/update/ui/prompt.py) instead of rebooting
+    update_alert_item.set_click_callback(open_prompt)
     self.alert_items.append(update_alert_item)
     self._scroller.add_widget(update_alert_item)
 
@@ -373,15 +374,13 @@ class MiciOffroadAlerts(NavScroller):
     active_count = 0
 
     # Handle UpdateAvailable alert specially
-    update_available = pending_params["UpdateAvailable"]
+    # oniqpilot update stack: from the staged build the launcher would install (the update card's), not stock's UpdateAvailable
+    staged = staged_update_notice()
     update_alert_data = next((alert_data for alert_data in self.sorted_alerts if alert_data.key == "UpdateAvailable"), None)
 
     if update_alert_data:
-      if update_available:
-        # format: "version / branch / commit / date"
-        parts = (pending_params["UpdaterNewDescription"] or "").split(" / ")
-        version = tr("openpilot {} ({}) is ready to install. ").format(parts[0], parts[3]) if len(parts) > 3 else ""
-        update_alert_data.text = tr("Update available. {}Tap to update. Read the release notes at blog.comma.ai.").format(version)
+      if staged is not None:
+        update_alert_data.text = staged
         update_alert_data.visible = True
         active_count += 1
       else:

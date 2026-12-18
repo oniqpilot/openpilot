@@ -1,0 +1,355 @@
+"""The update screens driven like the device: real stock mici widgets in an offscreen window, taps as mouse events.
+
+What is replaced: the vehicle check (no car on a desk), the launcher's install check for the staged build (no finalized
+overlay here) and the SIGUSR1 to updated. Everything else (params, the request handshake, the apply request) is real.
+"""
+import os
+import time
+
+import pytest
+
+INSTALLED, REMOTE, NEWER = "1" * 40, "2" * 40, "3" * 40
+
+
+@pytest.fixture(scope="module")
+def ui():
+  from openpilot.common.prefix import OpenpilotPrefix
+  os.environ["OFFSCREEN"] = "1"
+  with OpenpilotPrefix():
+    import raylib_nb as rl
+    rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+    from openpilot.selfdrive.ui.ui_state import ui_state
+    from openpilot.system.ui.lib.application import gui_app
+    gui_app.init_window("oniq update tests", fps=60)
+    driver = Driver(gui_app, ui_state)
+    try:
+      yield driver
+    finally:
+      gui_app.close()
+
+
+class Driver:
+  def __init__(self, gui_app, ui_state):
+    from openpilot.system.ui.widgets import Widget
+
+    class Root(Widget):
+      def _render(self, rect):
+        pass
+
+    self.app, self.state, self.params = gui_app, ui_state, ui_state.params
+    self.root = Root()
+    gui_app.push_widget(self.root)
+    self._frames = gui_app.render()
+
+  def frames(self, n: int = 1):
+    for _ in range(n):
+      self.state.update()
+      next(self._frames)
+
+  def reset(self):
+    while len(self.app._nav_stack) > 1:
+      self.app.pop_widget()
+    self.app._nav_stack_ticks.clear()
+
+  def show(self, widget, scroll_to=None):
+    if not self.app.widget_in_stack(widget):
+      self.app.push_widget(widget)
+      self.frames(3)
+    if scroll_to is not None:
+      widget._scroller._layout()
+      first = widget._scroller.items[0]
+      widget._scroller.scroll_panel.set_offset(first.rect.x - scroll_to.rect.x)
+    self.frames(20)  # the push animation settles
+    return widget
+
+  def tap(self, widget, between=None):
+    from openpilot.system.ui.lib.application import MouseEvent, MousePos
+    r = widget.rect
+    pos = MousePos(r.x + r.width / 2, r.y + r.height / 2)
+    self.app._mouse._events.append(MouseEvent(pos, 0, True, False, True, time.monotonic()))  # t: a long press starts from it
+    self.frames(2)
+    if between is not None:
+      between()
+      self.frames(1)
+    self.app._mouse._events.append(MouseEvent(pos, 0, False, True, False, time.monotonic()))
+    self.frames(3)
+
+
+@pytest.fixture
+def screen(ui, monkeypatch):
+  from openpilot.oniq.update import parked
+  from openpilot.oniq.update.policy import ONIQ_CHANNEL
+  from openpilot.oniq.update.ui import model, prompt
+  from openpilot.oniq.update.ui import screen as screen_mod
+
+  ui.reset()
+  for key in ("OniqUpdaterPass", "OniqNewRelease", "OniqUpdateRequest", "OniqUpdateApplyRequest", "OniqUpdateAuto",
+              "UpdaterState", "UpdateFailedCount", "LastUpdateException", "DoReboot", "DisableUpdates"):
+    ui.params.remove(key)
+  ui.params.put("Version", "2026.12.17", block=True)
+  ui.params.put("GitBranch", ONIQ_CHANNEL, block=True)
+  ui.params.put("GitCommit", INSTALLED, block=True)
+  ui.params.put("UpdaterState", "idle", block=True)
+
+  state = {"allowed": True, "staged": None, "signals": 0}
+
+  class FakeCheck:
+    def __call__(self, pick):
+      return state["staged"]
+
+    def fresh(self, pick):
+      return state["staged"]
+
+  monkeypatch.setattr(parked, "update_allowed", lambda sm, params: state["allowed"])
+  monkeypatch.setattr(screen_mod, "staged_check", FakeCheck())
+  monkeypatch.setattr(screen_mod, "signal_updater", lambda: state.__setitem__("signals", state["signals"] + 1))
+  monkeypatch.setattr(screen_mod, "system_time_valid", lambda: True)
+  monkeypatch.setattr(screen_mod, "apply_controller", screen_mod.ApplyController())
+  monkeypatch.setattr(prompt, "_prompt", None)
+  assert model.effective_pick() == ONIQ_CHANNEL
+
+  class S:
+    mod, ui_, channel = screen_mod, ui, ONIQ_CHANNEL
+
+    @staticmethod
+    def passed(remote, release=None):
+      ui.params.put("OniqUpdaterPass", {"pick": ONIQ_CHANNEL, "ok": True, "done": 0, "remote": remote}, block=True)
+      if release:
+        ui.params.put("OniqNewRelease", {"branch": ONIQ_CHANNEL, "commit": remote, **release}, block=True)
+
+    @staticmethod
+    def stage(commit=REMOTE, version="2026.12.24"):
+      state["staged"] = {"branch": ONIQ_CHANNEL, "commit": commit, "version": version, "notes": ["새 기능"], "prebuilt": True}
+
+    @staticmethod
+    def allow(allowed: bool):
+      state["allowed"] = allowed
+
+    @staticmethod
+    def signals() -> int:
+      return state["signals"]
+
+  return S
+
+
+def layout(screen):
+  return screen.ui_.show(screen.mod.OniqUpdateLayout())
+
+
+def primary(screen, view_layout):
+  screen.ui_.show(view_layout, scroll_to=view_layout._primary_btn)
+  return view_layout._primary_btn
+
+
+@pytest.mark.parametrize("setup, status, action, text", [
+  ("none", "Not checked yet", "check", "check now"),
+  ("missing", "No update to download", "check", "check now"),
+  ("current", "Up to date", "check", "check now"),
+  ("new", "New version available", "fetch", "download"),
+  ("ready", "Update ready - reboot to apply", "install", "Install update"),
+])
+def test_the_card_and_its_one_button(screen, setup, status, action, text):
+  if setup == "missing":
+    screen.passed(None)
+  elif setup == "current":
+    screen.passed(INSTALLED)
+  elif setup == "new":
+    screen.passed(REMOTE, {"version": "2026.12.24", "notes": ["새 기능"]})
+  elif setup == "ready":
+    screen.passed(REMOTE)
+    screen.stage()
+  v = layout(screen)
+  assert v._card._status.text == status  # the card's headline (the version and first note are on their own rows)
+  assert (v._primary_btn.action, v._primary_btn.text) == (action, text)
+
+
+def test_a_missing_channel_offers_no_download(screen):
+  screen.passed(None)
+  v = layout(screen)
+  assert not v._card.view.can_fetch and not v._card.view.can_reboot
+  screen.ui_.tap(primary(screen, v))
+  request = screen.ui_.params.get("OniqUpdateRequest")
+  assert request["kind"] == "check" and request["pick"] == screen.channel  # only ever the one channel
+  assert screen.signals() == 1
+
+
+def test_download_tap_sends_a_fetch_request_and_wakes_updated(screen):
+  screen.passed(REMOTE, {"version": "2026.12.24"})
+  v = layout(screen)
+  screen.ui_.tap(primary(screen, v))
+  request = screen.ui_.params.get("OniqUpdateRequest")
+  assert (request["kind"], request["pick"]) == ("fetch", screen.channel)
+  assert screen.signals() == 1
+  assert v._primary_btn.text == "Downloading..." and v._primary_btn.action is None  # no second tap while it runs
+
+
+def test_reboot_to_apply_asks_the_manager_for_exactly_the_staged_build(screen):
+  screen.passed(REMOTE)
+  screen.stage()
+  v = layout(screen)
+  screen.ui_.tap(primary(screen, v))
+  request = screen.ui_.params.get("OniqUpdateApplyRequest")
+  assert (request["branch"], request["commit"]) == (screen.channel, REMOTE)
+  assert not screen.ui_.params.get_bool("DoReboot")  # the manager sets it, after its own vehicle check
+
+
+def test_reboot_to_apply_is_disabled_unless_parked_or_off(screen):
+  screen.passed(REMOTE)
+  screen.stage()
+  screen.allow(False)
+  v = layout(screen)
+  assert v._primary_btn.action == "install" and not v._primary_btn.enabled
+  screen.ui_.tap(primary(screen, v))
+  assert screen.ui_.params.get("OniqUpdateApplyRequest") is None
+
+
+def test_a_build_that_changes_under_the_finger_is_not_applied(screen):
+  screen.passed(REMOTE)
+  screen.stage()
+  v = layout(screen)
+  button = primary(screen, v)
+
+  def restage():
+    screen.stage(commit=NEWER)
+    v._show(screen.mod.current_view())
+  screen.ui_.tap(button, between=restage)
+  assert screen.ui_.params.get("OniqUpdateApplyRequest") is None
+
+
+def test_update_method_is_manual_until_the_user_switches_it(screen):
+  v = layout(screen)
+  toggle = v._mode_toggle
+  assert not screen.ui_.params.get_bool("OniqUpdateAuto") and toggle.value == "check, then download"
+  screen.ui_.show(v, scroll_to=toggle)
+  screen.ui_.tap(toggle)
+  assert screen.ui_.params.get_bool("OniqUpdateAuto") and toggle.value == "download automatically"
+  screen.ui_.tap(toggle)
+  assert not screen.ui_.params.get_bool("OniqUpdateAuto")
+
+
+def test_the_channel_picker_lists_only_the_update_channel_and_asks_for_a_check(screen):
+  v = layout(screen)
+  screen.ui_.show(v, scroll_to=v._channel_btn)
+  screen.ui_.tap(v._channel_btn)
+  picker = screen.ui_.app.get_active_widget()
+  assert isinstance(picker, screen.mod.ChannelPicker)
+  assert [b.text for b in picker._scroller.items] == ["Release"]
+  screen.ui_.frames(20)
+  screen.ui_.tap(picker._scroller.items[0])
+  screen.ui_.frames(30)
+  request = screen.ui_.params.get("OniqUpdateRequest")
+  assert (request["kind"], request["pick"]) == ("check", screen.channel)
+
+
+def test_the_screen_holds_the_lease_while_it_is_shown(screen):
+  from openpilot.oniq.update.parked import SCREEN_KEY, screen_params
+  v = layout(screen)
+  assert screen_params().get(SCREEN_KEY) is not None
+  screen.ui_.app.pop_widget()
+  v.hide_event()
+  assert screen_params().get(SCREEN_KEY) is None
+
+
+def test_the_device_entry_names_the_brand_and_the_version(screen):
+  screen.passed(REMOTE, {"version": "2026.12.24"})
+  entry = screen.mod.OniqUpdateBigButton()
+  assert entry.text in ("오닉파일럿", "ONIQPILOT") and entry.value == "Version 2026.12.17" and entry.has_update
+  screen.passed(INSTALLED)
+  entry._refresh()
+  assert not entry.has_update
+
+
+def test_the_parked_question_opens_only_over_the_main_layout(screen):
+  from openpilot.oniq.update.ui import prompt
+  from openpilot.system.ui.widgets import Widget
+  screen.passed(REMOTE)
+  screen.stage()
+  ui = screen.ui_
+  main = ui.root
+  tick = prompt.PromptTick(main)
+  class Other(Widget):
+    def _render(self, rect):
+      pass
+  ui.app.push_widget(Other())  # something else on top: no question
+  tick()
+  assert not isinstance(ui.app.get_active_widget(), prompt.UpdatePrompt)
+  ui.app.pop_widget()
+  tick._next = 0.0
+  tick()
+  assert isinstance(ui.app.get_active_widget(), prompt.UpdatePrompt)
+
+
+def test_later_closes_the_question_and_it_does_not_come_back_for_that_build(screen):
+  from openpilot.oniq.update.apply import Phase
+  from openpilot.oniq.update.ui import prompt
+  screen.passed(REMOTE)
+  screen.stage()
+  ui = screen.ui_
+  prompt.open_prompt()
+  question = ui.app.get_active_widget()
+  ui.frames(30)
+  assert "2026.12.24" in question._card._ready.text
+  ui.show(question, scroll_to=question._later_btn)
+  ui.tap(question._later_btn)
+  ui.frames(40)
+  assert screen.mod.apply_controller.phase() != Phase.PROMPTED
+  assert ui.params.get("OniqUpdateApplyRequest") is None
+
+
+def test_update_now_asks_the_manager_for_the_staged_build(screen):
+  from openpilot.oniq.update.ui import prompt
+  screen.passed(REMOTE)
+  screen.stage()
+  ui = screen.ui_
+  prompt.open_prompt()
+  question = ui.app.get_active_widget()
+  ui.frames(30)  # the ready line is drawn: the build the buttons act on is the one shown
+  ui.show(question, scroll_to=question._now_btn)
+  ui.tap(question._now_btn)
+  assert ui.params.get("OniqUpdateApplyRequest")["commit"] == REMOTE
+
+
+def test_the_question_closes_by_itself_when_driving(screen):
+  from openpilot.oniq.update.ui import prompt
+  screen.passed(REMOTE)
+  screen.stage()
+  ui = screen.ui_
+  prompt.open_prompt()
+  question = ui.app.get_active_widget()
+  ui.frames(10)
+  screen.allow(False)
+  question._next_poll = 0.0
+  ui.frames(60)
+  assert not ui.app.widget_in_stack(question)
+
+
+def test_no_question_without_a_ready_build_or_while_driving(screen):
+  from openpilot.oniq.update.ui import prompt
+  prompt.open_prompt()
+  assert not isinstance(screen.ui_.app.get_active_widget(), prompt.UpdatePrompt)
+  screen.stage()
+  screen.allow(False)
+  prompt.open_prompt()
+  assert not isinstance(screen.ui_.app.get_active_widget(), prompt.UpdatePrompt)
+
+
+def test_the_offroad_alert_names_the_staged_build_and_a_tap_asks_instead_of_rebooting(screen, monkeypatch):
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.oniq.update.ui import prompt
+  from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
+  monkeypatch.setattr(HARDWARE, "reboot", lambda *a, **k: pytest.fail("the alert must not reboot"))
+  screen.passed(REMOTE)
+  screen.stage()
+  alerts = screen.ui_.show(MiciOffroadAlerts())
+  screen.ui_.frames(70)  # the params thread samples every second
+  item = next(i for i in alerts.alert_items if i.alert_data.key == "UpdateAvailable")
+  assert item.alert_data.visible and "2026.12.17 -> 2026.12.24" in item.alert_data.text
+  screen.ui_.tap(item)
+  assert isinstance(screen.ui_.app.get_active_widget(), prompt.UpdatePrompt)
+
+
+def test_the_stock_software_screen_has_no_update_buttons(ui):
+  from openpilot.selfdrive.ui.mici.layouts.settings import software
+  page = software.SoftwareLayoutMici()
+  kinds = {type(w) for w in page._scroller.items}
+  assert not kinds & {software.CheckUpdateButton, software.InstallUpdateButton, software.TargetBranchButton}
