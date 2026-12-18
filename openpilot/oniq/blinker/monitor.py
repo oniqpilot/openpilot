@@ -13,7 +13,7 @@ monitor exits, so a second one refuses (review r1). The attempt is recorded befo
 fails, nothing is written. Then it snapshots the panda CAN counters, writes OniqBlinkerTest (card gates the start: P,
 standstill, not engaged, no lamp, no brake, CAN valid), and watches until 5 s after the request's end. On any stop
 condition it writes "cancel" at once and exits 1; any other way out after the write (an exception, Ctrl-C) also writes
-"cancel". Output after the write never blocks: a full stdout pipe drops the text, never delays a cancel (review r2):
+"cancel". Output after the write never blocks or raises: text that cannot go out at once is dropped (review r2, r3):
   - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
     not already passive at the snapshot;
   - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB, between the CAN batches' log times (the monitor's own
@@ -160,9 +160,16 @@ def record_attempt(session: dict, side: str, now: int) -> None:
 
 
 def say(text: str, fd: int | None = None) -> None:
-  """print that never blocks: after the request is written a full stdout pipe must not hold up the stop checks or a
-  cancel, so text that does not fit is dropped"""
-  fd = sys.stdout.fileno() if fd is None else fd
+  """print that never blocks and never raises: after the request is written a full stdout pipe must not hold up the stop
+  checks or a cancel, so text that does not fit is dropped. A stdout with no file descriptor (io.StringIO, unittest -b)
+  cannot block on a pipe: the text goes to its write, and a failing write drops it (review r3)"""
+  if fd is None:
+    try:
+      fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):  # io.UnsupportedOperation is both OSError and ValueError
+      with suppress(Exception):
+        sys.stdout.write(text + "\n")
+      return
   data = (text + "\n").encode()
   try:
     blocking = os.get_blocking(fd)

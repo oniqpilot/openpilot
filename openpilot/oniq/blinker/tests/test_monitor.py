@@ -1,11 +1,12 @@
 """the E1-A monitor: its stop conditions, session limits, and one live run against fake publishers"""
 import fcntl
+import io
 import os
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -287,6 +288,20 @@ class TestSay(unittest.TestCase):
       os.close(r)
       os.close(w)
 
+  def test_stdout_without_a_file_descriptor(self):
+    # review r3 (3): under unittest -b (or any io.StringIO stdout) fileno() raises io.UnsupportedOperation
+    out = io.StringIO()
+    with redirect_stdout(out):
+      monitor.say("sent left")
+    self.assertEqual("sent left\n", out.getvalue())
+
+  def test_failing_write_is_dropped(self):
+    class Broken(io.StringIO):
+      def write(self, s):
+        raise ValueError("closed")
+    with redirect_stdout(Broken()):
+      monitor.say("STOP")  # does not raise
+
 
 class TestSession(unittest.TestCase):
   def test_limits(self):
@@ -406,6 +421,16 @@ class TestLive(OpenpilotTestCase):
     self.assertRegex(value, r"^left 200 [0-9]+$")
     self.assertEqual(("left", 200), parse_test(value))
     self.assertEqual(2, self.run_main(["left", "200"]))     # cooldown
+
+  def test_clean_request_with_buffered_stdout(self):
+    # review r3 (3): stdout captured in an io.StringIO (unittest -b) must not turn a clean request into a cancel
+    Params().put(PARAM_MODE, 1, block=True)
+    out = io.StringIO()
+    with redirect_stdout(out):
+      self.assertEqual(0, self.run_main(["left", "200"]))
+    self.assertRegex(Params().get(PARAM_TEST), r"^left 200 [0-9]+$")  # not overwritten by a cancel
+    self.assertIn("sent left 200 ms", out.getvalue())
+    self.assertIn("done:", out.getvalue())
 
   def test_stop_writes_cancel(self):
     Params().put(PARAM_MODE, 1, block=True)
