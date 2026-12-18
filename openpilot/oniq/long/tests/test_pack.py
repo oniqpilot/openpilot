@@ -13,7 +13,7 @@ from openpilot.oniq.long.navi import NaviInput, from_oniq_navi
 from openpilot.oniq.long.pack import A_CAP_MIN, LongPack, clu_ratio
 from openpilot.oniq.long.replay import Sm
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
-from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_VALS, LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 CP_LONG = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5)
@@ -115,6 +115,53 @@ class TestLongPack(OpenpilotTestCase):
     self.assertEqual(pack.apply(planner_stub(), make_sm(), c, v_cruise=30., reset_state=False), c)
     self.assertEqual(pack.last["caps"]["vision"], NO_LIMIT_KPH)
 
+  def test_no_limit_is_not_scaled_by_the_cluster_ratio(self):
+    # r1: 250 (no limit) x 20/21 published 238.1, a speed limit that does not exist
+    sent = []
+    pack = pack_with(flags.VISION_CURVE | flags.NAVI_CAMERA, None)
+    pack.pm = SimpleNamespace(send=lambda service, msg: sent.append(msg))
+    sm = make_sm(v_ego=20., v_cluster=21.)
+    sm.all_checks = lambda names=None: True
+    c = candidates()
+    self.assertEqual(pack.apply(planner_stub(), sm, c, v_cruise=30., reset_state=False), c)
+    self.assertEqual(pack.last["caps"], {"vision": NO_LIMIT_KPH, "navi": NO_LIMIT_KPH})
+    self.assertEqual((sent[0].oniqLongPlan.visionKph, sent[0].oniqLongPlan.naviKph), (NO_LIMIT_KPH, NO_LIMIT_KPH))
+
+  def test_release_is_jerk_limited(self):
+    """r1: a cap that disappears or rises above the cruise speed took its candidate away at once (-1.2 -> +0.3 in one
+    frame). The plan now rises no faster than get_cruise_accel's own limit and the candidate goes once it is not lowest."""
+    j_max_step = max(J_CRUISE_VALS) * DT_MDL + 1e-9
+    for release in (None, NaviInput(camera_kph=120., camera_distance=10.)):
+      navi = {"inp": NaviInput(camera_kph=30., camera_distance=10.)}
+      pack = LongPack(flags.parse(flags.NAVI_CAMERA), DT_MDL, publish=False, navi=lambda sm, navi=navi: navi["inp"])
+      planner, sm, v_cruise = planner_stub(), make_sm(), 100 / 3.6
+      plan = []
+      for i in range(160):
+        if i == 60:
+          navi["inp"] = release
+        out = pack.apply(planner, sm, candidates(), v_cruise, reset_state=False)
+        plan.append(min(a for a, _, _ in out))
+      self.assertAlmostEqual(plan[59], A_CAP_MIN)
+      steps = np.diff(plan[59:])
+      self.assertLessEqual(steps.max(), j_max_step, release)
+      self.assertEqual(plan[-1], 0.3)  # released: stock's lowest candidate again
+      self.assertEqual(len(out), 3)
+      self.assertIsNone(pack.last["a_cap"])
+      released_at = 60 + int(np.argmax(np.array(plan[60:]) >= 0.3))
+      self.assertGreater(released_at, 60 + 10)  # (0.3 + 1.2) / 0.08 per frame at most: no early drop
+
+  def test_reset_drops_a_releasing_cap(self):
+    navi = {"inp": NaviInput(camera_kph=30., camera_distance=10.)}
+    pack = LongPack(flags.parse(flags.NAVI_CAMERA), DT_MDL, publish=False, navi=lambda sm: navi["inp"])
+    for _ in range(60):
+      pack.apply(planner_stub(), make_sm(), candidates(), 100 / 3.6, reset_state=False)
+    navi["inp"] = None
+    pack.apply(planner_stub(), make_sm(), candidates(), 100 / 3.6, reset_state=False)
+    self.assertEqual(pack.last["source"], "release")
+    c = candidates()
+    self.assertEqual(pack.apply(planner_stub(), make_sm(), c, 100 / 3.6, reset_state=True), c)  # stock resets the plan
+    self.assertEqual(pack.apply(planner_stub(), make_sm(), c, 100 / 3.6, reset_state=False), c)
+
   def test_publish_fills_the_message(self):
     sent = []
     pack = pack_with(flags.NAVI_CAMERA | flags.ACCEL_PROFILE, CAMERA_50)
@@ -164,7 +211,8 @@ class TestLongPack(OpenpilotTestCase):
 
 class TestOniqNaviMapper(OpenpilotTestCase):
   def test_draft_fields(self):
-    spot = lambda **kw: SimpleNamespace(**({"valid": True} | kw))
+    def spot(**kw):
+      return SimpleNamespace(**({"valid": True} | kw))
     msg = SimpleNamespace(camera=spot(distance=120., kph=60), bump=spot(distance=40., kph=0), guidance=spot(state=1),
                           curve=spot(distance=300., curvature=0.01, refKph=55., roadAllowed=True))
     inp = from_oniq_navi(msg)

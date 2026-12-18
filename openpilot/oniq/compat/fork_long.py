@@ -82,16 +82,19 @@ def _event(schema, mono, which):
   return e, e.init(which)
 
 
-def write_synthetic_segment(path: Path, frames: int, curve_from: int = 80):
+def write_synthetic_segment(path: Path, frames: int, curve_from: int = 80, long: bool = True, cs_invalid=(),
+                            cs_until: int | None = None, model: bool = True):
   """One fork rlog, engaged at 72 km/h with the cruise speed at 100: a 50 km/h camera 400 m ahead and closing, a curve
-  in the model from frame `curve_from`, a radar lead every other second, 12.16's own targets alongside."""
+  in the model from frame `curve_from`, a radar lead every other second, 12.16's own targets alongside.
+  long: carParams.openpilotLongitudinalControl; cs_invalid: frames whose carState is logged invalid; cs_until: no
+  carState from that frame on; model=False leaves out modelV2 (no planner frame)."""
   schema = logs.fork_schema()
   out = []
   e, d = _event(schema, 0, "initData")
   d.version = "0.11.1"
   out.append(e)
   e, cp = _event(schema, 1, "carParams")
-  cp.openpilotLongitudinalControl, cp.longitudinalActuatorDelay = True, 0.5
+  cp.openpilotLongitudinalControl, cp.longitudinalActuatorDelay = long, 0.5
   out.append(e)
   t_idx = [float(t) for t in ModelConstants.T_IDXS]
   for i in range(frames):
@@ -100,7 +103,9 @@ def write_synthetic_segment(path: Path, frames: int, curve_from: int = 80):
     e, cs = _event(schema, mono, "carState")
     cs.vEgo, cs.vEgoCluster, cs.aEgo, cs.vCruise = v, v * 1.03, 0., 100.
     cs.speedLimit, cs.speedLimitDistance = 50., max(400. - i * v * 0.05, 0.)
-    out.append(e)
+    e.valid = i not in cs_invalid
+    if cs_until is None or i < cs_until:
+      out.append(e)
     e, ss = _event(schema, mono + 1, "selfdriveState")
     ss.enabled, ss.active, ss.personality = True, True, "standard"
     out.append(e)
@@ -117,6 +122,8 @@ def write_synthetic_segment(path: Path, frames: int, curve_from: int = 80):
     e, cm = _event(schema, mono + 5, "carrotMan")
     cm.vTurnSpeed, cm.desiredSpeed, cm.desiredSource = 250, 52, "hda"
     out.append(e)
+    if not model:
+      continue
     e, m = _event(schema, mono + 6, "modelV2")
     yaw = 0.15 if i >= curve_from else 0.
     m.position.x, m.position.y, m.position.z, m.position.t = [v * t for t in t_idx], [0.] * len(t_idx), [0.] * len(t_idx), t_idx

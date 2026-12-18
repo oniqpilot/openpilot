@@ -8,7 +8,11 @@ frame steps three planners on the newest logged inputs (alive: logged in the las
   pristine  longitudinal_planner.py as of BASE (s-integrate, before the hook), loaded from git
   off       this checkout's planner, OniqLongPack unset (an empty params prefix): must equal pristine exactly
             (aTarget, shouldStop, source, speeds / accels / jerks) on every frame
-  on        this checkout's planner with the pack of --bits (navi read from the fork carState, oniq/compat/fork_long.py)
+  on        this checkout's planner with the pack of --bits, built as plannerd builds it (LongPack.create: none when the
+            recorded carParams has no openpilot longitudinal); navi read from the fork carState (oniq/compat/fork_long.py),
+            none while that carState is invalid or older than a second, as the live oniqNavi read
+A segment with no complete planner frame is an error; the exit code is 1 on any error, a nonzero tripwire, no frame
+compared, or --bits with planner features where no segment ran the pack.
 Per segment and summed:
   off_mismatch      frames where off != pristine (must be 0)
   lower_violation   frames where the lowest candidate after the pack is above the lowest stock candidate. 0 by
@@ -105,10 +109,10 @@ def _agree(ours, theirs):
 def replay_segment(seg: str, bits: int) -> dict:
   from openpilot.common.prefix import OpenpilotPrefix
   from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-  pack = flags.parse(bits)
   log = read_log(os.path.join(seg, "rlog.zst"))
   cp = next(e.carParams for e in log.events if e.which() == "carParams")
-  CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=cp.longitudinalActuatorDelay)
+  CP = SimpleNamespace(openpilotLongitudinalControl=bool(cp.openpilotLongitudinalControl),
+                       longitudinalActuatorDelay=cp.longitudinalActuatorDelay)
   with OpenpilotPrefix():  # empty params: OniqLongPack reads as its default, 0
     off = LongitudinalPlanner(CP)
   assert off.long_pack is None
@@ -116,7 +120,10 @@ def replay_segment(seg: str, bits: int) -> dict:
   with OpenpilotPrefix():
     on = LongitudinalPlanner(CP)
   navi_now = {"inp": None}
-  on.long_pack = LongPack(pack, DT_MDL, publish=False, navi=lambda sm: navi_now["inp"]) if pack else None
+
+  def navi(sm):
+    return navi_now["inp"] if sm.valid["carState"] and sm.alive["carState"] else None
+  on.long_pack = LongPack.create(CP, DT_MDL, params=SimpleNamespace(get=lambda key: bits), publish=False, navi=navi)
 
   lower = {"violation": 0, "acted": 0}
   if on.long_pack is not None:
@@ -152,7 +159,7 @@ def replay_segment(seg: str, bits: int) -> dict:
       continue
     name, msg = got
     sm.data[name], sm.logMonoTime[name], sm.valid[name] = msg, e.logMonoTime, e.valid
-    if name == "carState" and pack and pack.bits & flags.NAVI:
+    if name == "carState" and on.long_pack is not None and on.long_pack.navi is not None:
       navi_now["inp"] = navi_input(msg)
     if name != "modelV2" or any(n not in sm.data for n in NEEDED):
       continue
@@ -191,9 +198,11 @@ def replay_segment(seg: str, bits: int) -> dict:
       if ours is not None and ours in last["caps"]:
         navi_pairs[0].append(last["caps"][ours])
         navi_pairs[1].append(desired_1216 * ratio)
+  if frames == 0:
+    raise ValueError(f"no complete planner frame (needs a modelV2 after each of {', '.join(NEEDED)})")
   a = np.array(a_on)
   return {
-    "seg": seg, "frames": frames, "engaged_frames": engaged_frames, "off_mismatch": off_mismatch,
+    "seg": seg, "frames": frames, "pack": on.long_pack is not None, "engaged_frames": engaged_frames, "off_mismatch": off_mismatch,
     "lower_violation": lower["violation"], "lower_acted": lower["acted"], "on_above_off": on_above_off,
     "a_min": float(a.min()) if a.size else None, "a_max": float(a.max()) if a.size else None,
     "a_out_of_range": int(((a < A_LO - 1e-9) | (a > A_HI + 1e-9)).sum()) if a.size else 0,
@@ -205,7 +214,7 @@ def replay_segment(seg: str, bits: int) -> dict:
 
 def aggregate(rows: list[dict]) -> dict:
   ok = [r for r in rows if "error" not in r]
-  out = {"segments": len(rows), "errors": [r for r in rows if "error" in r]}
+  out = {"segments": len(rows), "errors": [r for r in rows if "error" in r], "pack_segments": sum(r["pack"] for r in ok)}
   for k in ("frames", "engaged_frames", "off_mismatch", "lower_violation", "lower_acted", "on_above_off", "a_out_of_range"):
     out[k] = sum(r[k] for r in ok)
   mins = [r["a_min"] for r in ok if r["a_min"] is not None]
@@ -258,6 +267,8 @@ def main(argv=None):
   segs = list(args.segments)
   if args.list:
     segs += [ln.strip() for ln in open(args.list) if ln.strip()]
+  if not segs:
+    ap.error("no segments given")
   with ProcessPoolExecutor(args.jobs) as ex:
     rows = list(ex.map(_run, [(s, args.bits) for s in segs]))
   summary = aggregate(rows)
@@ -266,8 +277,14 @@ def main(argv=None):
       json.dump({"bits": args.bits, "summary": summary,
                  "rows": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]}, f, indent=1)
   print(json.dumps(summary, indent=1))
-  return 0 if summary["off_mismatch"] == 0 and summary["lower_violation"] == 0 and summary["a_out_of_range"] == 0 \
-    and not summary["errors"] else 1
+  return 0 if passed(summary, args.bits) else 1
+
+
+def passed(summary: dict, bits: int) -> bool:
+  """Every segment read, something compared, and the tripwires at 0."""
+  pack_expected = bool(bits & flags.PLANNER)
+  return not summary["errors"] and summary["frames"] > 0 and (summary["pack_segments"] > 0 or not pack_expected) \
+    and summary["off_mismatch"] == 0 and summary["lower_violation"] == 0 and summary["a_out_of_range"] == 0
 
 
 if __name__ == "__main__":

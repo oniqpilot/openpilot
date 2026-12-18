@@ -20,7 +20,8 @@ def body(path: Path) -> bytes:
 
 
 def curve(**kw):
-  base = dict(distance=100., ref_kph=50., curvature=0.01, road_allowed=True, route_active=False, route_state=0, is_ramp=True)
+  base = {"distance": 100., "ref_kph": 50., "curvature": 0.01, "road_allowed": True, "route_active": False, "route_state": 0,
+          "is_ramp": True}
   return NaviCurve(**(base | kw))
 
 

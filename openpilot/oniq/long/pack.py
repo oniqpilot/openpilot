@@ -44,6 +44,11 @@ def clu_ratio(v_ego: float, v_ego_cluster: float) -> float:
   return (v_ego / v_ego_cluster) if (v_ego_cluster > 3. and v_ego > 3.) else 1.0
 
 
+def to_real(kph: float, ratio: float) -> float:
+  """A cluster-speed target in real km/h. NO_LIMIT_KPH and above is "no limit", not a speed: it stays as it is."""
+  return NO_LIMIT_KPH if kph >= NO_LIMIT_KPH else kph * ratio
+
+
 class LongPack:
   def __init__(self, pack: flags.Pack, dt: float, publish: bool = True, navi=None):
     """navi: a callable(sm) -> NaviInput | None. None: the oniqNavi message when a navi bit is set (live)."""
@@ -66,6 +71,7 @@ class LongPack:
       import openpilot.cereal.messaging as messaging
       self.pm = messaging.PubMaster(['oniqLongPlan'])
     self.a_cap = 0.0
+    self.holding = False  # the cap candidate is in the plan (acting, or releasing after it let go)
     self.last = {}
 
   @classmethod
@@ -85,7 +91,7 @@ class LongPack:
 
     Carrot's speed targets are cluster speeds; its planner turns them into real ones with its cluster ratio (vEgo /
     cluster speed, opendbc hyundai carstate.py:1040; longitudinal_planner.py:179-182). Stock carState has the cluster speed
-    (vEgoCluster), so the same ratio is formed here and the vision and navi targets are scaled by it.."""
+    (vEgoCluster), so the same ratio is formed here and the vision and navi targets are scaled by it (to_real)."""
     cs = sm['carState']
     model_ok = sm.valid['modelV2'] and sm.alive['modelV2']
     now = sm.logMonoTime['carState'] * 1e-9
@@ -97,11 +103,11 @@ class LongPack:
       result = curve_speed(sm['modelV2'], cs.vEgo, AUTO_CURVE_SPEED_FACTOR, AUTO_CURVE_SPEED_LOWER_LIMIT,
                            speed_ratio=ratio, a_ego=cs.aEgo) if model_ok and cs_ok else None
       kph = abs(self.vision.update(result, now, model_time=sm.logMonoTime['modelV2']))
-      out['vision'] = max(kph, AUTO_CURVE_SPEED_LOWER_LIMIT) * ratio
+      out['vision'] = to_real(max(kph, AUTO_CURVE_SPEED_LOWER_LIMIT), ratio)
     if self.navi is not None:
       inp = self.navi(sm)
       kph, source = navi_speed(inp, self.navi_sources) if inp is not None else (NO_LIMIT_KPH, "")
-      out[source or 'navi'] = kph * ratio
+      out[source or 'navi'] = to_real(kph, ratio)
     return out
 
   def apply(self, planner, sm, candidates, v_cruise: float, reset_state: bool):
@@ -111,19 +117,29 @@ class LongPack:
     source, kph = min(caps.items(), key=lambda kv: kv[1]) if caps else ("", NO_LIMIT_KPH)
     v_cap = kph * CV.KPH_TO_MS
     cap_active = not reset_state and kph < NO_LIMIT_KPH and v_cap < v_cruise
-    if cap_active:
-      self.a_cap = self.get_cruise_accel(v_cap, planner.v_desired_filter.x, self.a_cap, planner.output_a_target,
+    # A cap that lets go (gone, or now above the cruise speed) does not drop its candidate at once: that would step the
+    # plan from the cap's accel to the next candidate's in one frame. It keeps going toward the cruise speed with
+    # get_cruise_accel's rise limit (a_prev + j_cruise * dt) and is dropped once it is no longer below every other one.
+    releasing = self.holding and not cap_active and not reset_state
+    if cap_active or releasing:
+      v_target = v_cap if cap_active else v_cruise
+      self.a_cap = self.get_cruise_accel(v_target, planner.v_desired_filter.x, self.a_cap, planner.output_a_target,
                                          planner.dt, A_CAP_MIN)
-      candidates = candidates + [(self.a_cap, self.source, False)]
-    else:
+      if releasing and self.a_cap >= min(a for a, _, _ in candidates):
+        releasing = False  # released: the plan is the other candidates' already, no step
+      else:
+        candidates = candidates + [(self.a_cap, self.source, False)]
+    self.holding = cap_active or releasing
+    if not self.holding:
       self.a_cap = planner.a_cruise  # on activation, start from where stock's cruise accel is
     a_max = None
     if self.pack.has(flags.ACCEL_PROFILE):
       a_max = get_carrot_accel(sm['carState'].vEgo, self.pack.mode)
       if not reset_state:
         candidates = [(min(a, a_max), src, stop) for a, src, stop in candidates]
-    self.last = {'caps': caps, 'source': source if cap_active else "", 'v_cap': v_cap if cap_active else None,
-                 'a_cap': self.a_cap if cap_active else None, 'a_max': a_max, 'v_cruise': v_cruise}
+    self.last = {'caps': caps, 'source': source if cap_active else "release" if releasing else "",
+                 'v_cap': v_cap if cap_active else None, 'a_cap': self.a_cap if self.holding else None,
+                 'a_max': a_max, 'v_cruise': v_cruise}
     if self.pm is not None:
       self._publish(sm)
     return candidates
