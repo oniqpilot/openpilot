@@ -229,7 +229,8 @@ class WsServer:
     self.handler = handler
     self.max_clients = max_clients
     self.max_pending = max_pending
-    self.connections = 0
+    self.connections = 0  # every open socket, served or still sending its head
+    self.clients = 0  # upgraded ones: the 503 cap, so silent unauthenticated sockets cannot take a phone's place
     self._server: asyncio.Server | None = None
     self._tasks: set[asyncio.Task] = set()
 
@@ -272,7 +273,7 @@ class WsServer:
     if request is None:
       writer.write(http_response(400, "Bad Request", "bad request\n"))
       return
-    if self.connections > self.max_clients:
+    if self.clients >= self.max_clients:
       writer.write(http_response(503, "Service Unavailable", "too many clients\n"))
       return
     answer = self.handler(request)
@@ -289,7 +290,11 @@ class WsServer:
              f"Sec-WebSocket-Accept: {accept_key(key)}", *(f"{k}: {v}" for k, v in answer.headers.items())]
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode())
     await writer.drain()
-    await answer.on_open(WebSocket(reader, writer, remote))
+    self.clients += 1
+    try:
+      await answer.on_open(WebSocket(reader, writer, remote))
+    finally:
+      self.clients -= 1
 
 
 class Broadcaster:

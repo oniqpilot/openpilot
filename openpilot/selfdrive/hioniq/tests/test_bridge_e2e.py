@@ -113,6 +113,77 @@ class TestSession(unittest.TestCase):
       s.listen()
 
 
+class TestDefaultBus(unittest.TestCase):
+  """The bus main() really opens (diagnostics.DiagnosticBus on stock.StockBus), on this machine's msgq: stock services
+  in, fork-shaped events out, hioniqBody folded into carState.bodyState."""
+
+  def test_reads_stock_msgq_through_the_adapter(self):
+    self.enterContext(OpenpilotPrefix())
+    from openpilot.cereal import messaging
+    pm = messaging.PubMaster(["carState", "hioniqBody", "extrinsicsCalibration"])
+    bus = bridged.SharedBus()("127.0.0.1")
+    self.assertIn("extrinsicsCalibration", bus.services)
+    got: dict[str, object] = {}
+    for _ in range(40):
+      body = messaging.new_message("hioniqBody", valid=True)  # stock default is False; bodyd sends valid
+      body.hioniqBody.enabled = True
+      body.hioniqBody.locked = "yes"
+      pm.send("hioniqBody", body)
+      cs = messaging.new_message("carState")
+      cs.carState.vEgo = 12.5
+      pm.send("carState", cs)
+      pm.send("extrinsicsCalibration", messaging.new_message("extrinsicsCalibration"))
+      time.sleep(0.02)
+      got.update((e.which(), e) for e in bus.receive())
+      if "carState" in got and "liveCalibration" in got and getattr(got["carState"].carState, "bodyState", None) is not None:
+        break  # a sub socket made before its first message skips one receive (msgq reader reset), so a few rounds
+    self.assertIn("liveCalibration", got, "read by its fork name")
+    self.assertNotIn("hioniqBody", got, "consumed by the adapter")
+    car = got["carState"].carState
+    self.assertEqual(car.vEgo, 12.5)
+    self.assertTrue(car.bodyState.locked)
+
+
+class TestFrameLog(unittest.TestCase):
+  def test_the_log_keeps_what_the_phone_was_sent(self):
+    """Broadcaster.on_sent -> FrameRecorder.sent across ws.py: each logged frame is a payload the client received."""
+    import zstandard
+    from openpilot.selfdrive.hioniq.frame_log import FILENAME, FrameRecorder
+    self.enterContext(OpenpilotPrefix())
+    d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    route = "0000002a--0123456789"
+    (d / "params").mkdir()
+    (d / "params" / "CurrentRoute").write_text(route)
+    (d / "realdata" / f"{route}--0").mkdir(parents=True)
+    recorder = FrameRecorder(d / "params", root=d / "realdata", meta=dict)
+    port = free_port()
+    bus = bridged.SharedBus(lambda addr: FreshBus())
+    bridge = Bridge(Params(), "tok", lookup=lambda iface: "127.0.0.1", port=port, recorder=recorder,
+                    session=bridged.live_session(d / "params", bus, recorder), check_s=0.3)
+    sent: list[dict] = []
+
+    async def scenario():
+      bridge.begin()
+      while bridge.session is None:
+        await bridge.step()
+        await asyncio.sleep(0.05)
+      client = await asyncio.to_thread(connect, f"ws://127.0.0.1:{port}/?token=tok")
+      for _ in range(5):
+        sent.append(json.loads(await asyncio.to_thread(client.recv)))
+      client.close()
+      await bridge.session.stop()
+
+    asyncio.run(scenario())
+    recorder.step()
+    recorder.close()
+    data = (d / "realdata" / f"{route}--0" / FILENAME).read_bytes()
+    lines = [json.loads(x) for x in zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True).read().splitlines()]
+    logged = [line["frame"] for line in lines if line["k"] == "frame"]
+    self.assertTrue(logged)
+    self.assertTrue(all(frame["version"] == 2 for frame in logged))
+    self.assertTrue(any(frame in sent for frame in logged), "a logged frame is byte for byte one the phone got")
+
+
 class TestBridge(unittest.TestCase):
   def setUp(self):
     self.enterContext(OpenpilotPrefix())  # a params dir of its own: the runner runs test files in parallel

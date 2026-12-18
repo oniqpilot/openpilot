@@ -75,7 +75,10 @@ def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
   try:
     from openpilot.selfdrive.hioniq.bridged import may_run
     p = managed_processes["hioniq_bridged"]
-    return may_run(params, running=p.proc is not None and not p.shutting_down)
+    # stock ensure_running asks before it reaps (12.16's reaped first): a dead child is not running, so its relaunch
+    # goes through the launch caps instead of skipping them as a "running" one would
+    alive = p.proc is not None and p.proc.exitcode is None and not p.shutting_down
+    return may_run(params, running=alive)
   except Exception:
     return False
 

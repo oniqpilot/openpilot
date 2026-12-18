@@ -183,6 +183,21 @@ class TestGate(unittest.TestCase):
     self.assertTrue(bridged.may_run(self.params, True))
     self.assertEqual(bridged.count_launch(self.params), 1)
 
+  def test_a_dead_child_does_not_skip_the_launch_caps(self):
+    from types import SimpleNamespace
+    from openpilot.selfdrive.hioniq import bridged
+    from openpilot.system.manager import process_config
+    proc = process_config.managed_processes["hioniq_bridged"]
+    self.addCleanup(setattr, proc, "proc", proc.proc)
+    self.params.put_bool("HioniqFrame", True, block=True)
+    self.params.put("HioniqBridgeLaunches", bridged.MAX_LAUNCHES, block=True)
+    proc.proc = SimpleNamespace(exitcode=None)
+    self.assertTrue(proc.should_run(True, self.params, None), "a live one keeps running past the cap")
+    proc.proc = SimpleNamespace(exitcode=1)  # crashed, not reaped yet: stock asks before it reaps
+    self.assertFalse(proc.should_run(True, self.params, None))
+    proc.proc = None
+    self.assertFalse(proc.should_run(True, self.params, None))
+
   def test_the_manager_imports_nothing_of_it_while_off(self):
     code = "\n".join(("import sys", "from openpilot.common.params import Params", "from openpilot.system.manager import process_config as pc",
                        "p = Params(); p.remove('HioniqFrame'); p.remove('HioniqBody')",

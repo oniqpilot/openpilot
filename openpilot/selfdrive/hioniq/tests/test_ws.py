@@ -167,6 +167,18 @@ class TestHandshake(unittest.TestCase):
         self.assertEqual(status, 101)
     run(go())
 
+  def test_silent_sockets_do_not_take_a_phones_place(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN), max_clients=2, max_pending=8) as s:
+        silent = [await asyncio.open_connection("127.0.0.1", s.port) for _ in range(4)]  # more than max_clients, no head
+        await asyncio.sleep(0.05)
+        status, *_, w = await s.connect()
+        self.assertEqual(status, 101)
+        for _, sw in silent:
+          sw.close()
+        w.close()
+    run(go())
+
 
 class TestClientFrames(unittest.TestCase):
   def test_ping_is_answered_and_text_dropped(self):
