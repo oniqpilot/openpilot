@@ -85,7 +85,7 @@ def staged(tmp_path, monkeypatch):
   head = make_repo(finalized)
   (finalized / MARKER).touch()
   write_record(str(finalized), ONIQ_CHANNEL, head, "1.0.2", [])
-  monkeypatch.setattr(gate, "overlay_fresh", lambda basedir: True)
+  monkeypatch.setattr(parked, "overlay_fresh", lambda basedir: True)
   return str(finalized), head
 
 
@@ -105,7 +105,7 @@ def test_apply(params, staged, sample, reboot):
 
 def test_apply_refuses_a_stale_overlay(params, staged, monkeypatch):
   finalized, head = staged
-  monkeypatch.setattr(gate, "overlay_fresh", lambda basedir: False)  # the installed tree changed since the overlay
+  monkeypatch.setattr(parked, "overlay_fresh", lambda basedir: False)  # the installed tree changed since the overlay
   params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": head}, block=True)
   assert not UpdatedGate().apply(FakeSM(started=False, ignition=False, car_state=False), params, finalized)
 

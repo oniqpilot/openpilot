@@ -2,6 +2,7 @@ import subprocess
 import time
 import datetime
 from openpilot.common.time_helpers import system_time_valid
+from openpilot.oniq.update.parked import request_apply
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, trn
@@ -174,9 +175,9 @@ class SoftwareLayout(Widget):
     gui_app.push_widget(dialog)
 
   def _on_install_update(self):
-    # Trigger reboot to install update
+    # oniqpilot update stack: ask the manager to install the staged build (approval, parked/off check, then reboot)
     self._install_btn.action_item.set_enabled(False)
-    ui_state.params.put_bool("DoReboot", True, block=True)
+    request_apply(ui_state.params)
 
   def _on_select_branch(self):
     # Get available branches and order

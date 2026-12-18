@@ -9,9 +9,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.oniq.update.staged_record import MARKER, approve, consume_approval, read_record
+from openpilot.oniq.update.policy import resolve_pick
+from openpilot.oniq.update.staged_record import MARKER, approve, consume_approval, git_out, installable_record, overlay_fresh, read_record
 from openpilot.oniq.update.vehicle import (car_is_unrecognized, car_state_fresh, car_state_park_status, ignition_status,
                                           unrecognized_at_standstill, unrecognized_speed_allows_access)
 
@@ -163,3 +165,26 @@ def accept_apply(params: Params, allowed: Callable[[], bool], finalized: str, ch
   finally:
     # The UI shows progress from the request until it is rejected or DoReboot appears.
     params.remove(APPLY_KEY)
+
+
+def staged_now(finalized: str) -> dict | None:
+  """The staged build the launcher would install now: its record (the channel, the staged HEAD) and a fresh overlay."""
+  record = installable_record(finalized, resolve_pick(), head=lambda: git_out(finalized, "rev-parse", "HEAD", timeout=1))
+  return record if record is not None and overlay_fresh(BASEDIR) else None
+
+
+def request_apply(params: Params, finalized: str | None = None) -> bool:
+  """Stock's large-screen Install and Reboot and Update: the same request as 재부팅해서 적용, for the build staged now.
+  The manager approves exactly that build, checks the car (parked or off) and only then reboots."""
+  try:
+    if finalized is None:
+      from openpilot.system.updated import updated  # read at call time: the finalized overlay updated writes
+      finalized = updated.FINALIZED
+    record = staged_now(finalized)
+    if record is None:
+      return False
+    params.put(APPLY_KEY, {"time": monotonic_ms(), "branch": record["branch"], "commit": record["commit"]}, block=True)
+    return True
+  except Exception:
+    cloudlog.exception("oniq update: cannot request the install")
+    return False

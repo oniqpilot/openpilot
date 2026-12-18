@@ -369,3 +369,37 @@ def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):
   ui.frames(2)
   assert screen_mod.update_allowed() is False  # ui_state.sm has heard no panda or car: no evidence, no update
   assert screen_mod.update_allowed_now() is False
+
+
+@pytest.fixture
+def big_staged(screen, tmp_path, monkeypatch):
+  """A real staged build on disk (record + marker) for the large-screen UI, which has no update screen of its own."""
+  from openpilot.oniq.update import parked
+  from openpilot.oniq.update.staged_record import MARKER, write_record
+  from openpilot.oniq.update.tests.fakes import make_repo
+  from openpilot.system.updated import updated
+  finalized = tmp_path / "finalized"
+  head = make_repo(finalized, branch=screen.channel)
+  (finalized / MARKER).touch()
+  write_record(str(finalized), screen.channel, head, "1.0.2", [])
+  monkeypatch.setattr(updated, "FINALIZED", str(finalized))
+  monkeypatch.setattr(parked, "overlay_fresh", lambda basedir: True)
+  return head
+
+
+def test_large_screen_install_asks_the_manager_for_the_staged_build(screen, big_staged):
+  from openpilot.selfdrive.ui.layouts.settings.software import SoftwareLayout
+  page = SoftwareLayout()
+  page._on_install_update()
+  request = screen.ui_.params.get("OniqUpdateApplyRequest")
+  assert (request["branch"], request["commit"]) == (screen.channel, big_staged)
+  assert not screen.ui_.params.get_bool("DoReboot")  # the manager approves the build, checks the car, then reboots
+
+
+def test_large_screen_reboot_and_update_asks_too(screen, big_staged, monkeypatch):
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert
+  monkeypatch.setattr(HARDWARE, "reboot", lambda *a, **k: pytest.fail("a direct reboot skips the approval"))
+  alert = UpdateAlert()
+  alert.reboot_btn._click_callback()
+  assert screen.ui_.params.get("OniqUpdateApplyRequest")["commit"] == big_staged

@@ -12,14 +12,13 @@ goes on (stock processes never depend on this file).
 """
 import time
 
-from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.update.parked import (APPLY_KEY, AUTO_FETCH_KEY, SCREEN_KEY, accept_apply, clear_stale_updater_state, offroad_source_ready,
                                           offroad_update_allowed, screen_params, unmetered_network, update_allowed,
-                                          update_park_status, update_screen_active)
-from openpilot.oniq.update.policy import parked_auto_fetch, resolve_pick
-from openpilot.oniq.update.staged_record import consume_approval, git_out, installable_record, overlay_fresh
+                                          staged_now, update_park_status, update_screen_active)
+from openpilot.oniq.update.policy import parked_auto_fetch
+from openpilot.oniq.update.staged_record import consume_approval
 
 SERVICES = ("deviceState", "pandaStates", "carState")  # the manager's SubMaster needs these (carState added)
 REBOOT_WITNESSES = ("pandad", "card")  # publish pandaStates and carState: kept running until the last vehicle check
@@ -90,11 +89,7 @@ class UpdatedGate:
         sm.update(0)
         return update_allowed(sm, params)
 
-      def staged_now() -> dict | None:
-        record = installable_record(finalized, resolve_pick(), head=lambda: git_out(finalized, "rev-parse", "HEAD", timeout=1))
-        return record if record is not None and overlay_fresh(BASEDIR) else None
-
-      if not accept_apply(params, allowed_now, finalized, staged_now):
+      if not accept_apply(params, allowed_now, finalized, lambda: staged_now(finalized)):
         return False
       self.applied, self._sm = (request["branch"], request["commit"]), sm
       return True
