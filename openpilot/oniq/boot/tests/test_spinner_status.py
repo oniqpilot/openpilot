@@ -246,3 +246,11 @@ def test_pcie_retry_restores_build_motto_after_compile_heartbeat(language, heart
 
   status.feed("USB eGPU PCIe link not ready; retrying in 2s (1/6)")
   assert status.build_caption() == motto
+
+
+def test_registration_status_is_the_caption_until_progress_arrives():
+  status = SpinnerStatus(language="main_en")
+  status.feed("registering device - serial: ABC")
+  assert status.build_caption() == "Registering device"
+  status.feed("40")
+  assert status.build_caption() != "Registering device"

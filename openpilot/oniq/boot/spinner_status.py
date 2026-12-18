@@ -97,6 +97,7 @@ class SpinnerStatus:
   motto_rank: int = -1
   boot_rank: int = 0
   compiling: bool = False
+  registering: bool = False
 
   @property
   def motto(self) -> str:
@@ -106,7 +107,7 @@ class SpinnerStatus:
     mottos = MOTTOS_EN if self.language == lang.EN else MOTTOS
     if finished:
       return mottos[-1]
-    if self.compiling:
+    if self.compiling or self.registering:
       return self.label
     return mottos[BUILD_MOTTO if self.motto_rank < 0 else self.motto_rank]
 
@@ -119,6 +120,7 @@ class SpinnerStatus:
     line = line.strip()
     if line.isdigit():
       self.compiling = False
+      self.registering = False
       self.progress = min(int(line), 100)
       self.motto_rank = max(self.motto_rank, BUILD_MOTTO + min(2, 3 * self.progress // 100))
       return
@@ -138,6 +140,7 @@ class SpinnerStatus:
           # A new phase has no known progress until it reports one.
           self.progress = None
       self.compiling = kind == COMPILE
+      self.registering = ko == "기기 등록 중"  # the caption follows registration status instead of the build mottos
       self.label = label
       self.detail = groups.get("detail") or ""
       if ko == "eGPU 모델 설치 중":

@@ -30,7 +30,7 @@ def main() -> dict:
   samples = []
   texts = []
   typography = []
-  real_text = rl.draw_text_ex
+  real_text = vars(rl).get("_orig_draw_text_ex", rl.draw_text_ex)
 
   def spy_text(font, text, position, size, spacing, tint):
     texts.append(text)
@@ -39,7 +39,7 @@ def main() -> dict:
                        "rgb": [tint.r, tint.g, tint.b]})
     return real_text(font, text, position, size, spacing, tint)
 
-  rl.draw_text_ex = spy_text
+  rl._orig_draw_text_ex = spy_text
   spinner = sp.Spinner()
 
   def draw(ms, name=None):

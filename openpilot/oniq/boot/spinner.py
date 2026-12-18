@@ -98,9 +98,11 @@ class Spinner(Widget):
     return round(1000 * (time.monotonic() - self._started if self.time is None else self.time))
 
   def _text(self, text: str, x: float, y: float, size: float, color: rl.Color, center: bool = True) -> float:
-    # Exact pixel sizes with the spinner's own font: no FONT_SCALE or locale fallback.
+    # Exact pixel sizes with the spinner's own font: the unpatched draw call, so no FONT_SCALE or locale fallback
+    # (the GUI's patched one would draw larger than the width measured here).
+    draw_text_ex = vars(rl).get("_orig_draw_text_ex", rl.draw_text_ex)
     width = rl.measure_text_ex(self._font, text, size, 0.0).x  # noqa: TID251
-    rl.draw_text_ex(self._font, text, rl.Vector2(round(x - width / 2 if center else x), round(y)), size, 0.0, color)
+    draw_text_ex(self._font, text, rl.Vector2(round(x - width / 2 if center else x), round(y)), size, 0.0, color)
     return y + size
 
   def _caption(self, text: str, rect: rl.Rectangle, baseline: int, size: int, color: rl.Color) -> None:

@@ -21,19 +21,28 @@ class FakeStdin:
 
 
 class FakeProcess:
-  def __init__(self, returncode=None, broken_pipe=False):
+  def __init__(self, returncode=None, broken_pipe=False, stubborn=False):
     self.returncode = returncode
+    self.stubborn = stubborn  # ignores SIGTERM
+    self.terminated = False
     self.stdin = FakeStdin(broken_pipe)
     self.killed = False
 
   def poll(self):
     return self.returncode
 
+  def terminate(self):
+    self.terminated = True
+    if not self.stubborn:
+      self.returncode = -15
+
   def kill(self):
     self.killed = True
     self.returncode = -9
 
   def communicate(self, timeout):
+    if self.stubborn and not self.killed:
+      raise subprocess.TimeoutExpired("spinner.py", timeout)
     return b"", b""
 
 
@@ -106,8 +115,8 @@ def test_finish_sends_explicit_completion_and_waits(monkeypatch):
   assert spinner.spinner_proc is None
 
 
-def test_finish_kills_unresponsive_spinner_after_bounded_wait(monkeypatch):
-  process = FakeProcess()
+def test_finish_terminates_first_and_kills_only_a_spinner_that_ignores_it(monkeypatch):
+  process = FakeProcess(stubborn=True)
 
   def wait(timeout):
     raise subprocess.TimeoutExpired("spinner.py", timeout)
@@ -116,5 +125,13 @@ def test_finish_kills_unresponsive_spinner_after_bounded_wait(monkeypatch):
   monkeypatch.setattr(spinner_module.subprocess, "Popen", PopenFactory(process))
   spinner = Spinner()
   spinner.finish()
-  assert process.killed
+  assert process.terminated and process.killed
   assert spinner.spinner_proc is None
+
+
+def test_close_lets_a_responsive_spinner_exit_on_sigterm(monkeypatch):
+  process = FakeProcess()
+  monkeypatch.setattr(spinner_module.subprocess, "Popen", PopenFactory(process))
+  spinner = Spinner()
+  spinner.close()
+  assert process.terminated and not process.killed

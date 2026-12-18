@@ -40,7 +40,11 @@ class Spinner:
 
     try:
       if spinner_proc.poll() is None:
-        spinner_proc.kill()
+        spinner_proc.terminate()  # lets the GUI release the display before the next window opens
+        try:
+          spinner_proc.communicate(timeout=2.)
+        except subprocess.TimeoutExpired:
+          spinner_proc.kill()
       spinner_proc.communicate(timeout=2.)
     except subprocess.TimeoutExpired:
       print("WARNING: failed to kill build spinner")
