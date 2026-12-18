@@ -1,7 +1,8 @@
 """ONIQPILOT boot light on a normal boot: the logo is drawn as soon as the window exists, then lights up and fades into Home.
 
 The splash is the last thing between a ready Home and the screen, so everything here fails open: if anything raises,
-the splash is dropped and Home shows at once. It never plays onroad or when the UI restarts long after boot.
+the splash is dropped and Home shows at once. It plays only within BOOT_UPTIME_LIMIT_S of boot (a car-start boot may already be onroad),
+never on a later UI restart.
 """
 import os
 import time
@@ -20,12 +21,12 @@ BOOT_UPTIME_LIMIT_S = 120.0  # a UI that starts later than this is a restart, no
 MAX_PLAY_S = 1.5  # hard stop; the animation itself is 0.88 s from the moment Home is ready
 
 
-def should_play(onroad: bool, uptime_s: float, force: str | None) -> bool:
+def should_play(uptime_s: float, force: str | None) -> bool:
   if force == "0":
     return False
   if force == "1":
     return True
-  return not onroad and uptime_s < BOOT_UPTIME_LIMIT_S
+  return uptime_s < BOOT_UPTIME_LIMIT_S
 
 
 class BootSplash(Widget):
@@ -66,10 +67,9 @@ class BootSplash(Widget):
         gui_app.pop_widget(stack.index(self))
 
 
-def start_boot_splash(params) -> BootSplash | None:
+def start_boot_splash() -> BootSplash | None:
   try:
-    onroad = not params.get_bool("IsOffroad")  # the manager sets it before it forks the UI
-    if not should_play(onroad, time.monotonic(), os.environ.get(FORCE_ENV)):
+    if not should_play(time.monotonic(), os.environ.get(FORCE_ENV)):
       return None
     splash = BootSplash()
     splash.paint_first_frame()

@@ -42,7 +42,7 @@ def main():
   sys.setswitchinterval(0.001)
 
   gui_app.init_window("UI")
-  splash = None if BIG_UI else start_boot_splash(ui_state.params)  # the logo is on screen while the layouts build
+  splash = None if BIG_UI else start_boot_splash()  # the logo is on screen while the layouts build
   if BIG_UI:
     MainLayout()
   else:
