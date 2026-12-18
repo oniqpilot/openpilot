@@ -66,9 +66,14 @@
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
+#   Branch oniq/panda-tx-starvation continues it (P0 2026-12-18, seg 30: bus 0->2 forwarding behind a slow camera bus
+#   filled the bus-2 TX queue and SPI endpoint 3 refused every host write for ~1 s): forwarded frames leave the last 186
+#   slots of each TX queue to the host (dropped and counted past that), a host frame for a full queue is dropped before
+#   the safety hook, an SPI CAN write is accepted when one of its buses has room for all its frames, and control request
+#   0xc7 reports queue depth and drops (07f9755a); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
+panda	07f9755a2a015ae5d3ea2e5121fd4c800b50f633	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

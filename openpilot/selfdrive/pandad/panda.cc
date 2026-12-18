@@ -85,6 +85,16 @@ std::optional<can_health_t> Panda::get_can_state(uint16_t can_number) {
   return err >= 0 ? std::make_optional(can_health) : std::nullopt;
 }
 
+std::optional<can_tx_stats_t> Panda::get_can_tx_stats() {
+  can_tx_stats_t stats {};
+  int err = handle->control_read(0xc7, 0, 0, (unsigned char*)&stats, sizeof(stats));
+  return err == (int)sizeof(stats) ? std::make_optional(stats) : std::nullopt;
+}
+
+PandaSpiHandle::CanTxNackStats Panda::take_can_tx_nack_stats() {
+  return handle->take_can_tx_nack_stats();
+}
+
 void Panda::set_loopback(bool loopback) {
   handle->control_write(0xe5, loopback, 0);
 }
@@ -178,10 +188,15 @@ void Panda::pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data
   if (pos > 0) write_func(send_buf, pos);
 }
 
-void Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list) {
-  pack_can_buffer(can_data_list, [=](uint8_t* data, size_t size) {
-    handle->bulk_write(3, data, size);
+bool Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline) {
+  bool sent = true;
+  pack_can_buffer(can_data_list, [&](uint8_t* data, size_t size) {
+    // each write holds whole frames, so giving one up never leaves the panda half a frame
+    if (sent) {
+      sent = handle->bulk_write(3, data, size, TIMEOUT, nack_deadline) >= 0;
+    }
   });
+  return sent;
 }
 
 bool Panda::can_receive(std::vector<can_frame>& out_vec) {

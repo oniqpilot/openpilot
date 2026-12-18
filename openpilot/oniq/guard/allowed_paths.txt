@@ -4,7 +4,7 @@
 openpilot/oniq/   # our layer: baseline, schema tables, guard, compat (slice 0-1), Ioniq 9 tests (slice 2)
 .gitmodules       # opendbc and panda from our forks oniqpilot/opendbc (integration of slices 2-3) and oniqpilot/panda (SPAS2 piggyback); pins.tsv holds every URL
 opendbc_repo      # gitlink to the fork commit in pins.tsv (Ioniq 9 platform, CAN-FD angle safety); guard.py forks checks it
-panda             # gitlink to the fork commit in pins.tsv (SPAS2 turn-lamp piggyback send in fdcan.h); guard.py forks checks it
+panda             # gitlink to the fork commit in pins.tsv (SPAS2 turn-lamp piggyback send in fdcan.h; per-bus host CAN TX admission, P0 2026-12-18); guard.py forks checks it
 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf   # 0.2 Korean: stock cut it to its own catalog (272 syllables); rebuilt from the same face with every syllable (oniq/ko/font_subset.py). Plain blob, not an LFS pointer
 openpilot/selfdrive/ui/translations/update_translations.py   # 0.2 Korean: also walk selfdrive/ui/mici and oniq/ko (selfdrived alert texts), so regenerating the catalog keeps those entries
 openpilot/selfdrive/ui/translations/app_ko.po   # 0.2 Korean: entries for the comma four (mici) screens
@@ -80,3 +80,12 @@ docs/assets/oniqpilot/web-console-mobile.png   # ONIQPILOT README, upstream refe
 openpilot/selfdrive/assets/ionpilot/symbol.png   # Restore the 12.16 home mark and Hioniq pairing UI
 openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py   # Restore the 12.16 home mark and Hioniq pairing UI
 openpilot/selfdrive/ui/mici/tests/test_hioniq.py   # Restore the 12.16 home mark and Hioniq pairing UI
+openpilot/selfdrive/pandad/sendcan_age.h   # P0 2026-12-18 (seg 30 stale-ACC flush): sendcan older than 40 ms is not sent, and a write the panda keeps refusing is given up at that age
+openpilot/selfdrive/pandad/tests/test_sendcan_age.cc   # P0 2026-12-18: unit test for sendcan_age.h
+openpilot/selfdrive/pandad/pandad.cc   # P0 2026-12-18: can_send_thread drops sendcan past sendcan_age.h's bound and passes its NACK deadline; 1 Hz "can tx:" log line (panda TX queue depth and drops, NACKs, stale/expired sendcan)
+openpilot/selfdrive/pandad/panda.cc   # P0 2026-12-18: can_send gives up a refused write at the message's deadline; get_can_tx_stats (panda control request 0xc7)
+openpilot/selfdrive/pandad/panda.h   # P0 2026-12-18: can_send(..., nack_deadline) returns whether it all went; get_can_tx_stats, take_can_tx_nack_stats
+openpilot/selfdrive/pandad/panda_comms.h   # P0 2026-12-18: bulk_write/spi_transfer_retry nack_deadline; endpoint-3 NACK counters
+openpilot/selfdrive/pandad/spi.cc   # P0 2026-12-18: stop retrying a NACKed CAN write past its nack_deadline; count endpoint-3 NACKs and the longest refusal
+openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendcan_age (extras, every platform)
+openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age when built

@@ -8,3 +8,6 @@ if arch != "Darwin":
 
   if GetOption('extras'):
     env.Program('tests/test_pandad_canprotocol', ['tests/test_pandad_canprotocol.cc'], LIBS=[panda] + libs)
+
+if GetOption('extras'):
+  env.Program('tests/test_sendcan_age', ['tests/test_sendcan_age.cc'])
