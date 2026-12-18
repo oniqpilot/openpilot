@@ -28,12 +28,6 @@
 #define SPI_FIRST_READ_SIZE (1024 - sizeof(spi_resp_header) - SPI_CRC_SIZE)  // reads are usually small, start small
 
 
-enum SpiError {
-  NACK = -2,
-  ACK_TIMEOUT = -3,
-  SILENT = -4,
-};
-
 const unsigned int SPI_MIN_TIMEOUT = 100; // milliseconds
 const double SPI_SILENT_TIMEOUT = 1000;  // milliseconds, longer than the slowest request takes on the panda
 const std::string SPI_DEVICE = "/dev/spidev0.0";
@@ -238,6 +232,13 @@ int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint1
   double first_nack = 0;
   bool expired = false;
   while (true) {
+    // nothing is sent past nack_deadline, first try or retry: what it carries is too old by then. Checked right
+    // before each transfer, so a wait (NACK backoff, another thread holding the SPI lock) can't carry a try past it
+    if (millis_since_boot() > nack_deadline) {
+      expired = true;
+      ret = SpiError::EXPIRED;
+      break;
+    }
     ret = spi_transfer(endpoint, id, tx_data, tx_len, rx_data, max_rx_len, deadline);
     if (ret >= 0) {
       break;
@@ -253,10 +254,6 @@ int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint1
       }
       if (endpoint == 3) {
         can_tx_nacks += 1;
-      }
-      if (millis_since_boot() > nack_deadline) {
-        expired = true;
-        break;
       }
       id = random_id();
       nack_count += 1;
@@ -275,11 +272,13 @@ int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint1
     std::this_thread::yield();
   }
 
-  if ((endpoint == 3) && (nack_count > 0 || expired)) {
+  if (endpoint == 3) {
     // only the CAN send thread writes endpoint 3
-    const uint32_t refused_ms = static_cast<uint32_t>(millis_since_boot() - first_nack);
-    if (refused_ms > can_tx_longest_nack_ms.load()) {
-      can_tx_longest_nack_ms = refused_ms;
+    if (nack_count > 0) {
+      const uint32_t refused_ms = static_cast<uint32_t>(millis_since_boot() - first_nack);
+      if (refused_ms > can_tx_longest_nack_ms.load()) {
+        can_tx_longest_nack_ms = refused_ms;
+      }
     }
     can_tx_expired += expired ? 1 : 0;
   }

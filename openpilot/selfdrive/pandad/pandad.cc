@@ -18,7 +18,7 @@
 #include "common/timing.h"
 #include "common/util.h"
 #include "common/hardware/hw.h"
-#include "selfdrive/pandad/sendcan_age.h"
+#include "selfdrive/pandad/can_tx.h"
 
 #define MAX_IR_PANDA_VAL 50
 #define CUTOFF_IL 400
@@ -50,17 +50,9 @@ Panda *connect(std::string serial) {
   return panda.release();
 }
 
-// sendcan dropped as too old (sendcan_age.h), and messages cut short because the panda kept refusing them: since the
-// last log_can_tx_stats()
-static std::atomic<uint32_t> sendcan_stale_msgs{0};
-static std::atomic<uint32_t> sendcan_stale_frames{0};
-static std::atomic<uint32_t> sendcan_oldest_ms{0};
-static std::atomic<uint32_t> sendcan_expired_msgs{0};
-
 void can_send_thread(Panda *panda, bool fake_send) {
   util::set_thread_name("pandad_can_send");
 
-  AlignedBuffer aligned_buf;
   std::unique_ptr<SubSocket> subscriber(SubSocket::create("sendcan", false, services.at("sendcan").queue_size));
   assert(subscriber != NULL);
   subscriber->setTimeout(100);
@@ -68,80 +60,18 @@ void can_send_thread(Panda *panda, bool fake_send) {
   // run as fast as messages come in
   while (!do_exit) {
     std::unique_ptr<Message> msg(subscriber->receive());
-    if (!msg) {
+    if (!msg || fake_send) {
       continue;
     }
-
-    capnp::FlatArrayMessageReader cmsg(aligned_buf.align(msg.get()));
-    cereal::Event::Reader event = cmsg.getRoot<cereal::Event>();
-
-    if (fake_send) {
-      continue;
-    }
-    // a backlog (the panda refused CAN TX for a while) is never flushed late onto the car
-    const uint64_t log_mono = event.getLogMonoTime();
-    const uint64_t now = nanos_since_boot();
-    if (sendcan_age::stale(now, log_mono)) {
-      const uint32_t age_ms = static_cast<uint32_t>(sendcan_age::age_ns(now, log_mono) / 1000000ULL);
-      sendcan_stale_msgs += 1;
-      sendcan_stale_frames += event.getSendcan().size();
-      if (age_ms > sendcan_oldest_ms.load()) {
-        sendcan_oldest_ms = age_ms;
-      }
-    } else if (!panda->can_send(event.getSendcan(), sendcan_age::nack_deadline_ms(log_mono))) {
-      sendcan_expired_msgs += 1;
-    }
+    can_tx::on_sendcan(panda, msg->getData(), msg->getSize(), nanos_since_boot());
   }
 }
 
-// Once a second: the panda's CAN TX queues (by bus: depth now and the most in the last second, forwarded and host
-// frames dropped), writes it refused, and sendcan pandad dropped. LOGW when anything was dropped or refused or a queue
-// got deep, else every 10 s, so the next drive shows the TX path whether or not it stalls.
+// Once a second: the panda's CAN TX queues and the host's refusals and drops (can_tx.h). LOGW when anything was
+// dropped or refused or a queue got deep, else every 10 s, so the next drive shows the TX path whether or not it stalls.
 void log_can_tx_stats(Panda *panda) {
-  static can_tx_stats_t last = {};
-  static bool have_last = false;
-  static uint32_t quiet_s = 0;
-  static uint64_t nacks_total = 0, expired_total = 0, stale_total = 0;
-
-  auto stats_opt = panda->get_can_tx_stats();
-  const auto nack = panda->take_can_tx_nack_stats();
-  const uint32_t stale = sendcan_stale_msgs.exchange(0);
-  const uint32_t stale_frames = sendcan_stale_frames.exchange(0);
-  const uint32_t oldest_ms = sendcan_oldest_ms.exchange(0);
-  const uint32_t expired = sendcan_expired_msgs.exchange(0);
-  nacks_total += nack.nacks;
-  expired_total += expired;
-  stale_total += stale;
-  if (!stats_opt) {
-    LOGW("can tx: no TX queue stats from the panda");
-    return;
-  }
-  const can_tx_stats_t s = *stats_opt;
-  if (!have_last) {
-    last = s;
-    have_last = true;
-  }
-  uint32_t fwd_drop[PANDA_CAN_CNT], host_drop[PANDA_CAN_CNT];
-  uint16_t max_depth = 0;
-  for (uint32_t i = 0; i < PANDA_CAN_CNT; i++) {
-    fwd_drop[i] = s.fwd_drop[i] - last.fwd_drop[i];
-    host_drop[i] = s.host_drop[i] - last.host_drop[i];
-    max_depth = std::max(max_depth, s.max_depth[i]);
-  }
-  const uint32_t panda_nacks = s.spi_nack - last.spi_nack;
-  last = s;
-
-  const bool anomaly = (nack.nacks > 0) || (expired > 0) || (stale > 0) || (panda_nacks > 0) || (max_depth >= 64) ||
-                       (fwd_drop[0] + fwd_drop[1] + fwd_drop[2] + host_drop[0] + host_drop[1] + host_drop[2] > 0);
-  quiet_s = anomaly ? 0 : quiet_s + 1;
-  if (anomaly || (quiet_s % 10 == 0)) {
-    cloudlog(anomaly ? CLOUDLOG_WARNING : CLOUDLOG_INFO,
-             "can tx: depth [%u,%u,%u] maxDepth [%u,%u,%u] fwdDrop [%u,%u,%u] hostDrop [%u,%u,%u] pandaNack %u | "
-             "nack %u longestNack %u ms expired %u stale %u msgs %u frames oldest %u ms | totals nack %llu expired %llu stale %llu",
-             s.depth[0], s.depth[1], s.depth[2], s.max_depth[0], s.max_depth[1], s.max_depth[2],
-             fwd_drop[0], fwd_drop[1], fwd_drop[2], host_drop[0], host_drop[1], host_drop[2], panda_nacks,
-             nack.nacks, nack.longest_ms, expired, stale, stale_frames, oldest_ms,
-             (unsigned long long)nacks_total, (unsigned long long)expired_total, (unsigned long long)stale_total);
+  if (const auto line = can_tx::stats_line(panda)) {
+    cloudlog(line->warning ? CLOUDLOG_WARNING : CLOUDLOG_INFO, "%s", line->text.c_str());
   }
 }
 

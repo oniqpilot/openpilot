@@ -12,12 +12,22 @@
 #define SPI_BUF_SIZE 4096
 
 
+// spi_transfer's errors (SpiError::NACK etc.; a struct so the names stay out of the global namespace)
+struct SpiError {
+  enum : int {
+    NACK = -2,
+    ACK_TIMEOUT = -3,
+    SILENT = -4,
+    EXPIRED = -5,  // not sent: past its nack_deadline
+  };
+};
+
 class PandaSpiHandle {
 public:
   std::string hw_serial;
 
   PandaSpiHandle(std::string serial);
-  ~PandaSpiHandle();
+  virtual ~PandaSpiHandle();
 
   int control_write(uint8_t request, uint16_t param1, uint16_t param2, unsigned int timeout=TIMEOUT);
   int control_read(uint8_t request, uint16_t param1, uint16_t param2, unsigned char *data, uint16_t length, unsigned int timeout=TIMEOUT);
@@ -37,6 +47,12 @@ public:
   };
   CanTxNackStats take_can_tx_nack_stats();
 
+protected:
+  // no device: a test transport overrides spi_transfer (tests/test_pandad_can_tx.cc)
+  PandaSpiHandle() = default;
+  // one transfer; returns the response length or a SpiError. virtual for that test transport only
+  virtual int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline);
+
 private:
   int spi_fd = -1;
   uint8_t tx_buf[SPI_BUF_SIZE];
@@ -55,7 +71,6 @@ private:
     uint16_t len;
   };
 
-  int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline);
   int spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, unsigned int timeout,
                          double nack_deadline=INFINITY);
   int lltransfer(struct spi_ioc_transfer &t);

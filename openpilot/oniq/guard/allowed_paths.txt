@@ -83,11 +83,13 @@ openpilot/selfdrive/ui/mici/tests/test_hioniq.py   # Restore the 12.16 home mark
 openpilot/selfdrive/pandad/sendcan_age.h   # P0 2026-12-18 (seg 30 stale-ACC flush): sendcan older than 40 ms is not sent, and a write the panda keeps refusing is given up at that age
 openpilot/selfdrive/pandad/tests/test_sendcan_age.cc   # P0 2026-12-18: unit test for sendcan_age.h
 openpilot/selfdrive/pandad/tests/test_pandad_canprotocol.cc   # P0 2026-12-18: per-bus packing for can_send (every chunk one bus, every frame once, in order)
-openpilot/selfdrive/pandad/tests/test_pandad_can_send.cc   # P0 2026-12-18: Panda::can_send against a fake SPI handle: one write per bus, a refused bus given up within 5 ms while the others go
-openpilot/selfdrive/pandad/pandad.cc   # P0 2026-12-18: can_send_thread drops sendcan past sendcan_age.h's bound and passes its NACK deadline; 1 Hz "can tx:" log line (panda TX queue depth and drops, NACKs, stale/expired sendcan)
+openpilot/selfdrive/pandad/tests/test_pandad_can_tx.cc   # P0 2026-12-18: the CAN TX path over a test SPI transport (the real spi.cc retry loop): deadline checked before every transfer, one write per bus, a refused bus given up within 5 ms while the others go, stale sendcan never written, the "can tx:" log line
+openpilot/selfdrive/pandad/can_tx.h   # P0 2026-12-18: can_send_thread's per-message step (stale drop, NACK deadline) and the "can tx:" log line, split out of pandad.cc so tests/test_pandad_can_tx.cc runs them
+openpilot/selfdrive/pandad/can_tx.cc   # P0 2026-12-18: see can_tx.h; host counters are logged even when the panda's 0xc7 reply is short
+openpilot/selfdrive/pandad/pandad.cc   # P0 2026-12-18: can_send_thread hands each sendcan to can_tx::on_sendcan (stale drop, NACK deadline); 1 Hz "can tx:" log line from can_tx::stats_line (panda TX queue depth and drops, NACKs, stale/expired sendcan)
 openpilot/selfdrive/pandad/panda.cc   # P0 2026-12-18: can_send writes each bus's frames on their own and gives up a refused bus write after 5 ms or at the message's deadline; get_can_tx_stats (panda control request 0xc7)
-openpilot/selfdrive/pandad/panda.h   # P0 2026-12-18: can_send(..., nack_deadline) returns whether it all went; pack_can_buffer(..., only_bus); get_can_tx_stats, take_can_tx_nack_stats; handle protected for test_pandad_can_send
-openpilot/selfdrive/pandad/panda_comms.h   # P0 2026-12-18: bulk_write/spi_transfer_retry nack_deadline; endpoint-3 NACK counters
-openpilot/selfdrive/pandad/spi.cc   # P0 2026-12-18: stop retrying a NACKed CAN write past its nack_deadline; count endpoint-3 NACKs and the longest refusal
-openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendcan_age (extras, every platform) and tests/test_pandad_can_send (extras, Linux; links the panda.cc object without spi.cc)
-openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_send when built
+openpilot/selfdrive/pandad/panda.h   # P0 2026-12-18: can_send(..., nack_deadline) returns whether it all went; pack_can_buffer(..., only_bus); get_can_tx_stats, take_can_tx_nack_stats; handle protected for test_pandad_can_tx
+openpilot/selfdrive/pandad/panda_comms.h   # P0 2026-12-18: bulk_write/spi_transfer_retry nack_deadline; endpoint-3 NACK and expired counters; SpiError; protected default constructor and virtual spi_transfer for the test transport
+openpilot/selfdrive/pandad/spi.cc   # P0 2026-12-18: check a CAN write's nack_deadline before every transfer attempt (SpiError::EXPIRED); count endpoint-3 NACKs, expired writes and the longest refusal
+openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendcan_age (extras, every platform) and tests/test_pandad_can_tx (extras, Linux; links the panda library with spi.cc and can_tx.cc)
+openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_tx when built

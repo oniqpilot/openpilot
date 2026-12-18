@@ -72,10 +72,13 @@
 #   the safety hook, and control request 0xc7 reports queue depth and drops (07f9755a); an SPI CAN write is ACKed only
 #   when every bus it has frames for has room for all of them, and a write that completes no frame always is (review
 #   r1, 343b827b; pandad sends each bus as its own write, so a stuck bus refuses only its own frames, dd408860 tests
-#   it); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7).
+#   it); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7). Review r2: a host frame that waited more than 10 ms in a TX
+#   queue is dropped when it is popped, not sent or echoed (age_drop, so card's frame reaches the TX FIFO within
+#   40 + 10 ms), can_tx_stats_t gains age_drop (52 bytes; health hash changes, ship with pandad), Panda.can_send_many
+#   writes each bus on its own, and tests/comms compiles main_comms.h to check the 0xc7 reply (c65d6c80).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	dd408860b8aa6a2451b920844e9b5c7bc1784004	https://github.com/oniqpilot/panda.git
+panda	c65d6c804d9e6d5fd7fa244d94754d85784dc56b	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git
