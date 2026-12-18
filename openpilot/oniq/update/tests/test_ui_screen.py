@@ -353,3 +353,11 @@ def test_the_stock_software_screen_has_no_update_buttons(ui):
   page = software.SoftwareLayoutMici()
   kinds = {type(w) for w in page._scroller.items}
   assert not kinds & {software.CheckUpdateButton, software.InstallUpdateButton, software.TargetBranchButton}
+
+
+def test_home_shows_the_release_line_on_the_channel(screen):
+  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  page = screen.ui_.show(MiciHomeLayout())
+  assert page._version_text[0].startswith("Release 20")
+  screen.ui_.params.put("GitBranch", "master", block=True)
+  assert MiciHomeLayout()._get_version_text()[0] == "2026.12.17"  # stock text off the channel
