@@ -9,8 +9,9 @@ cannot decide alone, one row per entry of compat.fieldmap.to_fix() the bridge re
   carState.brakeLights      12.16's formula (carstate.py update_canfd): brakePressed or a lit lamp (hioniqBody
                             brakeLamp: TCS BrakeLight / 0x412) or aEgo < -0.5. Without a fresh hioniqBody the lamp
                             term is left out (as 12.16 did for a missing 0x412).
-  carState.bodyState        from a fresh hioniqBody (oniq/body/bodyd.py, Params HioniqBody), under the 12.16 names;
-                            absent otherwise, so the bridge sends no body fields.
+  carState.bodyState        from a fresh hioniqBody (oniq/body/bodyd.py: on by default on the Ioniq 9), under the 12.16
+                            names, plus automaticHeadlights (the CarStatus name; 12.16 had no such field); absent
+                            otherwise, so the bridge sends no body fields.
   liveTracks.points.aRel    stock RadarPoint has none: NaN, which the bridge turns into "accel unknown".
   liveTracks.points.radarSource
                             "": every stock track is a plain front-radar track, never a corner one.
@@ -42,7 +43,7 @@ BRAKE_DECEL = -0.5  # m/s^2, 12.16 brakeLights
 _BODY_TRI = {  # 12.16 carState.bodyState name -> hioniqBody field
   "locked": "locked", "frontLeftDoorOpen": "doorFrontLeft", "frontRightDoorOpen": "doorFrontRight",
   "rearLeftDoorOpen": "doorRearLeft", "rearRightDoorOpen": "doorRearRight", "trunkOpen": "tailgate",
-  "lowBeam": "headlampLow", "highBeam": "headlampHigh",
+  "lowBeam": "headlampLow", "highBeam": "headlampHigh", "automaticHeadlights": "headlampAuto",
 }
 
 

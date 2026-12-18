@@ -54,7 +54,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GsmRoaming", {PERSISTENT, BOOL}},
     {"HardwareSerial", {PERSISTENT, STRING}},
     {"HasAcceptedTerms", {PERSISTENT, STRING, "0"}},
-    {"HioniqBody", {PERSISTENT, BOOL, "0"}},  // oniq: publish car body signals for the hioniq app (reserved, default off)
+    {"HioniqBody", {PERSISTENT, BOOL, "0"}},  // oniq: publish car body signals for the hioniq app on a car other than the Ioniq 9 (default off)
+    {"HioniqBodyOff", {PERSISTENT, BOOL, "0"}},  // oniq: stop the Ioniq 9 body signals (on there by default; 1 = off)
     {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches this drive (12.16 key)
     {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches that opened msgq (12.16 key)
     {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: hioniq bridge state for a screen (12.16 key)
