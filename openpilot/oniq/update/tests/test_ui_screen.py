@@ -3,7 +3,6 @@
 What is replaced: the vehicle check (no car on a desk), the launcher's install check for the staged build (no finalized
 overlay here) and the SIGUSR1 to updated. Everything else (params, the request handshake, the apply request) is real.
 """
-import os
 import time
 
 import pytest
@@ -14,12 +13,15 @@ INSTALLED, REMOTE, NEWER = "1" * 40, "2" * 40, "3" * 40
 @pytest.fixture(scope="module")
 def ui():
   from openpilot.common.prefix import OpenpilotPrefix
-  os.environ["OFFSCREEN"] = "1"
-  with OpenpilotPrefix():
+  from openpilot.common.params import Params
+  with pytest.MonkeyPatch.context() as patch, OpenpilotPrefix():
+    patch.setenv("OFFSCREEN", "1")
     import raylib_nb as rl
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
     from openpilot.selfdrive.ui.ui_state import ui_state
     from openpilot.system.ui.lib.application import gui_app
+    # Earlier UI imports can leave the singleton attached to a different params prefix.
+    patch.setattr(ui_state, "params", Params())
     gui_app.init_window("oniq update tests", fps=60)
     driver = Driver(gui_app, ui_state)
     try:
