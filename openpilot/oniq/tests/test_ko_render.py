@@ -189,9 +189,9 @@ class TestKoreanRender(OpenpilotTestCase):
       self.assertTrue(any(c["images"] for c in result["ko"]), f"{screen}: no icon drawn")
 
   def test_runtime_alerts_are_drawn(self):
-    # the low-speed warnings selfdrived builds at runtime (event_texts.RUNTIME_EVENT_TEXTS, metric and imperial) each get
-    # an alerts card: drawn in English, and in Korean as both lines of the translation (where steering stops, where it
-    # comes back), so the render check really covers them
+    # the runtime texts selfdrived builds for our car (event_texts.RUNTIME_EVENT_TEXTS) each get an alerts card, drawn in
+    # English and in Korean (both lines of the translation). Since 2026-12-19 there are none: the Ioniq 9's low-speed
+    # warning is gone with its minSteerSpeed, so no card draws "Steer Assist Unavailable Below"
     from openpilot.oniq.ko.event_texts import RUNTIME_EVENT_TEXTS
     from openpilot.selfdrive.ui.translations.potools import parse_po
     from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR
@@ -199,6 +199,8 @@ class TestKoreanRender(OpenpilotTestCase):
     ko_text = {e.msgid: e.msgstr for e in entries}
     result = check("alerts")
     en, ko = by_key(result["en"]), by_key(result["ko"])
+    self.assertTrue(en)
+    self.assertEqual([key for key, cards in en.items() if "steerassistunavailablebelow" in squash("".join(texts(cards)))], [])
     for text in RUNTIME_EVENT_TEXTS:
       keys = [key for key, cards in en.items() if squash("".join(texts(cards))) == squash(text)]
       self.assertEqual(len(keys), 1, f"{text!r}: English cards {keys}")

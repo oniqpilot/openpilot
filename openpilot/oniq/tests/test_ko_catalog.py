@@ -127,30 +127,20 @@ class TestKoreanCatalog(unittest.TestCase):
     self.assertEqual(len(EVENT_TEXTS), len(set(EVENT_TEXTS)))
 
   def test_runtime_alert_texts_follow_the_car(self):
-    # belowSteerSpeed is built at runtime from the Ioniq 9's minSteerSpeed; the list must hold exactly the texts selfdrived
-    # builds (metric and imperial, on a PC and a comma four), so a new minSteerSpeed fails here instead of going back
-    # to English. The Korean must name where steering stops (minSteerSpeed) on its first line and where the port's
-    # low-speed gate lets it come back (minSteerSpeed + LOW_SPEED_RESUME_MARGIN) on its second: the alert stays on between.
+    # belowSteerSpeed is built at runtime from the Ioniq 9's minSteerSpeed. Since 2026-12-19 it has none (no lateral floor:
+    # it steers down to 0.3 m/s), so selfdrived builds no such text for it and the catalog keeps none: the list is empty,
+    # the builder returns nothing, and no "Steer Assist Unavailable Below" entry is left. A minSteerSpeed coming back fails
+    # here, so its texts get Korean again instead of showing English.
     from opendbc.car import gen_empty_fingerprint
-    from opendbc.car.common.conversions import Conversions as CV
     from opendbc.car.hyundai.interface import CarInterface
-    from opendbc.car.hyundai.values import CAR, CarControllerParams
+    from opendbc.car.hyundai.values import CAR
     from openpilot.oniq.ko.event_texts import DEVICE_TYPES, RUNTIME_EVENT_TEXTS, events_on, runtime_alerts
     CP = CarInterface.get_params(CAR.HYUNDAI_IONIQ_9, gen_empty_fingerprint(), [], alpha_long=False, is_release=False, docs=False)
-    stop, resume = CP.minSteerSpeed, CP.minSteerSpeed + CarControllerParams.LOW_SPEED_RESUME_MARGIN
-    ko = korean()
-    built = set()
+    self.assertEqual(CP.minSteerSpeed, 0.)
+    self.assertEqual(RUNTIME_EVENT_TEXTS, ())
     for device in DEVICE_TYPES:
-      for _, metric, alert in runtime_alerts(events_on(device)):
-        self.assertEqual(alert.alert_text_2, "")
-        built.add(alert.alert_text_1)
-        factor, unit = (CV.MS_TO_KPH, "km/h") if metric else (CV.MS_TO_MPH, "mph")
-        lines = ko[alert.alert_text_1].msgstr.split("\n")
-        self.assertEqual(len(lines), 2, lines)
-        self.assertIn(f"{round(stop * factor)} {unit}", lines[0])
-        self.assertIn(f"{round(resume * factor)} {unit}", lines[1])
-    self.assertEqual(built, set(RUNTIME_EVENT_TEXTS))
-    self.assertEqual(len(RUNTIME_EVENT_TEXTS), len(set(RUNTIME_EVENT_TEXTS)))
+      self.assertEqual(runtime_alerts(events_on(device)), [], device)
+    self.assertEqual([msgid for msgid in korean() if msgid.startswith("Steer Assist Unavailable Below")], [])
 
   def test_offroad_alert_text_list_follows_the_json(self):
     # the comma four offroad alerts screen translates the text set_offroad_alert stored from alerts_offroad.json, so the
