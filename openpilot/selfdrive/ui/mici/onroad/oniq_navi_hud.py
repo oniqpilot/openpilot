@@ -42,11 +42,16 @@ def _limit(navi) -> int | None:
   return None
 
 
+def _direction(direction) -> str:
+  """"left" or "right". A capnp Direction enum is not an int or a str, but compares equal to its ordinal and its name; plain test objects use the ordinal."""
+  return "left" if direction in (0, "left") else "right"
+
+
 def _turn(navi) -> tuple[str, float] | None:
   turn = navi.nextTurn
   if not (navi.guidance.valid and turn.valid and 0.0 <= turn.distance <= TURN_SHOW_M):
     return None
-  return ("left" if int(turn.direction) == 0 else "right", float(turn.distance))
+  return (_direction(turn.direction), float(turn.distance))
 
 
 def _spot(navi) -> tuple[str, float, int] | None:

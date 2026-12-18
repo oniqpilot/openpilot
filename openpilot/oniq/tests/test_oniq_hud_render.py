@@ -77,7 +77,22 @@ class TestNaviDraw(OpenpilotTestCase):
 
 
 class TestNaviSubscription(OpenpilotTestCase):
-  def test_extras_read_a_real_oniq_navi_message(self):
+  """Real Cap'n Proto oniqNavi messages (enums and all) through PubMaster -> SubMaster -> the real renderer."""
+  def test_extras_read_real_oniq_navi_messages(self):
     out = probe("navi-live")
     self.assertTrue(out["before_publish"])  # no service up: nothing drawn, no crash
     self.assertEqual(out["limit_kph"], 70)
+    self.assertIn("camera 80 300m", out["camera"]["texts"])
+    self.assertIn("speed bump 120m", out["bump"]["texts"])
+    self.assertIn("school zone 30 250m", out["school"]["texts"])
+    self.assertIn("curve 75 200m", out["curve"]["texts"])
+
+  def test_turn_arrow_points_to_the_turn_side(self):
+    out = probe("navi-live")
+    cx = 18 + 18  # the arrow's stem x: the row starts at 18 px, the stem is 18 px in
+    for name, sign in (("turn_left", -1), ("turn_right", 1)):
+      self.assertEqual(out[name]["texts"], ["230m"], name)
+      xs = out[name]["line_xs"]
+      self.assertTrue(xs, name)
+      far = max(xs, key=lambda x: abs(x - cx))
+      self.assertEqual(1 if far > cx else -1, sign, name)

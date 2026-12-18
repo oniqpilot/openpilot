@@ -53,9 +53,14 @@ class Drawn:
   def __init__(self):
     self.texts: list[str] = []
     self.bars: list[tuple[int, int]] = []  # (x, alpha at its strong end)
+    self.line_xs: list[float] = []  # x of both ends of every line (the turn arrow)
 
   def __enter__(self):
-    inner_text, inner_bar = rl.draw_text_ex, rl.draw_rectangle_gradient_h
+    inner_text, inner_bar, inner_line = rl.draw_text_ex, rl.draw_rectangle_gradient_h, rl.draw_line_ex
+
+    def line(start, end, thick, tint):
+      self.line_xs += [start.x, end.x]
+      return inner_line(start, end, thick, tint)
 
     def text(font, value, position, size, spacing, tint):
       self.texts.append(value)
@@ -65,15 +70,15 @@ class Drawn:
       self.bars.append((x, max(left.a, right.a)))
       return inner_bar(x, y, w, h, left, right)
 
-    self._saved = (inner_text, inner_bar)
-    vars(rl).update(draw_text_ex=text, draw_rectangle_gradient_h=bar)
+    self._saved = (inner_text, inner_bar, inner_line)
+    vars(rl).update(draw_text_ex=text, draw_rectangle_gradient_h=bar, draw_line_ex=line)
     return self
 
   def __exit__(self, *exc):
-    vars(rl).update(draw_text_ex=self._saved[0], draw_rectangle_gradient_h=self._saved[1])
+    vars(rl).update(draw_text_ex=self._saved[0], draw_rectangle_gradient_h=self._saved[1], draw_line_ex=self._saved[2])
 
   def report(self) -> dict:
-    return {"texts": self.texts, "bars": self.bars}
+    return {"texts": self.texts, "bars": self.bars, "line_xs": self.line_xs}
 
 
 def frame(draw) -> dict:
@@ -180,25 +185,51 @@ def _navi() -> dict:
 
 
 def _navi_live() -> dict:
-  """The extras' own oniqNavi subscription (the import and SubMaster in OniqHudExtras._navi) on a real oniqNavi message."""
+  """The extras' own oniqNavi subscription (OniqHudExtras._navi) on real oniqNavi messages, drawn by the real renderer."""
   import time
   from openpilot.cereal import messaging
   from openpilot.selfdrive.ui.mici.onroad.oniq_hud import OniqHudExtras
-  from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import navi_view
+  from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
+
+  def sign(navi):
+    navi.clusterSign.valid, navi.clusterSign.kph = True, 70
+
+  def turn(direction):
+    def fill(navi):
+      navi.guidance.valid, navi.guidance.state = True, 1
+      navi.nextTurn.valid, navi.nextTurn.direction, navi.nextTurn.distance = True, direction, 230.0
+    return fill
+
+  def spot(name, distance, kph=0):
+    def fill(navi):
+      s = getattr(navi, name)
+      s.valid, s.distance, s.kph, s.onPath = True, distance, kph, True
+    return fill
+
+  def curve(navi):
+    navi.curve.valid, navi.curve.roadAllowed, navi.curve.distance, navi.curve.refKph = True, True, 200.0, 75.0
+
+  cases = {"sign": sign, "turn_left": turn("left"), "turn_right": turn("right"), "camera": spot("camera", 300.0, 80),
+           "bump": spot("bump", 120.0), "school": spot("schoolZone", 250.0, 30), "curve": curve}
   extras = OniqHudExtras()
+  hud = OniqNaviHud()
+  rect = rl.Rectangle(0, 0, WIDTH - 100, HEIGHT)
   out = {"before_publish": extras._navi() is None}
   pm = messaging.PubMaster(["oniqNavi"])
-  deadline = time.monotonic() + 5.0
-  view = None
-  while time.monotonic() < deadline and (view is None or view.limit_kph is None):
-    msg = messaging.new_message("oniqNavi")
-    msg.oniqNavi.enabled = True
-    msg.oniqNavi.clusterSign.valid, msg.oniqNavi.clusterSign.kph = True, 70
-    pm.send("oniqNavi", msg)
-    time.sleep(0.05)
-    navi = extras._navi()
-    view = navi_view(navi) if navi is not None else None
-  out["limit_kph"] = view.limit_kph if view else None
+  for name, fill in cases.items():
+    result = None
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and result is None:
+      msg = messaging.new_message("oniqNavi")
+      msg.oniqNavi.enabled = True
+      fill(msg.oniqNavi)
+      pm.send("oniqNavi", msg)
+      time.sleep(0.05)
+      navi = extras._navi()
+      if navi is not None and navi.enabled and navi_view(navi) != navi_view(None):
+        result = frame(lambda n=navi: hud.render(rect, navi_view(n)))
+    out[name] = result
+  out["limit_kph"] = 70 if out["sign"] and "70" in out["sign"]["texts"] else None
   return out
 
 
