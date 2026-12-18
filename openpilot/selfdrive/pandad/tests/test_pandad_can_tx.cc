@@ -202,14 +202,14 @@ static void stats_line_reports_host_and_panda() {
   s.max_depth[2] = 229;
   s.fwd_drop[2] = 5;
   s.host_drop[1] = 1;
-  s.age_drop[0] = 2;
+  s.wait_nack[0] = 2;
   s.spi_nack = 3;
   p.spi->stats_reply = reply(s);
   send(p, now - 41 * 1000000ULL, now);
   line = can_tx::stats_line(&p);
   REQUIRE(line.has_value());
   CHECK(line->warning);
-  CHECK(has(line->text, "depth [0,0,229] maxDepth [0,0,229] fwdDrop [0,0,5] hostDrop [0,1,0] ageDrop [2,0,0] pandaNack 3 |"));
+  CHECK(has(line->text, "depth [0,0,229] maxDepth [0,0,229] fwdDrop [0,0,5] hostDrop [0,1,0] waitNack [2,0,0] pandaNack 3 |"));
   CHECK(has(line->text, "stale 1 msgs 4 frames oldest 41 ms"));
 
   // a write given up: expired, with the NACKs behind it
@@ -221,12 +221,21 @@ static void stats_line_reports_host_and_panda() {
   line = can_tx::stats_line(&p);
   REQUIRE(line.has_value());
   CHECK(line->warning);
-  CHECK(has(line->text, "fwdDrop [0,0,0] hostDrop [0,0,0] ageDrop [0,0,0] pandaNack 0 |"));
+  CHECK(has(line->text, "fwdDrop [0,0,0] hostDrop [0,0,0] waitNack [0,0,0] pandaNack 0 |"));
   CHECK(has(line->text, "expired 1 stale 0 msgs"));
   CHECK(!has(line->text, "| nack 0 "));
 
-  // nothing happened: quiet, logged only every 10th interval
+  // only the panda refused writes behind a held queue head (round 3): still a warning
   p.spi->refused = {};
+  (void)can_tx::stats_line(&p);  // clears the host's expiry above
+  s.wait_nack[2] = 4;
+  p.spi->stats_reply = reply(s);
+  line = can_tx::stats_line(&p);
+  REQUIRE(line.has_value());
+  CHECK(line->warning);
+  CHECK(has(line->text, "waitNack [0,0,4] pandaNack 0 |"));
+
+  // nothing happened: quiet, logged only every 10th interval
   int logged = 0;
   for (int i = 0; i < 10; i++) {
     line = can_tx::stats_line(&p);

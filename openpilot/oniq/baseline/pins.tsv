@@ -75,10 +75,13 @@
 #   it); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7). Review r2: a host frame that waited more than 10 ms in a TX
 #   queue is dropped when it is popped, not sent or echoed (age_drop, so card's frame reaches the TX FIFO within
 #   40 + 10 ms), can_tx_stats_t gains age_drop (52 bytes; health hash changes, ship with pandad), Panda.can_send_many
-#   writes each bus on its own, and tests/comms compiles main_comms.h to check the 0xc7 reply (c65d6c80).
+#   writes each bus on its own, and tests/comms compiles main_comms.h to check the 0xc7 reply (c65d6c80). PM ruling
+#   (2): no frame is dropped after safety_tx_hook accepted it (an accepted Hyundai 0xEA / 0x161 copy blocks the OEM
+#   frame), so the dequeue drop is gone; instead an SPI write is refused before the hook while a queue it has frames for
+#   has a head frame that waited over 10 ms, counted in wait_nack (replaces age_drop) (f25df854).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	c65d6c804d9e6d5fd7fa244d94754d85784dc56b	https://github.com/oniqpilot/panda.git
+panda	f25df8546a14e51b3557fdbfdd21954a18c2c66f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git
