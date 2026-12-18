@@ -45,13 +45,19 @@
 #   nothing after a redundancy fault, acec81b). Branch oniq/s-integrate-blinker merges it with the low-speed gate
 #   (b66ad9da; conflicts only in additive lines); branch oniq/s-integrate-blinker-agree merges that with oniq/start-agree
 #   (7fa5cde5; no conflicts: start-agree changes the controller's angle path, the piggyback adds its own lines); merge
-#   review r1: a piggyback test with openpilot longitudinal (8591c4a5). 50 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
+#   review r1: a piggyback test with openpilot longitudinal (8591c4a5). Branch oniq/carrot-display continues it: with
+#   openpilot longitudinal on the angle (Ioniq 9) car the controller sends a copy of the camera's current cluster 0x161
+#   with only set speed, its color and the LFA icon changed (the panda checks every other bit against the camera frame it
+#   just forwarded, one copy per camera frame within 100 ms, and blocks the camera 0x161 for one frame after an accepted
+#   copy; OEM ALERTS_* stay the camera's) (335cfae4); LFAHDA_CLUSTER 0x1E0 becomes a copy of the camera frame with only
+#   HDA_CntrlModSta / HDA_LFA_SymSta set (option B, ac1d3cd2); spelling and ty fixes (5da7a7c0). 53 commits on top of
+#   66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
 # panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	8591c4a57db2d12c61119cb98b581df42455e4c3	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	5da7a7c0c5932d16e9389d2832c36a3ed3f8440a	https://github.com/oniqpilot/opendbc.git
 panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
