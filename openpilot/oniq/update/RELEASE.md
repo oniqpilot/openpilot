@@ -13,3 +13,7 @@ file for what 재부팅해서 적용 installs.
 
 The line started at `2026.12.17`, after the 12.16 release line's last `2026.12.16`, so the number keeps going up across the
 switch to the stock v1.0 lineage.
+
+The device draws only the characters its font atlas carries, and stock builds that atlas from the installed
+`app_ko.po`. Write `notes_ko` with characters already in that catalog (`oniq/update/tests/test_ui_translations.py` checks
+this file); a note with a syllable the catalog lacks draws a `?` on a device still running the older catalog.

@@ -18,7 +18,6 @@ from dataclasses import replace
 import raylib_nb as rl
 
 from openpilot.common.time_helpers import system_time_valid
-from openpilot.oniq.boot import lang
 from openpilot.oniq.update import apply as update_apply
 from openpilot.oniq.update import parked
 from openpilot.oniq.update.apply import ApplyState, Phase, Staged
@@ -443,7 +442,7 @@ class OniqUpdateBigButton(BigButton):
   """설정 → 장치: 오닉파일럿 / 버전 2026.12.17, with a blue dot when an update is found or staged."""
 
   def __init__(self):
-    super().__init__(lang.BRAND[lang.read(ui_state.params)], "", gui_app.texture(UPDATE_ICON, 64, 75))
+    super().__init__(tr("ONIQPILOT"), "", gui_app.texture(UPDATE_ICON, 64, 75))  # lang.BRAND, through the catalog: its syllables are in the font atlas
     self._label.set_line_height(HANGUL_LINE_HEIGHT)
     self._sub_label.set_font_size(26)
     self._poll = Poll(1.0)
