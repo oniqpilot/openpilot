@@ -2,7 +2,7 @@
 
 Ported from the 12.16 release line (selfdrive/hioniq/update_policy.py) with two changes the PM set (2026-12-18):
 - one channel. Every pick resolves to ONIQ_CHANNEL: never the checked-out branch, never the stock slot
-  UpdaterTargetBranch (the stock selector could name a carrot-lineage branch such as `release`).
+  UpdaterTargetBranch.
 - manual is the default: only an explicit OniqUpdateAuto = 1 downloads by itself.
 
 No imports beyond the standard library: system/updated, the manager and the launcher's install check (staged_record) all
@@ -10,9 +10,10 @@ use it.
 """
 import re
 
-# The oniqpilot fork's release branch for the stock v1.0 lineage (option S). The updater fetches this branch and nothing
-# else; while the remote lacks it, the screen says there is nothing to download.
-ONIQ_CHANNEL = "oniq-s-release"
+# origin's (oniqpilot/openpilot) `release` branch (user decision 2026-12-18). The updater fetches this branch and nothing
+# else; while the remote lacks it, or its commit is not an ONIQPILOT release (no RELEASE.json, or a version that is not
+# MAJOR.MINOR.PATCH, such as the 12.16 line still on that branch), the screen says there is nothing to download.
+ONIQ_CHANNEL = "release"
 CHANNEL_NAMES = {ONIQ_CHANNEL: "Release"}
 CHANNEL_BRANCHES = tuple(CHANNEL_NAMES)
 

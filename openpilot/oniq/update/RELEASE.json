@@ -1,6 +1,6 @@
 {
   "version": "1.0.1",
-  "channel": "oniq-s-release",
+  "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
     "순정 openpilot v1.0 위에 오닉파일럿 기능을 올린 빌드예요.",

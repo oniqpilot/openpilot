@@ -5,13 +5,14 @@ Ported from the 12.16 release line (selfdrive/hioniq/staged_record.py). system/u
 directory), as UTF-8 JSON measured against MAX_BYTES on the very bytes written; the reader measures the same bytes.
 
 launch_chffrplus.sh installs the staged build only when installable() holds (the stock marker is there, the record
-parses, record.branch is the pick, policy.ONIQ_CHANNEL, and record.commit is the staged tree's HEAD) and it consumes
+parses, record.branch is the pick, policy.ONIQ_CHANNEL, record.version is MAJOR.MINOR.PATCH, never a calendar version
+of the 12.16 line, and record.commit is the staged tree's HEAD) and it consumes
 the user's approval for that exact build. A missing, partial or stale record, or no approval, means no install. The
 update screen shows 재부팅해서 적용 from the same readiness check.
 
 The launcher runs this before anything else is set up: PYTHONPATH=<installed tree> python3 -m
 openpilot.oniq.update.staged_record <finalized> <installed tree>. Exit 0 installs; anything else (no record, no approval,
-a crash, no python) keeps the installed tree and boots it. Standard library and policy only.
+a crash, no python) keeps the installed tree and boots it. Standard library, policy and versions only.
 """
 import json
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from openpilot.oniq.update.policy import resolve_pick
+from openpilot.oniq.update.versions import is_oniq_version
 
 RECORD = ".oniq_staged.json"
 MARKER = ".overlay_consistent"
@@ -141,11 +143,11 @@ def git_out(repo: str, *args: str, timeout: float = 30) -> str | None:
 
 
 def installable_record(finalized: str, pick: str | None, head: Callable[[], str | None] | None = None) -> dict | None:
-  """Return the same staged record whose branch and HEAD passed the launcher check."""
+  """Return the same staged record whose branch, version and HEAD passed the launcher check."""
   if not pick or not Path(finalized, MARKER).is_file():
     return None
   record = read_record(finalized)
-  if record is None or record["branch"] != pick:
+  if record is None or record["branch"] != pick or not is_oniq_version(record["version"]):
     return None
   staged_head = head() if head is not None else git_out(finalized, "rev-parse", "HEAD")
   return record if record["commit"] == staged_head else None

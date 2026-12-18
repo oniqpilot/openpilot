@@ -51,7 +51,7 @@ class UpdateSnapshot:
   ready_version: str | None  # the staged build's own RELEASE.json, only while it installs
   ready_notes: tuple[str, ...]
   error: str  # the first line of LastUpdateException
-  channel_missing: bool = False  # this pick's last successful check found no such branch on the remote
+  channel_missing: bool = False  # this pick's last successful check found nothing to offer: no such branch, or not an ONIQPILOT release
   done: int = 0  # the last request updated took (OniqUpdaterPass.done)
   pending_pick: bool = False  # a pick written and not adopted yet: no button acts on the old one
   new_commit: str = ""
@@ -271,7 +271,7 @@ def follow_request(pending: PendingRequest | None, updater_state: str, done: int
 def installed_build_text(params) -> str:
   branch = params.get("GitBranch") or ""
   channel = channel_name(branch)
-  branch_text = f"{channel} ({branch})" if channel != branch else branch
+  branch_text = f"{channel} ({branch})" if channel.casefold() != branch.casefold() else channel  # not "Release (release)"
   commit = (params.get("GitCommit") or "")[:7]
   try:
     timestamp = int((params.get("GitCommitDate") or "").strip("'").split()[0])
@@ -311,7 +311,7 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
                       staged_note_count=min(MAX_NOTES, len(ready_notes)) if staged_notes else 0,
                       shown_staged_note_count=len(release_notes) if staged_notes else 0, target_commit=s.ready_commit[:7],
                       newer_commit=s.new_commit[:7] if s.fetch_available else "")
-  elif s.channel_missing:  # the remote has no channel branch yet: nothing to download, no 받기
+  elif s.channel_missing:  # no channel branch, or its commit is not an ONIQPILOT release: nothing to download, no 받기
     text = tr("No update to download")
     view = UpdateView(text, text, current, (), True, False, False)
   elif s.failed:  # before 「새 버전 있음」: updated keeps the last branches it saw, so a failed check leaves that flag on

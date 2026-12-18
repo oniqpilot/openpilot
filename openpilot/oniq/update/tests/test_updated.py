@@ -1,4 +1,5 @@
 """system/updated with the oniq deltas: the real main loop, with git, the overlay and the vehicle replaced by doubles."""
+import json
 import shutil
 import uuid
 
@@ -7,10 +8,13 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.oniq.update import updater as oniq_updater
 from openpilot.oniq.update.policy import ONIQ_CHANNEL
+from openpilot.oniq.update.release_info import RELEASE_PATH, Release
 from openpilot.system.updated import updated
 
 NEW = "b" * 40
 RUNNING = "a" * 40
+OURS = Release("1.0.2", ONIQ_CHANNEL, None, ("새 기능",))
+CALENDAR = Release("2026.12.16", ONIQ_CHANNEL, None, ("x",))  # the 12.16 line, still on origin's release branch
 
 
 class Stop(Exception):
@@ -34,12 +38,17 @@ def loop(params, monkeypatch, tmp_path):
   monkeypatch.setattr(updated, "system_time_valid", lambda: True)
   monkeypatch.setattr(updated.os, "setpgrp", lambda: None)
   monkeypatch.setattr(updated.Updater, "set_params", lambda self, *a: None)
-  state = {"fetches": [], "sleeps": [], "remote": {ONIQ_CHANNEL: NEW, "release": "c" * 40}, "block": None,
-           "needed": True, "idle_at_publish": [], "signal": None, "expected": []}
+  state = {"fetches": [], "sleeps": [], "remote": {ONIQ_CHANNEL: NEW, "master": "c" * 40}, "block": None,
+           "needed": True, "idle_at_publish": [], "signal": None, "expected": [], "release": OURS}
 
   def check(self):
     self.branches = dict(state["remote"])
   monkeypatch.setattr(updated.Updater, "check_for_update", check)
+  monkeypatch.setattr(updated.Updater, "get_commit_hash", lambda self, path=None: RUNNING)
+
+  def release_of(params, running, remote, branch, repo_dir=None):  # release_info: the remote commit's RELEASE.json
+    return state["release"] if remote is not None and remote != running else None
+  monkeypatch.setattr(updated, "refresh_new_release", release_of)
   def fetch(self, expected=None):
     state["fetches"].append(self.target_branch)
     state["expected"].append(expected)
@@ -125,7 +134,7 @@ def test_a_check_never_downloads_but_follows_up_when_auto_would(loop, params):
 
 
 def test_missing_channel_is_nothing_to_download_not_a_failure(loop, params):
-  loop.state["remote"] = {"release": "c" * 40, "master": "d" * 40}
+  loop.state["remote"] = {"release-mici": "c" * 40, "master": "d" * 40}
   params.put("OniqUpdateRequest", {"id": 2, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
   state = loop()
   assert state["fetches"] == []
@@ -133,7 +142,7 @@ def test_missing_channel_is_nothing_to_download_not_a_failure(loop, params):
   assert state["sleeps"][-1] == oniq_updater.AUTO_CHECK_INTERVAL_S  # not the failed-retry interval
 
 
-@pytest.mark.parametrize("slot", ["release", "ionpilot", "master"])
+@pytest.mark.parametrize("slot", ["oniq-s-release", "release-mici", "master"])
 def test_the_stock_slot_never_changes_the_target(loop, params, slot):
   params.put("UpdaterTargetBranch", slot, block=True)
   params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": slot}, block=True)  # a request for another branch
@@ -147,7 +156,7 @@ def test_stock_sighup_downloads_the_channel(loop, params):
   assert loop(passes=2)["fetches"] == [ONIQ_CHANNEL]
 
 
-@pytest.mark.parametrize("branch", ["release", "ionpilot", "master"])
+@pytest.mark.parametrize("branch", ["oniq-s-release", "ionpilot", "master"])
 def test_fetch_update_refuses_any_other_branch(monkeypatch, params, branch):
   calls = []
   monkeypatch.setattr(updated, "resolve_pick", lambda *a: branch)
@@ -159,11 +168,11 @@ def test_fetch_update_refuses_any_other_branch(monkeypatch, params, branch):
 
 
 def test_target_is_the_channel_whatever_is_checked_out(monkeypatch, params):
-  monkeypatch.setattr(updated, "run", lambda cmd, cwd=None: "release\n")
-  params.put("UpdaterTargetBranch", "release", block=True)
+  monkeypatch.setattr(updated, "run", lambda cmd, cwd=None: "master\n")
+  params.put("UpdaterTargetBranch", "master", block=True)
   u = updated.Updater()
   assert u.target_branch == ONIQ_CHANNEL
-  u.branches = {"release": "c" * 40}
+  u.branches = {"master": "c" * 40}
   assert not u.target_on_remote and not u.download_needed
 
 
@@ -188,7 +197,16 @@ def staging(monkeypatch, tmp_path):
   monkeypatch.setattr(updated, "FINALIZED", str(root / "finalized"))
   monkeypatch.setattr(updated, "AGNOS", False)
   monkeypatch.setattr(updated.os, "sync", lambda: None)
+  monkeypatch.setattr(updated, "release_at", lambda rev, repo: OURS)  # FETCH_HEAD's RELEASE.json
   return root
+
+
+def stage_release(finalized, version: str | None) -> None:
+  """The finalized tree's RELEASE.json (None: the tree has none)."""
+  if version is not None:
+    path = finalized / RELEASE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": version, "channel": ONIQ_CHANNEL, "notes_ko": ["새 기능"]}, ensure_ascii=False))
 
 
 def test_a_download_marks_itself_until_the_record_is_written(monkeypatch, params, staging):
@@ -200,6 +218,7 @@ def test_a_download_marks_itself_until_the_record_is_written(monkeypatch, params
     seen["marker_during_finalize"] = updated.fetch_marker().exists()
     seen["auto_flag_during_finalize"] = params.get_bool("OniqAutoFetch")
     (staging / "finalized" / ".overlay_consistent").touch()
+    stage_release(staging / "finalized", "1.0.2")
   monkeypatch.setattr(updated, "finalize_update", finalize)
   params.put_bool("OniqAutoFetch", True, block=True)
   updated.Updater().fetch_update()
@@ -315,3 +334,81 @@ def test_fetch_refuses_a_branch_that_moved_after_the_check(params, monkeypatch, 
   with pytest.raises(RuntimeError, match="moved"):
     updated.Updater().fetch_update(expected=NEW)
   assert not any("checkout" in cmd for cmd in ran)
+
+
+# The channel is origin's release branch, which still holds the 12.16 line: a remote commit that is not an ONIQPILOT
+# release (no RELEASE.json, or a calendar version) is never offered or downloaded, whoever asks.
+@pytest.mark.parametrize("release", [None, CALENDAR], ids=["no-RELEASE.json", "calendar-version"])
+@pytest.mark.parametrize("who", ["users-download", "auto", "stock-sighup"])
+def test_a_remote_that_is_not_an_oniq_release_is_never_downloaded(loop, params, release, who):
+  loop.state["release"] = release
+  passes = 1
+  if who == "users-download":
+    params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
+  elif who == "auto":
+    params.put_bool("OniqUpdateAuto", True, block=True)
+  else:
+    loop.state["signal"] = updated.UserRequest.FETCH
+    passes = 2
+  state = loop(passes)
+  assert state["fetches"] == []
+  # remote None on a successful pass: the card shows 받을 업데이트 없음, no 받기, no dot
+  assert params.get("OniqUpdaterPass") == {"done": 1 if who == "users-download" else 0, "pick": ONIQ_CHANNEL,
+                                           "ok": True, "remote": None}
+
+
+def test_a_1_0_x_release_is_offered_and_downloaded(loop, params):
+  params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
+  assert loop()["fetches"] == [ONIQ_CHANNEL]
+  assert params.get("OniqUpdaterPass")["remote"] == NEW
+
+
+def test_up_to_date_is_not_screened(loop, params):
+  """The running commit needs no RELEASE.json lookup: the card says 최신 버전, not 받을 업데이트 없음."""
+  loop.state["remote"] = {ONIQ_CHANNEL: RUNNING}
+  loop.state["release"] = None
+  loop()
+  assert params.get("OniqUpdaterPass")["remote"] == RUNNING
+
+
+@pytest.mark.parametrize("release", [None, CALENDAR], ids=["no-RELEASE.json", "calendar-version"])
+def test_fetch_refuses_a_fetched_commit_that_is_not_an_oniq_release(params, monkeypatch, staging, release):
+  """The branch may move after the check (an automatic or stock download names no commit): FETCH_HEAD is read again."""
+  monkeypatch.setattr(updated, "release_at", lambda rev, repo: release)
+  ran = []
+
+  def run(cmd, cwd=None):
+    ran.append(cmd)
+    return NEW if cmd[:2] == ["git", "rev-parse"] else ""
+  monkeypatch.setattr(updated, "run", run)
+  with pytest.raises(RuntimeError, match="not an ONIQPILOT release"):
+    updated.Updater().fetch_update()
+  assert ["git", "fetch", "origin", ONIQ_CHANNEL] in ran
+  assert not any("checkout" in cmd for cmd in ran)
+
+
+@pytest.mark.parametrize("version", [None, "2026.12.16"], ids=["no-RELEASE.json", "calendar-version"])
+def test_a_staged_tree_that_is_not_an_oniq_release_gets_no_record(params, monkeypatch, staging, version):
+  from openpilot.oniq.update.staged_record import read_record
+  finalized = staging / "finalized"
+  stage_release(finalized, version)
+  monkeypatch.setattr(updated.Updater, "get_commit_hash", lambda self, path=None: NEW)
+  with pytest.raises(RuntimeError, match="ONIQPILOT release"):
+    updated.Updater().record_staged(ONIQ_CHANNEL)
+  assert read_record(str(finalized)) is None  # the launcher installs nothing without it
+
+
+def test_a_staged_build_stays_ready_while_the_remote_is_screened_out(params, monkeypatch, staging):
+  """A 1.0.x build staged earlier still installs after the channel moved to a commit that is not ours."""
+  from openpilot.oniq.update.staged_record import write_record
+  finalized = staging / "finalized"
+  (finalized / ".overlay_consistent").touch()
+  write_record(str(finalized), ONIQ_CHANNEL, NEW, "1.0.2", [])
+  monkeypatch.setattr(updated.Updater, "get_commit_hash", lambda self, path=None: NEW if path == str(finalized) else RUNNING)
+  monkeypatch.setattr(updated.Updater, "get_branch", lambda self, path: ONIQ_CHANNEL)
+  monkeypatch.setattr(updated, "refresh_new_release", lambda *a, **kw: None)  # the remote's RELEASE.json: none
+  u = updated.Updater()
+  u.branches = {ONIQ_CHANNEL: "c" * 40}
+  u.screen_remote()
+  assert not u.target_on_remote and not u.update_available and not u.download_needed
+  assert u.update_ready

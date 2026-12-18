@@ -23,8 +23,9 @@ from openpilot.common.hardware import AGNOS, HARDWARE
 from openpilot.oniq.update import updater as oniq_updater
 from openpilot.oniq.update.policy import (CHECK, FETCH, auto_fetch_skip_reason, fetchable, new_request, pass_kind, resolve_pick,
                                           seed_done)
-from openpilot.oniq.update.release_info import local_release, refresh_new_release
+from openpilot.oniq.update.release_info import local_release, refresh_new_release, release_at
 from openpilot.oniq.update.staged_record import clear_record, installable, installable_record, write_record
+from openpilot.oniq.update.versions import is_oniq_version
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -301,14 +302,29 @@ class Updater:
     return remote != self.get_commit_hash(BASEDIR) or self.get_branch(BASEDIR) != self.target_branch
 
   def record_staged(self, branch: str) -> None:
-    """oniq: what is staged and for which channel, written last (the launcher installs nothing without it)."""
+    """oniq: what is staged and for which channel, written last (the launcher installs nothing without it). A tree that
+    is not an ONIQPILOT release (no RELEASE.json, or not MAJOR.MINOR.PATCH) gets no record, so it never installs."""
     release = local_release(Path(FINALIZED))
-    write_record(FINALIZED, branch, self.get_commit_hash(FINALIZED), release.version if release else None,
-                 release.notes_ko if release else (), notes_en=release.notes_en if release else None)
+    if release is None or not is_oniq_version(release.version):
+      raise RuntimeError("refusing to stage a build without an ONIQPILOT release version")
+    write_record(FINALIZED, branch, self.get_commit_hash(FINALIZED), release.version, release.notes_ko,
+                 notes_en=release.notes_en)
+
+  def screen_remote(self) -> None:
+    """oniq: right after every check, before any download: publish the channel's pending release (release_info). A
+    remote commit that is not an ONIQPILOT release (no RELEASE.json, a calendar version of the 12.16 line, or unreadable)
+    counts as absent: no 받기, no automatic download, no dot, and the screen says 받을 업데이트 없음."""
+    branch = self.target_branch
+    remote = self.branches.get(branch)
+    running = self.get_commit_hash(BASEDIR)
+    release = refresh_new_release(self.params, running, remote, branch, repo_dir=OVERLAY_MERGED)
+    if remote is not None and remote != running and (release is None or not is_oniq_version(release.version)):
+      cloudlog.warning(f"{branch} ({remote[:7]}) is not an ONIQPILOT release, nothing to download")
+      del self.branches[branch]
 
   def publish_pass(self, checked: bool, done: int) -> None:
     """oniq: one record per finished pass: the last request it took, its pick, and that pick's remote commit (None when
-    the remote lacks the branch, or the check failed). Whether anything is staged is read from disk, not here."""
+    the remote lacks the branch or its commit is not an ONIQPILOT release, or the check failed). Whether anything is staged is read from disk, not here."""
     self.params.put("OniqUpdaterPass", {"done": done, "pick": self.target_branch, "ok": checked,
                                         "remote": self.branches.get(self.target_branch) if checked else None}, block=True)
 
@@ -412,7 +428,6 @@ class Updater:
       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
     else:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
-    refresh_new_release(self.params, self.get_commit_hash(BASEDIR), new_commit, new_branch, repo_dir=OVERLAY_MERGED)  # oniq
 
   def fetch_update(self, expected: str | None = None) -> None:
     """expected (oniq): the commit the user's 받기 offered; anything else on the remote is not checked out."""
@@ -438,6 +453,9 @@ class Updater:
     cloudlog.info("git fetch success: %s", git_fetch_output)
     if expected is not None and (fetched := run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()) != expected:
       raise RuntimeError(f"{branch} moved to {fetched[:7]} after the offer of {expected[:7]}")  # oniq: never another build
+    # oniq: the check screened the commit it saw; the branch may have moved since (an automatic or stock download)
+    if not is_oniq_version(getattr(release_at("FETCH_HEAD", OVERLAY_MERGED), "version", None)):
+      raise RuntimeError(f"refusing to check out {branch}: not an ONIQPILOT release")
 
     cloudlog.info("git reset in progress")
     # Check out without running the installed LFS client, the new checkout installs its own below
@@ -551,6 +569,7 @@ def main() -> None:
           params.put("OniqUpdateTaken", request["id"], block=True)  # oniq: consumed now; a killed pass never replays it
         checking = True
         updater.check_for_update()
+        updater.screen_remote()  # oniq: a remote commit that is not an ONIQPILOT release is never offered or downloaded
         checked = True
         checking = False
 

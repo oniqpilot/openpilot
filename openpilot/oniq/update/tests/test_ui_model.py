@@ -601,9 +601,11 @@ def test_automatic_download_does_not_use_the_previous_pass_installed_commit(para
 def test_the_installed_build_text(params):
   params.put("GitCommitDate", "'1766000000 +0900'", block=True)
   text = upd.installed_build_text(params)
-  assert text.startswith(f"Release ({ONIQ_CHANNEL}) | {INSTALLED[:7]} | 20")
+  assert text.startswith(f"Release | {INSTALLED[:7]} | 20")  # the channel's name once, not "Release (release)"
   params.put("GitCommitDate", "garbage", block=True)
-  assert upd.installed_build_text(params) == f"Release ({ONIQ_CHANNEL}) | {INSTALLED[:7]}"
+  assert upd.installed_build_text(params) == f"Release | {INSTALLED[:7]}"
+  params.put("GitBranch", "feature/x", block=True)
+  assert upd.installed_build_text(params) == f"feature/x | {INSTALLED[:7]}"
 
 
 # --- the home screen's mark beside the network icon

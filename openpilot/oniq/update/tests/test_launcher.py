@@ -20,7 +20,7 @@ from openpilot.oniq.update.tests.fakes import make_repo
 
 ROOT = Path(__file__).resolve().parents[4]
 CORE = ("openpilot/__init__.py", "openpilot/oniq/__init__.py", "openpilot/oniq/update/__init__.py",
-        "openpilot/oniq/update/policy.py", "openpilot/oniq/update/staged_record.py")
+        "openpilot/oniq/update/policy.py", "openpilot/oniq/update/staged_record.py", "openpilot/oniq/update/versions.py")
 
 
 def executable(path: Path, text: str) -> None:
@@ -126,6 +126,7 @@ def test_existing_backup_blocks_the_swap_without_consuming_the_approval(sandbox)
 
 
 def test_a_carrot_lineage_build_never_installs(sandbox):
+  """The 12.16 line on the same `release` branch, approved: its calendar version is not ours, so it never installs."""
   finalized = sandbox["finalized"]
   write_record(str(finalized), "release", sandbox["head"], "2026.12.16", [])
   approve(str(finalized), "release", sandbox["head"])

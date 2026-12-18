@@ -1,6 +1,7 @@
 # RELEASE.json
 
-Every commit pushed to the channel branch (`oniq-s-release`, `policy.ONIQ_CHANNEL`) carries `RELEASE.json`:
+Every commit pushed to the channel branch (`release` on origin, oniqpilot/openpilot; `policy.ONIQ_CHANNEL`) carries
+`RELEASE.json`:
 
 - `version`: `MAJOR.MINOR.PATCH` (`1.0.1`), see below. The home screen shows it as `Release 1.0.1`, the version details
   as is.
@@ -11,6 +12,11 @@ Every commit pushed to the channel branch (`oniq-s-release`, `policy.ONIQ_CHANNE
 Bump `version` and rewrite the notes in the same commit you push to the channel. The device reads the remote commit's file
 (from Git objects, or raw.githubusercontent.com before the download) to show what 받기 would bring, and the staged tree's
 file for what 재부팅해서 적용 installs.
+
+A commit without this file, or whose `version` is not `MAJOR.MINOR.PATCH` (a calendar version of the 12.16 line), is
+not an ONIQPILOT release: the device never offers, downloads, stages or installs it and shows 받을 업데이트 없음. The
+same holds while the device cannot read the file (no network to raw.githubusercontent.com): it tries again on the next
+check.
 
 ## The version number (user decision 2026-12-18)
 

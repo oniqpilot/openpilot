@@ -47,7 +47,7 @@ def git(repo: Path, *args: str) -> str:
   return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def make_repo(path: Path, branch: str = "oniq-s-release", files: dict[str, str] | None = None) -> str:
+def make_repo(path: Path, branch: str = "release", files: dict[str, str] | None = None) -> str:
   """A one-commit repo on `branch`; returns its HEAD."""
   path.mkdir(parents=True, exist_ok=True)
   git(path, "init", "-q", "-b", branch)

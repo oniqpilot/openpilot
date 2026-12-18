@@ -31,6 +31,12 @@ def is_release_version(version: object) -> bool:
   return version_key(version) is not None
 
 
+def is_oniq_version(version: object) -> bool:
+  """MAJOR.MINOR.PATCH, not a calendar version: the only builds the updater offers, downloads, stages or installs."""
+  key = version_key(version)
+  return key is not None and key[0] == 1
+
+
 def same_version(a: str | None, b: str | None) -> bool:
   ka, kb = version_key(a), version_key(b)
   return ka == kb if ka is not None and kb is not None else a == b

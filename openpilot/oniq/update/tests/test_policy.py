@@ -6,12 +6,13 @@ from openpilot.oniq.update.policy import CHECK, FETCH, ONIQ_CHANNEL
 
 
 def test_the_one_channel():
-  assert ONIQ_CHANNEL == "oniq-s-release"
+  assert ONIQ_CHANNEL == "release"  # origin's release branch (user decision 2026-12-18)
   assert policy.CHANNEL_BRANCHES == (ONIQ_CHANNEL,)
 
 
 @pytest.mark.parametrize("adopted, checked_out", [
-  ("release", "release"),            # the 12.16 (carrot lineage) channel
+  ("release-mici", "release-mici"),  # stock's channel
+  ("oniq-s-release", None),          # the name planned before 2026-12-18
   ("ionpilot", "master"),
   (None, "feature/s-integrate"),     # an installer export on a dev branch
   (None, None),                      # detached HEAD
@@ -22,7 +23,7 @@ def test_every_pick_resolves_to_the_channel(adopted, checked_out):
   assert policy.resolve_pick() == ONIQ_CHANNEL
 
 
-@pytest.mark.parametrize("branch", ["release", "ionpilot", "master", "release-mici", "", None, "oniq-s-release2"])
+@pytest.mark.parametrize("branch", ["oniq-s-release", "ionpilot", "master", "release-mici", "", None, "release2", "Release"])
 def test_only_the_channel_is_fetchable(branch):
   assert not policy.fetchable(branch)
   assert policy.channel_branch(branch) is None
@@ -61,7 +62,7 @@ def test_requests():
 def test_pass_kind():
   fetch = {"id": 1, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": "b" * 40}
   assert policy.pass_kind(fetch, None, ONIQ_CHANNEL) == FETCH
-  assert policy.pass_kind({**fetch, "pick": "release"}, None, ONIQ_CHANNEL) == CHECK  # an offer for another pick only checks
+  assert policy.pass_kind({**fetch, "pick": "master"}, None, ONIQ_CHANNEL) == CHECK  # an offer for another pick only checks
   assert policy.pass_kind({"id": 1, "kind": CHECK, "pick": ONIQ_CHANNEL, "commit": None}, None, ONIQ_CHANNEL) == CHECK
   assert policy.pass_kind(None, CHECK, ONIQ_CHANNEL) == CHECK
   assert policy.pass_kind(None, FETCH, ONIQ_CHANNEL) == FETCH
@@ -83,7 +84,7 @@ def test_version_line(branch, version, line):
 
 def test_channel_names():
   assert channel_name(ONIQ_CHANNEL) == "Release"
-  assert channel_name("release") == "release"  # the carrot-lineage branch is not a channel here
+  assert channel_name("master") == "master"  # any other branch is not a channel
   assert channel_name(None) == ""
 
 

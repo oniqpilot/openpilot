@@ -3,7 +3,9 @@
 Ported from the 12.16 release line (selfdrive/hioniq/release_info.py). Every published commit of the channel carries
 openpilot/oniq/update/RELEASE.json. After updated's check finds a new remote
 commit, refresh_new_release reads its metadata from Git objects or the bounded release endpoint and writes one record.
-On any failure nothing new is written and older info is cleared, so the card shows 「새 버전 있음」 without details.
+It returns that release only when it is an ONIQPILOT release (a MAJOR.MINOR.PATCH version): updated offers and
+downloads nothing else. No file, a calendar version (the 12.16 line), or any failure to read it (no network) clears
+the record and returns None, so the card shows 받을 업데이트 없음 until a later check reads it.
 It never raises: an exception inside updated's loop counts as a failed update.
 """
 import http.client
@@ -19,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.update.versions import is_oniq_version
 
 RELEASE_PATH = "openpilot/oniq/update/RELEASE.json"
 RELEASE_PATHS = (RELEASE_PATH,)
@@ -215,7 +218,7 @@ def _http_release(commit: str) -> Release | None:
       try:
         response = _urlopen(url, timeout=TIMEOUT_S)
       except urllib.error.HTTPError as error:
-        error.close()  # a private repository or an unpublished commit: no details, the card says 「새 버전 있음」
+        error.close()  # a private repository or an unpublished commit: not offered, the card says 받을 업데이트 없음
         return
 
       with response:
@@ -250,6 +253,14 @@ def _http_release(commit: str) -> Release | None:
   return result[0] if result else None
 
 
+def release_at(rev: str, repo: str | Path) -> Release | None:
+  """The release of a revision in `repo` (e.g. FETCH_HEAD after a fetch), from Git objects only; None on any failure."""
+  try:
+    return parse_release(_git_release(rev, Path(repo), RELEASE_PATH))
+  except Exception:
+    return None
+
+
 def fetch_release(commit: str, repo_dir: str | Path | None = None) -> Release | None:
   if not COMMIT.fullmatch(commit):
     return None
@@ -278,21 +289,24 @@ def forget() -> None:
 
 
 def refresh_new_release(params, current_commit: str | None, target_commit: str | None, branch: str,
-                        repo_dir: str | Path | None = None) -> None:
-  """Called at the end of every check that reached the remote: publish the pending release of `branch` (the pass's
-  pick) as one record with Korean notes and optional notes_en while target_commit differs from the running one, else clear it.
-  One write (params are temp file + rename), so no reader ever pairs one branch's tag with another's version."""
+                        repo_dir: str | Path | None = None) -> Release | None:
+  """Called after every check that reached the remote: publish the pending release of `branch` (the pass's pick) as one
+  record with Korean notes and optional notes_en while target_commit differs from the running one, else clear it.
+  One write (params are temp file + rename), so no reader ever pairs one branch's tag with another's version.
+  Returns the published release; None when nothing is pending or the pending commit is not an ONIQPILOT release."""
   try:
     pending = target_commit if target_commit and COMMIT.fullmatch(target_commit) and target_commit != current_commit else None
     release = (_known.get(pending) or fetch_release(pending, repo_dir)) if pending else None
     _known.clear()
-    if pending is None or release is None:
+    if pending is None or release is None or not is_oniq_version(release.version):
       params.remove("OniqNewRelease")
-      return
+      return None
     _known[pending] = release
     record = {"branch": branch, "commit": pending, "version": release.version, "notes": list(release.notes_ko)}
     if release.notes_en is not None:
       record["notes_en"] = list(release.notes_en)
     params.put("OniqNewRelease", record, block=True)
+    return release
   except Exception:
     cloudlog.exception("oniq update: release info")
+    return None

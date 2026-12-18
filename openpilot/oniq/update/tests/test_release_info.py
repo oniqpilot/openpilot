@@ -9,7 +9,7 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.oniq.update import release_info
 from openpilot.oniq.update.policy import ONIQ_CHANNEL
-from openpilot.oniq.update.release_info import MAX_BYTES, RELEASE_PATH, local_release, parse_release, refresh_new_release
+from openpilot.oniq.update.release_info import MAX_BYTES, RELEASE_PATH, local_release, parse_release, refresh_new_release, release_at
 from openpilot.oniq.update.tests.fakes import git, make_repo
 
 
@@ -160,4 +160,39 @@ def test_a_stalled_response_returns_by_the_deadline(tmp_path, params, http_serve
   assert not worker.is_alive(), "still reading the stalled response"
   assert time.monotonic() - start < 2.0
   assert http_server["paths"] == [f"/{'c' * 40}/{RELEASE_PATH}"]
-  assert params.get("OniqNewRelease") is None  # no half-read release: cleared, the card says 「새 버전 있음」
+  assert params.get("OniqNewRelease") is None  # no half-read release: cleared, not offered (받을 업데이트 없음)
+
+
+def http_404(monkeypatch):
+  def respond(url, *, timeout):
+    raise urllib.error.HTTPError(url, 404, "nope", {}, None)
+  monkeypatch.setattr(release_info, "_urlopen", respond)
+
+
+@pytest.mark.parametrize("files, offered", [
+  ({"README": "x"}, False),                                  # no RELEASE.json (the 12.16 line kept it elsewhere)
+  ({RELEASE_PATH: doc(version="2026.12.16").decode()}, False),  # a calendar version of the 12.16 line
+  ({RELEASE_PATH: doc(version="1.0").decode()}, False),
+  ({RELEASE_PATH: doc(version="1.0.3").decode()}, True),
+])
+def test_refresh_offers_only_an_oniq_release(tmp_path, params, monkeypatch, files, offered):
+  http_404(monkeypatch)
+  repo = tmp_path / "repo"
+  head = make_repo(repo, files=files)
+  params.put("OniqNewRelease", {"branch": ONIQ_CHANNEL}, block=True)
+  release_info.forget()
+  release = refresh_new_release(params, "0" * 40, head, ONIQ_CHANNEL, repo_dir=repo)
+  assert (release is not None) is offered
+  record = params.get("OniqNewRelease")
+  assert (record["version"] if record else None) == ("1.0.3" if offered else None)
+
+
+def test_release_at_reads_a_revision(tmp_path):
+  repo = tmp_path / "repo"
+  make_repo(repo, files={RELEASE_PATH: doc().decode()})
+  assert release_at("HEAD", repo).version == "1.0.2"
+  git(repo, "rm", "-q", RELEASE_PATH)
+  git(repo, "commit", "-q", "-m", "drop")
+  assert release_at("HEAD", repo) is None
+  assert release_at("FETCH_HEAD", repo) is None  # no such revision
+  assert release_at("HEAD", tmp_path / "missing") is None

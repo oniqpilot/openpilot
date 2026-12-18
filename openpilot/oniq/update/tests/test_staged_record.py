@@ -33,12 +33,28 @@ def test_record_round_trip(staged):
 
 def test_record_for_another_branch_never_installs(tmp_path):
   finalized = tmp_path / "finalized"
-  head = make_repo(finalized, branch="release")
+  head = make_repo(finalized, branch="master")
   (finalized / MARKER).touch()
-  write_record(str(finalized), "release", head, "2026.12.16", [])
+  write_record(str(finalized), "master", head, "1.0.2", [])
   assert not installable(str(finalized), ONIQ_CHANNEL)
-  approve(str(finalized), "release", head)
+  approve(str(finalized), "master", head)
   assert staged_record.main(["x", str(finalized), str(tmp_path)]) == 1
+
+
+@pytest.mark.parametrize("version, installs", [
+  (None, False),           # the staged tree had no RELEASE.json
+  ("2026.12.16", False),   # the 12.16 line, on the same release branch
+  ("1.0", False),
+  ("1.0.2", True),
+])
+def test_only_an_oniq_release_installs(tmp_path, version, installs):
+  finalized = tmp_path / "finalized"
+  head = make_repo(finalized)
+  (finalized / MARKER).touch()
+  write_record(str(finalized), ONIQ_CHANNEL, head, version, [])
+  assert installable(str(finalized), ONIQ_CHANNEL) is installs
+  approve(str(finalized), ONIQ_CHANNEL, head)
+  assert staged_record.main(["x", str(finalized), str(tmp_path)]) == (0 if installs else 1)
 
 
 @pytest.mark.parametrize("damage", ["no-marker", "no-record", "corrupt", "partial", "wrong-head", "not-json-object"])
@@ -52,7 +68,7 @@ def test_damaged_stage_never_installs(staged, damage):
   elif damage == "corrupt":
     (finalized / RECORD).write_bytes(b"\xff\xfe{")
   elif damage == "partial":
-    (finalized / RECORD).write_text('{"branch": "oniq-s-release"}')
+    (finalized / RECORD).write_text('{"branch": "release"}')
   elif damage == "wrong-head":
     write_record(str(finalized), ONIQ_CHANNEL, "f" * 40, None, [])
   elif damage == "not-json-object":
