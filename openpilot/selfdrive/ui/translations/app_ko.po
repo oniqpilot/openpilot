@@ -2664,6 +2664,7 @@ msgid "Starts when the car is on"
 msgstr "시동을 켜면 시작합니다"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+#: openpilot/selfdrive/ui/mici/layouts/home.py
 msgid "No Wi-Fi"
 msgstr "와이파이 연결 없음"
 

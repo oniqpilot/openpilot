@@ -360,9 +360,59 @@ def test_the_stock_software_screen_has_no_update_buttons(ui):
 def test_home_shows_the_release_line_on_the_channel(screen):
   from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
   page = screen.ui_.show(MiciHomeLayout())
-  assert page._version_text[0] == "Release 1.0.1"
+  assert page._version_text == "Release 1.0.1"
   screen.ui_.params.put("GitBranch", "master", block=True)
-  assert MiciHomeLayout()._get_version_text()[0] == "1.0.1"  # stock text off the channel
+  assert MiciHomeLayout()._get_version_text() == "1.0.1"  # stock text off the channel
+
+
+def test_device_home_rows(screen, monkeypatch):
+  from openpilot.selfdrive.ui.mici.layouts import home
+  screen.ui_.params.put("GitBranch", "oniq-device", block=True)
+  monkeypatch.setattr(home, "iface_ipv4", lambda iface: "192.168.1.23")
+  page = screen.ui_.show(home.MiciHomeLayout())
+  page._wake_start = None
+  screen.ui_.frames(2)
+  assert page._version_text == "Release 1.0.1"
+  assert page._ip_label.text == "192.168.1.23"
+  rows = [page._openpilot_label, page._version_label, page._ip_label]
+  assert [row.font_size for row in rows] == [55, 30, 26]
+  assert [row.rect.y - page.rect.y for row in rows] == [14, 83, 125]
+  monkeypatch.setattr(home, "iface_ipv4", lambda iface: None)
+  page._next_ip_refresh = 0
+  screen.ui_.frames(2)
+  assert page._ip_label.text == home.tr("No Wi-Fi")
+
+
+def test_home_shortcuts(screen):
+  from types import SimpleNamespace
+  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
+  from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
+  from openpilot.system.ui.lib.application import MousePos
+  ui = screen.ui_
+  page = ui.show(MiciHomeLayout())
+  settings = SettingsLayout()
+  hits, alerts = [], [0]
+  page.set_callbacks(on_settings=lambda: hits.append("settings"), on_alerts=lambda: hits.append("alerts"),
+                     alert_count_callback=lambda: alerts[0], on_hioniq=settings.show_hioniq)
+  ui.frames(2)
+  assert page._symbol_rect is not None
+  # a press that starts on one target and ends on another opens nothing
+  symbol = MousePos(page._symbol_rect.x + 5, page._symbol_rect.y + 5)
+  for start, end in ((MousePos(10, 20), symbol), (symbol, MousePos(10, 20))):
+    page._handle_mouse_press(start)
+    page._handle_mouse_release(end)
+  ui.frames(2)
+  assert not hits
+  assert ui.app.get_active_widget() is page
+  ui.tap(page._alerts_pill)  # no pill is drawn without alerts: the corner opens settings
+  alerts[0] = 1
+  ui.tap(page._alerts_pill)
+  ui.tap(page)
+  assert hits == ["settings", "alerts", "settings"]
+  ui.tap(SimpleNamespace(rect=page._symbol_rect))
+  ui.frames(20)
+  assert isinstance(ui.app.get_active_widget(), HioniqLayoutMici)
 
 
 def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):

@@ -31,7 +31,7 @@ class SettingsLayout(NavScroller):
     network_btn.set_click_callback(lambda: gui_app.push_widget(network_panel))
 
     hioniq_btn = SettingsBigButton(tr("Connect Hioniq"), "", gui_app.texture("icons_mici/settings/device/phone.png", 85, 64))
-    hioniq_btn.set_click_callback(self._show_hioniq)
+    hioniq_btn.set_click_callback(self.show_hioniq)
 
     self._device_panel = DeviceLayoutMici()
     self._device_button = SettingsBigButton(tr("device"), "", gui_app.texture("icons_mici/settings/device_icon.png", 72, 58))
@@ -64,7 +64,7 @@ class SettingsLayout(NavScroller):
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
 
-  def _show_hioniq(self):
+  def show_hioniq(self):
     from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
     gui_app.push_widget(HioniqLayoutMici())
 
