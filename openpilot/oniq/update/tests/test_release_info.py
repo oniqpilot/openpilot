@@ -1,4 +1,7 @@
+import http.server
 import json
+import threading
+import time
 import urllib.error
 
 import pytest
@@ -93,3 +96,68 @@ def test_git_release_reads_a_staged_tree(tmp_path):
   assert local_release(repo).version == "1.0.2"
   git(repo, "rm", "-q", RELEASE_PATH)
   assert local_release(repo) is None
+
+
+@pytest.fixture
+def http_server(monkeypatch):
+  """A local release endpoint: the real urllib path, sockets and deadline, no network."""
+  for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+    monkeypatch.delenv(name, raising=False)
+  state = {"body": b"", "stall": threading.Event(), "stalled": False, "paths": []}
+
+  class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+      state["paths"].append(self.path)
+      self.send_response(200)
+      self.send_header("Content-Length", str(len(state["body"]) + (MAX_BYTES if state["stalled"] else 0)))
+      self.end_headers()
+      self.wfile.write(state["body"])
+      self.wfile.flush()
+      # A slow drip: every read gets a byte before the socket timeout, so only the overall deadline ends it.
+      while state["stalled"] and not state["stall"].wait(0.1):
+        try:
+          self.wfile.write(b" ")
+          self.wfile.flush()
+        except OSError:
+          return
+
+    def log_message(self, *args):
+      pass
+
+  server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+  server.daemon_threads = True
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+  monkeypatch.setattr(release_info, "RELEASE_URL", f"http://127.0.0.1:{server.server_port}/{{commit}}/" + RELEASE_PATH)
+  release_info.forget()
+  yield state
+  state["stall"].set()
+  server.shutdown()
+  server.server_close()
+
+
+def test_refresh_reads_a_commit_missing_from_git_over_http(tmp_path, params, http_server):
+  repo = tmp_path / "repo"
+  make_repo(repo)
+  commit = "b" * 40  # not in the repo: only the release endpoint knows it
+  http_server["body"] = doc(notes_en=["new"])
+  refresh_new_release(params, "0" * 40, commit, ONIQ_CHANNEL, repo_dir=repo)
+  assert http_server["paths"] == [f"/{commit}/{RELEASE_PATH}"]
+  assert params.get("OniqNewRelease") == {"branch": ONIQ_CHANNEL, "commit": commit, "version": "1.0.2",
+                                          "notes": ["새 기능"], "notes_en": ["new"]}
+
+
+def test_a_stalled_response_returns_by_the_deadline(tmp_path, params, http_server, monkeypatch):
+  repo = tmp_path / "repo"
+  make_repo(repo)
+  monkeypatch.setattr(release_info, "TIMEOUT_S", 0.5)
+  params.put("OniqNewRelease", {"branch": ONIQ_CHANNEL}, block=True)
+  http_server["body"], http_server["stalled"] = doc()[:10], True
+  start = time.monotonic()
+  worker = threading.Thread(target=refresh_new_release, args=(params, "0" * 40, "c" * 40, ONIQ_CHANNEL),
+                            kwargs={"repo_dir": repo}, daemon=True)
+  worker.start()
+  worker.join(2.0)
+  assert not worker.is_alive(), "still reading the stalled response"
+  assert time.monotonic() - start < 2.0
+  assert http_server["paths"] == [f"/{'c' * 40}/{RELEASE_PATH}"]
+  assert params.get("OniqNewRelease") is None  # no half-read release: cleared, the card says 「새 버전 있음」
