@@ -34,6 +34,12 @@ def _stock_cruise_accel():
   return get_cruise_accel
 
 
+def _stock_j_cruise():
+  import numpy as np
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS
+  return lambda v_ego: float(np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS))
+
+
 def _cruise_source():
   from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
   return LongitudinalPlanSource.cruise
@@ -55,6 +61,7 @@ class LongPack:
     self.pack = pack
     self.dt = dt
     self.get_cruise_accel = _stock_cruise_accel()
+    self.j_cruise = _stock_j_cruise()
     self.source = _cruise_source()
     self.vision = VisionCurveSpeed() if pack.has(flags.VISION_CURVE) else None
     self.navi_sources = NaviSources(camera=pack.has(flags.NAVI_CAMERA), section=pack.has(flags.NAVI_CAMERA),
@@ -118,17 +125,17 @@ class LongPack:
     v_cap = kph * CV.KPH_TO_MS
     cap_active = not reset_state and kph < NO_LIMIT_KPH and v_cap < v_cruise
     # A cap that lets go (gone, or now above the cruise speed) does not drop its candidate at once: that would step the
-    # plan from the cap's accel to the next candidate's in one frame. It keeps going toward the cruise speed with
-    # get_cruise_accel's rise limit (a_prev + j_cruise * dt) and is dropped once it is no longer below every other one.
+    # plan from the cap's accel to the next candidate's in one frame. From its last output it rises at get_cruise_accel's
+    # rise limit (j_cruise * dt) and is dropped once it is no longer below every other candidate.
     releasing = self.holding and not cap_active and not reset_state
-    if cap_active or releasing:
-      v_target = v_cap if cap_active else v_cruise
-      self.a_cap = self.get_cruise_accel(v_target, planner.v_desired_filter.x, self.a_cap, planner.output_a_target,
+    if cap_active:
+      self.a_cap = self.get_cruise_accel(v_cap, planner.v_desired_filter.x, self.a_cap, planner.output_a_target,
                                          planner.dt, A_CAP_MIN)
-      if releasing and self.a_cap >= min(a for a, _, _ in candidates):
-        releasing = False  # released: the plan is the other candidates' already, no step
-      else:
-        candidates = candidates + [(self.a_cap, self.source, False)]
+    elif releasing:
+      self.a_cap += self.j_cruise(planner.v_desired_filter.x) * planner.dt
+      releasing = self.a_cap < min(a for a, _, _ in candidates)  # once not below, dropping it changes nothing
+    if cap_active or releasing:
+      candidates = candidates + [(self.a_cap, self.source, False)]
     self.holding = cap_active or releasing
     if not self.holding:
       self.a_cap = planner.a_cruise  # on activation, start from where stock's cruise accel is

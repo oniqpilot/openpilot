@@ -13,7 +13,7 @@ from openpilot.oniq.long.navi import NaviInput, from_oniq_navi
 from openpilot.oniq.long.pack import A_CAP_MIN, LongPack, clu_ratio
 from openpilot.oniq.long.replay import Sm
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
-from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_VALS, LongitudinalPlanner
+from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS, LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 CP_LONG = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5)
@@ -149,6 +149,25 @@ class TestLongPack(OpenpilotTestCase):
       self.assertIsNone(pack.last["a_cap"])
       released_at = 60 + int(np.argmax(np.array(plan[60:]) >= 0.3))
       self.assertGreater(released_at, 60 + 10)  # (0.3 + 1.2) / 0.08 per frame at most: no early drop
+
+  def test_release_ramps_up_from_the_cap_when_cruise_is_below_the_speed(self):
+    # r2: releasing toward the cruise speed held A_CAP_MIN while the car (72 km/h) was above the cruise speed (60 km/h);
+    # the release must rise from the cap's last output to stock's lowest candidate (here cruise at -0.5)
+    navi = {"inp": NaviInput(camera_kph=30., camera_distance=10.)}
+    pack = LongPack(flags.parse(flags.NAVI_CAMERA), DT_MDL, publish=False, navi=lambda sm: navi["inp"])
+    planner, v_cruise = planner_stub(a_cruise=-0.5), 60 / 3.6
+    c = candidates(a_mpc=0.5, a_cruise=-0.5, a_e2e=0.2)
+    for _ in range(60):
+      pack.apply(planner, make_sm(), c, v_cruise, reset_state=False)
+    self.assertAlmostEqual(pack.a_cap, A_CAP_MIN)
+    navi["inp"] = None
+    plan = []
+    for _ in range(40):
+      plan.append(min(a for a, _, _ in pack.apply(planner, make_sm(), c, v_cruise, reset_state=False)))
+    j_step = np.interp(20., J_CRUISE_BP, J_CRUISE_VALS) * DT_MDL
+    np.testing.assert_allclose(np.diff([A_CAP_MIN] + plan[:15]), j_step)  # rising at the rise limit, every frame
+    self.assertEqual(plan[-1], -0.5)
+    self.assertIsNone(pack.last["a_cap"])
 
   def test_reset_drops_a_releasing_cap(self):
     navi = {"inp": NaviInput(camera_kph=30., camera_distance=10.)}

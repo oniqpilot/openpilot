@@ -74,6 +74,20 @@ class TestCruiseStep(OpenpilotTestCase):
     for m in mph:
       self.assertAlmostEqual(m, round(m), delta=0.05)
 
+  def test_imperial_next_to_a_boundary(self):
+    # r2: rounding to 0.1 mph took 80.4 km/h (49.958 mph) for 50 mph, so a held + went to 60 mph
+    Params().put(flags.PARAM, flags.CRUISE_STEP_10)
+    cases = {80.4: (50, 40), 80.5: (60, 40), 80.6: (60, 50)}  # stored 80.5 km/h is 50 mph; 80.4 below, 80.6 above it
+    for start, (up, down) in cases.items():
+      for button, want in ((ACCEL, up), (DECEL, down)):
+        got = press(helper_at(start), button, LONG, is_metric=False)
+        self.assertEqual(got, round(want * CV.MPH_TO_KPH, 1), (start, button))
+
+  def test_metric_next_to_a_boundary(self):
+    Params().put(flags.PARAM, flags.CRUISE_STEP_10)
+    for start, (up, down) in {49.9: (50, 40), 50.: (60, 40), 50.1: (60, 50)}.items():
+      self.assertEqual((press(helper_at(start), ACCEL, LONG), press(helper_at(start), DECEL, LONG)), (up, down), start)
+
   def test_short_press_keeps_one_unit_with_step_10(self):
     Params().put(flags.PARAM, flags.CRUISE_STEP_10)
     self.assertEqual(press(helper_at(43), ACCEL, SHORT), 44)
