@@ -1,5 +1,8 @@
 """bench_replay's checks on synthetic events: frame lengths it cannot index, and a run whose requests produced nothing"""
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from opendbc.car.structs import CarParams
 from openpilot.oniq.blinker import bench_replay as br
@@ -10,9 +13,9 @@ MODE = (CANFD, 1024 | 8 | SPAS_PIGGYBACK)
 MS = 1_000_000
 
 
-def stock(counter: int) -> bytes:
+def stock(counter: int, lamp: int = 0) -> bytes:
   dat = bytearray(32)
-  dat[2], dat[3] = counter, 0x01
+  dat[2], dat[3], dat[16] = counter, 0x01, lamp << 5
   dat[0:2] = br.spas2_checksum(bytes(dat)).to_bytes(2, "little")
   return bytes(dat)
 
@@ -82,6 +85,57 @@ class TestNoOutput(unittest.TestCase):
     self.assertFalse(verdict({}))
     self.assertTrue(verdict({"a": nothing, "b": some}))
     self.assertFalse(verdict({"a": {**some, "ok": False}, "b": some}))
+
+
+class TestStockLamp(unittest.TestCase):
+  """review r2 (2): a stock frame with BLINKER_CONTROL already set is never followed, so it is not eligible"""
+
+  def test_stock_lamp_request_is_not_eligible(self):
+    events = [Event(0, "mode", mode=MODE)] + [Event(i * 20 * MS, "can", [(SPAS2, 0, stock(i, lamp=LEFT))]) for i in range(1, 30)]
+    st = check_sent(events, [])["stats"]
+    self.assertEqual(29, st["stock_lamp_request"])
+    self.assertNotIn("stock_requested_idle", st)
+    self.assertTrue(segment_ok(seg(st)))  # nothing eligible here: no output is not a failure of this segment
+
+  def test_frame_sent_behind_a_stock_lamp_request_fails(self):
+    dat = stock(9, lamp=LEFT)
+    out = check_sent([Event(0, "mode", mode=MODE), Event(20 * MS, "can", [(SPAS2, 0, dat)])], [behind(20 * MS, dat)])
+    self.assertEqual(1, out["stats"]["followed_stock_lamp_request"])
+    self.assertFalse(segment_ok(seg(out["stats"], out["problems"])))
+    # the count alone fails it, without the payload check's gate problem
+    self.assertFalse(segment_ok(seg({"followed_stock_lamp_request": 1, "stock_requested_idle": 5, "followed_requested_idle": 5})))
+
+
+class TestSameName(unittest.TestCase):
+  """review r2 (1): two segments with the same directory name (routeA/0, routeB/0) are both judged"""
+
+  def run_main(self, segments: dict) -> tuple[int, list]:
+    events = {seg: [Event(0, "mode", mode=MODE)] + [Event(i * 20 * MS, "can", [(SPAS2, 0, stock(i))]) for i in range(1, 30)]
+              for seg in segments}
+    by_events = {id(ev): seg for seg, ev in events.items()}
+
+    def replay(lib, ev, flag, requests):
+      sent = [behind(e.t, e.frames[0][2]) for e in ev if e.kind == "can"] if requests and segments[by_events[id(ev)]] else []
+      return {"decisions": [], "sent": sent, "held": {}, "refused": {}}
+    with mock.patch.object(br, "build_lib", lambda root: str(root)), mock.patch.object(br, "Lib", lambda path, piggyback: None), \
+         mock.patch.object(br, "extract", lambda seg: events[seg]), mock.patch.object(br, "replay", replay), \
+         mock.patch("builtins.print"):
+      with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "r.json"
+        rc = br.main(["--base-opendbc", "base", "--json", str(out), *map(str, segments)])
+        return rc, list(br.json.loads(out.read_text()))
+
+  def test_failing_segment_is_not_overwritten(self):
+    a, b = Path("routeA/0"), Path("routeB/0")
+    self.assertEqual((1, ["routeA/0", "routeB/0"]), self.run_main({a: False, b: True}))  # A produced nothing
+    self.assertEqual((1, ["routeA/0", "routeB/0"]), self.run_main({a: True, b: False}))
+    self.assertEqual((0, ["routeA/0", "routeB/0"]), self.run_main({a: True, b: True}))
+
+  def test_same_path_twice(self):
+    report = {}
+    for _ in range(3):
+      report[br.report_key(report, Path("r/0"))] = {}
+    self.assertEqual(["r/0", "r/0#2", "r/0#3"], list(report))
 
 
 if __name__ == "__main__":

@@ -275,6 +275,10 @@ def check_sent(events: list[Event], sent: list[dict]) -> dict:
         stats["stock_parking_active"] += 1
         stats["followed_parking_active"] += followed
         continue
+      if dat[16] >> 5:  # the parking ECU asks for a lamp itself: the panda never follows it, so it is not eligible (review r2)
+        stats["stock_lamp_request"] += 1
+        stats["followed_stock_lamp_request"] += followed
+        continue
       stats["stock_requested_idle"] += 1
       stats["followed_requested_idle"] += followed
   stats["sent"] = len(sent)
@@ -293,6 +297,7 @@ def segment_ok(seg_report: dict) -> bool:
           not seg_report["sent_on_idle"] and not seg_report["held_logged"] and not checks["problems"] and
           not st.get("followed_before_canfd_mode") and not st.get("followed_no_request") and
           not st.get("followed_parking_active") and not st.get("followed_bad_length") and
+          not st.get("followed_stock_lamp_request") and
           (st.get("followed_requested_idle", 0) > 0 or not st.get("stock_requested_idle")))
 
 
@@ -300,6 +305,16 @@ def verdict(report: dict) -> bool:
   """every segment ok, and at least one eligible stock frame in the run"""
   eligible = sum(r["on_request"]["stats"].get("stock_requested_idle", 0) for r in report.values())
   return bool(report) and all(r["ok"] for r in report.values()) and eligible > 0
+
+
+def report_key(report: dict, seg: Path) -> str:
+  """the full path given, so two segments with the same directory name (routeA/0, routeB/0) never share an entry
+  (review r2); the same path given twice gets #2, #3"""
+  key, n = str(seg), 1
+  while key in report:
+    n += 1
+    key = f"{seg}#{n}"
+  return key
 
 
 def compare(a: list, b: list) -> dict:
@@ -343,16 +358,18 @@ def main(argv=None):
     }
     seg_ok = segment_ok(seg_report)
     seg_report["ok"] = seg_ok
-    report[seg.name] = seg_report
+    key = report_key(report, seg)
+    report[key] = seg_report
     s = checks["stats"]
     print(" ".join([
-      f"{seg.name}: ok={seg_ok} rx={seg_report['frames_rx']} sendcan={seg_report['frames_sendcan']}",
+      f"{key}: ok={seg_ok} rx={seg_report['frames_rx']} sendcan={seg_report['frames_sendcan']}",
       f"A/B off={seg_report['ab_base_vs_off']['identical']} idle={seg_report['ab_base_vs_on_idle']['identical']}",
       f"request={seg_report['ab_base_vs_on_request']['identical']} sent off/idle={seg_report['sent_off']}/{seg_report['sent_on_idle']}",
       f"sent={s.get('sent', 0)} followed {s.get('followed_requested_idle', 0)}/{s.get('stock_requested_idle', 0)}",
       f"parking {s.get('followed_parking_active', 0)}/{s.get('stock_parking_active', 0)}",
       f"no-request {s.get('followed_no_request', 0)}/{s.get('stock_no_request', 0)}",
       f"pre-mode {s.get('followed_before_canfd_mode', 0)}/{s.get('stock_before_canfd_mode', 0)}",
+      f"stock lamp {s.get('followed_stock_lamp_request', 0)}/{s.get('stock_lamp_request', 0)}",
       f"counter gaps={s.get('output_counter_gaps', 0)} problems={len(checks['problems'])}",
       f"bad length {s.get('followed_bad_length', 0)}/{s.get('stock_bad_length', 0)}",
     ]))

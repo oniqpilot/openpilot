@@ -5,12 +5,15 @@
 It refuses unless OniqBlinkerPiggyback is 1, the piggyback is active in this onroad session (the panda runs hyundaiCanfd with
 CANFD_SPAS_PIGGYBACK in its safety param, and card wrote this session's CarParams with it: the param alone is read by card
 only at start), the panda does not allow controls, every watched stock message is fresh and the session limits hold (30 s
-since the last request, at most 3 per side; kept in SESSION_FILE until reboot). One monitor at a time: LOCK_FILE is held
-from before the session is read until the monitor exits, so a second one refuses (review r1). The attempt is recorded in
-SESSION_FILE before the request is written; if that fails, nothing is written. Then it snapshots the panda CAN counters,
-writes OniqBlinkerTest (card gates the start: P, standstill, not engaged, no lamp, no brake, CAN valid), and watches until
-5 s after the request's end. On any stop condition it writes "cancel" at once and exits 1; any other way out after the
-write (an exception, Ctrl-C) also writes "cancel":
+since the last request, at most 3 per side; kept until reboot). Its files live in SESSION_DIR, a directory of its own
+in /tmp: created 0700, and used only if it is a real directory (not a symlink) owned by this user and closed to others,
+so no other user can plant a link that makes it write elsewhere; the files are opened with O_NOFOLLOW and the record is
+staged with mkstemp (review r2). One monitor at a time: the lock file is held from before the session is read until the
+monitor exits, so a second one refuses (review r1). The attempt is recorded before the request is written; if that
+fails, nothing is written. Then it snapshots the panda CAN counters, writes OniqBlinkerTest (card gates the start: P,
+standstill, not engaged, no lamp, no brake, CAN valid), and watches until 5 s after the request's end. On any stop
+condition it writes "cancel" at once and exits 1; any other way out after the write (an exception, Ctrl-C) also writes
+"cancel". Output after the write never blocks: a full stdout pipe drops the text, never delays a cancel (review r2):
   - totalErrorCnt or totalTxLostCnt up on any bus against the snapshot, busOff on any bus, errorPassive on a bus that was
     not already passive at the snapshot;
   - a gap over 50 ms in stock 0x16A, 0xEA, 0x1A0, 0x12A or 0xCB, between the CAN batches' log times (the monitor's own
@@ -40,8 +43,11 @@ the frame reached the controller, not that it was transmitted: a frame that fail
 import fcntl
 import json
 import os
+import stat
 import sys
+import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -56,8 +62,8 @@ TX_STALL_NS = 300_000_000  # pandaStates (with canState) come at 10 Hz: three up
 NO_PANDA_NS = 500_000_000
 COOLDOWN_NS = 30_000_000_000
 MAX_PER_SIDE = 3
-SESSION_FILE = Path("/tmp/oniq_blinker_session.json")
-LOCK_FILE = Path("/tmp/oniq_blinker_session.lock")
+SESSION_DIR = Path("/tmp/oniq_blinker")  # tests point it elsewhere
+SESSION_NAME, LOCK_NAME = "session.json", "session.lock"
 
 
 def now_ns() -> int:
@@ -111,12 +117,65 @@ def inactive(cp_bytes: bytes | None, panda_state) -> str | None:
   return None
 
 
+def private_dir() -> Path:
+  """SESSION_DIR, made 0700 if missing; OSError unless it is a real directory owned by this user and closed to others"""
+  try:
+    os.mkdir(SESSION_DIR, 0o700)
+  except FileExistsError:
+    pass
+  st = os.lstat(SESSION_DIR)
+  if not stat.S_ISDIR(st.st_mode):
+    raise OSError(f"{SESSION_DIR} is not a directory (a symlink?)")
+  if st.st_uid != os.getuid() or st.st_mode & 0o077:
+    raise OSError(f"{SESSION_DIR} must be owned by uid {os.getuid()} with mode 0700, is uid {st.st_uid} mode {st.st_mode & 0o777:o}")
+  return SESSION_DIR
+
+
+def open_lock() -> int:
+  return os.open(private_dir() / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+
+def read_session() -> dict:
+  try:
+    fd = os.open(private_dir() / SESSION_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+  except FileNotFoundError:
+    return {}
+  with os.fdopen(fd) as f:
+    return json.loads(f.read())
+
+
 def record_attempt(session: dict, side: str, now: int) -> None:
-  """the attempt, written before the request (atomic: a failed write leaves the old file)"""
-  data = {**session, "last_ns": now, side: session.get(side, 0) + 1}
-  tmp = SESSION_FILE.with_name(SESSION_FILE.name + ".tmp")
-  tmp.write_text(json.dumps(data))
-  os.replace(tmp, SESSION_FILE)
+  """the attempt, written before the request: staged in a fresh mkstemp file in the private directory, then renamed over
+  the session file (a failed write leaves the old one; the rename replaces a link, never writes through it)"""
+  d = private_dir()
+  fd, tmp = tempfile.mkstemp(dir=d, prefix=".session-")
+  try:
+    with os.fdopen(fd, "w") as f:
+      f.write(json.dumps({**session, "last_ns": now, side: session.get(side, 0) + 1}))
+    os.replace(tmp, d / SESSION_NAME)
+  except BaseException:
+    with suppress(OSError):
+      os.unlink(tmp)
+    raise
+
+
+def say(text: str, fd: int | None = None) -> None:
+  """print that never blocks: after the request is written a full stdout pipe must not hold up the stop checks or a
+  cancel, so text that does not fit is dropped"""
+  fd = sys.stdout.fileno() if fd is None else fd
+  data = (text + "\n").encode()
+  try:
+    blocking = os.get_blocking(fd)
+    os.set_blocking(fd, False)
+  except OSError:
+    return
+  try:
+    os.write(fd, data)
+  except OSError:
+    pass
+  finally:
+    with suppress(OSError):
+      os.set_blocking(fd, blocking)
 
 
 @dataclass
@@ -244,17 +303,19 @@ def main(argv: list[str]) -> int:
     print("usage: monitor left|right <100-3000 ms>")
     return 2
   try:
-    lock = open(LOCK_FILE, "a")
+    lock = open_lock()
   except OSError as e:
-    print(f"refused: cannot open {LOCK_FILE}: {e}")
+    print(f"refused: cannot open the lock in {SESSION_DIR}: {e}")
     return 2
-  with lock:
+  try:
     try:
       fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
       print("refused: another monitor is running")
       return 2
     return run(*req)  # the lock is released when the file closes, after run returned or raised
+  finally:
+    os.close(lock)
 
 
 def run(side: str, ms: int) -> int:
@@ -266,7 +327,7 @@ def run(side: str, ms: int) -> int:
     print(f"refused: {PARAM_MODE} is not 1 (test requests only); set it and restart onroad")
     return 2
   try:
-    session = json.loads(SESSION_FILE.read_text()) if SESSION_FILE.exists() else {}
+    session = read_session()
   except (OSError, ValueError) as e:
     print(f"refused: session file unreadable: {e}")
     return 2
@@ -316,12 +377,13 @@ def run(side: str, ms: int) -> int:
   try:
     record_attempt(session, side, now)
   except OSError as e:
-    print(f"refused: cannot record the attempt in {SESSION_FILE}: {e}")
+    print(f"refused: cannot record the attempt in {SESSION_DIR}: {e}")
     return 2
-  finished = False
+  sys.stdout.flush()  # what is buffered goes out now, while blocking on it is still harmless
+  finished = cancelled = False
   try:
     params.put(PARAM_TEST, f"{side} {ms} {now}", block=True)  # the token makes every write a change card acts on
-    print(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items())
+    say(f"sent {side} {ms} ms; counters " + " ".join(f"b{b}={s.total_error}/{s.tx_lost}" for b, s in stops.start.items())
           + f"; TX watched on bus {sorted(stops.tx_buses)}, txBufferOverflow {stops.start_overflow}")
 
     while True:
@@ -334,13 +396,15 @@ def run(side: str, ms: int) -> int:
       reasons = stops.check(now, snapshot(PS), CS.canValid, CS.leftBlinker, CS.rightBlinker, PS.txBufferOverflow,
                             sm.logMonoTime["pandaStates"])
       if reasons:
-        print(f"STOP (cancelling; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
+        params.put(PARAM_TEST, f"cancel {now_ns()}", block=True)  # review r2: the cancel first, then the message
+        cancelled = True
+        say(f"STOP (cancel sent; {stops.submitted} piggyback frames had been submitted to the CAN controller): " + "; ".join(reasons))
         return 1
       if stops.done(now):
         break
     finished = True
   finally:
-    if not finished:  # a stop, an exception or Ctrl-C after the write: the request must not outlive the monitor
+    if not finished and not cancelled:  # an exception or Ctrl-C after the write: the request must not outlive the monitor
       params.put(PARAM_TEST, f"cancel {now_ns()}", block=True)
   on = None if stops.lamp_on_ns is None else (stops.lamp_on_ns - stops.start_ns) / 1e6
   off = None if stops.lamp_off_ns is None else (stops.lamp_off_ns - stops.end_ns) / 1e6

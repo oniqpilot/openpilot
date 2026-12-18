@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import suppress
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -257,6 +258,36 @@ class TestTxStall(unittest.TestCase):
     self.assertEqual(["txBufferOverflow 4 -> 5"], self.check(200 * MS, tx=20, rx=40, overflow=5))
 
 
+class TestSay(unittest.TestCase):
+  """review r2 (4): text after the request is written never blocks on a full pipe"""
+
+  def test_full_pipe_drops_the_text(self):
+    r, w = os.pipe()
+    try:
+      os.set_blocking(w, False)
+      with suppress(BlockingIOError):
+        while True:
+          os.write(w, b"x" * 65536)
+      os.set_blocking(w, True)
+      t = threading.Thread(target=monitor.say, args=("STOP", w), daemon=True)
+      t.start()
+      t.join(2)
+      self.assertFalse(t.is_alive())  # a blocking write would hang here
+      self.assertTrue(os.get_blocking(w))  # restored
+    finally:
+      os.close(r)
+      os.close(w)
+
+  def test_writes_when_there_is_room(self):
+    r, w = os.pipe()
+    try:
+      monitor.say("sent left", w)
+      self.assertEqual(b"sent left\n", os.read(r, 100))
+    finally:
+      os.close(r)
+      os.close(w)
+
+
 class TestSession(unittest.TestCase):
   def test_limits(self):
     s30 = monitor.COOLDOWN_NS
@@ -344,13 +375,12 @@ class TestLive(OpenpilotTestCase):
   def setUp(self):
     super().setUp()
     self.dir = monitor.Path(Params().get_param_path()).parent
-    self.old = monitor.SESSION_FILE, monitor.LOCK_FILE, monitor.AFTER_NS
-    monitor.SESSION_FILE = self.dir / "oniq_blinker_session.json"
-    monitor.LOCK_FILE = self.dir / "oniq_blinker_session.lock"
+    self.old = monitor.SESSION_DIR, monitor.AFTER_NS
+    monitor.SESSION_DIR = self.dir / "oniq_blinker"
     monitor.AFTER_NS = 300 * MS
 
   def tearDown(self):
-    monitor.SESSION_FILE, monitor.LOCK_FILE, monitor.AFTER_NS = self.old
+    monitor.SESSION_DIR, monitor.AFTER_NS = self.old
     super().tearDown()
 
   def run_main(self, argv, cp=None, **car):
@@ -364,7 +394,10 @@ class TestLive(OpenpilotTestCase):
       fake.join()
 
   def session_file(self):
-    return monitor.SESSION_FILE
+    return monitor.SESSION_DIR / monitor.SESSION_NAME
+
+  def lock_file(self):
+    return monitor.SESSION_DIR / monitor.LOCK_NAME
 
   def test_clean_request(self):
     Params().put(PARAM_MODE, 1, block=True)
@@ -386,7 +419,7 @@ class TestLive(OpenpilotTestCase):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(2, self.run_main(["left", "200"], spas_gap=(0.2, 0.3)))
     self.assertIsNone(Params().get(PARAM_TEST))
-    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+    self.assertFalse(self.session_file().exists())
     self.assertEqual(0, self.run_main(["left", "200"]))  # nothing used: the next clean run goes
 
   def test_preflight_echo_refuses(self):
@@ -420,7 +453,7 @@ class TestLive(OpenpilotTestCase):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(2, self.run_main(["left", "200"], ps_stop_at=0.4))
     self.assertIsNone(Params().get(PARAM_TEST))
-    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+    self.assertFalse(self.session_file().exists())
 
   def test_bus_off_in_the_preflight_refuses(self):
     # review r9: pandaStates fresh and TX moving, but bus 1 is bus-off in the last preflight samples (from 0.85 s; the
@@ -429,7 +462,7 @@ class TestLive(OpenpilotTestCase):
     Params().put(PARAM_MODE, 1, block=True)
     self.assertEqual(2, self.run_main(["left", "200"], bus_off_at=0.85))
     self.assertIsNone(Params().get(PARAM_TEST))
-    self.assertFalse(monitor.Path(Params().get_param_path()).parent.joinpath("oniq_blinker_session.json").exists())
+    self.assertFalse(self.session_file().exists())
 
   def test_tx_stall_in_the_preflight_refuses(self):
     Params().put(PARAM_MODE, 1, block=True)
@@ -449,7 +482,8 @@ class TestLive(OpenpilotTestCase):
   def test_second_monitor_refuses(self):
     # review r1 (1): another monitor holds the lock: refused before the session is read, nothing written or recorded
     Params().put(PARAM_MODE, 1, block=True)
-    with open(monitor.LOCK_FILE, "a") as other:
+    monitor.private_dir()
+    with open(self.lock_file(), "a") as other:
       fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
       self.assertEqual(2, self.run_main(["left", "200"]))
     self.assertIsNone(Params().get(PARAM_TEST))
@@ -465,7 +499,7 @@ class TestLive(OpenpilotTestCase):
 
     def record(*a):
       real(*a)
-      with open(monitor.LOCK_FILE, "a") as other:
+      with open(self.lock_file(), "a") as other:
         try:
           fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
           held.append(False)
@@ -481,14 +515,15 @@ class TestLive(OpenpilotTestCase):
   def test_unwritable_session_file_writes_nothing(self):
     # review r1 (2): the attempt is recorded before the request; if that fails, no request is written
     Params().put(PARAM_MODE, 1, block=True)
-    with tempfile.TemporaryDirectory() as d:
-      monitor.SESSION_FILE = monitor.Path(d) / "ro" / "oniq_blinker_session.json"
-      os.mkdir(monitor.SESSION_FILE.parent, 0o500)  # readable, not writable
-      try:
-        self.assertEqual(2, self.run_main(["left", "200"]))
-      finally:
-        os.chmod(monitor.SESSION_FILE.parent, 0o700)
+    monitor.private_dir()
+    self.lock_file().touch(0o600)  # the lock opens; the record (a new file in the directory) cannot be written
+    os.chmod(monitor.SESSION_DIR, 0o500)
+    try:
+      self.assertEqual(2, self.run_main(["left", "200"]))
+    finally:
+      os.chmod(monitor.SESSION_DIR, 0o700)
     self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertFalse(self.session_file().exists())
 
   def test_failure_after_the_write_cancels(self):
     # review r1 (2): anything that ends the monitor after the request was written (here an exception in the stop-check loop)
@@ -506,6 +541,90 @@ class TestLive(OpenpilotTestCase):
       StopCheck.check = real
     self.assertEqual(("cancel", 0), parse_test(Params().get(PARAM_TEST)))
     self.assertEqual(1, monitor.json.loads(self.session_file().read_text())["left"])  # recorded before the write
+
+  def assert_refused_untouched(self, victim, data=b"victim\n"):
+    self.assertEqual(2, self.run_main(["left", "200"]))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertEqual(data, victim.read_bytes())
+
+  def test_symlinked_session_dir_refuses(self):
+    # review r2 (3): another user plants the directory as a link to somewhere the monitor can write: refused, nothing
+    # created or written there
+    Params().put(PARAM_MODE, 1, block=True)
+    with tempfile.TemporaryDirectory() as d:
+      target = monitor.Path(d)
+      os.symlink(target, monitor.SESSION_DIR)
+      self.assertEqual(2, self.run_main(["left", "200"]))
+      self.assertEqual([], list(target.iterdir()))
+    self.assertIsNone(Params().get(PARAM_TEST))
+
+  def test_open_session_dir_refuses(self):
+    Params().put(PARAM_MODE, 1, block=True)
+    os.mkdir(monitor.SESSION_DIR, 0o700)
+    os.chmod(monitor.SESSION_DIR, 0o777)  # anyone could plant a link in it
+    self.assertEqual(2, self.run_main(["left", "200"]))
+    self.assertIsNone(Params().get(PARAM_TEST))
+    self.assertEqual([], list(monitor.SESSION_DIR.iterdir()))
+
+  def test_symlinked_files_are_not_followed(self):
+    # links planted in the directory (as by an earlier owner): the lock and the session file are never opened through
+    # them, and the record replaces a link instead of writing through it
+    Params().put(PARAM_MODE, 1, block=True)
+    with tempfile.TemporaryDirectory() as d:
+      victim = monitor.Path(d) / "victim"
+      victim.write_bytes(b"victim\n")
+      monitor.private_dir()
+      os.symlink(victim, self.lock_file())
+      self.assert_refused_untouched(victim)  # the lock
+      self.lock_file().unlink()
+      victim.write_bytes(b"{}")  # valid JSON: followed, it would read as an empty session and go on
+      os.symlink(victim, self.session_file())
+      self.assert_refused_untouched(victim, b"{}")  # the session read
+      self.session_file().unlink()
+      victim.write_bytes(b"victim\n")
+      for name in (".session-x", "session.json.tmp"):  # the staging names an attacker might guess
+        os.symlink(victim, monitor.SESSION_DIR / name)
+      self.assertEqual(0, self.run_main(["left", "200"]))
+      self.assertEqual(b"victim\n", victim.read_bytes())
+      self.assertFalse(self.session_file().is_symlink())
+      self.assertEqual(1, monitor.json.loads(self.session_file().read_text())["left"])
+
+  @unittest.skipUnless(hasattr(os, "lchmod"), "symlink modes are fixed at 0777 here, so the mode check alone refuses them")
+  def test_symlink_with_private_mode_is_refused(self):
+    # a link whose own mode looks private (lchmod, macOS) still is not a directory
+    with tempfile.TemporaryDirectory() as d:
+      os.symlink(d, monitor.SESSION_DIR)
+      os.lchmod(monitor.SESSION_DIR, 0o700)
+      with self.assertRaisesRegex(OSError, "not a directory"):
+        monitor.private_dir()
+
+  def test_record_replaces_a_link_at_the_session_name(self):
+    # unit: a link at the session name is replaced by the new file; its target keeps its bytes
+    monitor.private_dir()
+    with tempfile.TemporaryDirectory() as d:
+      victim = monitor.Path(d) / "victim"
+      victim.write_bytes(b"victim\n")
+      os.symlink(victim, self.session_file())
+      monitor.record_attempt({}, "right", 5)
+      self.assertEqual(b"victim\n", victim.read_bytes())
+      self.assertFalse(self.session_file().is_symlink())
+      self.assertEqual({"last_ns": 5, "right": 1}, monitor.json.loads(self.session_file().read_text()))
+      self.assertEqual([monitor.SESSION_NAME], [p.name for p in monitor.SESSION_DIR.iterdir()])  # no staging file left
+
+  def test_cancel_is_written_before_the_stop_message(self):
+    # review r2 (4): the STOP text could block on a full stdout pipe; the cancel is written before any text
+    Params().put(PARAM_MODE, 1, block=True)
+    seen = []
+    real = monitor.say
+
+    def say(text, fd=None):
+      seen.append((text.split(" ")[0], parse_test(Params().get(PARAM_TEST))))
+    monitor.say = say
+    try:
+      self.assertEqual(1, self.run_main(["right", "1000"], error_at=1.4))
+    finally:
+      monitor.say = real
+    self.assertEqual([("sent", ("right", 1000)), ("STOP", ("cancel", 0))], seen)
 
   def test_param_flipped_during_the_session_refuses(self):
     # review r1 (3): OniqBlinkerPiggyback set to 1 after card started this session with 0: card's CarParams and the
