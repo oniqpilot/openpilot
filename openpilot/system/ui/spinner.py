@@ -78,6 +78,11 @@ class Spinner(Widget):
     self.time: float | None = None  # fixed time for screenshots; None follows the clock
     self.animation = WelcomeLight(boot=boot)
 
+  def restart(self) -> None:
+    """Begin the animation again from now, keeping the loaded font."""
+    self._started = time.monotonic()
+    self.animation = WelcomeLight(boot=self.animation.boot)
+
   def set_text(self, text: str) -> None:
     if text == FINISH:
       if not self.status.error:

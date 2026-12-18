@@ -10,6 +10,7 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.main import MainLayout
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout
+from openpilot.selfdrive.ui.mici.boot_splash import start_boot_splash
 from openpilot.selfdrive.ui.ui_state import ui_state
 
 BIG_UI = gui_app.big_ui()
@@ -41,10 +42,13 @@ def main():
   sys.setswitchinterval(0.001)
 
   gui_app.init_window("UI")
+  splash = None if BIG_UI else start_boot_splash(ui_state.params)  # the logo is on screen while the layouts build
   if BIG_UI:
     MainLayout()
   else:
     MiciMainLayout()
+  if splash is not None:
+    splash.play()
 
   pm = messaging.PubMaster(['uiDebug'])
   for should_render, frame_time, cpu_time in gui_app.render():
