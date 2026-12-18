@@ -44,8 +44,8 @@ struct can_frame {
 
 
 class Panda {
-private:
-  std::unique_ptr<PandaSpiHandle> handle;
+protected:
+  std::unique_ptr<PandaSpiHandle> handle;  // protected: tests/test_pandad_can_send.cc puts a fake handle here
 
 public:
   Panda(std::string serial);
