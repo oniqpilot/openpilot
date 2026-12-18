@@ -37,6 +37,14 @@ class TestMessage(unittest.TestCase):
     self.assertEqual(msg.driverSeatSlide, 0.5)
     self.assertEqual((msg.driverSeatHeatRaw, msg.steeringWheelHeatRaw, msg.driverSeatVentRaw), (0, 2, -1))
 
+  def test_headlamp_auto_round_trips_both_ways(self):
+    for value, want in ((True, "yes"), (False, "no"), (None, "unknown")):
+      with self.subTest(headlampAuto=value):
+        msg = self.round_trip(BodyReading(headlampAuto=value))
+        self.assertEqual(str(msg.headlampAuto), want)
+        # AUTO does not leak into the low/high flags
+        self.assertEqual((str(msg.headlampLow), str(msg.headlampHigh)), ("unknown", "unknown"))
+
 
 class TestGate(unittest.TestCase):
   def setUp(self):
