@@ -257,11 +257,9 @@ class SoftwareLayoutMici(NavScroller):
                                                         description=tr("Remove openpilot from this device."),
                                                         description_icon=gui_app.texture("icons_mici/setup/factory_reset.png", 64, 64))
 
-    check_update_btn = CheckUpdateButton()
+    # oniqpilot update stack: no stock check / install / target branch here. Updates go through 설정 → 장치 → 오닉파일럿 / 버전
+    # (oniq/update/ui): one channel, the user's approval for the staged build, and a reboot only parked or off.
     self._scroller.add_widgets([
       SoftwareInfoLayoutMici(),
-      check_update_btn,
-      InstallUpdateButton(),
-      TargetBranchButton(check_update_btn),
       uninstall_openpilot_btn,
     ])

@@ -14,3 +14,8 @@ openpilot/selfdrive/modeld/models/big_*_tinygrad.pkl filter=lfs diff=lfs merge=l
 
 openpilot/selfdrive/car/tests/test_models_segs.txt filter=lfs diff=lfs merge=lfs -text
 openpilot/common/hardware/comma/updater filter=lfs diff=lfs merge=lfs -text
+
+# ONIQPILOT assets are stored in Git. The upstream LFS bucket does not host them.
+docs/assets/oniqpilot/* -filter -diff -merge -text
+openpilot/oniq/boot/assets/Pretendard-SemiBold.ttf -filter -diff -merge -text
+openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf -filter -diff -merge -text

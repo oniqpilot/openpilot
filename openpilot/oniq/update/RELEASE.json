@@ -1,0 +1,13 @@
+{
+  "version": "1.0.1",
+  "channel": "release",
+  "base": "openpilot v1.0",
+  "notes_ko": [
+    "순정 openpilot v1.0 위에 오닉파일럿 기능을 올린 빌드예요.",
+    "업데이트는 설정 → 장치 → 오닉파일럿에서 확인하고 받아요. 설치는 \"재부팅해서 적용\"을 누를 때만 해요."
+  ],
+  "notes_en": [
+    "ONIQPILOT features on stock openpilot v1.0.",
+    "Check and download updates in Settings > Device > ONIQPILOT. A build installs only when you tap \"Reboot to apply\"."
+  ]
+}

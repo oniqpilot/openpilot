@@ -1391,10 +1391,6 @@ msgstr "알수없음"
 msgid "Unknown Vehicle Variant"
 msgstr "알 수 없는 차량 사양"
 
-#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
-msgid "Update available. {}Tap to update. Read the release notes at blog.comma.ai."
-msgstr "업데이트가 있습니다. {}눌러서 업데이트하세요. 릴리스 노트는 blog.comma.ai에서 볼 수 있습니다."
-
 #: openpilot/oniq/ko/offroad_alert_texts.py
 msgid "Update check needed. Connect to the internet to check for updates. If you don't connect, openpilot won't engage in %1."
 msgstr "업데이트 확인 필요. 인터넷에 연결해 업데이트를 확인하세요. 연결하지 않으면 %1 뒤에 openpilot이 작동하지 않습니다."
@@ -1920,7 +1916,7 @@ msgstr ""
 "comma four가 얼굴을\n"
 "볼 수 있게 하세요"
 
-#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
+#: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
 msgid "m"
 msgstr "m"
 
@@ -2065,10 +2061,6 @@ msgstr "openpilot은 실내 카메라로 운전자가 주의를 기울이는지 
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "openpilot uses your set speed as a maximum, not a target speed to drive."
 msgstr "openpilot은 설정 속도를 맞춰 달릴 목표가 아니라 최고 속도로 씁니다."
-
-#: openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py
-msgid "openpilot {} ({}) is ready to install. "
-msgstr "openpilot {}({}) 설치 준비가 끝났습니다. "
 
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "or go to https://comma.ai/terms"
@@ -2456,4 +2448,192 @@ msgstr[0] "{}분 전"
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "✓ SUBSCRIBED"
 msgstr "✓ 구독됨"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "- {}"
+msgstr "· {}"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Car not recognized"
+msgstr "차량을 인식하지 못했어요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Checking..."
+msgstr "확인하는 중…"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Commit {}"
+msgstr "커밋 {}"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Connect to the internet to check for updates"
+msgstr "인터넷에 연결하면 업데이트를 확인할 수 있어요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Couldn't check for updates"
+msgstr "업데이트를 확인하지 못했어요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Downloading..."
+msgstr "받는 중…"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Install update"
+msgstr "재부팅해서 적용"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Installing update..."
+msgstr "설치 중…"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "New version"
+msgstr "새 버전"
+
+#: openpilot/oniq/update/ui/model.py
+#: openpilot/oniq/update/ui/screen.py
+msgid "New version available"
+msgstr "새 버전 있음"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Newer commit {}"
+msgstr "새 버전 커밋 {}"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Newer version available"
+msgstr "더 새 버전 있음"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Newer version available - {}"
+msgstr "더 새 버전 있음 · {}"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "No update to download"
+msgstr "받을 업데이트 없음"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Not checked yet"
+msgstr "확인 전"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "ONIQPILOT"
+msgstr "오닉파일럿"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Preparing update..."
+msgstr "설치 준비 중…"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Ready to install"
+msgstr "설치 준비됨"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Restarting..."
+msgstr "재부팅합니다"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Tap to update"
+msgstr "눌러서 업데이트"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "The updater did not respond"
+msgstr "업데이트 프로그램이 응답하지 않아요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Up to date"
+msgstr "최신 버전이에요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid ""
+"Update now?\n"
+"It takes about {}-{} min"
+msgstr ""
+"지금 업데이트할까요?\n"
+"약 {}–{}분 걸려요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid ""
+"Update now?\n"
+"It takes about {}-{} min\n"
+"(with the build after the reboot)"
+msgstr ""
+"지금 업데이트할까요?\n"
+"약 {}–{}분 걸려요\n"
+"(재부팅 후 빌드 포함)"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Update ready"
+msgstr "업데이트 준비됨"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Update ready - reboot to apply"
+msgstr "업데이트 준비됨 · 재부팅하면 적용돼요"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "Updates are turned off on this device"
+msgstr "이 기기에서는 업데이트가 꺼져 있어요"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Version details"
+msgstr "버전 상세"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "Version {}"
+msgstr "버전 {}"
+
+#: openpilot/oniq/update/ui/model.py
+#: openpilot/oniq/update/ui/prompt.py
+msgid "Your update is ready"
+msgstr "업데이트 준비됐어요"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "check now"
+msgstr "지금 확인"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "check, then download"
+msgstr "확인 후 받기"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "current channel"
+msgstr "지금 채널"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "don't download automatically on mobile data (hotspot)"
+msgstr ""
+"모바일 데이터\n"
+"(핫스팟)에서는\n"
+"자동으로 받지 않기"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "download"
+msgstr "받기"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "download automatically"
+msgstr "자동으로 받아 두기"
+
+#: openpilot/oniq/update/ui/prompt.py
+msgid "later"
+msgstr "나중에"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "update channel"
+msgstr "업데이트 채널"
+
+#: openpilot/oniq/update/ui/screen.py
+msgid "update method"
+msgstr "업데이트 방식"
+
+#: openpilot/oniq/update/ui/prompt.py
+msgid "update now"
+msgstr "지금 업데이트"
+
+#: openpilot/oniq/update/ui/model.py
+#: openpilot/oniq/update/ui/prompt.py
+msgid "{} - {}"
+msgstr "{} · {}"
+
+#: openpilot/oniq/update/ui/model.py
+msgid "{} -> {}"
+msgstr "{} → {}"
 

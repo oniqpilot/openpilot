@@ -9,7 +9,7 @@ import signal
 import fcntl
 import time
 import threading
-from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
@@ -19,6 +19,13 @@ from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.common.hardware import AGNOS, HARDWARE
+# oniq: the device update stack (openpilot/oniq/update): one channel, the update screen's requests, a staged-build record
+from openpilot.oniq.update import updater as oniq_updater
+from openpilot.oniq.update.policy import (CHECK, FETCH, auto_fetch_skip_reason, fetchable, new_request, pass_kind, resolve_pick,
+                                          seed_done)
+from openpilot.oniq.update.release_info import local_release, refresh_new_release, release_at
+from openpilot.oniq.update.staged_record import clear_record, installable, installable_record, write_record
+from openpilot.oniq.update.versions import is_oniq_version
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -60,8 +67,14 @@ class WaitTimeHelper:
     self.user_request = UserRequest.CHECK
     self.ready_event.set()
 
-  def sleep(self, t: float) -> None:
-    self.ready_event.wait(timeout=t)
+  def sleep(self, t: float, wake: Callable[[], bool] | None = None) -> None:
+    """oniq: also ends early once wake() holds (the update screen's request waits), checked every SLEEP_SLICE_S."""
+    end = time.monotonic() + t
+    while (remaining := end - time.monotonic()) > 0:
+      if wake is not None and wake():
+        return
+      if self.ready_event.wait(timeout=min(remaining, oniq_updater.SLEEP_SLICE_S) if wake is not None else remaining):
+        return
 
 def write_time_to_param(params, param) -> None:
   t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -77,6 +90,7 @@ def set_consistent_flag(consistent: bool) -> None:
   if consistent:
     consistent_file.touch()
   elif not consistent:
+    clear_record(FINALIZED)  # oniq: the staged record (and any approval) first; the launcher needs both
     consistent_file.unlink(missing_ok=True)
   os.sync()
 
@@ -123,10 +137,15 @@ def dismount_overlay() -> None:
     run(["sudo", "umount", "-l", OVERLAY_MERGED])
 
 
+def fetch_marker() -> Path:
+  """oniq: present while git, AGNOS staging or finalize can leave partial work; the next start rebuilds the overlay."""
+  return Path(OVERLAY_MERGED).with_name(".fetch_in_progress")
+
+
 def init_overlay() -> None:
 
   # Re-create the overlay if BASEDIR/.git has changed since we created the overlay
-  if OVERLAY_INIT.is_file() and os.path.ismount(OVERLAY_MERGED):
+  if not fetch_marker().exists() and OVERLAY_INIT.is_file() and os.path.ismount(OVERLAY_MERGED):
     git_dir_path = os.path.join(BASEDIR, ".git")
     new_files = run(["find", git_dir_path, "-newer", str(OVERLAY_INIT)])
     if not len(new_files.splitlines()):
@@ -223,13 +242,15 @@ def handle_agnos_update() -> None:
   if not os.path.isfile(manifest_path):  # releases before the openpilot/ move
     manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
   target_slot_number = get_target_slot_number()
+  if not oniq_updater.agnos_flash_allowed():  # oniq: flash only while parked or off
+    raise RuntimeError("AGNOS를 설치하려면 주차하거나 시동을 꺼야 합니다.")
   flash_agnos_update(manifest_path, target_slot_number, cloudlog)
 
 
 class Updater:
   def __init__(self):
     self.params = Params()
-    self.branches = defaultdict(str)
+    self.branches: dict[str, str] = {}  # oniq: a plain dict, never a None ref for a missing branch
     self._has_internet: bool = False
 
   @property
@@ -238,34 +259,74 @@ class Updater:
 
   @property
   def target_branch(self) -> str:
-    b: str | None = self.params.get("UpdaterTargetBranch")
-    if b is None:
-      b = self.get_branch(BASEDIR)
-    b = {
-      ("tizi", "release3"): "release-tizi",
-      ("tizi", "release3-staging"): "release-tizi-staging",
-      ("mici", "release3"): "release-mici",
-      ("mici", "release3-staging"): "release-mici-staging",
-    }.get((HARDWARE.get_device_type(), b), b)
-    return b
+    # oniq: always the one channel (policy.ONIQ_CHANNEL), never UpdaterTargetBranch or the checked-out branch
+    return resolve_pick()
+
+  @property
+  def target_on_remote(self) -> bool:
+    return self.target_branch in self.branches
 
   @property
   def update_ready(self) -> bool:
     consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
     if consistent_file.is_file():
-      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches[self.target_branch]
+      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches.get(self.target_branch)
       branch_mismatch = self.get_branch(BASEDIR) != self.target_branch
       on_target_branch = self.get_branch(FINALIZED) == self.target_branch
-      return ((hash_mismatch or branch_mismatch) and on_target_branch)
+      # oniq: and the launcher would install it (the same predicate it runs)
+      installs = installable(FINALIZED, self.target_branch, head=lambda: self.get_commit_hash(FINALIZED))
+      return ((hash_mismatch or branch_mismatch) and on_target_branch and installs)
     return False
 
   @property
   def update_available(self) -> bool:
     if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
-      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
+      remote = self.branches.get(self.target_branch)
+      if remote is None:  # oniq: nothing to download while the remote lacks the channel
+        return False
+      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != remote
       branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
       return hash_mismatch or branch_mismatch
     return False
+
+  @property
+  def download_needed(self) -> bool:
+    """oniq: the channel's remote commit is neither what runs nor the staged build the launcher would install. Stock
+    downloaded and re-finalized (a full copy of the tree, the staged build gone meanwhile) on every automatic pass."""
+    remote = self.branches.get(self.target_branch)
+    if remote is None:
+      return False
+    record = installable_record(FINALIZED, self.target_branch, head=lambda: self.get_commit_hash(FINALIZED))
+    if record is not None:  # a staged build that is not the remote (newer, or the branch moved back) is replaced
+      return record["commit"] != remote
+    return remote != self.get_commit_hash(BASEDIR) or self.get_branch(BASEDIR) != self.target_branch
+
+  def record_staged(self, branch: str) -> None:
+    """oniq: what is staged and for which channel, written last (the launcher installs nothing without it). A tree that
+    is not an ONIQPILOT release (no RELEASE.json, or not MAJOR.MINOR.PATCH) gets no record, so it never installs."""
+    release = local_release(Path(FINALIZED))
+    if release is None or not is_oniq_version(release.version):
+      raise RuntimeError("refusing to stage a build without an ONIQPILOT release version")
+    write_record(FINALIZED, branch, self.get_commit_hash(FINALIZED), release.version, release.notes_ko,
+                 notes_en=release.notes_en)
+
+  def screen_remote(self) -> None:
+    """oniq: right after every check, before any download: publish the channel's pending release (release_info). A
+    remote commit that is not an ONIQPILOT release (no RELEASE.json, a calendar version of the 12.16 line, or unreadable)
+    counts as absent: no 받기, no automatic download, no dot, and the screen says 받을 업데이트 없음."""
+    branch = self.target_branch
+    remote = self.branches.get(branch)
+    running = self.get_commit_hash(BASEDIR)
+    release = refresh_new_release(self.params, running, remote, branch, repo_dir=OVERLAY_MERGED)
+    if remote is not None and remote != running and (release is None or not is_oniq_version(release.version)):
+      cloudlog.warning(f"{branch} ({remote[:7]}) is not an ONIQPILOT release, nothing to download")
+      del self.branches[branch]
+
+  def publish_pass(self, checked: bool, done: int) -> None:
+    """oniq: one record per finished pass: the last request it took, its pick, and that pick's remote commit (None when
+    the remote lacks the branch or its commit is not an ONIQPILOT release, or the check failed). Whether anything is staged is read from disk, not here."""
+    self.params.put("OniqUpdaterPass", {"done": done, "pick": self.target_branch, "ok": checked,
+                                        "remote": self.branches.get(self.target_branch) if checked else None}, block=True)
 
   def get_branch(self, path: str) -> str:
     return run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path).rstrip()
@@ -352,7 +413,7 @@ class Updater:
     setup_git_options(OVERLAY_MERGED)
     output = run(["git", "ls-remote", "--heads"], OVERLAY_MERGED)
 
-    self.branches.clear()
+    self.branches = {}
     for line in output.split('\n'):
       ls_remotes_re = r'(?P<commit_sha>\b[0-9a-f]{5,40}\b)(\s+)(refs\/heads\/)(?P<branch_name>.*$)'
       x = re.fullmatch(ls_remotes_re, line.strip())
@@ -362,28 +423,39 @@ class Updater:
     cur_branch = self.get_branch(OVERLAY_MERGED)
     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
     new_branch = self.target_branch
-    new_commit = self.branches[new_branch]
+    new_commit = self.branches.get(new_branch)  # oniq: never insert a missing branch with a None commit
     if (cur_branch, cur_commit) != (new_branch, new_commit):
       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
     else:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
 
-  def fetch_update(self) -> None:
+  def fetch_update(self, expected: str | None = None) -> None:
+    """expected (oniq): the commit the user's 받기 offered; anything else on the remote is not checked out."""
     cloudlog.info("attempting git fetch inside staging overlay")
+
+    branch = self.target_branch
+    if not fetchable(branch):  # oniq: the last guard, only the channel is ever downloaded
+      raise RuntimeError(f"refusing to download {branch!r}: not the update channel")
 
     self.params.put("UpdaterState", "downloading...", block=True)
 
-    # TODO: cleanly interrupt this and invalidate old update
     set_consistent_flag(False)
     self.params.put_bool("UpdateAvailable", False, block=True)
+    # oniq: a killed git command can leave locks or an incomplete worktree; the marker rebuilds that overlay on restart
+    in_progress = fetch_marker()
+    in_progress.touch()
 
     setup_git_options(OVERLAY_MERGED)
 
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
-    branch = self.target_branch
     git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
+    if expected is not None and (fetched := run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()) != expected:
+      raise RuntimeError(f"{branch} moved to {fetched[:7]} after the offer of {expected[:7]}")  # oniq: never another build
+    # oniq: the check screened the commit it saw; the branch may have moved since (an automatic or stock download)
+    if not is_oniq_version(getattr(release_at("FETCH_HEAD", OVERLAY_MERGED), "version", None)):
+      raise RuntimeError(f"refusing to check out {branch}: not an ONIQPILOT release")
 
     cloudlog.info("git reset in progress")
     # Check out without running the installed LFS client, the new checkout installs its own below
@@ -409,9 +481,15 @@ class Updater:
     if AGNOS:
       handle_agnos_update()
 
+    # oniq: every network transfer is done; the rest is a local copy, so an automatic download no longer stops when the
+    # car leaves Park: the update screen keeps it alive like the user's tap
+    self.params.remove("OniqAutoFetch")
+
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...", block=True)
     finalize_update()
+    in_progress.unlink()
+    self.record_staged(branch)  # oniq: last, atomically: what is staged and for which channel
     cloudlog.info("finalize success!")
 
 
@@ -442,11 +520,14 @@ def main() -> None:
     update_failed_count = 0 # TODO: Load from param?
     wait_helper = WaitTimeHelper()
 
-    # invalidate old finalized update
-    set_consistent_flag(False)
+    # oniq: a finalized update is kept across updated restarts (the manager starts and stops it with the update screen
+    # and the vehicle state); it installs only with its record and the user's approval (staged_record.py)
 
     # set initial state
     params.put("UpdaterState", "idle", block=True)
+
+    # oniq: requests after the last published pass are served, even one tapped while this updated started
+    last_done = seed_done(params.get("OniqUpdaterPass"), params.get("OniqUpdateTaken"))
 
     # Run the update loop
     first_run = True
@@ -455,6 +536,9 @@ def main() -> None:
 
       # Attempt an update
       exception = None
+      checked = False
+      follow_up = False
+      checking = False  # oniq: a failed check leaves the overlay (and the staged build) as it was
       try:
         # TODO: reuse overlay from previous updated instance if it looks clean
         init_overlay()
@@ -464,26 +548,60 @@ def main() -> None:
 
         if not system_time_valid() or first_run:
           first_run = False
-          wait_helper.sleep(60)
+          def wake_startup(done=last_done) -> bool:
+            return system_time_valid() and new_request(params.get("OniqUpdateRequest"), done) is not None
+          wait_helper.sleep(60, wake=wake_startup)
           continue
 
         update_failed_count += 1
+        # oniq: this pass's request (the update screen) and the stock signal's, together
+        pick = updater.target_branch
+        request = new_request(params.get("OniqUpdateRequest"), last_done)
+        if request is not None:
+          last_done = request["id"]
+        stock = {UserRequest.CHECK: CHECK, UserRequest.FETCH: FETCH}.get(wait_helper.user_request)
+        wait_helper.user_request = UserRequest.NONE
+        kind = pass_kind(request, stock, pick)
 
         # check for update
         params.put("UpdaterState", "checking...", block=True)
+        if request is not None:
+          params.put("OniqUpdateTaken", request["id"], block=True)  # oniq: consumed now; a killed pass never replays it
+        checking = True
         updater.check_for_update()
+        updater.screen_remote()  # oniq: a remote commit that is not an ONIQPILOT release is never offered or downloaded
+        checked = True
+        checking = False
 
-        # download update
-        last_fetch = params.get("UpdaterLastFetchTime")
-        timed_out = last_fetch is None or (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - last_fetch > datetime.timedelta(days=3))
-        user_requested_fetch = wait_helper.user_request == UserRequest.FETCH
-        if params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
-          cloudlog.info("skipping fetch, connection metered")
-        elif wait_helper.user_request == UserRequest.CHECK:
-          cloudlog.info("skipping fetch, only checking")
-        else:
-          updater.fetch_update()
+        # download update: oniq's update mode (manual by default), the metered toggle and the car decide an automatic one
+        offered = request["commit"] if request is not None and kind == FETCH else None
+        if not updater.target_on_remote:
+          cloudlog.info(f"skipping fetch, {pick} is not on the remote")
+        elif offered is not None and updater.branches.get(pick) != offered:
+          cloudlog.info(f"skipping fetch, the channel moved from the offered {offered[:7]}")  # oniq: the card shows the new one
+        elif kind == FETCH:
+          updater.fetch_update(offered)
           write_time_to_param(params, "UpdaterLastFetchTime")
+        else:
+          skip = auto_fetch_skip_reason(params.get_bool("OniqUpdateAuto"), params.get_bool("NetworkMetered"),
+                                        params.get_bool("OniqNoAutoOnMetered"))
+          if skip is None and not updater.download_needed:
+            skip = "nothing new to download"
+          if skip is None:
+            skip = oniq_updater.auto_fetch_block()
+          if kind == CHECK:
+            cloudlog.info("skipping fetch, only checking")
+            follow_up = skip is None  # what this check found, the automatic rules would download: the next pass does
+          elif skip:
+            cloudlog.info(f"skipping fetch, {skip}")
+          else:
+            # marked, so the manager stops it once the car leaves Park even with the update screen open
+            params.put_bool("OniqAutoFetch", True, block=True)
+            try:
+              updater.fetch_update()
+            finally:
+              params.remove("OniqAutoFetch")
+            write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
       except subprocess.CalledProcessError as e:
         cloudlog.event(
@@ -493,22 +611,31 @@ def main() -> None:
           returncode=e.returncode
         )
         exception = f"command failed: {e.cmd}\n{e.output}"
-        OVERLAY_INIT.unlink(missing_ok=True)
+        if not checking:  # oniq: only read-only git ran (ls-remote); dropping the canary would wipe the staged build
+          OVERLAY_INIT.unlink(missing_ok=True)
       except Exception as e:
         cloudlog.exception("uncaught updated exception, shouldn't happen")
         exception = str(e)
-        OVERLAY_INIT.unlink(missing_ok=True)
+        if not checking:
+          OVERLAY_INIT.unlink(missing_ok=True)
 
       try:
-        params.put("UpdaterState", "idle", block=True)
         update_successful = (update_failed_count == 0)
         updater.set_params(update_successful, update_failed_count, exception)
+        updater.publish_pass(checked, last_done)  # oniq: results first, then idle (the screen reads them on idle)
       except Exception:
         cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
+      finally:
+        params.put("UpdaterState", "idle", block=True)
 
-      # infrequent attempts if we successfully updated recently
-      wait_helper.user_request = UserRequest.NONE
-      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60)
+      # oniq: sooner when the update screen's request waits, signal or not; a pass every 30 min otherwise
+      def wake(done=last_done) -> bool:
+        return new_request(params.get("OniqUpdateRequest"), done) is not None
+      if follow_up:
+        delay = oniq_updater.FOLLOW_UP_S
+      else:
+        delay = oniq_updater.FAILED_RETRY_S if update_failed_count > 0 else oniq_updater.AUTO_CHECK_INTERVAL_S
+      wait_helper.sleep(delay, wake=wake)
 
 
 if __name__ == "__main__":

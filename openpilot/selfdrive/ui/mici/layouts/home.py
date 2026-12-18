@@ -15,6 +15,7 @@ from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.common.version import RELEASE_BRANCHES
+from openpilot.oniq.update.home import is_release_channel, release_line
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
@@ -215,7 +216,7 @@ class MiciHomeLayout(Widget):
     except (ValueError, IndexError, TypeError, AttributeError):
       date_str = ""
 
-    return version, branch, commit[:7], date_str
+    return release_line(branch, version), branch, commit[:7], date_str  # oniqpilot: 'Release 2026.12.17' on the update channel
 
   def _render(self, _):
     # start once home is actually on screen, e.g. after swiping past boot alerts
@@ -234,7 +235,7 @@ class MiciHomeLayout(Widget):
 
     if self._version_text is not None:
       # release branch
-      release_branch = self._version_text[1] in RELEASE_BRANCHES
+      release_branch = self._version_text[1] in RELEASE_BRANCHES or is_release_channel(self._version_text[1])
       version_progress = self._wake_progress(*WAKE_VERSION[:2])
       version_y = text_pos.y + self._openpilot_label.font_size + 16 + WAKE_VERSION[2] * (1.0 - version_progress) ** 3
       version_pos = rl.Rectangle(text_pos.x, version_y, 100, 44)
@@ -246,10 +247,11 @@ class MiciHomeLayout(Widget):
       self._date_label.set_position(version_pos.x + self._version_label.text_width + 10, version_pos.y)
       self._date_label.render()
 
-      self._branch_label.set_max_width(gui_app.width - self._version_label.text_width - self._date_label.text_width - 32)
-      self._branch_label.set_text(" " + ("release" if release_branch else self._version_text[1]))
-      self._branch_label.set_position(version_pos.x + self._version_label.text_width + self._date_label.text_width + 20, version_pos.y)
-      self._branch_label.render()
+      if not is_release_channel(self._version_text[1]):  # oniqpilot: the release line already names the channel
+        self._branch_label.set_max_width(gui_app.width - self._version_label.text_width - self._date_label.text_width - 32)
+        self._branch_label.set_text(" " + ("release" if release_branch else self._version_text[1]))
+        self._branch_label.set_position(version_pos.x + self._version_label.text_width + self._date_label.text_width + 20, version_pos.y)
+        self._branch_label.render()
 
       if not release_branch:
         # 2nd line

@@ -19,6 +19,8 @@ from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_I
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
+from openpilot.oniq.update.gate import SERVICES as UPDATE_SERVICES, manager_gate  # oniq: device update stack
+from openpilot.system.updated.updated import FINALIZED  # oniq
 
 
 def manager_init() -> None:
@@ -88,13 +90,14 @@ def manager_init() -> None:
                        dirty=build_metadata.openpilot.is_dirty,
                        device=HARDWARE.get_device_type())
 
-def manager_cleanup() -> None:
+def manager_cleanup(keep: tuple[str, ...] = ()) -> None:
+  procs = [p for name, p in managed_processes.items() if name not in keep]  # oniq: keep = the update reboot's witnesses
   # send signals to kill all procs
-  for p in managed_processes.values():
+  for p in procs:
     p.stop(block=False)
 
   # ensure all are killed
-  for p in managed_processes.values():
+  for p in procs:
     p.stop(block=True)
 
   cloudlog.info("everything is dead")
@@ -114,10 +117,11 @@ def manager_thread() -> None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
-  sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates'], poll='deviceState')
+  sm = messaging.SubMaster(list(dict.fromkeys(['deviceState', 'carParams', 'pandaStates', *UPDATE_SERVICES])), poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
 
   params.put_bool("IsOffroad", True, block=True)
+  manager_gate.init()  # oniq: updated waits for the first gate decision
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
 
   started_prev = False
@@ -144,7 +148,12 @@ def manager_thread() -> None:
     started_prev = started
     ignition_prev = ignition
 
+    # oniq: when updated runs (update screen, Park, ignition-off evidence), see oniq/update/gate.py
+    ui = managed_processes["ui"].proc if "ui" in managed_processes else None
+    manager_gate.tick(sm, params, ui is not None and ui.is_alive())
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
+    updater = managed_processes["updated"].proc if "updated" in managed_processes else None
+    manager_gate.after_ensure(params, updater is not None and updater.is_alive())
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)
@@ -165,6 +174,7 @@ def manager_thread() -> None:
       pass
 
     # Exit main loop when uninstall/shutdown/reboot is needed
+    manager_gate.apply(sm, params, FINALIZED)  # oniq: the user's 재부팅해서 적용, checked parked or off
     shutdown = False
     for param in ("DoUninstall", "DoShutdown", "DoReboot"):
       if params.get_bool(param):
@@ -190,15 +200,31 @@ def main() -> None:
     traceback.print_exc()
     cloudlog.exception("crash")
   finally:
-    manager_cleanup()
+    manager_cleanup(keep=manager_gate.reboot_witnesses(Params()))
 
   params = Params()
   if params.get_bool("DoUninstall"):
     cloudlog.warning("uninstalling")
     HARDWARE.uninstall()
   elif params.get_bool("DoReboot"):
-    cloudlog.warning("reboot")
-    HARDWARE.reboot()
+    cloudlog.warning("checking reboot")
+    if not manager_gate.confirm_reboot(params, FINALIZED):  # oniq: the car left Park during cleanup: no reboot, no install
+      manager_cleanup()
+      os.execv(sys.executable, [sys.executable, *sys.argv])
+      return
+    # Keep vehicle state live through the reboot call. Stopping the witnesses can block for seconds.
+    try:
+      HARDWARE.reboot()
+    except Exception:
+      if manager_gate.applied is None:
+        raise
+      manager_gate.withdraw_reboot(params, FINALIZED)
+      cloudlog.exception("oniq update: reboot failed, restarting manager")
+    else:
+      return
+    finally:
+      manager_cleanup()
+    os.execv(sys.executable, [sys.executable, *sys.argv])
   elif params.get_bool("DoShutdown"):
     cloudlog.warning("shutdown")
     HARDWARE.shutdown()
