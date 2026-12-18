@@ -8,6 +8,7 @@ Ported from the 12.16 release line (selfdrive/hioniq/update_policy.py) with two 
 No imports beyond the standard library: system/updated, the manager and the launcher's install check (staged_record) all
 use it.
 """
+import re
 
 # The oniqpilot fork's release branch for the stock v1.0 lineage (option S). The updater fetches this branch and nothing
 # else; while the remote lacks it, the screen says there is nothing to download.
@@ -58,6 +59,7 @@ def fetchable(branch) -> bool:
 # SIGUSR1; updated acknowledges by publishing the id in OniqUpdaterPass.done. What a pass does comes from these
 # records, never from when a signal arrived.
 CHECK, FETCH = "check", "fetch"
+FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 def request_id(raw) -> int:
@@ -66,11 +68,13 @@ def request_id(raw) -> int:
 
 
 def new_request(raw, last_done: int) -> dict | None:
-  """The screen's request if it is whole and not handled yet."""
+  """The screen's request if it is whole and not handled yet. A download names the commit the screen offered."""
   rid = request_id(raw)
   if rid <= last_done or raw.get("kind") not in (CHECK, FETCH) or not isinstance(raw.get("pick"), str):
     return None
-  return {"id": rid, "kind": raw["kind"], "pick": raw["pick"]}
+  commit = raw.get("commit")
+  return {"id": rid, "kind": raw["kind"], "pick": raw["pick"],
+          "commit": commit if isinstance(commit, str) and FULL_COMMIT.fullmatch(commit) else None}
 
 
 def _positive(value) -> int:
@@ -87,8 +91,8 @@ def seed_done(last_pass, taken) -> int:
 def pass_kind(request: dict | None, stock: str | None, pick: str) -> str | None:
   """What this pass does: FETCH downloads whatever the rules, CHECK never downloads, None follows the automatic rules.
   request: new_request(); stock: the stock signal (SIGUSR1 = CHECK, SIGHUP = FETCH). A fetch must name this pass's
-  pick (the offer the user saw)."""
-  if (request and request["kind"] == FETCH and request["pick"] == pick) or stock == FETCH:
+  pick and the commit the user saw (updated downloads only that commit)."""
+  if (request and request["kind"] == FETCH and request["pick"] == pick and request["commit"]) or stock == FETCH:
     return FETCH
   if request or stock == CHECK:
     return CHECK

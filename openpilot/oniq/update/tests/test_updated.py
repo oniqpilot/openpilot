@@ -35,12 +35,15 @@ def loop(params, monkeypatch, tmp_path):
   monkeypatch.setattr(updated.os, "setpgrp", lambda: None)
   monkeypatch.setattr(updated.Updater, "set_params", lambda self, *a: None)
   state = {"fetches": [], "sleeps": [], "remote": {ONIQ_CHANNEL: NEW, "release": "c" * 40}, "block": None,
-           "needed": True, "idle_at_publish": [], "signal": None}
+           "needed": True, "idle_at_publish": [], "signal": None, "expected": []}
 
   def check(self):
     self.branches = dict(state["remote"])
   monkeypatch.setattr(updated.Updater, "check_for_update", check)
-  monkeypatch.setattr(updated.Updater, "fetch_update", lambda self: state["fetches"].append(self.target_branch))
+  def fetch(self, expected=None):
+    state["fetches"].append(self.target_branch)
+    state["expected"].append(expected)
+  monkeypatch.setattr(updated.Updater, "fetch_update", fetch)
   monkeypatch.setattr(updated.Updater, "download_needed", property(lambda self: state["needed"]))
   monkeypatch.setattr(oniq_updater, "auto_fetch_block", lambda: state["block"])
   real_publish = updated.Updater.publish_pass
@@ -99,7 +102,7 @@ def test_metered_toggle(loop, params):
 
 
 def test_the_users_download_works_in_manual_mode(loop, params):
-  params.put("OniqUpdateRequest", {"id": 7, "kind": "fetch", "pick": ONIQ_CHANNEL}, block=True)
+  params.put("OniqUpdateRequest", {"id": 7, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
   loop.state["block"] = "car is not parked"  # the user's tap is not an automatic download
   state = loop()
   assert state["fetches"] == [ONIQ_CHANNEL]
@@ -123,7 +126,7 @@ def test_a_check_never_downloads_but_follows_up_when_auto_would(loop, params):
 
 def test_missing_channel_is_nothing_to_download_not_a_failure(loop, params):
   loop.state["remote"] = {"release": "c" * 40, "master": "d" * 40}
-  params.put("OniqUpdateRequest", {"id": 2, "kind": "fetch", "pick": ONIQ_CHANNEL}, block=True)
+  params.put("OniqUpdateRequest", {"id": 2, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
   state = loop()
   assert state["fetches"] == []
   assert params.get("OniqUpdaterPass") == {"done": 2, "pick": ONIQ_CHANNEL, "ok": True, "remote": None}
@@ -276,9 +279,39 @@ def test_a_failed_check_keeps_the_overlay_and_the_staged_build(loop, params, mon
 def test_a_failed_download_still_rebuilds_the_overlay(loop, params, monkeypatch, tmp_path):
   marker = overlay_init(monkeypatch, tmp_path)
 
-  def broken(self):
+  def broken(self, expected=None):
     raise updated.subprocess.CalledProcessError(1, ["git", "fetch"])
   monkeypatch.setattr(updated.Updater, "fetch_update", broken)
-  params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL}, block=True)
+  params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
   loop()
   assert not marker.exists()  # the overlay may hold a half-done checkout: stock's rebuild stays
+
+
+def test_download_fetches_only_the_commit_the_user_saw(loop, params):
+  params.put("OniqUpdateRequest", {"id": 3, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": "c" * 40}, block=True)
+  state = loop()  # the channel moved from C (on screen) to NEW meanwhile
+  assert state["fetches"] == []
+  assert params.get("OniqUpdaterPass")["remote"] == NEW  # the card shows the new offer; 받기 asks again
+
+
+def test_download_fetches_the_commit_the_user_saw(loop, params):
+  params.put("OniqUpdateRequest", {"id": 3, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
+  assert loop()["fetches"] == [ONIQ_CHANNEL]
+  assert loop.state["expected"] == [NEW]
+
+
+def test_fetch_refuses_a_branch_that_moved_after_the_check(params, monkeypatch, tmp_path):
+  """Between the check and git fetch the channel can move again: FETCH_HEAD must be the commit the user saw."""
+  merged = tmp_path / "staging" / "merged"
+  merged.mkdir(parents=True)
+  monkeypatch.setattr(updated, "OVERLAY_MERGED", str(merged))
+  monkeypatch.setattr(updated, "FINALIZED", str(tmp_path / "staging" / "finalized"))
+  ran = []
+
+  def run(cmd, cwd=None):
+    ran.append(cmd)
+    return "d" * 40 if cmd[:2] == ["git", "rev-parse"] else ""
+  monkeypatch.setattr(updated, "run", run)
+  with pytest.raises(RuntimeError, match="moved"):
+    updated.Updater().fetch_update(expected=NEW)
+  assert not any("checkout" in cmd for cmd in ran)

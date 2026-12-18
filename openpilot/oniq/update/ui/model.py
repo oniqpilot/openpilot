@@ -88,6 +88,7 @@ class UpdateView:
   target_commit: str = ""  # the build named by the version row
   newer_commit: str = ""  # the separate download offer while a build is staged
   busy_status: str = ""  # visible on the disabled primary button
+  fetch_commit: str = ""  # the full commit 받기 downloads: the download request names it
 
 
 def _notes(raw) -> tuple[str, ...]:
@@ -231,10 +232,14 @@ class StagedCheck:
     return self._value if self._value is not None and self._can_swap() else None
 
 
-def write_request(params, kind: str, pick: str | None) -> int:
-  """The tap, for updated to take at its next pass; written before the wake signal. Returns its id."""
+def write_request(params, kind: str, pick: str | None, commit: str | None = None) -> int:
+  """The tap, for updated to take at its next pass; written before the wake signal. Returns its id. A download names the
+  commit the card offered: updated fetches that one or nothing (the card then shows the new offer)."""
   rid = request_id(params.get("OniqUpdateRequest")) + 1
-  params.put("OniqUpdateRequest", {"id": rid, "kind": kind, "pick": pick or ""}, block=True)
+  request = {"id": rid, "kind": kind, "pick": pick or ""}
+  if commit:
+    request["commit"] = commit
+  params.put("OniqUpdateRequest", request, block=True)
   return rid
 
 
@@ -331,7 +336,8 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
   # The mark (the device entry's dot) is for a newer build: not for a remote that sorts before what runs (an old calendar
   # version after 1.0.1). 받기 still offers any other commit on the channel.
   newer_remote = s.fetch_available and not is_older(s.new_version, current_version)
-  view = replace(view, installed_version=current, has_update=(newer_remote or s.update_ready) and not s.pending_pick)
+  view = replace(view, installed_version=current, has_update=(newer_remote or s.update_ready) and not s.pending_pick,
+                 fetch_commit=s.new_commit if view.can_fetch else "")
   busy = s.updater_state in BUSY_STATES
   waiting = pending is not None and not pending.responded and not busy
   if waiting and now - pending.since >= UPDATER_TIMEOUT:

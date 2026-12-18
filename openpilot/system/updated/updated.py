@@ -414,7 +414,8 @@ class Updater:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
     refresh_new_release(self.params, self.get_commit_hash(BASEDIR), new_commit, new_branch, repo_dir=OVERLAY_MERGED)  # oniq
 
-  def fetch_update(self) -> None:
+  def fetch_update(self, expected: str | None = None) -> None:
+    """expected (oniq): the commit the user's 받기 offered; anything else on the remote is not checked out."""
     cloudlog.info("attempting git fetch inside staging overlay")
 
     branch = self.target_branch
@@ -435,6 +436,8 @@ class Updater:
 
     git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
+    if expected is not None and (fetched := run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()) != expected:
+      raise RuntimeError(f"{branch} moved to {fetched[:7]} after the offer of {expected[:7]}")  # oniq: never another build
 
     cloudlog.info("git reset in progress")
     # Check out without running the installed LFS client, the new checkout installs its own below
@@ -552,10 +555,13 @@ def main() -> None:
         checking = False
 
         # download update: oniq's update mode (manual by default), the metered toggle and the car decide an automatic one
+        offered = request["commit"] if request is not None and kind == FETCH else None
         if not updater.target_on_remote:
           cloudlog.info(f"skipping fetch, {pick} is not on the remote")
+        elif offered is not None and updater.branches.get(pick) != offered:
+          cloudlog.info(f"skipping fetch, the channel moved from the offered {offered[:7]}")  # oniq: the card shows the new one
         elif kind == FETCH:
-          updater.fetch_update()
+          updater.fetch_update(offered)
           write_time_to_param(params, "UpdaterLastFetchTime")
         else:
           skip = auto_fetch_skip_reason(params.get_bool("OniqUpdateAuto"), params.get_bool("NetworkMetered"),

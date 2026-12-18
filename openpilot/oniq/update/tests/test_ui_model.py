@@ -346,8 +346,8 @@ def test_the_channel_row_shows_the_channel_name_or_the_branch_as_is(branch, valu
 
 def test_write_request_counts_up(params):
   assert write_request(params, "check", ONIQ_CHANNEL) == 1
-  assert write_request(params, "fetch", ONIQ_CHANNEL) == 2
-  assert params.get("OniqUpdateRequest") == {"id": 2, "kind": "fetch", "pick": ONIQ_CHANNEL}
+  assert write_request(params, "fetch", ONIQ_CHANNEL, "b" * 40) == 2
+  assert params.get("OniqUpdateRequest") == {"id": 2, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": "b" * 40}
   params.put("OniqUpdateRequest", ["odd"], block=True)
   assert write_request(params, "check", ONIQ_CHANNEL) == 1
 

@@ -48,7 +48,8 @@ def test_metered_toggle_only_matters_in_auto_mode():
 
 
 def test_requests():
-  assert policy.new_request({"id": 3, "kind": FETCH, "pick": ONIQ_CHANNEL}, 2) == {"id": 3, "kind": FETCH, "pick": ONIQ_CHANNEL}
+  assert policy.new_request({"id": 3, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": "b" * 40}, 2) == \
+    {"id": 3, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": "b" * 40}
   assert policy.new_request({"id": 2, "kind": FETCH, "pick": ONIQ_CHANNEL}, 2) is None  # handled
   assert policy.new_request({"id": 3, "kind": "install", "pick": ONIQ_CHANNEL}, 0) is None
   assert policy.new_request({"id": True, "kind": CHECK, "pick": ""}, 0) is None
@@ -58,10 +59,10 @@ def test_requests():
 
 
 def test_pass_kind():
-  fetch = {"id": 1, "kind": FETCH, "pick": ONIQ_CHANNEL}
+  fetch = {"id": 1, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": "b" * 40}
   assert policy.pass_kind(fetch, None, ONIQ_CHANNEL) == FETCH
   assert policy.pass_kind({**fetch, "pick": "release"}, None, ONIQ_CHANNEL) == CHECK  # an offer for another pick only checks
-  assert policy.pass_kind({"id": 1, "kind": CHECK, "pick": ONIQ_CHANNEL}, None, ONIQ_CHANNEL) == CHECK
+  assert policy.pass_kind({"id": 1, "kind": CHECK, "pick": ONIQ_CHANNEL, "commit": None}, None, ONIQ_CHANNEL) == CHECK
   assert policy.pass_kind(None, CHECK, ONIQ_CHANNEL) == CHECK
   assert policy.pass_kind(None, FETCH, ONIQ_CHANNEL) == FETCH
   assert policy.pass_kind(None, None, ONIQ_CHANNEL) is None
@@ -84,3 +85,12 @@ def test_channel_names():
   assert channel_name(ONIQ_CHANNEL) == "Release"
   assert channel_name("release") == "release"  # the carrot-lineage branch is not a channel here
   assert channel_name(None) == ""
+
+
+def test_a_download_request_names_the_commit_it_offered():
+  b = "b" * 40
+  assert policy.new_request({"id": 1, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": b}, 0)["commit"] == b
+  # no commit, or not a full one: not a download (the user never saw what it would fetch); a check instead
+  for commit in (None, "", "b" * 7, "B" * 40, 5):
+    request = policy.new_request({"id": 1, "kind": FETCH, "pick": ONIQ_CHANNEL, "commit": commit}, 0)
+    assert policy.pass_kind(request, None, ONIQ_CHANNEL) == CHECK

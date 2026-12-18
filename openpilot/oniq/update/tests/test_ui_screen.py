@@ -178,7 +178,7 @@ def test_download_tap_sends_a_fetch_request_and_wakes_updated(screen):
   v = layout(screen)
   screen.ui_.tap(primary(screen, v))
   request = screen.ui_.params.get("OniqUpdateRequest")
-  assert (request["kind"], request["pick"]) == ("fetch", screen.channel)
+  assert (request["kind"], request["pick"], request["commit"]) == ("fetch", screen.channel, REMOTE)  # the offer on screen
   assert screen.signals() == 1
   assert v._primary_btn.text == "Downloading..." and v._primary_btn.action is None  # no second tap while it runs
 

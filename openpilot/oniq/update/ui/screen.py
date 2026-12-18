@@ -334,9 +334,9 @@ class OniqUpdateLayout(NavScroller):
   def _blocker() -> str | None:
     return check_blocker(ui_state.params.get_bool("DisableUpdates"), system_time_valid())
 
-  def _send(self, kind: str, pick: str | None):
+  def _send(self, kind: str, pick: str | None, commit: str | None = None):
     # the request first, then the wake: updated reads what to do from the request, whenever the signal lands
-    rid = write_request(ui_state.params, kind, pick)
+    rid = write_request(ui_state.params, kind, pick, commit)
     self._pending = PendingRequest(kind, time.monotonic(), id=rid)
     self._show(current_view(self._pending))
     signal_updater()
@@ -351,7 +351,8 @@ class OniqUpdateLayout(NavScroller):
     if blocker is not None:
       gui_app.push_widget(BigDialog("", blocker))
       return
-    self._send(kind, self._card.view.pick)
+    view = self._card.view
+    self._send(kind, view.pick, view.fetch_commit if kind == "fetch" else None)
 
   def _primary_enabled(self) -> bool:
     action = self._primary_btn.action
