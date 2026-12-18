@@ -248,3 +248,37 @@ def test_agnos_flash_needs_a_parked_or_off_car(monkeypatch, staging):
   monkeypatch.setattr(oniq_updater, "agnos_flash_allowed", lambda: True)
   updated.handle_agnos_update()
   assert len(flashed) == 1
+
+
+def overlay_init(monkeypatch, tmp_path):
+  path = tmp_path / ".overlay_init"
+  path.touch()
+  monkeypatch.setattr(updated, "OVERLAY_INIT", path)
+  return path
+
+
+@pytest.mark.parametrize("error", [updated.subprocess.CalledProcessError(128, ["git", "ls-remote", "--heads"]),
+                                   OSError("network is unreachable")])
+def test_a_failed_check_keeps_the_overlay_and_the_staged_build(loop, params, monkeypatch, tmp_path, error):
+  """Offline, the user's 지금 확인 fails: the complete staged build must stay installable. Stock dropped .overlay_init on
+  any failure, which hid 재부팅해서 적용 at once and made the next pass rebuild the overlay and wipe finalized."""
+  marker = overlay_init(monkeypatch, tmp_path)
+
+  def offline(self):
+    raise error
+  monkeypatch.setattr(updated.Updater, "check_for_update", offline)
+  params.put("OniqUpdateRequest", {"id": 1, "kind": "check", "pick": ONIQ_CHANNEL}, block=True)
+  loop()
+  assert marker.exists()
+  assert params.get("OniqUpdaterPass")["ok"] is False
+
+
+def test_a_failed_download_still_rebuilds_the_overlay(loop, params, monkeypatch, tmp_path):
+  marker = overlay_init(monkeypatch, tmp_path)
+
+  def broken(self):
+    raise updated.subprocess.CalledProcessError(1, ["git", "fetch"])
+  monkeypatch.setattr(updated.Updater, "fetch_update", broken)
+  params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL}, block=True)
+  loop()
+  assert not marker.exists()  # the overlay may hold a half-done checkout: stock's rebuild stays

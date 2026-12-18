@@ -517,6 +517,7 @@ def main() -> None:
       exception = None
       checked = False
       follow_up = False
+      checking = False  # oniq: a failed check leaves the overlay (and the staged build) as it was
       try:
         # TODO: reuse overlay from previous updated instance if it looks clean
         init_overlay()
@@ -545,8 +546,10 @@ def main() -> None:
         params.put("UpdaterState", "checking...", block=True)
         if request is not None:
           params.put("OniqUpdateTaken", request["id"], block=True)  # oniq: consumed now; a killed pass never replays it
+        checking = True
         updater.check_for_update()
         checked = True
+        checking = False
 
         # download update: oniq's update mode (manual by default), the metered toggle and the car decide an automatic one
         if not updater.target_on_remote:
@@ -583,11 +586,13 @@ def main() -> None:
           returncode=e.returncode
         )
         exception = f"command failed: {e.cmd}\n{e.output}"
-        OVERLAY_INIT.unlink(missing_ok=True)
+        if not checking:  # oniq: only read-only git ran (ls-remote); dropping the canary would wipe the staged build
+          OVERLAY_INIT.unlink(missing_ok=True)
       except Exception as e:
         cloudlog.exception("uncaught updated exception, shouldn't happen")
         exception = str(e)
-        OVERLAY_INIT.unlink(missing_ok=True)
+        if not checking:
+          OVERLAY_INIT.unlink(missing_ok=True)
 
       try:
         update_successful = (update_failed_count == 0)
