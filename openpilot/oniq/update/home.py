@@ -1,4 +1,4 @@
-"""The home screen's version line: 'Release 2026.12.17' for the update channel, from the running tree's RELEASE.json.
+"""The home screen's version line: 'Release 1.0.1' for the update channel, from the running tree's RELEASE.json.
 
 Any other branch (a developer checkout, stock) keeps stock's version text. A failure keeps stock's text too: the home
 screen never goes down for this line.

@@ -11,7 +11,7 @@ from openpilot.oniq.update.tests.fakes import git, make_repo
 
 
 def doc(**kw):
-  return json.dumps({"version": "2026.12.18", "channel": ONIQ_CHANNEL, "notes_ko": ["새 기능"], **kw}, ensure_ascii=False).encode()
+  return json.dumps({"version": "1.0.2", "channel": ONIQ_CHANNEL, "notes_ko": ["새 기능"], **kw}, ensure_ascii=False).encode()
 
 
 def test_this_tree_carries_a_release_for_the_channel():
@@ -23,7 +23,7 @@ def test_this_tree_carries_a_release_for_the_channel():
 
 def test_parse_valid_and_optional_fields():
   r = parse_release(doc(base="openpilot v1.0", notes_en=["new"]))
-  assert (r.version, r.channel, r.base, r.notes_ko, r.notes_en) == ("2026.12.18", ONIQ_CHANNEL, "openpilot v1.0", ("새 기능",), ("new",))
+  assert (r.version, r.channel, r.base, r.notes_ko, r.notes_en) == ("1.0.2", ONIQ_CHANNEL, "openpilot v1.0", ("새 기능",), ("new",))
   r = parse_release(doc())
   assert r.base is None and r.notes_en is None
 
@@ -47,7 +47,7 @@ def test_size_limit():
 
 
 def test_lone_surrogate_is_replaced():
-  r = parse_release(b'{"version": "2026.12.18", "channel": "c", "notes_ko": ["\\ud83d"]}')
+  r = parse_release(b'{"version": "1.0.2", "channel": "c", "notes_ko": ["\\ud83d"]}')
   assert r.notes_ko == ("?",)
 
 
@@ -61,7 +61,7 @@ def test_refresh_reads_the_remote_release_from_git(tmp_path, params):
   head = make_repo(repo, files={RELEASE_PATH: doc(notes_en=["new"]).decode()})
   release_info.forget()
   refresh_new_release(params, "0" * 40, head, ONIQ_CHANNEL, repo_dir=repo)
-  assert params.get("OniqNewRelease") == {"branch": ONIQ_CHANNEL, "commit": head, "version": "2026.12.18",
+  assert params.get("OniqNewRelease") == {"branch": ONIQ_CHANNEL, "commit": head, "version": "1.0.2",
                                           "notes": ["새 기능"], "notes_en": ["new"]}
   refresh_new_release(params, head, head, ONIQ_CHANNEL, repo_dir=repo)  # up to date: cleared
   assert params.get("OniqNewRelease") is None
@@ -90,6 +90,6 @@ def test_fetch_release_rejects_a_non_commit():
 def test_git_release_reads_a_staged_tree(tmp_path):
   repo = tmp_path / "repo"
   make_repo(repo, files={RELEASE_PATH: doc().decode()})
-  assert local_release(repo).version == "2026.12.18"
+  assert local_release(repo).version == "1.0.2"
   git(repo, "rm", "-q", RELEASE_PATH)
   assert local_release(repo) is None

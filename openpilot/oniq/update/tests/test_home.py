@@ -20,7 +20,7 @@ def test_any_other_branch_keeps_stock_text():
 
 def test_no_release_file_shows_the_version_param_on_the_channel(monkeypatch):
   monkeypatch.setattr(home, "local_release", lambda: None)
-  assert home.release_line(ONIQ_CHANNEL, "2026.12.17") == "Release 2026.12.17"
+  assert home.release_line(ONIQ_CHANNEL, "1.0.1") == "Release 1.0.1"
   assert home.release_line(ONIQ_CHANNEL, "1.0") == "Release v1.0"
 
 

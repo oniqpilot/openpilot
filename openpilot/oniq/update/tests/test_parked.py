@@ -91,7 +91,7 @@ def staged(tmp_path):
   finalized = tmp_path / "finalized"
   head = make_repo(finalized)
   (finalized / MARKER).touch()
-  write_record(str(finalized), ONIQ_CHANNEL, head, "2026.12.18", [])
+  write_record(str(finalized), ONIQ_CHANNEL, head, "1.0.2", [])
   return str(finalized), {"branch": ONIQ_CHANNEL, "commit": head}
 
 

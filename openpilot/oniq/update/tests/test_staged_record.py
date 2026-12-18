@@ -20,13 +20,13 @@ def staged(tmp_path):
   finalized = tmp_path / "finalized"
   head = make_repo(finalized)
   (finalized / MARKER).touch()
-  write_record(str(finalized), ONIQ_CHANNEL, head, "2026.12.18", ["새 기능"], notes_en=["new"])
+  write_record(str(finalized), ONIQ_CHANNEL, head, "1.0.2", ["새 기능"], notes_en=["new"])
   return finalized, head
 
 
 def test_record_round_trip(staged):
   finalized, head = staged
-  assert read_record(str(finalized)) == {"branch": ONIQ_CHANNEL, "commit": head, "version": "2026.12.18",
+  assert read_record(str(finalized)) == {"branch": ONIQ_CHANNEL, "commit": head, "version": "1.0.2",
                                          "notes": ["새 기능"], "notes_en": ["new"]}
   assert installable_record(str(finalized), ONIQ_CHANNEL)["commit"] == head
 

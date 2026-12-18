@@ -68,7 +68,9 @@ def test_pass_kind():
 
 
 @pytest.mark.parametrize("branch, version, line", [
-  (ONIQ_CHANNEL, "2026.12.17", "Release 2026.12.17"),
+  (ONIQ_CHANNEL, "1.0.1", "Release 1.0.1"),
+  (ONIQ_CHANNEL, "1.10.12", "Release 1.10.12"),
+  (ONIQ_CHANNEL, "2026.12.17", "Release 2026.12.17"),  # the 12.16 line's calendar versions still read as releases
   (ONIQ_CHANNEL, "2026.1.3", "Release 2026.1.3"),
   ("feature/s-integrate", "1.0", "feature/s-integrate v1.0"),
   (ONIQ_CHANNEL, "v1.4.5", "Release v1.4.5"),

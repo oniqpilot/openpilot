@@ -86,7 +86,7 @@ def screen(ui, monkeypatch):
   for key in ("OniqUpdaterPass", "OniqNewRelease", "OniqUpdateRequest", "OniqUpdateApplyRequest", "OniqUpdateAuto",
               "UpdaterState", "UpdateFailedCount", "LastUpdateException", "DoReboot", "DisableUpdates"):
     ui.params.remove(key)
-  ui.params.put("Version", "2026.12.17", block=True)
+  ui.params.put("Version", "1.0.1", block=True)
   ui.params.put("GitBranch", ONIQ_CHANNEL, block=True)
   ui.params.put("GitCommit", INSTALLED, block=True)
   ui.params.put("UpdaterState", "idle", block=True)
@@ -118,7 +118,7 @@ def screen(ui, monkeypatch):
         ui.params.put("OniqNewRelease", {"branch": ONIQ_CHANNEL, "commit": remote, **release}, block=True)
 
     @staticmethod
-    def stage(commit=REMOTE, version="2026.12.24"):
+    def stage(commit=REMOTE, version="1.0.2"):
       state["staged"] = {"branch": ONIQ_CHANNEL, "commit": commit, "version": version, "notes": ["새 기능"], "prebuilt": True}
 
     @staticmethod
@@ -154,7 +154,7 @@ def test_the_card_and_its_one_button(screen, setup, status, action, text):
   elif setup == "current":
     screen.passed(INSTALLED)
   elif setup == "new":
-    screen.passed(REMOTE, {"version": "2026.12.24", "notes": ["새 기능"]})
+    screen.passed(REMOTE, {"version": "1.0.2", "notes": ["새 기능"]})
   elif setup == "ready":
     screen.passed(REMOTE)
     screen.stage()
@@ -174,7 +174,7 @@ def test_a_missing_channel_offers_no_download(screen):
 
 
 def test_download_tap_sends_a_fetch_request_and_wakes_updated(screen):
-  screen.passed(REMOTE, {"version": "2026.12.24"})
+  screen.passed(REMOTE, {"version": "1.0.2"})
   v = layout(screen)
   screen.ui_.tap(primary(screen, v))
   request = screen.ui_.params.get("OniqUpdateRequest")
@@ -251,9 +251,9 @@ def test_the_screen_holds_the_lease_while_it_is_shown(screen):
 
 
 def test_the_device_entry_names_the_brand_and_the_version(screen):
-  screen.passed(REMOTE, {"version": "2026.12.24"})
+  screen.passed(REMOTE, {"version": "1.0.2"})
   entry = screen.mod.OniqUpdateBigButton()
-  assert entry.text in ("오닉파일럿", "ONIQPILOT") and entry.value == "Version 2026.12.17" and entry.has_update
+  assert entry.text in ("오닉파일럿", "ONIQPILOT") and entry.value == "Version 1.0.1" and entry.has_update
   screen.passed(INSTALLED)
   entry._refresh()
   assert not entry.has_update
@@ -288,7 +288,7 @@ def test_later_closes_the_question_and_it_does_not_come_back_for_that_build(scre
   prompt.open_prompt()
   question = ui.app.get_active_widget()
   ui.frames(30)
-  assert "2026.12.24" in question._card._ready.text
+  assert "1.0.2" in question._card._ready.text
   ui.show(question, scroll_to=question._later_btn)
   ui.tap(question._later_btn)
   ui.frames(40)
@@ -343,7 +343,7 @@ def test_the_offroad_alert_names_the_staged_build_and_a_tap_asks_instead_of_rebo
   alerts = screen.ui_.show(MiciOffroadAlerts())
   screen.ui_.frames(70)  # the params thread samples every second
   item = next(i for i in alerts.alert_items if i.alert_data.key == "UpdateAvailable")
-  assert item.alert_data.visible and "2026.12.17 -> 2026.12.24" in item.alert_data.text
+  assert item.alert_data.visible and "1.0.1 -> 1.0.2" in item.alert_data.text
   screen.ui_.tap(item)
   assert isinstance(screen.ui_.app.get_active_widget(), prompt.UpdatePrompt)
 
@@ -358,9 +358,9 @@ def test_the_stock_software_screen_has_no_update_buttons(ui):
 def test_home_shows_the_release_line_on_the_channel(screen):
   from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
   page = screen.ui_.show(MiciHomeLayout())
-  assert page._version_text[0].startswith("Release 20")
+  assert page._version_text[0] == "Release 1.0.1"
   screen.ui_.params.put("GitBranch", "master", block=True)
-  assert MiciHomeLayout()._get_version_text()[0] == "2026.12.17"  # stock text off the channel
+  assert MiciHomeLayout()._get_version_text()[0] == "1.0.1"  # stock text off the channel
 
 
 def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):

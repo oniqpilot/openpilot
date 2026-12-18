@@ -439,7 +439,7 @@ class OniqUpdateLayout(NavScroller):
 
 
 class OniqUpdateBigButton(BigButton):
-  """설정 → 장치: 오닉파일럿 / 버전 2026.12.17, with a blue dot when an update is found or staged."""
+  """설정 → 장치: 오닉파일럿 / 버전 1.0.1, with a blue dot when an update is found or staged."""
 
   def __init__(self):
     super().__init__(tr("ONIQPILOT"), "", gui_app.texture(UPDATE_ICON, 64, 75))  # lang.BRAND, through the catalog: its syllables are in the font atlas

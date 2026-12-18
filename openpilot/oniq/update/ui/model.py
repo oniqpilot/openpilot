@@ -25,6 +25,7 @@ from openpilot.oniq.update.apply import Staged, estimate
 from openpilot.oniq.update.channels import channel_name
 from openpilot.oniq.update.policy import request_id, resolve_pick
 from openpilot.oniq.update.staged_record import MARKER, RECORD, installable_record, overlay_fresh
+from openpilot.oniq.update.versions import is_older, same_version
 from openpilot.system.ui.lib.multilang import tr as _tr, tr_noop
 
 PREBUILT = "prebuilt"  # launch_chffrplus.sh skips build.py when the installed tree has it
@@ -167,7 +168,7 @@ def notice_text(staged: Staged, current_version: str | None, tr: Callable[[str],
   """The notice (the offroad alert's title and body)."""
   body = tr("Tap to update")
   if staged.version:
-    version = f"{staged.version} ({staged.commit[:7]})" if staged.version == current_version else \
+    version = f"{staged.version} ({staged.commit[:7]})" if same_version(staged.version, current_version) else \
       tr("{} -> {}").format(current_version or "-", staged.version)
     body = version + "\n" + body
   return tr("Your update is ready"), body
@@ -280,7 +281,7 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
   current = current_version or "-"
 
   def arrow(version: str | None) -> str:
-    return tr("{} -> {}").format(current, version) if version and version != current else current
+    return tr("{} -> {}").format(current, version) if version and not same_version(version, current) else current
 
   # What a reboot installs: the finalized build. The remote info describes it only when the remote is that build.
   if s.ready_version:
@@ -327,7 +328,10 @@ def update_view(s: UpdateSnapshot, current_version: str | None, tr: Callable[[st
     text = tr("Up to date")
     view = UpdateView(text, text, current, (), True, False, False)
 
-  view = replace(view, installed_version=current, has_update=(s.fetch_available or s.update_ready) and not s.pending_pick)
+  # The mark (the device entry's dot) is for a newer build: not for a remote that sorts before what runs (an old calendar
+  # version after 1.0.1). 받기 still offers any other commit on the channel.
+  newer_remote = s.fetch_available and not is_older(s.new_version, current_version)
+  view = replace(view, installed_version=current, has_update=(newer_remote or s.update_ready) and not s.pending_pick)
   busy = s.updater_state in BUSY_STATES
   waiting = pending is not None and not pending.responded and not busy
   if waiting and now - pending.since >= UPDATER_TIMEOUT:

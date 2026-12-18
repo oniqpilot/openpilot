@@ -50,13 +50,13 @@ def test_before_any_check_since_boot_it_never_says_up_to_date():
 
 
 def test_a_new_version_with_its_release_info():
-  v = view(fetch_available=True, new_version="2026.12.1", new_notes=NOTES)
-  assert v.status == "New version available - 2026.12.1 - Shows cars behind faster"
+  v = view(fetch_available=True, new_version="1.0.2", new_notes=NOTES)
+  assert v.status == "New version available - 1.0.2 - Shows cars behind faster"
   assert v.summary == "New version available"
-  assert v.versions == "0.0.0-dev -> 2026.12.1"
+  assert v.versions == "0.0.0-dev -> 1.0.2"
   assert v.notes == NOTES[:3], "2-3 note lines on the card"
   assert buttons(v) == (True, True, False)
-  assert (v.fetch_version, v.reboot_version) == ("2026.12.1", "")
+  assert (v.fetch_version, v.reboot_version) == ("1.0.2", "")
 
 
 def test_a_new_version_without_release_info():
@@ -68,7 +68,7 @@ def test_a_new_version_without_release_info():
 
 @pytest.mark.parametrize(("state", "text"), [("downloading...", "Downloading..."), ("finalizing update...", "Preparing update...")])
 def test_downloading(state, text):
-  v = view(updater_state=state, fetch_available=True, new_version="2026.12.1", new_notes=NOTES, new_commit="c" * 40)
+  v = view(updater_state=state, fetch_available=True, new_version="1.0.2", new_notes=NOTES, new_commit="c" * 40)
   assert (v.status, v.summary, v.busy_status) == (text, text, text)
   assert (v.versions, v.target_commit, v.newer_commit, v.notes) == ("0.0.0-dev", "", "", ())
   assert buttons(v) == (False, False, False)
@@ -86,31 +86,31 @@ NEW_NOTES = ("C first", "C second")
 
 
 def test_ready_and_the_remote_is_the_same_build():
-  v = view(update_ready=True, ready_version="2026.12.1", ready_notes=READY_NOTES, new_version="2026.12.1", new_notes=READY_NOTES)
+  v = view(update_ready=True, ready_version="1.0.2", ready_notes=READY_NOTES, new_version="1.0.2", new_notes=READY_NOTES)
   assert (v.status, v.summary) == ("Update ready - reboot to apply", "Update ready")
-  assert (v.versions, v.notes) == ("0.0.0-dev -> 2026.12.1", READY_NOTES)
+  assert (v.versions, v.notes) == ("0.0.0-dev -> 1.0.2", READY_NOTES)
   assert buttons(v) == (True, False, True)
-  assert (v.fetch_version, v.reboot_version) == ("", "2026.12.1")
+  assert (v.fetch_version, v.reboot_version) == ("", "1.0.2")
 
 
 def test_ready_b_while_the_remote_has_a_newer_c():
   """Reboot installs B, so the card shows B; the download stays for C, named on its button and in one line."""
-  v = view(update_ready=True, fetch_available=True, ready_version="2026.12.1", ready_notes=READY_NOTES,
-           new_version="2026.12.2", new_notes=NEW_NOTES)
+  v = view(update_ready=True, fetch_available=True, ready_version="1.0.2", ready_notes=READY_NOTES,
+           new_version="1.0.3", new_notes=NEW_NOTES)
   assert v.status == "Update ready - reboot to apply"
-  assert v.versions == "0.0.0-dev -> 2026.12.1"
-  assert v.notes == (*READY_NOTES[:2], "Newer version available - 2026.12.2")
+  assert v.versions == "0.0.0-dev -> 1.0.2"
+  assert v.notes == (*READY_NOTES[:2], "Newer version available - 1.0.3")
   assert not any("C " in note for note in v.notes)
   assert buttons(v) == (True, True, True)
-  assert (v.fetch_version, v.reboot_version) == ("2026.12.2", "2026.12.1")
+  assert (v.fetch_version, v.reboot_version) == ("1.0.3", "1.0.2")
 
 
 def test_ready_without_the_finalized_release_file_uses_the_remote_info_only_when_it_is_the_same_build():
-  same = view(update_ready=True, new_version="2026.12.1", new_notes=NEW_NOTES)
-  assert (same.versions, same.notes, same.reboot_version) == ("0.0.0-dev -> 2026.12.1", NEW_NOTES, "2026.12.1")
-  newer = view(update_ready=True, fetch_available=True, new_version="2026.12.2", new_notes=NEW_NOTES)
+  same = view(update_ready=True, new_version="1.0.2", new_notes=NEW_NOTES)
+  assert (same.versions, same.notes, same.reboot_version) == ("0.0.0-dev -> 1.0.2", NEW_NOTES, "1.0.2")
+  newer = view(update_ready=True, fetch_available=True, new_version="1.0.3", new_notes=NEW_NOTES)
   assert (newer.versions, newer.reboot_version) == ("0.0.0-dev", "")
-  assert newer.notes == ("Newer version available - 2026.12.2",)
+  assert newer.notes == ("Newer version available - 1.0.3",)
   assert buttons(newer) == (True, True, True)
 
 
@@ -127,17 +127,17 @@ def test_failed_shows_the_first_line_of_the_error():
 def test_a_failed_check_with_a_known_new_version_still_says_it_failed():
   """The check found a version and the download then failed (the pass checked, UpdateFailedCount is up): the failure
   must win over the new-version text, while the download and the check stay. A failed check itself knows no remote."""
-  v = view(failed=True, fetch_available=True, new_version="2026.12.2", error="command failed: git fetch")
+  v = view(failed=True, fetch_available=True, new_version="1.0.3", error="command failed: git fetch")
   assert (v.status, v.summary) == ("Couldn't check for updates", "Couldn't check for updates")
   assert v.notes == ("command failed: git fetch",)
-  assert buttons(v) == (True, True, False) and v.fetch_version == "2026.12.2"
+  assert buttons(v) == (True, True, False) and v.fetch_version == "1.0.3"
 
 
 @pytest.mark.parametrize("fetch_available", [False, True])
 def test_a_staged_update_stays_installable_after_a_failed_check(fetch_available):
   """What is staged still installs; the card says so and adds that the last check failed."""
-  v = view(update_ready=True, failed=True, fetch_available=fetch_available, ready_version="2026.12.1", ready_notes=READY_NOTES,
-           new_version="2026.12.2")
+  v = view(update_ready=True, failed=True, fetch_available=fetch_available, ready_version="1.0.2", ready_notes=READY_NOTES,
+           new_version="1.0.3")
   assert v.status == "Update ready - reboot to apply"
   assert v.notes[-1] == "Couldn't check for updates" and len(v.notes) <= 3
   assert v.notes[0] == READY_NOTES[0]
@@ -181,7 +181,7 @@ def test_why_a_request_cannot_run(disable, time_valid, text):
 
 
 def test_no_local_release_file():
-  assert update_view(snap(fetch_available=True, new_version="2026.12.1"), None, tr=tr).versions == "- -> 2026.12.1"
+  assert update_view(snap(fetch_available=True, new_version="1.0.2"), None, tr=tr).versions == "- -> 1.0.2"
 
 
 INSTALLED, STAGED, REMOTE, NEWER = "a" * 40, "b" * 40, "c" * 40, "d" * 40
@@ -191,11 +191,11 @@ def pass_record(pick=ONIQ_CHANNEL, done=0, ok=True, remote=REMOTE) -> dict:
   return {"done": done, "pick": pick, "ok": ok, "remote": remote if ok else None}
 
 
-def staged_record(branch=ONIQ_CHANNEL, commit=STAGED, version="2026.12.1", notes=READY_NOTES) -> dict:
+def staged_record(branch=ONIQ_CHANNEL, commit=STAGED, version="1.0.2", notes=READY_NOTES) -> dict:
   return {"branch": branch, "commit": commit, "version": version, "notes": list(notes)}
 
 
-def release_record(branch=ONIQ_CHANNEL, commit=REMOTE, version="2026.12.2", notes=("New version",), **kw) -> dict:
+def release_record(branch=ONIQ_CHANNEL, commit=REMOTE, version="1.0.3", notes=("New version",), **kw) -> dict:
   return {"branch": branch, "commit": commit, "version": version, "notes": list(notes), **kw}
 
 
@@ -278,8 +278,8 @@ def test_the_snapshot_reads_the_records_for_the_current_pick(params):
   params.put("OniqUpdaterPass", pass_record(done=5, remote=NEWER), block=True)
   params.put("OniqNewRelease", release_record(commit=NEWER, notes=NOTES), block=True)
   params.put("LastUpdateException", "command failed: ['git', 'fetch']\nfatal: unable to access", block=True)
-  assert read_snapshot(params, S_OLDER) == UpdateSnapshot("downloading...", True, True, True, True, "2026.12.2", NOTES,
-                                                          "2026.12.1", READY_NOTES, "command failed: ['git', 'fetch']",
+  assert read_snapshot(params, S_OLDER) == UpdateSnapshot("downloading...", True, True, True, True, "1.0.3", NOTES,
+                                                          "1.0.2", READY_NOTES, "command failed: ['git', 'fetch']",
                                                           channel_missing=False, done=5, pending_pick=False,
                                                           new_commit=NEWER, ready_commit=STAGED)
 
@@ -367,7 +367,7 @@ def finalized(tmp_path):
   path = tmp_path / "finalized"
   path.mkdir()
   (path / MARKER).touch()
-  write_record(str(path), ONIQ_CHANNEL, STAGED, "2026.12.1", list(READY_NOTES))
+  write_record(str(path), ONIQ_CHANNEL, STAGED, "1.0.2", list(READY_NOTES))
   return path
 
 
@@ -398,8 +398,8 @@ def test_the_check_runs_git_only_when_the_files_change(finalized):
   for _ in range(5):
     assert check(ONIQ_CHANNEL) is not None
   assert len(heads) == 1
-  write_record(str(finalized), ONIQ_CHANNEL, STAGED, "2026.12.2", [])
-  assert check(ONIQ_CHANNEL)["version"] == "2026.12.2" and len(heads) == 2
+  write_record(str(finalized), ONIQ_CHANNEL, STAGED, "1.0.3", [])
+  assert check(ONIQ_CHANNEL)["version"] == "1.0.3" and len(heads) == 2
   assert check.fresh(ONIQ_CHANNEL) is not None and len(heads) == 3, "fresh() never uses the cache (the reboot tap)"
 
 
@@ -408,7 +408,7 @@ def test_the_check_reads_the_staged_trees_real_head(tmp_path):
   path = tmp_path / "finalized"
   head = make_repo(path)
   (path / MARKER).touch()
-  write_record(str(path), ONIQ_CHANNEL, head, "2026.12.1", [])
+  write_record(str(path), ONIQ_CHANNEL, head, "1.0.2", [])
   check = StagedCheck(str(path))
   assert check(ONIQ_CHANNEL)["commit"] == head
   git(path, "commit", "-q", "--allow-empty", "-m", "moved")
@@ -490,7 +490,7 @@ def test_failed_download_keeps_the_checked_commit_in_the_retry_offer(params):
 
   actual = card(params)
   assert actual.can_fetch
-  assert (actual.fetch_version, actual.target_commit) == ("2026.12.2", REMOTE[:7])
+  assert (actual.fetch_version, actual.target_commit) == ("1.0.3", REMOTE[:7])
 
 
 def test_download_tap_hides_both_commits_and_old_notes_while_updater_is_idle(params):
@@ -536,7 +536,7 @@ def test_ready_is_the_cards_staged_build(params):
     assert (staged is not None) is ready, (record, pick)
     assert read_snapshot(params, record, pick=pick).update_ready is ready, "one definition for the card and the prompt"
   staged = upd.ready_build(params, staged_record(), ONIQ_CHANNEL)
-  assert (staged.branch, staged.commit, staged.version) == (ONIQ_CHANNEL, STAGED, "2026.12.1")
+  assert (staged.branch, staged.commit, staged.version) == (ONIQ_CHANNEL, STAGED, "1.0.2")
 
 
 def test_the_same_commit_on_another_branch_is_not_what_runs(params):
@@ -562,8 +562,8 @@ def test_the_prompt_says_how_long_from_the_one_estimate():
 
 
 def test_the_notice_names_the_staged_build():
-  assert upd.notice_text(apply.Staged(ONIQ_CHANNEL, STAGED, "2026.12.1"), "0.0.0-dev", tr=tr) == \
-    ("Your update is ready", "0.0.0-dev -> 2026.12.1\nTap to update")
+  assert upd.notice_text(apply.Staged(ONIQ_CHANNEL, STAGED, "1.0.2"), "0.0.0-dev", tr=tr) == \
+    ("Your update is ready", "0.0.0-dev -> 1.0.2\nTap to update")
   assert upd.notice_text(apply.Staged(ONIQ_CHANNEL, STAGED), "0.0.0-dev", tr=tr) == ("Your update is ready", "Tap to update")
 
 
@@ -573,12 +573,12 @@ def test_notice_distinguishes_an_equal_version():
 
 
 @pytest.mark.parametrize("current,target,expected", [
-  ("2026.12.1", "2026.12.2", "2026.12.1 -> 2026.12.2"),
-  ("2026.12.1", "2026.12.1", "2026.12.1"),
+  ("1.0.2", "1.0.3", "1.0.2 -> 1.0.3"),
+  ("1.0.2", "1.0.2", "1.0.2"),
   ("0.0.0-dev", "0.0.0-dev", "0.0.0-dev"),
-  ("0.0.0-dev", "2026.12.1", "0.0.0-dev -> 2026.12.1"),
-  ("2026.12.1", "0.0.0-dev", "2026.12.1 -> 0.0.0-dev"),
-  ("2026.12.1", None, "2026.12.1"),
+  ("0.0.0-dev", "1.0.2", "0.0.0-dev -> 1.0.2"),
+  ("1.0.2", "0.0.0-dev", "1.0.2 -> 0.0.0-dev"),
+  ("1.0.2", None, "1.0.2"),
 ])
 def test_the_card_identifies_the_current_and_target_builds(current, target, expected):
   for fields in (
@@ -594,8 +594,8 @@ def test_automatic_download_does_not_use_the_previous_pass_installed_commit(para
   params.put("UpdaterState", "downloading...", block=True)
   snapshot = read_snapshot(params, None)
   assert snapshot.new_commit == INSTALLED
-  actual = update_view(snapshot, "2026.12.1", tr=tr)
-  assert (actual.status, actual.versions, actual.target_commit) == ("Downloading...", "2026.12.1", "")
+  actual = update_view(snapshot, "1.0.2", tr=tr)
+  assert (actual.status, actual.versions, actual.target_commit) == ("Downloading...", "1.0.2", "")
 
 
 def test_the_installed_build_text(params):
@@ -629,7 +629,7 @@ def test_home_badge_follows_the_staged_record_and_the_remote(params):
   params.put("GitCommit", "a" * 40, block=True)
   params.put("OniqUpdaterPass", {"done": 0, "pick": ONIQ_CHANNEL, "ok": True, "remote": "b" * 40}, block=True)
   assert upd.home_badge(read_snapshot(params, None, pick=ONIQ_CHANNEL)) == upd.BADGE_AVAILABLE
-  staged = {"branch": ONIQ_CHANNEL, "commit": "b" * 40, "version": "2026.12.13", "notes": []}
+  staged = {"branch": ONIQ_CHANNEL, "commit": "b" * 40, "version": "1.0.13", "notes": []}
   assert upd.home_badge(read_snapshot(params, staged, pick=ONIQ_CHANNEL)) == upd.BADGE_READY
   params.put("OniqUpdaterPass", {"done": 0, "pick": ONIQ_CHANNEL, "ok": True, "remote": "a" * 40}, block=True)
   assert upd.home_badge(read_snapshot(params, None, pick=ONIQ_CHANNEL)) is None
@@ -660,3 +660,21 @@ def test_the_real_match_finds_the_managed_updated_process():
   module = re.search(r'PythonProcess\("updated", "([^"]+)"', config).group(1)
   assert upd.UPDATER_MATCH == "system.updated.updated"
   assert re.search(upd.UPDATER_MATCH, module), module
+
+
+@pytest.mark.parametrize("current, remote, mark", [
+  ("1.0.1", "1.0.2", True),
+  ("2026.12.17", "1.0.1", True),   # a device still on a calendar version: 1.0.1 is newer
+  ("1.0.1", "2026.12.17", False),  # an old calendar build on the channel is not marked new (받기 still offers it)
+  ("1.0.2", "1.0.1", False),
+  ("0.0.0-dev", "1.0.1", True),    # no order known: a different commit is marked, as before
+])
+def test_the_new_version_mark_compares_numerically(current, remote, mark):
+  v = update_view(snap(fetch_available=True, new_version=remote), current)
+  assert v.has_update is mark
+  assert v.can_fetch  # what 받기 offers stays commit-based
+
+
+def test_the_version_row_compares_numerically():
+  assert update_view(snap(fetch_available=True, new_version="1.0.01"), "1.0.1").versions == "1.0.1"
+  assert update_view(snap(fetch_available=True, new_version="1.0.10"), "1.0.9").versions == "1.0.9 -> 1.0.10"

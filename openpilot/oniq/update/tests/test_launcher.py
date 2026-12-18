@@ -63,7 +63,7 @@ def sandbox(tmp_path):
   subprocess.run(["git", "-C", str(finalized), "commit", "-q", "-m", "tree"], check=True)
   head = subprocess.run(["git", "-C", str(finalized), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
   (finalized / MARKER).touch()
-  write_record(str(finalized), ONIQ_CHANNEL, head, "2026.12.18", [])
+  write_record(str(finalized), ONIQ_CHANNEL, head, "1.0.2", [])
 
   bin_dir = tmp_path / "bin"
   executable(bin_dir / "sleep", "#!/bin/sh\nkill -TERM $PPID\n")

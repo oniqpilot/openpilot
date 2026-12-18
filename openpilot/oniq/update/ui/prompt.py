@@ -90,7 +90,7 @@ class UpdatePrompt(NavScroller):
       self._card.polled_key = None
       return False
     ready = tr("Your update is ready")
-    if staged.version:  # 「업데이트 준비됐어요 - 2026.12.17」
+    if staged.version:  # 「업데이트 준비됐어요 - 1.0.1」
       ready = tr("{} - {}").format(ready, staged.version)
     self.question = prompt_text(staged)
     self._card.set_texts(ready, self.question, staged.key)
