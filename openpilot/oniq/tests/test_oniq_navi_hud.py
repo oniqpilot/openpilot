@@ -10,13 +10,15 @@ def spot(valid=False, distance=0.0, kph=0, onPath=True):
 
 
 def navi(**over):
-  base = dict(enabled=True, error="",
-              hda=NS(valid=False, limitKph=0, linkClass=0, frwInfo=0, mapSource=0, tunnel=False),
-              guidance=NS(valid=False, state=0, pathIndex=0),
-              nextTurn=NS(valid=False, direction=0, distance=0.0),
-              clusterSign=NS(valid=False, kph=0), statusSign=NS(valid=False, kph=0),
-              camera=spot(), bump=spot(), schoolZone=spot(),
-              curve=NS(valid=False, distance=0.0, curvature=0.0, refKph=0.0, roadAllowed=False))
+  base = {
+    "enabled": True, "error": "",
+    "hda": NS(valid=False, limitKph=0, linkClass=0, frwInfo=0, mapSource=0, tunnel=False),
+    "guidance": NS(valid=False, state=0, pathIndex=0),
+    "nextTurn": NS(valid=False, direction=0, distance=0.0),
+    "clusterSign": NS(valid=False, kph=0), "statusSign": NS(valid=False, kph=0),
+    "camera": spot(), "bump": spot(), "schoolZone": spot(),
+    "curve": NS(valid=False, distance=0.0, curvature=0.0, refKph=0.0, roadAllowed=False),
+  }
   base.update(over)
   return NS(**base)
 

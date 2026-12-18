@@ -10,7 +10,7 @@ from pathlib import Path
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.ui.mici.onroad.oniq_hud import OniqHudExtras, blindspot_sides, clock_texts, lead_info
+from openpilot.selfdrive.ui.mici.onroad.oniq_hud import blindspot_sides, clock_texts, lead_info
 
 
 class TestOniqHud(OpenpilotTestCase):
