@@ -14,21 +14,21 @@ def params(tmp_path):
   return Params(str(tmp_path / "params"))
 
 
-@pytest.mark.parametrize("sm, allowed", [
-  (FakeSM(started=True, ignition=True, gear="park"), True),                    # parked, ignition on
-  (FakeSM(started=True, ignition=True, gear="drive"), False),
-  (FakeSM(started=True, ignition=True, gear="park", speed=0.3), False),       # rolling in P
-  (FakeSM(started=True, ignition=True, gear="park", car_age_s=1.0), False),   # stale carState
-  (FakeSM(started=True, ignition=True, gear="park", car_valid=False), False),
-  (FakeSM(started=False, ignition=False, car_state=False), True),             # off; a device alone on a desk
-  (FakeSM(started=False, ignition=True, car_state=False), False),             # started lags the ignition
-  (FakeSM(started=False, ignition=None, car_state=False), False),             # no panda report
-  (FakeSM(started=False, ignition=False, car_state=False, panda_age_s=5), False),  # stale panda report
-  (FakeSM(started=False, ignition=False, car_state=False, panda_type="unknown"), False),
-  (FakeSM(started=False, ignition=False, gear="drive"), False),               # off, but a fresh sample says Drive
+@pytest.mark.parametrize("sample, allowed", [
+  ({"started": True, "ignition": True, "gear": "park"}, True),                    # parked, ignition on
+  ({"started": True, "ignition": True, "gear": "drive"}, False),
+  ({"started": True, "ignition": True, "gear": "park", "speed": 0.3}, False),       # rolling in P
+  ({"started": True, "ignition": True, "gear": "park", "car_age_s": 1.0}, False),   # stale carState
+  ({"started": True, "ignition": True, "gear": "park", "car_valid": False}, False),
+  ({"started": False, "ignition": False, "car_state": False}, True),             # off; a device alone on a desk
+  ({"started": False, "ignition": True, "car_state": False}, False),             # started lags the ignition
+  ({"started": False, "ignition": None, "car_state": False}, False),             # no panda report
+  ({"started": False, "ignition": False, "car_state": False, "panda_age_s": 5}, False),  # stale panda report
+  ({"started": False, "ignition": False, "car_state": False, "panda_type": "unknown"}, False),
+  ({"started": False, "ignition": False, "gear": "drive"}, False),               # off, but a fresh sample says Drive
 ])
-def test_update_allowed(params, sm, allowed):
-  assert parked.update_allowed(sm, params) is allowed
+def test_update_allowed(params, sample, allowed):
+  assert parked.update_allowed(FakeSM(**sample), params) is allowed
 
 
 def test_noboard_bench(params, monkeypatch):
