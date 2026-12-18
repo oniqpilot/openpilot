@@ -4,6 +4,8 @@ import datetime
 import math
 
 from openpilot.cereal import log
+from openpilot.oniq.boot.lang import brand_name
+from openpilot.system.ui.lib.multilang import multilang
 import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.widgets import Widget
@@ -155,7 +157,10 @@ class MiciHomeLayout(Widget):
       self._mic_icon,
     ], spacing=18)
 
-    self._openpilot_label = UnifiedLabel("openpilot", font_size=96, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
+    self._symbol = gui_app.texture("ionpilot/symbol.png", 170, 170)
+    self._symbol_source = rl.Rectangle(25, 44, 120, 82)
+    title = brand_name("ko" if multilang.language == "ko" else "en")
+    self._openpilot_label = UnifiedLabel(title, font_size=55, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
     self._version_label = UnifiedLabel("", font_size=36, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
     self._large_version_label = UnifiedLabel("", font_size=64, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
     self._date_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
@@ -218,10 +223,11 @@ class MiciHomeLayout(Widget):
       self._wake_pending = False
       self._wake_start = rl.get_time()
 
-    # TODO: why is there extra space here to get it to be flush?
-    text_pos = rl.Vector2(self.rect.x - 2 + HOME_PADDING, self.rect.y - 16)
+    text_pos = rl.Vector2(self.rect.x + HOME_PADDING, self.rect.y + 14)
     title_progress = self._wake_progress(*WAKE_TITLE[:2])
     title_y = text_pos.y + WAKE_TITLE[2] * (1.0 - title_progress) ** 3
+    title_width = self.rect.width - self._alerts_pill.rect.width - 3 * HOME_PADDING
+    self._openpilot_label.set_max_width(title_width)
     self._openpilot_label.set_position(text_pos.x, title_y)
     self._openpilot_label.render()
     self._fade_in(rl.Rectangle(self.rect.x, title_y, self.rect.width, self._openpilot_label.font_size + 16), title_progress)
@@ -272,9 +278,13 @@ class MiciHomeLayout(Widget):
     footer_rect = rl.Rectangle(self.rect.x + HOME_PADDING, self.rect.y + self.rect.height - 48, self.rect.width - HOME_PADDING, 48)
     self._status_bar_layout.render(footer_rect)
 
-    # TODO: add alignment to hboxlayout and add to there
+    symbol = rl.Rectangle(self.rect.x + self.rect.width - 130, self.rect.y + self.rect.height - 90, 120, 82)
+    if all(w.rect.x + w.rect.width + 12 <= symbol.x for w in self._status_bar_layout.widgets if w.is_visible):
+      rl.draw_texture_pro(self._symbol, self._symbol_source, symbol, rl.Vector2(0, 0), 0.0,
+                          rl.Color(255, 255, 255, int(255 * 0.35 * title_progress)))
+
     self._alerts_pill.set_position(self.rect.x + self.rect.width - self._alerts_pill.rect.width - HOME_PADDING,
-                                   self.rect.y + self.rect.height - self._alerts_pill.rect.height)
+                                   self.rect.y + 14)
     self._alerts_pill.render()
 
     # status icons fade in one after another, alerts pill last
