@@ -215,8 +215,16 @@ def main() -> None:
     # Keep vehicle state live through the reboot call. Stopping the witnesses can block for seconds.
     try:
       HARDWARE.reboot()
+    except Exception:
+      if manager_gate.applied is None:
+        raise
+      manager_gate.withdraw_reboot(params, FINALIZED)
+      cloudlog.exception("oniq update: reboot failed, restarting manager")
+    else:
+      return
     finally:
       manager_cleanup()
+    os.execv(sys.executable, [sys.executable, *sys.argv])
   elif params.get_bool("DoShutdown"):
     cloudlog.warning("shutdown")
     HARDWARE.shutdown()

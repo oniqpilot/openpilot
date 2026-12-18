@@ -149,6 +149,7 @@ def test_manager_loop_runs_updated_by_the_gate_and_reboots_only_on_an_accepted_a
   runs, reboots = [], []
 
   def fake_ensure(procs, started, params=None, CP=None, not_run=None):
+    assert params is not None
     runs.append(manager.managed_processes["updated"].should_run(started, params, CP))
     reboots.append(params.get_bool("DoReboot"))
     if len(runs) == 2:  # the user taps 재부팅해서 적용 while still driving: refused
@@ -195,7 +196,7 @@ class SeqSM(FakeSM):
     self.data, self.logMonoTime, self.valid, self.seen = fresh.data, fresh.logMonoTime, fresh.valid, fresh.seen
 
 
-def run_main(monkeypatch, params, finalized, head, after_cleanup):
+def run_main(monkeypatch, params, finalized, head, after_cleanup, reboot_error=False):
   """manager.main() with an accepted apply: returns (stop log, rebooted, re-executed)."""
   from openpilot.oniq.update.staged_record import APPROVAL
   from openpilot.system.manager import manager
@@ -216,6 +217,8 @@ def run_main(monkeypatch, params, finalized, head, after_cleanup):
   monkeypatch.setattr(manager, "Params", lambda: params)
   monkeypatch.setattr(manager, "FINALIZED", finalized)
   def reboot():
+    if reboot_error:
+      raise OSError("reboot command failed")
     log.append(("reboot", False))
     done["reboot"] = True
 
@@ -257,3 +260,12 @@ def test_a_reboot_that_is_not_an_update_apply_is_stock(monkeypatch, params, stag
   monkeypatch.setattr(manager.HARDWARE, "reboot", lambda: done.__setitem__("reboot", True))
   manager.main()
   assert done["reboot"] and log[:2] == [("card", False), ("card", True)]
+
+def test_failed_hardware_reboot_withdraws_update(monkeypatch, params, staged):
+  from openpilot.oniq.update.staged_record import APPROVAL
+  finalized, head = staged
+  _, done = run_main(monkeypatch, params, finalized, head,
+                     [{"started": False, "ignition": False, "car_state": False}], reboot_error=True)
+  assert done == {"reboot": False, "exec": True}
+  assert not params.get_bool("DoReboot")
+  assert not (Path(finalized) / APPROVAL).exists()

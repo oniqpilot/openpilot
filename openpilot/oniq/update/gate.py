@@ -114,20 +114,26 @@ class UpdatedGate:
       return True
     try:
       deadline = time.monotonic() + CONFIRM_TIMEOUT_S
-      while time.monotonic() < deadline:
+      while self._sm is not None and time.monotonic() < deadline:
         self._sm.update(100)
         if update_allowed(self._sm, params):
           return True
     except Exception:
       cloudlog.exception("oniq update: last vehicle check failed")
     cloudlog.warning("oniq update: the car is not parked or off any more, no reboot")
-    for withdraw in (lambda: consume_approval(finalized, *self.applied), lambda: params.remove("DoReboot")):
+    self.withdraw_reboot(params, finalized)
+    return False
+
+  def withdraw_reboot(self, params: Params, finalized: str) -> None:
+    applied = self.applied
+    if applied is None:
+      return
+    for withdraw in (lambda: consume_approval(finalized, *applied), lambda: params.remove("DoReboot")):
       try:
         withdraw()
       except Exception:
         cloudlog.exception("oniq update: cannot withdraw the reboot")
     self.applied = None
-    return False
 
 
 manager_gate = UpdatedGate()
