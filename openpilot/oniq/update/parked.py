@@ -13,7 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.update.staged_record import MARKER, approve, consume_approval, read_record
 from openpilot.oniq.update.vehicle import (car_is_unrecognized, car_state_fresh, car_state_park_status, ignition_status,
-                                          unrecognized_speed_allows_access)
+                                          unrecognized_at_standstill, unrecognized_speed_allows_access)
 
 SCREEN_KEY = "OniqUpdateScreen"
 APPLY_KEY = "OniqUpdateApplyRequest"
@@ -67,9 +67,11 @@ def update_park_status(sm, params: Params) -> bool | None:
   if car_is_unrecognized(params):
     if unrecognized_gear_not_park(sm):
       return False
-    # A thermal stop can mark the device offroad while ignition is still on.
-    return ((sm["deviceState"].started or ignition_is_off(sm))
-            and unrecognized_speed_allows_access(sm, time.monotonic_ns()))
+    now = time.monotonic_ns()
+    if ignition_is_off(sm):  # key off (also a thermal stop): a missing carState is normal, a fresh one must be still
+      return unrecognized_speed_allows_access(sm, now)
+    # Ignition on or unknown: only a fresh standstill sample. Stale, missing or invalid carState fails closed.
+    return sm["deviceState"].started and unrecognized_at_standstill(sm, now)
   return car_state_park_status(sm)
 
 

@@ -167,3 +167,24 @@ def test_update_allowed_with_a_real_submaster(params):
     assert allowed(False, False, None) is True     # off: the panda reports no ignition
     assert allowed(True, True, "drive") is False   # onroad in Drive
     assert allowed(True, True, "park") is True     # onroad, parked at standstill
+
+
+@pytest.fixture
+def unrecognized(params):
+  from opendbc.car.structs import car
+  params.put("CarParams", car.CarParams.new_message(brand="mock").to_bytes(), block=True)
+  return params
+
+
+@pytest.mark.parametrize("sample, allowed", [
+  ({"started": True, "ignition": True, "gear": "unknown", "speed": 0.0}, True),                   # fresh standstill
+  ({"started": True, "ignition": True, "gear": "unknown", "speed": 3.0}, False),                  # moving
+  ({"started": True, "ignition": True, "gear": "unknown", "car_age_s": 1.0}, False),              # carState stale
+  ({"started": True, "ignition": True, "car_state": False}, False),                               # no carState
+  ({"started": True, "ignition": True, "gear": "unknown", "car_valid": False}, False),            # invalid
+  ({"started": True, "ignition": True, "gear": "drive"}, False),                                  # a reported gear
+  ({"started": False, "ignition": False, "car_state": False}, True),                              # off on a desk
+  ({"started": True, "ignition": False, "car_state": False}, True),                               # thermal stop, key off
+])
+def test_an_unrecognized_car_fails_closed_without_a_fresh_standstill(unrecognized, sample, allowed):
+  assert parked.update_allowed(FakeSM(**sample), unrecognized) is allowed

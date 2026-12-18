@@ -45,6 +45,14 @@ def unrecognized_speed_allows_access(sm, now_ns: int) -> bool:
   return not math.isfinite(speed) or speed <= UNRECOGNIZED_SPEED_LIMIT
 
 
+def unrecognized_at_standstill(sm, now_ns: int) -> bool:
+  """Ignition on: only a fresh, valid carState at standstill counts. Stale, missing or invalid fails closed."""
+  if not car_state_fresh(sm, now_ns) or not sm.valid["carState"]:
+    return False
+  speed = sm["carState"].vEgo
+  return math.isfinite(speed) and speed <= UNRECOGNIZED_SPEED_LIMIT
+
+
 def parked(valid, speed, gear) -> bool:
   return bool(valid) and math.isfinite(speed) and speed <= 0 and str(gear) == "park"
 
