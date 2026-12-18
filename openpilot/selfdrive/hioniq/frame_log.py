@@ -455,9 +455,20 @@ def _create_marked(path: Path) -> None:
   try:
     _mark(tmp)
   except OSError as e:
-    tmp.unlink(missing_ok=True)
+    _discard(tmp)
     raise Unmarked(f"{path}: cannot set {UPLOAD_ATTR[0]}: {e}") from e
-  os.rename(tmp, path)
+  try:
+    os.rename(tmp, path)
+  except OSError as e:
+    _discard(tmp)  # a staging *.lock left behind would hide the whole segment (qlog too) from the uploader
+    raise Unmarked(f"{path}: cannot rename the marked file into place: {e}") from e
+
+
+def _discard(tmp: Path) -> None:
+  try:
+    tmp.unlink(missing_ok=True)
+  except OSError:
+    log.exception("frame log: cannot remove %s; the uploader skips its segment until it is gone", tmp)
 
 
 class _File:

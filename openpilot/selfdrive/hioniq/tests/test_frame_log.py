@@ -108,6 +108,22 @@ class TestUploader(unittest.TestCase):
     self.assertEqual(sorted(p.name for p in self.seg.iterdir()), ["rlog.zst"])
     self.assertEqual(uploader_names(self.env.root), ["rlog.zst"])
 
+  def test_a_failed_rename_leaves_no_staging_lock_and_qlog_still_uploads(self):
+    (self.seg / "qlog.zst").write_bytes(b"q")
+    real_rename = frame_log.os.rename
+
+    def rename(src, dst):
+      if str(src).endswith(".lock"):
+        raise OSError(errno.EIO, "I/O error")
+      real_rename(src, dst)
+
+    with mock.patch.object(frame_log.os, "rename", rename):
+      self.env.feed(2.0)
+      self.env.rec.close()
+    self.assertEqual(self.env.rec.state, "unmarked")
+    self.assertEqual(sorted(p.name for p in self.seg.iterdir()), ["qlog.zst", "rlog.zst"])
+    self.assertEqual(uploader_names(self.env.root), ["qlog.zst", "rlog.zst"])
+
   def test_an_old_unmarked_file_gets_no_new_frames_when_marking_fails(self):
     path = self.seg / FILENAME
     path.write_bytes(zstandard.ZstdCompressor().compress(b'{"k":"header"}\n'))

@@ -8,7 +8,7 @@ import zstandard
 
 from openpilot.cereal import messaging
 from openpilot.oniq.body.decode import DOORS, STOP_LAMP
-from openpilot.oniq.body.replay import replay
+from openpilot.oniq.body.replay import label, replay
 from openpilot.oniq.body.tests.test_decode import LOCKED_411, STOP_LAMP_OFF, UNLOCKED_411
 
 ROUTE = "0000000d--82604e0041"
@@ -45,20 +45,32 @@ class TestTwoSegments(unittest.TestCase):
 
   def test_the_state_changes_in_the_segment_it_happened_in(self):
     changes = self.locked_changes()
-    self.assertEqual(changes[0][1:], (f"{ROUTE}--0", True))
-    self.assertEqual(changes[1][1:], (f"{ROUTE}--1", False))
+    self.assertEqual(changes[0][1:], (f"{ROUTE}--0/rlog.zst", True))
+    self.assertEqual(changes[1][1:], (f"{ROUTE}--1/rlog.zst", False))
     self.assertAlmostEqual(changes[1][0], 2.0, delta=0.15)
 
   def test_it_expires_a_second_after_the_last_frame(self):
     t, segment, locked = self.locked_changes()[2]
     self.assertIsNone(locked)
-    self.assertEqual(segment, f"{ROUTE}--1")
+    self.assertEqual(segment, f"{ROUTE}--1/rlog.zst")
     self.assertAlmostEqual(t, (self.last_doors - T0) / 1e9 + 1.0, delta=0.15)
     self.assertEqual(len(self.locked_changes()), 3)
     self.assertEqual(self.out["values"]["locked"], [False, True, None])
 
   def test_every_tick_is_counted_across_the_boundary(self):
     self.assertEqual(self.out["ticks"], 59)  # 10 Hz from T0 up to the last frame (5.9 s)
+
+
+class TestLabel(unittest.TestCase):
+  def test_every_input_is_told_apart(self):
+    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    seg = root / f"{ROUTE}--3"
+    seg.mkdir()
+    loose_a, loose_b = root / "a.rlog", root / "b.rlog"
+    labels = [label(seg), label(seg / "rlog.zst"), label(seg / "qlog.zst"), label(loose_a), label(loose_b), label(Path("rlog"))]
+    self.assertEqual(labels[:3], [f"{ROUTE}--3", f"{ROUTE}--3/rlog.zst", f"{ROUTE}--3/qlog.zst"])
+    self.assertEqual(labels[3:], [str(loose_a), str(loose_b), "rlog"])
+    self.assertEqual(len(set(labels)), len(labels))
 
 
 if __name__ == "__main__":

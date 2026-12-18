@@ -233,8 +233,11 @@ class TestClientFrames(unittest.TestCase):
         def close(self):
           self.closed = True
 
+        async def wait_closed(self):
+          pass
+
       writer = Writer()
-      writer.transport = SimpleNamespace(get_write_buffer_size=lambda: 0)
+      writer.transport = SimpleNamespace(get_write_buffer_size=lambda: 0, abort=lambda: None)
       sock = ws.WebSocket(reader, writer, "peer", heartbeat_s=0.05)
       await asyncio.wait_for(sock._heartbeat(), 2)
       self.assertTrue(sock.closed and writer.closed)
@@ -271,6 +274,39 @@ class TestSlowReader(unittest.TestCase):
         writer.close()
     with mock.patch.object(ws, "WRITE_TIMEOUT_S", 0.3):
       run(go())
+
+  def test_a_close_waits_for_a_slow_peer_that_resumes_reading(self):
+    """Kernel send buffer full and bytes still queued in the transport; the client sends close, then reads again: it
+    gets every queued frame and then the close reply, not a reset."""
+    async def go():
+      out = ws.Broadcaster(TOKEN)
+      async with Server(out) as s:
+        status, _, reader, writer = await s.connect()
+        self.assertEqual(status, 101)
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        for _ in range(100):  # the upgrade reply is out before serve_client registers the client
+          if out.count:
+            break
+          await asyncio.sleep(0.01)
+        transport = next(iter(out._slots)).writer.transport
+        transport.set_write_buffer_limits(high=64 << 20)  # sends never wait: the bytes pile up in the transport
+        loop = asyncio.get_running_loop()
+        while transport.get_write_buffer_size() < (1 << 20):
+          out.offer(BigFrame(), loop.time())
+          await asyncio.sleep(0.005)
+        writer.write(client_frame(ws.OP_CLOSE, struct.pack("!H", 1000)))
+        await writer.drain()
+        frames = 0
+        while True:
+          opcode, payload = await asyncio.wait_for(read_server_frame(reader), 3)
+          if opcode == ws.OP_CLOSE:
+            break
+          frames += 1
+        self.assertGreater(frames, 3)
+        self.assertEqual(struct.unpack("!H", payload)[0], 1000)
+        self.assertEqual(await asyncio.wait_for(reader.read(), 3), b"")  # then a clean end
+        writer.close()
+    run(go())
 
   def test_a_stuck_send_does_not_hold_the_heartbeat(self):
     async def go():

@@ -46,6 +46,7 @@ MAX_PENDING = 8  # sockets past the served ones that may sit in their HEAD_TIMEO
 HEARTBEAT_S = 10.0
 WRITE_TIMEOUT_S = 5.0  # a peer that stops reading: its send gives up and the client is dropped (below 2 * HEARTBEAT_S)
 DRAIN_S = 1.0
+CLOSE_S = 1.0  # a close frame and the bytes before it get this long to reach the peer, then the socket is aborted
 STREAMS = 1 << 31  # the app reads the stream as a signed 32-bit int
 
 OP_CONT, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
@@ -174,16 +175,26 @@ class WebSocket:
     await self._write(encode_frame(OP_TEXT, text.encode()))
 
   async def close(self, code: int = 1000) -> None:
+    """Send the close frame and let the socket flush it (and what was queued before it) within CLOSE_S in all; abort
+    only when that does not happen, so a slow but reading peer still gets a clean close."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CLOSE_S
+    sent = False
     if not self.closed:
       try:
-        await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), 1.0)
+        await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), CLOSE_S)
+        sent = True
       except (OSError, ConnectionError, TimeoutError, RuntimeError):
         pass
-    if self.writer.transport.get_write_buffer_size():
-      self._abort()  # a close would wait for a peer that is not reading
-    else:
-      self.closed = True
-      self.writer.close()
+    self.closed = True
+    if not sent:
+      self.writer.transport.abort()
+      return
+    self.writer.close()  # the transport closes once its buffer is written out
+    try:
+      await asyncio.wait_for(self.writer.wait_closed(), max(0.0, deadline - loop.time()))
+    except (OSError, ConnectionError, TimeoutError):
+      self.writer.transport.abort()  # a peer that stopped reading: do not wait for it
 
   async def _heartbeat(self) -> None:
     while not self.closed:

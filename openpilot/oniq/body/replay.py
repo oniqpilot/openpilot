@@ -41,6 +41,17 @@ def can_events(path: Path) -> list:
   return sorted(events, key=lambda e: e.logMonoTime)
 
 
+def label(path: Path) -> str:
+  """What the JSON calls an input: a segment folder by its name, a log in a <route>--<n> folder as <folder>/<file>,
+  any other log file by its path as given (two loose files in one folder stay apart)."""
+  if path.is_dir():
+    return path.name
+  route, sep, n = path.parent.name.rpartition("--")
+  if sep and route and n.isdigit():
+    return f"{path.parent.name}/{path.name}"
+  return str(path)
+
+
 def replay(paths: list[Path]) -> dict:
   decoder = BodyDecoder()
   period = 1_000_000_000 // PUBLISH_HZ
@@ -50,7 +61,7 @@ def replay(paths: list[Path]) -> dict:
   last: BodyReading | None = None
   start_ns = next_ns = None
   for path in paths:
-    segment = path.name if path.is_dir() else path.parent.name  # rlog.zst names no segment; its folder does
+    segment = label(path)
     for event in can_events(path):
       t = event.logMonoTime
       if start_ns is None:
