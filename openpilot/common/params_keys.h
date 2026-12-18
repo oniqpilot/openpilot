@@ -55,7 +55,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HardwareSerial", {PERSISTENT, STRING}},
     {"HasAcceptedTerms", {PERSISTENT, STRING, "0"}},
     {"HioniqBody", {PERSISTENT, BOOL, "0"}},  // oniq: publish car body signals for the hioniq app (reserved, default off)
-    {"HioniqFrame", {PERSISTENT, BOOL, "0"}},  // oniq: publish the hioniq app frame (reserved, default off)
+    {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches this drive (12.16 key)
+    {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches that opened msgq (12.16 key)
+    {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: hioniq bridge state for a screen (12.16 key)
+    {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},  // oniq: the app's token (12.16 key: a paired phone keeps working)
+    {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},  // oniq: hioniq bridge stopped for this drive (12.16 key)
+    {"HioniqFrame", {PERSISTENT, BOOL, "0"}},  // oniq: run the hioniq app bridge (selfdrive/hioniq/bridged.py), default off
+    {"HioniqFrameLog", {PERSISTENT, BOOL, "0"}},  // oniq: the bridge also writes what it sends beside the segment logs (12.16 key; default off here, 12.16 had on)
     {"InitialCruiseSpeedKph", {PERSISTENT, INT, "40"}},
     {"InstallDate", {PERSISTENT, TIME}},
     {"IsDriverViewEnabled", {CLEAR_ON_MANAGER_START, BOOL}},
@@ -118,6 +124,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_DriverMonitoringUncertain", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"OniqBlinkerPiggyback", {PERSISTENT, INT, "0"}},  // oniq: SPAS2 blinker piggyback, 0 off (default), 1 test requests only (2 removed in review r1: reads as off)
     {"OniqBlinkerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, STRING}},  // oniq: one-shot "left <ms>" / "right <ms>" / "cancel"
+    {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)
     {"OnroadCycleRequested", {CLEAR_ON_MANAGER_START, BOOL}},

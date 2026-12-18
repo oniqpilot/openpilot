@@ -1,0 +1,3 @@
+# hioniq_bridge/ is a byte-for-byte copy of hioniq's package (sync_bridge.sh); it follows hioniq's lint, not ours.
+extend = "../../../pyproject.toml"
+extend-exclude = ["hioniq_bridge"]

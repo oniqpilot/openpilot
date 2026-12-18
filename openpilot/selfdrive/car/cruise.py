@@ -3,6 +3,7 @@ import numpy as np
 
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
+from openpilot.oniq.long.cruise_step import carrot_long_press, long_press_speed  # oniq
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -35,6 +36,7 @@ class VCruiseHelper:
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+    self.carrot_long_press = carrot_long_press(CP)  # oniq: True with OniqLongPack CRUISE_STEP_10 (held +/- steps 10)
 
   @property
   def v_cruise_initialized(self):
@@ -99,7 +101,9 @@ class VCruiseHelper:
       return
 
     v_cruise_delta = v_cruise_delta * (5 if long_press else 1)
-    if long_press and self.v_cruise_kph % v_cruise_delta != 0:  # partial interval
+    if long_press and self.carrot_long_press:  # oniq: held +/- snaps to 10 in the driver's unit (oniq/long/cruise_step.py)
+      self.v_cruise_kph = long_press_speed(self.v_cruise_kph, button_type == ButtonType.accelCruise, is_metric)
+    elif long_press and self.v_cruise_kph % v_cruise_delta != 0:  # partial interval
       self.v_cruise_kph = CRUISE_NEAREST_FUNC[button_type](self.v_cruise_kph / v_cruise_delta) * v_cruise_delta
     else:
       self.v_cruise_kph += v_cruise_delta * CRUISE_INTERVAL_SIGN[button_type]
