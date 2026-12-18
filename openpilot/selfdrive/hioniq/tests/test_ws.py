@@ -308,6 +308,74 @@ class TestSlowReader(unittest.TestCase):
         writer.close()
     run(go())
 
+  def test_a_drained_close_whose_flush_stalls_is_aborted_at_the_deadline(self):
+    async def go():
+      aborted, closed = [], []
+
+      class Writer:
+        transport = SimpleNamespace(abort=lambda: aborted.append(True), get_write_buffer_size=lambda: 1)
+
+        def write(self, data):
+          pass
+
+        async def drain(self):
+          pass  # the close frame is queued at once
+
+        def close(self):
+          closed.append(True)
+
+        async def wait_closed(self):
+          await asyncio.sleep(3600)  # the transport never gets its buffer out
+
+      sock = ws.WebSocket(asyncio.StreamReader(), Writer(), "peer")
+      loop = asyncio.get_running_loop()
+      t0 = loop.time()
+      await asyncio.wait_for(sock.close(1001), 2)
+      self.assertTrue(closed, "a clean close was tried first")
+      self.assertTrue(aborted, "and the socket aborted at the deadline")
+      self.assertAlmostEqual(loop.time() - t0, 0.2, delta=0.15)
+    with mock.patch.object(ws, "CLOSE_S", 0.2):
+      run(go())
+
+  def test_a_half_close_during_a_heartbeat_close_still_ends_the_socket_by_the_deadline(self):
+    """The heartbeat closes a peer that stopped reading: its close frame waits in drain() behind megabytes the peer will
+    not take. The peer then half-closes its write side: run() sees EOF and cancels the heartbeat mid-close. The queued
+    bytes must still be gone (flushed or aborted) by the close deadline, and the slot freed."""
+    async def go():
+      out = ws.Broadcaster(TOKEN)
+      async with Server(out) as s:
+        status, _, _, writer = await s.connect()
+        self.assertEqual(status, 101)
+        sock = writer.get_extra_info("socket")
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        for _ in range(100):
+          if out.count:
+            break
+          await asyncio.sleep(0.01)
+        server_ws = next(iter(out._slots))
+        transport = server_ws.writer.transport
+        server_ws.writer.write(ws.encode_frame(ws.OP_TEXT, b"x" * (4 << 20)))  # far over the high-water mark: drain waits
+        server_ws._last_pong = 0.0  # the next heartbeat tick closes it
+        loop = asyncio.get_running_loop()
+        await asyncio.sleep(3 * ws.HEARTBEAT_S)  # the heartbeat is now in close(), its close frame stuck in drain()
+        self.assertGreater(transport.get_write_buffer_size(), 0)
+        self.assertFalse(transport.is_closing())
+        sock.shutdown(socket.SHUT_WR)  # the half-close: EOF for run(), which cancels the heartbeat
+        t0 = loop.time()
+        while transport.get_write_buffer_size():  # the peer never reads again: only an abort empties this buffer
+          self.assertLess(loop.time() - t0, ws.CLOSE_S + 0.3, "queued bytes outlived the close deadline")
+          await asyncio.sleep(0.01)
+        self.assertTrue(transport.is_closing())
+        for _ in range(100):
+          if not (out.count or s.server.clients):
+            break
+          await asyncio.sleep(0.01)
+        self.assertEqual((out.count, s.server.clients), (0, 0))
+        writer.close()
+    with mock.patch.object(ws, "HEARTBEAT_S", 0.1), mock.patch.object(ws, "CLOSE_S", 1.0), \
+         mock.patch.object(ws, "WRITE_TIMEOUT_S", 30.0):
+      run(go())
+
   def test_a_stuck_send_does_not_hold_the_heartbeat(self):
     async def go():
       reader = asyncio.StreamReader()

@@ -144,13 +144,14 @@ class WebSocket:
   """One upgraded client. send_str is the only way out; run() reads (and drops) what the client sends."""
 
   def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str,
-               heartbeat_s: float = HEARTBEAT_S, write_timeout_s: float | None = None) -> None:
+               heartbeat_s: float | None = None, write_timeout_s: float | None = None) -> None:
     self.reader, self.writer, self.remote = reader, writer, remote
-    self.heartbeat_s = heartbeat_s
+    self.heartbeat_s = HEARTBEAT_S if heartbeat_s is None else heartbeat_s
     self.write_timeout_s = WRITE_TIMEOUT_S if write_timeout_s is None else write_timeout_s
     self.closed = False
     self._last_pong = time.monotonic()
     self._write_lock = asyncio.Lock()
+    self._close_deadline: float | None = None  # loop time by which the socket is gone, flushed or aborted
 
   async def _write(self, data: bytes) -> None:
     if self.closed:
@@ -174,25 +175,37 @@ class WebSocket:
   async def send_str(self, text: str) -> None:
     await self._write(encode_frame(OP_TEXT, text.encode()))
 
+  def _deadline(self) -> float:
+    """The close deadline, set once by whichever path starts closing first; later paths keep it."""
+    if self._close_deadline is None:
+      self._close_deadline = asyncio.get_running_loop().time() + CLOSE_S
+    return self._close_deadline
+
   async def close(self, code: int = 1000) -> None:
-    """Send the close frame and let the socket flush it (and what was queued before it) within CLOSE_S in all; abort
-    only when that does not happen, so a slow but reading peer still gets a clean close."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + CLOSE_S
+    """Send the close frame and let the socket flush it (and what was queued before it) by the close deadline (CLOSE_S
+    after closing began); abort when that does not happen, so a slow but reading peer still gets a clean close. If this
+    wait is cancelled (run() ended on EOF), the deadline stays in force: run()'s cleanup finishes the socket by it."""
+    deadline = self._deadline()
     sent = False
     if not self.closed:
       try:
-        await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), CLOSE_S)
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+        await asyncio.wait_for(self._write(encode_frame(OP_CLOSE, struct.pack("!H", code))), remaining)
         sent = True
       except (OSError, ConnectionError, TimeoutError, RuntimeError):
         pass
-    self.closed = True
     if not sent:
-      self.writer.transport.abort()
+      self._abort()
       return
-    self.writer.close()  # the transport closes once its buffer is written out
+    await self._finish()
+
+  async def _finish(self) -> None:
+    """Close the socket once its buffer is written out, by the close deadline; abort it at the deadline."""
+    deadline = self._deadline()
+    self.closed = True
+    self.writer.close()
     try:
-      await asyncio.wait_for(self.writer.wait_closed(), max(0.0, deadline - loop.time()))
+      await asyncio.wait_for(self.writer.wait_closed(), max(0.0, deadline - asyncio.get_running_loop().time()))
     except (OSError, ConnectionError, TimeoutError):
       self.writer.transport.abort()  # a peer that stopped reading: do not wait for it
 
@@ -212,27 +225,35 @@ class WebSocket:
   async def run(self) -> None:
     """Until the client closes, errs or misses the heartbeat. Text and binary frames are dropped unread."""
     heartbeat = asyncio.create_task(self._heartbeat())
+    ended = False  # the client ended (close, EOF, error): finish the socket by the close deadline
     try:
-      while not self.closed:
-        _, opcode, payload = await read_frame(self.reader)
-        if opcode == OP_PING:
-          await self._write(encode_frame(OP_PONG, payload))
-        elif opcode == OP_PONG:
-          self._last_pong = time.monotonic()
-        elif opcode == OP_CLOSE:
-          await self.close()
-        elif opcode not in (OP_CONT, OP_TEXT, OP_BINARY):
-          raise ProtocolError("unknown opcode")
-    except ProtocolError as e:
-      log.info("client %s: %s", self.remote, e)
-      await self.close(1002)
-    except (asyncio.IncompleteReadError, OSError, ConnectionError, RuntimeError):
-      pass
+      try:
+        while not self.closed:
+          _, opcode, payload = await read_frame(self.reader)
+          if opcode == OP_PING:
+            await self._write(encode_frame(OP_PONG, payload))
+          elif opcode == OP_PONG:
+            self._last_pong = time.monotonic()
+          elif opcode == OP_CLOSE:
+            await self.close()
+          elif opcode not in (OP_CONT, OP_TEXT, OP_BINARY):
+            raise ProtocolError("unknown opcode")
+      except ProtocolError as e:
+        log.info("client %s: %s", self.remote, e)
+        await self.close(1002)
+      except (asyncio.IncompleteReadError, OSError, ConnectionError, RuntimeError):
+        pass  # EOF (a half-close included) or a dead socket: bytes may still be queued, _finish bounds them
+      ended = True
     finally:
       heartbeat.cancel()
-      self.closed = True
-      self.writer.close()
-
+      if not ended:
+        self._abort()  # cancelled (the server is stopping) or an unexpected error: nothing waits for the peer
+    try:
+      await asyncio.gather(heartbeat, return_exceptions=True)  # a close it was in keeps its deadline (_deadline)
+      await self._finish()
+    except asyncio.CancelledError:
+      self._abort()
+      raise
 
 @dataclass
 class Upgrade:
