@@ -678,5 +678,5 @@ def test_the_new_version_mark_compares_numerically(current, remote, mark):
 
 
 def test_the_version_row_compares_numerically():
-  assert update_view(snap(fetch_available=True, new_version="1.0.01"), "1.0.1").versions == "1.0.1"
-  assert update_view(snap(fetch_available=True, new_version="1.0.10"), "1.0.9").versions == "1.0.9 -> 1.0.10"
+  assert update_view(snap(fetch_available=True, new_version="1.0.01"), "1.0.1", tr=tr).versions == "1.0.1"
+  assert update_view(snap(fetch_available=True, new_version="1.0.10"), "1.0.9", tr=tr).versions == "1.0.9 -> 1.0.10"

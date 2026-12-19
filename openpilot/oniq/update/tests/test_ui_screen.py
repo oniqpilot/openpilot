@@ -3,7 +3,9 @@
 What is replaced: the vehicle check (no car on a desk), the launcher's install check for the staged build (no finalized
 overlay here) and the SIGUSR1 to updated. Everything else (params, the request handshake, the apply request) is real.
 """
+import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -22,12 +24,17 @@ def ui():
     from openpilot.system.ui.lib.application import gui_app
     # Earlier UI imports can leave the singleton attached to a different params prefix.
     patch.setattr(ui_state, "params", Params())
+    from openpilot.system.ui.lib.multilang import multilang
+    patch.setattr(multilang, "_params", Params())
+    previous_language = multilang.language
+    multilang.change_language("en")
     gui_app.init_window("oniq update tests", fps=60)
     driver = Driver(gui_app, ui_state)
     try:
       yield driver
     finally:
       gui_app.close()
+      multilang.change_language(previous_language)
 
 
 class Driver:
@@ -79,11 +86,18 @@ class Driver:
 
 @pytest.fixture
 def screen(ui, monkeypatch):
-  from openpilot.oniq.update import parked
+  from openpilot.oniq.update import home, parked
+  from openpilot.oniq.update.release_info import Release
   from openpilot.oniq.update.policy import ONIQ_CHANNEL
   from openpilot.oniq.update.ui import model, prompt
   from openpilot.oniq.update.ui import screen as screen_mod
 
+  # These interaction scenarios intentionally model 1.0.1 -> 1.0.2.
+  # Actual manifest rendering has separate integration coverage below.
+  release = Release("1.0.1", ONIQ_CHANNEL, "openpilot v1.0", ())
+  monkeypatch.setattr(screen_mod, "local_release", lambda: release)
+  monkeypatch.setattr(home, "local_release", lambda: release)
+  monkeypatch.setattr(prompt, "local_release", lambda: release)
   ui.reset()
   for key in ("OniqUpdaterPass", "OniqNewRelease", "OniqUpdateRequest", "OniqUpdateApplyRequest", "OniqUpdateAuto",
               "UpdaterState", "UpdateFailedCount", "LastUpdateException", "DoReboot", "DisableUpdates"):
@@ -558,3 +572,36 @@ def test_pairing_does_not_enable_video(ui):
   finally:
     ui.params.remove("HioniqRoadVideo")
     ui.reset()
+
+
+@pytest.mark.parametrize("stock_version", ["1.0", "0.75"])
+def test_korean_device_version_reads_running_manifest(ui, stock_version):
+  """Use actual Params and manifest readers, independent of the interaction fixture."""
+  from openpilot.common.basedir import BASEDIR
+  from openpilot.oniq.update import release_info
+  from openpilot.oniq.update.ui import screen as update_screen
+  from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
+  from openpilot.system.ui.lib.multilang import multilang, tr
+
+  release = release_info.local_release()
+  assert release is not None
+  expected = json.loads(Path(BASEDIR, release_info.RELEASE_PATH).read_text())["version"]
+  previous_language = multilang.language
+  ui.reset()
+  ui.params.put("Version", stock_version, block=True)
+  ui.params.put("GitBranch", "oniq-device", block=True)
+  multilang.change_language("ko")
+  try:
+    home = ui.show(MiciHomeLayout())
+    home._wake_start = None
+    ui.frames(2)
+    assert home._version_label.text == f"Release {expected}"
+    entry = update_screen.OniqUpdateBigButton()
+    assert entry.value == tr("Version {}").format(expected)
+    page = ui.show(update_screen.OniqUpdateLayout())
+    assert page._card.view.installed_version == expected
+    assert expected in page._card.view.versions
+    assert ui.params.get("Version") == stock_version
+  finally:
+    ui.reset()
+    multilang.change_language(previous_language)
