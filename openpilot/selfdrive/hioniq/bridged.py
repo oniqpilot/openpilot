@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """hioniq bridge daemon: streams the car's scene to the Hioniq phone app over WebSocket on the device's Wi-Fi.
 
-Display-only and read-only. It composes the vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
+Display-only; it reads openpilot and never publishes (the bookmark request goes to the UI, below). It composes the
+vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
 own CPU. Its only writes are the Hioniq* params and the frame log (frame_log.py: what the app was sent, beside the

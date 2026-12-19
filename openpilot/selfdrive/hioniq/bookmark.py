@@ -23,7 +23,8 @@ from openpilot.common.swaglog import cloudlog
 MESSAGE = '{"type":"bookmark"}'  # the one text the app sends (BridgeClient.BOOKMARK_MESSAGE); anything else is dropped
 CAPABILITY = "bookmark.v1"  # advertised in Hioniq-Capabilities so the app knows this bridge accepts it
 KEY = "HioniqBookmarkRequest"  # CLOCK_MONOTONIC ms of the accepted request; cleared on manager start and onroad
-MIN_INTERVAL_S = 2.0  # one bookmark per 2 s across every client, as the app's own debounce
+MIN_INTERVAL_S = 1.5  # across every client; below the app's 2 s debounce, so a press the app toasts as saved is never
+# dropped here because its frame arrived a little sooner than the previous one
 FRESH_MS = 5000  # the UI ignores a request older than this (a UI that was not ticking, or a restart)
 POLL_S = 0.25
 

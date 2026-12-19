@@ -40,16 +40,17 @@ class TestBookmarkRequests(unittest.TestCase):
     self.assertTrue(requests(MESSAGE))
     self.assertEqual(params.puts, [(KEY, 1000, False)], "asynchronous put: the event loop never waits on the disk")
 
-  def test_one_per_two_seconds_across_every_client(self):
+  def test_one_per_interval_across_every_client(self):
+    self.assertLess(bookmark.MIN_INTERVAL_S, 2.0, "below the app's 2 s debounce: a press the app toasts as saved is kept")
     now = [10_000]
     params = FakeParams()
     requests = BookmarkRequests(params, clock_ms=lambda: now[0])
     self.assertTrue(requests(MESSAGE))
-    now[0] += 1999
+    now[0] += 1499
     self.assertFalse(requests(MESSAGE))
     now[0] += 1
     self.assertTrue(requests(MESSAGE))
-    self.assertEqual([v for _, v, _ in params.puts], [10_000, 12_000])
+    self.assertEqual([v for _, v, _ in params.puts], [10_000, 11_500])
     self.assertEqual(requests.accepted, 2)
 
   def test_a_failing_write_never_raises_into_the_connection(self):
@@ -218,7 +219,7 @@ class TestEndToEnd(unittest.TestCase):
       wrong = await asyncio.to_thread(lambda: _refused(port))
       self.assertTrue(wrong, "a wrong token never gets a socket to send on")
       client.send(MESSAGE)
-      client.send(MESSAGE)  # inside the bridge's 2 s
+      client.send(MESSAGE)  # inside the bridge's interval
       await asyncio.to_thread(collect, 1.5)
       client.close()
       await bridge.session.stop()
