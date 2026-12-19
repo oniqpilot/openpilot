@@ -212,6 +212,11 @@ class TestHandover(unittest.TestCase):
     self.assertEqual(0, outs[-1])
     self.assertEqual("no lamp", [e for e in s.o.events if e["action"] == "end"][-1]["why"])
 
+  def test_not_over_a_lamp_whose_lever_is_older_than_a_one_touch(self):
+    s = self.one_touch()
+    s.run(int(drive.ONE_TOUCH_NS / STEP))  # the lamp is still on, the tap is a one-touch ago (review r2)
+    self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
+
   def test_not_over_the_other_side(self):
     s = self.one_touch("right")
     self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
@@ -579,7 +584,8 @@ class TestNoSecondLaneChange(unittest.TestCase):
 
   TAP = 300  # frames of 10 ms
 
-  def run_drive(self, latch_at=None, after_ms=600, tap2=None):
+  def run_drive(self, latch_at=None, after_ms=600, tap2=None, gap_ms=None):
+    """gap_ms: after our request ends the lamp stays on 0.6 s, goes off for gap_ms, then relights for 4 s, no lever"""
     from types import SimpleNamespace
     from opendbc.car.structs import CarState
     from openpilot.oniq.lanechange.cancel import LeverVeto
@@ -607,13 +613,18 @@ class TestNoSecondLaneChange(unittest.TestCase):
         tapping = any(tap is not None and tap <= i < tap + 60 for tap in (self.TAP, tap2))
         frames = [(0x3C1, lever_frame(left=tapping, tap_left=tapping), 0), (0x413, lamp_frame(), 0)]
       # the lamp as CarState reads it: the one-touch (4.08 s + 0.5 s hold), our request, then after_ms more
-      one_touch = self.TAP + 13 <= i < self.TAP + 458
+      one_touch = any(tap is not None and tap + 13 <= i < tap + 458 for tap in (self.TAP, tap2))
       req = bp.owner.state == drive.ON and bp.owner.side == LEFT
       if req:
         req_end = None
       elif req_end is None and any(e["action"] == "start" for e in bp.owner.events):
         req_end = i
-      lamp = one_touch or req or (req_end is not None and i - req_end < after_ms // 10)
+      k = i - req_end if req_end is not None else -1
+      if gap_ms is None:
+        after = 0 <= k < after_ms // 10
+      else:
+        after = 0 <= k < 60 or 60 + gap_ms // 10 <= k < 60 + gap_ms // 10 + 400
+      lamp = one_touch or req or after
       if dh.lane_change_state == starting and dh.lane_change_direction == log.LaneChangeDirection.left:
         last_starting = i
       want = [0] if last_starting is not None and i - last_starting <= 50 else []  # triggers.py: Starting + 0.5 s
@@ -651,6 +662,24 @@ class TestNoSecondLaneChange(unittest.TestCase):
   def test_lamp_stays_on(self):
     self.check(*self.run_drive(after_ms=4600), "latch", "still on")
 
+  def test_relight_without_a_lever(self):
+    """review r2: the car restarts a flash sequence after a gap; the hold survives the off time"""
+    for gap in (300, 800, 1500, 2500):
+      owner, starts = self.run_drive(gap_ms=gap)
+      self.check(owner, starts, "idle", "lamp off")
+      self.assertEqual(1, sum(e["action"] == "start" for e in owner.events), (gap, owner.events))
+
+  def test_relight_then_the_same_side_lever(self):
+    owner, starts = self.run_drive(gap_ms=800, tap2=1500)  # relit at ~1471 with no lever, then the driver's tap
+    self.assertEqual(2, len(starts), (starts, owner.events))
+    self.assertTrue(1500 <= starts[1] < 1550, starts)
+
+  def test_second_one_touch(self):
+    for latch in (None, lambda i, o, d: o.state == TAIL and i < 1000):
+      owner, starts = self.run_drive(latch, tap2=1500)
+      self.assertEqual(2, len(starts), (starts, owner.events))
+      self.assertTrue(1500 <= starts[1] < 1550, starts)
+
   def test_a_second_tap_after_the_latch_is_the_driver(self):
     owner, starts = self.run_drive(after_ms=4600, tap2=1000)  # latched at ~921, the lamp still on: the lever claims it
     self.assertEqual(2, len(starts), (starts, owner.events))
@@ -668,16 +697,16 @@ class TestHold(unittest.TestCase):
     self.assertEqual((LATCHED, (True, False)), (s.o.state, s.o.masks))
     return s
 
-  def test_until_the_lamp_goes_off(self):
+  def test_until_the_driver_claims_it(self):
     s = self.stuck()
     s.run(500)
     self.assertEqual((True, False), s.o.masks)
     s.lamps[0] = False
-    s.step()
+    s.run(250)
     self.assertEqual((False, False), s.o.masks)
-    s.lamps[0] = True  # a lamp after that is not ours
+    s.lamps[0] = True  # relit with no lever (review r2): still ours
     s.step()
-    self.assertEqual((False, False), s.o.masks)
+    self.assertEqual((True, False), s.o.masks)
 
   def test_the_same_side_lever_claims_it(self):
     s = self.stuck()

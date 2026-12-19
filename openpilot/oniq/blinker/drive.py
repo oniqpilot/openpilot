@@ -23,7 +23,8 @@ States: IDLE -> ON(side) -> TAIL(side) -> IDLE, or LATCHED (until card restarts,
           burst on bus 1, so a rise during our lamp is ours.
   hold    leaving ON / TAIL by a latch or an idle never unmasks our side while its raw lamp is on, unless the driver's
           lever asked for that side after our start (review D1: else DesireHelper reads our own lamp as a fresh blinker
-          and LaneChangeLeverOnly starts a second change with no lever); see _masks.
+          and LaneChangeLeverOnly starts a second change with no lever), also after the lamp went off and relit; see
+          _masks.
 Every transition is a cloudlog event `oniq_blinker_drive` (no onroad alert).
 
 Handover (user 2026-12-19, keep the lamp on until the lane change completes): a start is also allowed while the driver's
@@ -176,17 +177,22 @@ class DriveOwner:
     """Review D1 (2026-12-19), the invariant: a side whose lamp we lit is never unmasked while its raw lamp is on, unless
     the driver's lever asked for that side after our start. Otherwise a latch or an idle would show our own lamp as a
     fresh blinker edge, and DesireHelper (LaneChangeLeverOnly) would start a second lane change with no lever and no
-    torque. The hold ends for good once the lamp goes off or the driver claims the side. With the other lamp on and no
-    lever for it (hazard, or an unexplained lamp) both show: two lamps never read as one side."""
+    torque. The hold ends only when the driver claims the side (or our next start replaces it), not when the lamp goes
+    off: a lamp that relights with no lever (the car restarting a flash sequence after a gap) is still ours (review r2;
+    a timed off-window does not close a 2.5 s gap). A genuine driver lamp on Ioniq 9 always comes with a 0x3C1 lever
+    frame, 0.13-0.18 s before the lamp. With the other lamp on and no lever for it (hazard, or an unexplained lamp)
+    both show: two lamps never read as one side."""
     if self.state in (ON, TAIL):
       self.hold = 0
       return (self.side == LEFT, self.side == RIGHT)
     if not self.hold:
       return (False, False)
     ours = 0 if self.hold == LEFT else 1
-    if not i.lamps[ours] or self._claimed(self.hold):
+    if self._claimed(self.hold):
       self.hold = 0
       return (False, False)
+    if not i.lamps[ours]:
+      return (False, False)  # the hold stays: a relit lamp with no lever is still ours (review r2)
     if i.lamps[1 - ours] and not self._claimed(RIGHT if self.hold == LEFT else LEFT):
       return (False, False)
     return (self.hold == LEFT, self.hold == RIGHT)
@@ -216,10 +222,11 @@ class DriveOwner:
     return self.check.panda_reasons(i.panda_ns, snapshot(i.panda), i.panda.txBufferOverflow, i.panda_ns)
 
   def _handover(self, i: Inputs, side: int) -> bool:
-    """only the wanted side's lamp is on and the driver's last lever use was that side (quiet checked by the caller)"""
+    """only the wanted side's lamp is on and the driver's last lever use was that side, within a one-touch of now (quiet
+    checked by the caller): a lamp whose lever is older than that is not the driver's one-touch (review r2)"""
     ours = 0 if side == LEFT else 1
     return i.lane_change_only and i.lamps[ours] and not i.lamps[1 - ours] and self.driver_ns is not None and \
-      self.driver_side == side
+      self.driver_side == side and i.now - self.driver_ns < ONE_TOUCH_NS
 
   def _start_refusal(self, i: Inputs, side: int) -> str | None:
     if not (i.engaged and i.drive and i.can_valid):
