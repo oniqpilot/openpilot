@@ -570,3 +570,142 @@ class TestWire(OpenpilotTestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestNoSecondLaneChange(unittest.TestCase):
+  """review D1 (2026-12-19), coupled on the default path (lamp hold + LaneChangeLeverOnly): the driver one-touches left,
+  the lever start follows, blinkerd's want is the helper's own laneChangeStarting + 0.5 s hold, the owner hands over and
+  holds the lamp. A latch or an idle must never show our own lit lamp as a fresh blinker: one lever input, one change."""
+
+  TAP = 300  # frames of 10 ms
+
+  def run_drive(self, latch_at=None, after_ms=600, tap2=None):
+    from types import SimpleNamespace
+    from opendbc.car.structs import CarState
+    from openpilot.oniq.lanechange.cancel import LeverVeto
+    from openpilot.oniq.lanechange.lever import LeverDesireHelper
+    from openpilot.selfdrive.modeld.constants import ModelConstants
+    n = len(ModelConstants.T_IDXS)
+
+    def line(y):
+      return SimpleNamespace(y=[y] * n)
+    model = SimpleNamespace(laneLines=[line(-5.4), line(-1.8), line(1.8), line(5.4)], laneLineProbs=[0.9] * 4,
+                            roadEdges=[line(-9.0), line(9.0)])
+    starting = log.LaneChangeState.laneChangeStarting
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    assert bp.owner is not None
+    dh = LeverDesireHelper(need_torque=0, lever_min_kph=40)
+    veto, obs = LeverVeto(), TestObserve()
+    t = 1_000 * MS
+    start_frame = last_starting = req_end = None
+    errors = (0, 0, 0)
+    starts = []
+    for i in range(2500):
+      t += STEP
+      frames = []
+      if i % 20 == 0:  # 0x3C1 at 5 Hz: tap+position for 3 samples (a one-touch), else neutral
+        tapping = any(tap is not None and tap <= i < tap + 60 for tap in (self.TAP, tap2))
+        frames = [(0x3C1, lever_frame(left=tapping, tap_left=tapping), 0), (0x413, lamp_frame(), 0)]
+      # the lamp as CarState reads it: the one-touch (4.08 s + 0.5 s hold), our request, then after_ms more
+      one_touch = self.TAP + 13 <= i < self.TAP + 458
+      req = bp.owner.state == drive.ON and bp.owner.side == LEFT
+      if req:
+        req_end = None
+      elif req_end is None and any(e["action"] == "start" for e in bp.owner.events):
+        req_end = i
+      lamp = one_touch or req or (req_end is not None and i - req_end < after_ms // 10)
+      if dh.lane_change_state == starting and dh.lane_change_direction == log.LaneChangeDirection.left:
+        last_starting = i
+      want = [0] if last_starting is not None and i - last_starting <= 50 else []  # triggers.py: Starting + 0.5 s
+      if latch_at is not None and latch_at(i, bp.owner, dh):
+        errors = (errors[0] + 1, 0, 0)  # a bus 0 error count rise: a latch
+      cs = CarState()
+      cs.vEgo, cs.canValid, cs.gearShifter, cs.leftBlinker = 25.0, True, CarState.GearShifter.drive, lamp
+      veto.observe([(t, frames)])
+      bp.observe(cs, can_list(frames), obs.SM(panda(errors=errors), t=t), wants_sm=obs.wants_sm(want, t), now=t)
+      if i % 5 == 0:  # modeld at 20 Hz on the published CarState; the change completes 3 s after its start
+        dh.before_inference(cs, veto.state, t)
+        prev = dh.lane_change_state
+        dh.update(cs, True, 1.0 if start_frame is not None and i - start_frame < 300 else 0.0, model)
+        if dh.lane_change_state == starting and prev != starting:
+          starts.append(i)
+          start_frame = i
+    return bp.owner, starts
+
+  def check(self, owner, starts, action, why):
+    self.assertEqual(1, len(starts), (starts, owner.events))
+    self.assertLess(starts[0], self.TAP + 50)  # the driver's own change, from the lever
+    self.assertTrue(any(e["action"] == action and why in (e.get("why") or e.get("reason") or "") for e in owner.events),
+                    owner.events)
+
+  def test_lamp_goes_off(self):
+    self.check(*self.run_drive(), "idle", "lamp off")
+
+  def test_latch_in_the_want_hold(self):
+    owner, starts = self.run_drive(lambda i, o, d: o.state == drive.ON and d.lane_change_state == 0 and i % 7 == 0)
+    self.check(owner, starts, "latch", "totalErrorCnt")
+
+  def test_latch_in_the_tail(self):
+    self.check(*self.run_drive(lambda i, o, d: o.state == TAIL), "latch", "totalErrorCnt")
+
+  def test_lamp_stays_on(self):
+    self.check(*self.run_drive(after_ms=4600), "latch", "still on")
+
+  def test_a_second_tap_after_the_latch_is_the_driver(self):
+    owner, starts = self.run_drive(after_ms=4600, tap2=1000)  # latched at ~921, the lamp still on: the lever claims it
+    self.assertEqual(2, len(starts), (starts, owner.events))
+    self.assertTrue(1000 <= starts[1] < 1050, starts)
+
+
+class TestHold(unittest.TestCase):
+  """drive.py's invariant (review D1): after a latch or an idle our side stays masked while its raw lamp is on, until the
+  lamp goes off or the driver's lever asks for that side"""
+
+  def stuck(self):
+    s = TestEnd().lit()
+    s.wants = ()
+    s.run(drive.TAIL_NS // STEP + 1)
+    self.assertEqual((LATCHED, (True, False)), (s.o.state, s.o.masks))
+    return s
+
+  def test_until_the_lamp_goes_off(self):
+    s = self.stuck()
+    s.run(500)
+    self.assertEqual((True, False), s.o.masks)
+    s.lamps[0] = False
+    s.step()
+    self.assertEqual((False, False), s.o.masks)
+    s.lamps[0] = True  # a lamp after that is not ours
+    s.step()
+    self.assertEqual((False, False), s.o.masks)
+
+  def test_the_same_side_lever_claims_it(self):
+    s = self.stuck()
+    s.lever = lever_frame(tap_left=True)
+    s.run(20)
+    self.assertEqual((False, False), s.o.masks)
+
+  def test_a_lever_before_our_start_does_not(self):
+    s = TestHandover().one_touch()
+    s.run(300, wants=(WANT_LEFT,))  # handover after the quiet time
+    self.assertEqual(drive.ON, s.o.state)
+    s.run(10, wants=(), panda_kw={"errors": (1, 0, 0)})
+    self.assertEqual((LATCHED, (True, False)), (s.o.state, s.o.masks))
+
+  def test_idle_while_the_driver_is_recent(self):
+    s = TestHandover().one_touch()
+    s.run(205, wants=(WANT_LEFT,))  # handover ~2.05 s after the one-touch
+    self.assertEqual(drive.ON, s.o.state)
+    s.run(10, wants=())  # end; the lamp stays on until the tail runs out, 4.6 s after the tap
+    s.run(drive.TAIL_NS // STEP + 1)
+    self.assertEqual("driver owns the lamp", [e for e in s.o.events if e["action"] == "idle"][-1]["why"])
+    self.assertEqual((IDLE, (True, False)), (s.o.state, s.o.masks))  # the tap came before our start: still ours
+
+  def test_other_lamp(self):
+    s = self.stuck()
+    s.lamps[1] = True  # no lever for it (or the hazard): both show, never one side
+    s.step()
+    self.assertEqual((False, False), s.o.masks)
+    s.lever = lever_frame(right=True)
+    s.run(20)
+    self.assertEqual((True, False), s.o.masks)  # the driver's right lamp alone

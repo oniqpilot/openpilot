@@ -21,6 +21,9 @@ States: IDLE -> ON(side) -> TAIL(side) -> IDLE, or LATCHED (until card restarts,
           busOff against the snapshot taken at the start (monitor.StopCheck, the E1-A stop conditions), canValid false,
           our lamp still on TAIL_NS after the end. The 12-17/12-18 drives (1.4 h): every counter flat after the boot
           burst on bus 1, so a rise during our lamp is ours.
+  hold    leaving ON / TAIL by a latch or an idle never unmasks our side while its raw lamp is on, unless the driver's
+          lever asked for that side after our start (review D1: else DesireHelper reads our own lamp as a fresh blinker
+          and LaneChangeLeverOnly starts a second change with no lever); see _masks.
 Every transition is a cloudlog event `oniq_blinker_drive` (no onroad alert).
 
 Handover (user 2026-12-19, keep the lamp on until the lane change completes): a start is also allowed while the driver's
@@ -117,12 +120,15 @@ class DriveOwner:
     self.state = IDLE
     self.side = 0              # LEFT / RIGHT while ON or TAIL
     self.since = 0             # ON: start; TAIL: end
+    self.started = 0           # the newest start (kept after ON / TAIL, for the hold below)
+    self.hold = 0              # LEFT / RIGHT: that side's lamp, lit by us, still hidden after a latch or idle (_masks)
     self.lamp_seen = False
     self.seen_from = 0         # ON: the lamp counts as ours from here (a handover: after the driver's one-touch)
     self.off_until = 0
     self.lever_ns: int | None = None  # newest valid lever frame
     self.driver_ns: int | None = None  # newest lever activity or hazard
     self.driver_side = 0       # the side of the newest lever activity (0 for hazard)
+    self.lever_side_ns: dict[int, int] = {}  # LEFT / RIGHT: the newest lever activity on that side
     self.latched = ""
     self.check = StopCheck("", {}, 0, 0)  # tracks each core's TX while IDLE; armed at the start, read while ON / TAIL
     self.panda_ns = 0          # the newest pandaStates sample seen
@@ -143,6 +149,9 @@ class DriveOwner:
         if lever.active:
           self.driver_ns = now
           self.driver_side = LEFT if (lever.left or lever.tap_left) else RIGHT
+          for side, on in ((LEFT, lever.left or lever.tap_left), (RIGHT, lever.right or lever.tap_right)):
+            if on:
+              self.lever_side_ns[side] = now
       elif addr == LAMP_ADDR and parse_hazard(dat):
         self.driver_ns, self.driver_side = now, 0
 
@@ -154,9 +163,38 @@ class DriveOwner:
   def _driver_recent(self, now: int, window: int) -> bool:
     return self.driver_ns is not None and now - self.driver_ns < window
 
+  def _leave(self) -> None:
+    """leaving ON / TAIL: our side stays hidden while its lamp is on (_masks)"""
+    if self.state in (ON, TAIL):
+      self.hold = self.side
+
+  def _claimed(self, side: int) -> bool:
+    """the driver's lever asked for this side after our newest start: a lamp there is the driver's"""
+    return self.lever_side_ns.get(side, -1) >= self.started
+
+  def _masks(self, i: Inputs) -> tuple[bool, bool]:
+    """Review D1 (2026-12-19), the invariant: a side whose lamp we lit is never unmasked while its raw lamp is on, unless
+    the driver's lever asked for that side after our start. Otherwise a latch or an idle would show our own lamp as a
+    fresh blinker edge, and DesireHelper (LaneChangeLeverOnly) would start a second lane change with no lever and no
+    torque. The hold ends for good once the lamp goes off or the driver claims the side. With the other lamp on and no
+    lever for it (hazard, or an unexplained lamp) both show: two lamps never read as one side."""
+    if self.state in (ON, TAIL):
+      self.hold = 0
+      return (self.side == LEFT, self.side == RIGHT)
+    if not self.hold:
+      return (False, False)
+    ours = 0 if self.hold == LEFT else 1
+    if not i.lamps[ours] or self._claimed(self.hold):
+      self.hold = 0
+      return (False, False)
+    if i.lamps[1 - ours] and not self._claimed(RIGHT if self.hold == LEFT else LEFT):
+      return (False, False)
+    return (self.hold == LEFT, self.hold == RIGHT)
+
   def _latch(self, now: int, reason: str) -> None:
     self._event(now, "latch", reason=reason)
-    self.state, self.latched, self.masks = LATCHED, reason, (False, False)
+    self._leave()
+    self.state, self.latched = LATCHED, reason
 
   def _end(self, now: int, why: str, off_ns: int = MIN_OFF_NS) -> None:
     self._event(now, "end", why=why)
@@ -164,6 +202,7 @@ class DriveOwner:
 
   def _idle(self, now: int, why: str) -> None:
     self._event(now, "idle", why=why)
+    self._leave()
     self.state, self.side, self.check = IDLE, 0, StopCheck("", {}, 0, 0)
 
   def _panda(self, i: Inputs) -> list[str]:
@@ -206,7 +245,7 @@ class DriveOwner:
   def step(self, i: Inputs) -> int:
     """BLINKER_CONTROL for this frame; also sets self.masks for the CarState about to be published"""
     if self.state == LATCHED:
-      self.masks = (False, False)
+      self.masks = self._masks(i)
       return 0
 
     want = 0
@@ -226,6 +265,7 @@ class DriveOwner:
         reasons.append("lamp on the other side")
       if reasons:
         self._latch(i.now, "; ".join(reasons))
+        self.masks = self._masks(i)
         return 0
 
     if self.state == ON:
@@ -256,6 +296,7 @@ class DriveOwner:
           self._idle(i.now, "driver owns the lamp")
         else:
           self._latch(i.now, "our lamp still on after the end")
+          self.masks = self._masks(i)
           return 0
 
     if self.state == IDLE and want:
@@ -265,12 +306,11 @@ class DriveOwner:
       self.refused = refusal or ""
       if refusal is None:
         handover = any(i.lamps)
-        self.side, self.since, self.lamp_seen = want, i.now, False
+        self.side, self.since, self.started, self.lamp_seen = want, i.now, i.now, False
         self.seen_from = max(i.now, self.driver_ns + ONE_TOUCH_NS) if handover and self.driver_ns is not None else i.now
         self._arm(i, want)
         self.state = ON
         self._event(i.now, "start", handover=handover)
 
-    mask_side = self.side if self.state in (ON, TAIL) else 0
-    self.masks = (mask_side == LEFT, mask_side == RIGHT)
+    self.masks = self._masks(i)
     return self.side if self.state == ON else 0
