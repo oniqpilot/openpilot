@@ -95,4 +95,4 @@ openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendca
 openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_tx when built
 openpilot/selfdrive/ui/mici/layouts/main.py   # hioniq bookmark button: one nav stack tick (selfdrive/hioniq/bookmark.py BookmarkTick) calls the swipe's own _on_bookmark_clicked for a bridge request; the UI stays the only userBookmark publisher (msgq has one per service)
 openpilot/selfdrive/ui/layouts/main.py   # hioniq bookmark button: the same tick for the comma 3X layout, calling its flag handler _on_bookmark_clicked
-openpilot/common/params_keys.h   # hioniq bookmark button: HioniqBookmarkRequest (monotonic ms of the bridge's accepted request; cleared on manager start and onroad)
+openpilot/common/params_keys.h   # hioniq bookmark button: HioniqBookmarkRequest (JSON list of the bridge's accepted requests as monotonic ms; cleared on manager start and onroad)

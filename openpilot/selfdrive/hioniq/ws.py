@@ -9,8 +9,9 @@ Display-only, as server.py was. What a client may do, and nothing more:
     token is never logged (no access log, the request line is not logged);
   - answer pings and send pings (both are answered or dropped), close;
   - send one unfragmented text frame to the broadcaster's `on_message` (the bridge passes the bookmark request on, and
-    only exactly its text: bookmark.py); anything else, fragmented text and binary included, is read and dropped
-    unparsed. Nothing else a client sends reaches openpilot.
+    only exactly its text: bookmark.py), which may answer that client with one text frame (the bookmark ack);
+    anything else, fragmented text and binary included, is read and dropped unparsed. Nothing else a client sends
+    reaches openpilot.
 Limits a LAN peer cannot push past: the request head is at most MAX_HEAD bytes and must arrive within HEAD_TIMEOUT_S;
 a client frame larger than MAX_FRAME closes the connection; unmasked client frames close it (RFC 6455 5.1); at most
 MAX_CLIENTS connections are served at once, the rest get 503; past MAX_CLIENTS + MAX_PENDING open sockets (served or
@@ -212,15 +213,17 @@ class WebSocket:
     except (OSError, ConnectionError, TimeoutError):
       self.writer.transport.abort()  # a peer that stopped reading: do not wait for it
 
-  def _deliver(self, on_text: Callable[[str], Any], payload: bytes) -> None:
+  def _deliver(self, on_text: Callable[[str], Any], payload: bytes) -> str | None:
     try:
       text = payload.decode("utf-8")
     except UnicodeDecodeError:
-      return
+      return None
     try:
-      on_text(text)
+      reply = on_text(text)
     except Exception:
       log.exception("client %s: message handler failed", self.remote)
+      return None
+    return reply if isinstance(reply, str) else None
 
   async def _heartbeat(self) -> None:
     while not self.closed:
@@ -237,7 +240,8 @@ class WebSocket:
 
   async def run(self, on_text: Callable[[str], Any] | None = None) -> None:
     """Until the client closes, errs or misses the heartbeat. A text frame that is whole (fin, not a continuation) and
-    valid UTF-8 goes to `on_text`, which must not block; its errors never end the connection. The rest is dropped."""
+    valid UTF-8 goes to `on_text`, which must not block; a str it returns is sent back to this client as one text frame.
+    Its errors never end the connection. The rest is dropped."""
     heartbeat = asyncio.create_task(self._heartbeat())
     ended = False  # the client ended (close, EOF, error): finish the socket by the close deadline
     try:
@@ -245,7 +249,9 @@ class WebSocket:
         while not self.closed:
           fin, opcode, payload = await read_frame(self.reader)
           if opcode == OP_TEXT and fin and on_text is not None:
-            self._deliver(on_text, payload)
+            reply = self._deliver(on_text, payload)
+            if reply is not None:
+              await self._write(encode_frame(OP_TEXT, reply.encode()))
           elif opcode == OP_PING:
             await self._write(encode_frame(OP_PONG, payload))
           elif opcode == OP_PONG:
@@ -372,7 +378,8 @@ class Broadcaster:
     self._slots: dict[object, asyncio.Queue] = {}
     self._senders: dict[object, asyncio.Task[None]] = {}
     self.on_sent: Callable[[Any, str], None] | None = None  # sees each payload after its send completed (frame log tap)
-    self.on_message: Callable[[str], Any] | None = None  # a client's text frames (bookmark.BookmarkRequests); None drops them
+    self.on_message: Callable[[str], Any] | None = None  # a client's text frames (bookmark.BookmarkRequests): a str it returns
+    # goes back to that client; None drops them
 
   @property
   def count(self) -> int:

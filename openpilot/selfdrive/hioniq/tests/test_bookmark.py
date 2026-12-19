@@ -8,7 +8,7 @@ import unittest
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.hioniq import bookmark, ws
-from openpilot.selfdrive.hioniq.bookmark import KEY, MESSAGE, BookmarkRequests, BookmarkTick
+from openpilot.selfdrive.hioniq.bookmark import ACK_FAIL, ACK_OK, KEY, MESSAGE, BookmarkRequests, BookmarkTick
 from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
 from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import connect, free_port
 from openpilot.selfdrive.hioniq.tests.test_ws import TOKEN, Server, client_frame, read_server_frame, run
@@ -35,26 +35,36 @@ class TestBookmarkRequests(unittest.TestCase):
     params = FakeParams()
     requests = BookmarkRequests(params, clock_ms=lambda: 1000)
     for text in ("", "bookmark", '{"type": "bookmark"}', '{"type":"bookmark"} ', '{"type":"bookmarks"}', MESSAGE.upper()):
-      self.assertFalse(requests(text), text)
+      self.assertIsNone(requests(text), text)
     self.assertEqual(params.puts, [])
-    self.assertTrue(requests(MESSAGE))
-    self.assertEqual(params.puts, [(KEY, 1000, False)], "asynchronous put: the event loop never waits on the disk")
+    self.assertEqual(requests(MESSAGE), ACK_OK)
+    self.assertEqual(params.puts, [(KEY, [1000], False)], "asynchronous put: the event loop never waits on the disk")
+
+  def test_the_wire_literals(self):
+    # the app's BridgeClient sends and matches these exact texts
+    self.assertEqual(MESSAGE, '{"type":"bookmark"}')
+    self.assertEqual((ACK_OK, ACK_FAIL), ('{"type":"bookmarkAck","ok":true}', '{"type":"bookmarkAck","ok":false}'))
 
   def test_one_per_interval_across_every_client(self):
     self.assertLess(bookmark.MIN_INTERVAL_S, 2.0, "below the app's 2 s debounce: a press the app toasts as saved is kept")
     now = [10_000]
     params = FakeParams()
     requests = BookmarkRequests(params, clock_ms=lambda: now[0])
-    self.assertTrue(requests(MESSAGE))
+    self.assertEqual(requests(MESSAGE), ACK_OK)
     now[0] += 1499
-    self.assertFalse(requests(MESSAGE))
+    self.assertEqual(requests(MESSAGE), ACK_FAIL)
     now[0] += 1
-    self.assertTrue(requests(MESSAGE))
-    self.assertEqual([v for _, v, _ in params.puts], [10_000, 11_500])
-    self.assertEqual(requests.accepted, 2)
+    self.assertEqual(requests(MESSAGE), ACK_OK)
+    self.assertEqual([v for _, v, _ in params.puts], [[10_000], [10_000, 11_500]], "an unread request is kept, not overwritten")
+    now[0] += bookmark.FRESH_MS + 1
+    self.assertEqual(requests(MESSAGE), ACK_OK)
+    self.assertEqual(params.puts[-1][1], [now[0]], "stale ones are pruned")
+    self.assertEqual(requests.accepted, 3)
 
   def test_a_failing_write_never_raises_into_the_connection(self):
-    self.assertFalse(BookmarkRequests(FakeParams(fail=True), clock_ms=lambda: 1)(MESSAGE))
+    requests = BookmarkRequests(FakeParams(fail=True), clock_ms=lambda: 1)
+    self.assertEqual(requests(MESSAGE), ACK_FAIL)
+    self.assertEqual(requests.accepted, 0)
 
   def test_capability_is_advertised(self):
     self.assertIn(bookmark.CAPABILITY, [c.strip() for c in CAPABILITIES.split(",")])
@@ -78,15 +88,46 @@ class TestBookmarkTick(unittest.TestCase):
     params = FakeParams()
     tick = self.tick(params)
     tick()
-    params.values[KEY] = self.now - 100
+    params.values[KEY] = [self.now - 100]
     self.advance()
     tick()
     self.advance()
     tick()
     self.assertEqual(self.sent, 1)
 
+  def test_two_unread_requests_are_both_sent(self):
+    # the UI did not tick for 2.25 s: both requests are still fresh and both are sent (r1: the second overwrote the first)
+    now = [10_000]
+    params = FakeParams()
+    requests = BookmarkRequests(params, clock_ms=lambda: now[0])
+    tick = BookmarkTick(lambda: setattr(self, "sent", self.sent + 1), lambda: True, params=params, clock_ms=lambda: now[0])
+    requests(MESSAGE)
+    now[0] += 2000
+    requests(MESSAGE)
+    now[0] += 250
+    tick()
+    self.assertEqual(self.sent, 2)
+
+  def test_a_request_written_during_the_read_is_not_lost(self):
+    # r1: the clock was sampled before the read, so a request written in between looked like the future, was marked seen
+    # and never sent. Now the clock is read after the Params read.
+    params = FakeParams()
+    clock = [self.now]
+    tick = BookmarkTick(lambda: setattr(self, "sent", self.sent + 1), lambda: True, params=params, clock_ms=lambda: clock[0])
+
+    class WritingParams(FakeParams):
+      def get(inner, key):
+        clock[0] += 1
+        params.values[KEY] = [clock[0]]  # the bridge writes while the UI reads
+        return params.values.get(key)
+
+    tick.params = WritingParams()
+    clock[0] += 250
+    tick()
+    self.assertEqual(self.sent, 1)
+
   def test_the_value_seen_at_start_is_never_replayed(self):
-    tick = self.tick(FakeParams(value=self.now - 10))  # a UI restart right after a request
+    tick = self.tick(FakeParams(value=[self.now - 900, self.now - 10]))  # a UI restart right after two requests
     for _ in range(4):
       tick()
       self.advance()
@@ -95,15 +136,18 @@ class TestBookmarkTick(unittest.TestCase):
   def test_stale_offroad_and_future_requests_are_dropped(self):
     params = FakeParams()
     tick = self.tick(params)
-    params.values[KEY] = self.now - bookmark.FRESH_MS - 1
+    params.values[KEY] = [self.now - bookmark.FRESH_MS - 1]
     tick()
     self.advance()
     self.started = False
-    params.values[KEY] = self.now
+    params.values[KEY] = [self.now]
     tick()
     self.advance()
     self.started = True
-    params.values[KEY] = self.now + 10_000  # not a monotonic time of this boot
+    params.values[KEY] = [self.now + 10_000]  # not a monotonic time of this boot
+    tick()
+    params.values[KEY] = 12345  # the old INT shape, or anything not a list
+    self.advance()
     tick()
     self.assertEqual(self.sent, 0)
 
@@ -127,7 +171,7 @@ class TestBookmarkTick(unittest.TestCase):
       raise RuntimeError("pm")
     params = FakeParams()
     tick = BookmarkTick(boom, lambda: True, params=params, clock_ms=lambda: self.now)
-    params.values[KEY] = self.now
+    params.values[KEY] = [self.now]
     tick()  # logged, not raised
 
 
@@ -137,8 +181,11 @@ class TestWebSocketText(unittest.TestCase):
   def test_only_whole_text_frames_reach_the_handler(self):
     got: list[str] = []
 
+    def handler(text):
+      got.append(text)
+
     async def go():
-      out = DiagnosticBroadcaster(TOKEN, on_message=got.append)
+      out = DiagnosticBroadcaster(TOKEN, on_message=handler)
       async with Server(out) as s:
         for headers in ((), ("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2")):  # v1 and v2 clients
           status, _, reader, writer = await s.connect(headers=headers)
@@ -155,6 +202,16 @@ class TestWebSocketText(unittest.TestCase):
           self.assertEqual((await read_server_frame(reader))[0], ws.OP_CLOSE)
     run(go())
     self.assertEqual(got, [MESSAGE, MESSAGE], "one per client: fragmented, binary and invalid UTF-8 are dropped")
+
+  def test_the_handlers_reply_goes_back_to_that_client(self):
+    async def go():
+      async with Server(DiagnosticBroadcaster(TOKEN, on_message=lambda text: "ack:" + text)) as s:
+        _, _, reader, writer = await s.connect()
+        writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode()))
+        await writer.drain()
+        self.assertEqual(await read_server_frame(reader), (ws.OP_TEXT, ("ack:" + MESSAGE).encode()))
+        writer.close()
+    run(go())
 
   def test_a_failing_handler_keeps_the_connection(self):
     def boom(text):
@@ -219,7 +276,9 @@ class TestEndToEnd(unittest.TestCase):
       wrong = await asyncio.to_thread(lambda: _refused(port))
       self.assertTrue(wrong, "a wrong token never gets a socket to send on")
       client.send(MESSAGE)
+      self.assertEqual(await asyncio.to_thread(_next_ack, client), ACK_OK)
       client.send(MESSAGE)  # inside the bridge's interval
+      self.assertEqual(await asyncio.to_thread(_next_ack, client), ACK_FAIL)
       await asyncio.to_thread(collect, 1.5)
       client.close()
       await bridge.session.stop()
@@ -228,6 +287,14 @@ class TestEndToEnd(unittest.TestCase):
     asyncio.run(scenario())
     self.assertEqual(len(bookmarks), 1)
     self.assertEqual(bridge.bookmarks.accepted, 1)
+
+
+def _next_ack(client) -> str:
+  """The next bookmark ack, skipping scene frames the bridge sends meanwhile."""
+  while True:
+    text = client.recv()
+    if '"bookmarkAck"' in text:
+      return text
 
 
 def _refused(port: int) -> bool:
