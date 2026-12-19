@@ -32,6 +32,7 @@ driver's request waiting in preLaneChange is never masked. Until the one-touch w
 (ONE_TOUCH_NS after the lever frame) the lamp proves nothing, so "lamp seen" and the NO_LAMP give-up count from then.
 """
 from dataclasses import dataclass
+from typing import Protocol
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.blinker.monitor import StopCheck, now_ns, snapshot  # noqa: F401  (now_ns: card's clock, as pandad's)
@@ -90,6 +91,14 @@ def parse_hazard(dat: bytes) -> bool | None:
   return bool(dat[4] & 0x04) if len(dat) == 8 else None
 
 
+class PandaStatus(Protocol):
+  @property
+  def safetyParam(self) -> int: ...
+
+  @property
+  def txBufferOverflow(self) -> int: ...
+
+
 @dataclass
 class Inputs:
   now: int
@@ -98,7 +107,7 @@ class Inputs:
   drive: bool                # gear D
   engaged: bool
   wants: tuple[int, ...]     # sides (triggers.LEFT / RIGHT) wanted, fresh only
-  panda: object | None       # pandaStates[0], fresh only
+  panda: PandaStatus | None       # pandaStates[0], fresh only
   panda_ns: int = 0          # its logMonoTime
   lane_change_only: bool = False  # every want is the laneChange trigger's: only then may a start take over a lamp
 

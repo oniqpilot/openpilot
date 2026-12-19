@@ -46,7 +46,7 @@ class Episode:
 class Run:
   enabled: set
   ungated: bool
-  triggers: Triggers = None
+  triggers: Triggers = field(init=False)
   owner: DriveOwner = field(default_factory=DriveOwner)
   open: dict = field(default_factory=dict)      # reason -> (side, start, v, engaged)
   episodes: list = field(default_factory=list)

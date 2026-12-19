@@ -121,9 +121,9 @@ class BlinkerPiggyback:
   def observe(self, CS, can_list, sm, wants_sm=None, now: int | None = None) -> None:
     """mode 2, every CAN batch before carState goes out: feed the owner and mask our lamp in CS (in place). Nothing
     when the mode is 0 or 1. sm: card's SubMaster (carControl, pandaStates); can_list: card's can_capnp_to_list."""
-    if self.owner is None:
-      return
     d = self.drive
+    if self.owner is None or d is None:
+      return
     now = d.now_ns() if now is None else now
     if wants_sm is None:
       if self.wants_sm is None:

@@ -1,5 +1,6 @@
 """drive.py: the lamp owner while driving (OniqBlinkerPiggyback 2), and its two card calls."""
 import unittest
+from unittest.mock import patch
 
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.structs import car
@@ -22,7 +23,7 @@ def lever_frame(left=False, right=False, tap_left=False, tap_right=False, counte
   d[1] = counter << 4
   d[3] = 0x40 if left else 0
   d[4] = (0x01 if right else 0) | (0x10 if tap_left else 0) | (0x40 if tap_right else 0)
-  d[0] = lever_crc(d)
+  d[0] = lever_crc(bytes(d))
   return bytes(d)
 
 
@@ -73,7 +74,7 @@ class Sim:
       self.panda = panda(tx=tuple(self.tx), rx=tuple(self.rx), **kw.pop("panda_kw", {}))
     args = {**self.kw, **{k: v for k, v in kw.items() if k in self.kw}}
     w = self.wants if wants is None else wants
-    return self.o.step(Inputs(self.t, tuple(self.lamps), args["can_valid"], args["drive"], args["engaged"], w, self.panda,
+    return self.o.step(Inputs(self.t, (self.lamps[0], self.lamps[1]), args["can_valid"], args["drive"], args["engaged"], w, self.panda,
                               getattr(self, "panda_ns", self.t), self.lane_change_only))
 
   def run(self, n, **kw) -> list[int]:
@@ -87,11 +88,11 @@ class Sim:
 class TestDecode(unittest.TestCase):
   def test_lever(self):
     self.assertEqual(lever_frame()[0], bytes.fromhex("bb40000000000000")[0])  # the neutral frame logged at E1-A
-    self.assertFalse(parse_lever(bytes.fromhex("bb40000000000000")).active)
-    self.assertTrue(parse_lever(lever_frame(left=True)).left)
-    self.assertTrue(parse_lever(lever_frame(right=True)).right)
-    self.assertTrue(parse_lever(lever_frame(tap_left=True)).tap_left)
-    self.assertTrue(parse_lever(lever_frame(tap_right=True)).tap_right)
+    neutral = parse_lever(bytes.fromhex("bb40000000000000"))
+    assert neutral is not None and not neutral.active
+    for attr in ("left", "right", "tap_left", "tap_right"):
+      lever = parse_lever(lever_frame(**{attr: True}))
+      assert lever is not None and getattr(lever, attr)
 
   def test_bad_lever_frames_are_not_read(self):
     bad = bytearray(lever_frame(left=True))
@@ -394,13 +395,19 @@ def can_list(frames):
 class TestObserve(unittest.TestCase):
   """BlinkerPiggyback.observe: card's CarState gets our lamp masked; mode 0 and 1 leave it alone"""
 
-  class SM(dict):
+  class SM:
     def __init__(self, panda_state, enabled=True, t=0):
       cc = car.CarControl.new_message()
       cc.enabled = enabled
-      super().__init__(pandaStates=[panda_state], carControl=cc.as_reader())
+      self.data = {"pandaStates": [panda_state], "carControl": cc.as_reader()}
       self.seen = {"pandaStates": True, "oniqBlinker": True}
       self.logMonoTime = {"pandaStates": t, "oniqBlinker": t}
+
+    def __getitem__(self, key):
+      return self.data[key]
+
+    def __setitem__(self, key, value):
+      self.data[key] = value
 
     def update(self, timeout=0):
       pass
@@ -416,11 +423,10 @@ class TestObserve(unittest.TestCase):
 
   def test_lane_change_only_flag_comes_from_the_reasons(self):
     from openpilot.cereal import custom
-    seen = []
     for reasons, expect in (([custom.OniqBlinker.Reason.laneChange], True), ([custom.OniqBlinker.Reason.navi], False),
                             ([custom.OniqBlinker.Reason.laneChange, custom.OniqBlinker.Reason.turn], False), ([], False)):
       bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
-      bp.owner.step = lambda i: seen.append(i.lane_change_only) or 0
+      assert bp.owner is not None
       t = 1_000 * MS
       sm = self.wants_sm([0] * len(reasons), t)
       msg = log.Event.new_message()
@@ -428,8 +434,9 @@ class TestObserve(unittest.TestCase):
       for x, r in zip(w, reasons, strict=True):
         x.side, x.reason = 0, r
       sm["oniqBlinker"] = msg.oniqBlinker.as_reader()
-      bp.observe(self.cs(), can_list([]), self.SM(panda(), t=t), wants_sm=sm, now=t)
-      self.assertEqual(expect, seen[-1], reasons)
+      with patch.object(bp.owner, "step", return_value=0) as step:
+        bp.observe(self.cs(), can_list([]), self.SM(panda(), t=t), wants_sm=sm, now=t)
+        self.assertEqual(expect, step.call_args.args[0].lane_change_only, reasons)
 
   def cs(self, left=False, right=False):
     from opendbc.car.structs import CarState
@@ -522,18 +529,14 @@ class TestCard(OpenpilotTestCase):
           return 0
         bp.owner.step = step
         bp.wants_sm = TestObserve().wants_sm([], 0)
-      orig_update, orig_drain = c.CI.update, card.messaging.drain_sock_raw
+      orig_update = c.CI.update
 
       def update(can_list, orig=orig_update):
         CS = orig(can_list)
         CS.leftBlinker = True
         return CS
-      c.CI.update = update
-      card.messaging.drain_sock_raw = lambda *a, **k: []
-      try:
+      with patch.object(c.CI, "update", update), patch.object(card.messaging, "drain_sock_raw", return_value=[]):
         CS, _ = c.state_update()
-      finally:
-        card.messaging.drain_sock_raw = orig_drain
       self.assertEqual(not masked, CS.leftBlinker, mode)
 
 
@@ -546,9 +549,8 @@ class TestWire(OpenpilotTestCase):
     from openpilot.oniq.blinker import blinkerd
     from openpilot.oniq.blinker.tests import test_triggers as tt
     bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
-    seen = []
-    step = bp.owner.step
-    bp.owner.step = lambda i: seen.append(i.wants) or step(i)
+    assert bp.owner is not None
+    step = self.enterContext(patch.object(bp.owner, "step", wraps=bp.owner.step))
 
     def observe():
       t = time.monotonic_ns()
@@ -561,9 +563,9 @@ class TestWire(OpenpilotTestCase):
       d.tick()
       time.sleep(0.01)
       observe()
-      if seen[-1]:
+      if step.call_args.args[0].wants:
         break
-    self.assertEqual((WANT_RIGHT,), seen[-1])
+    self.assertEqual((WANT_RIGHT,), step.call_args.args[0].wants)
 
 
 if __name__ == "__main__":

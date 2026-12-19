@@ -27,6 +27,7 @@ latActive: latActive drops at standstill, and a turn lamp should stay on while w
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
@@ -54,16 +55,36 @@ NAVI_PAST_M = -5.0     # nextTurn distance goes a little negative just after the
 T_IDXS = np.array(ModelConstants.T_IDXS)
 
 
+class LaneChangeMeta(Protocol):
+  @property
+  def laneChangeDirection(self) -> "EnumValue": ...
+
+  @property
+  def laneChangeState(self) -> "EnumValue": ...
+
+
+class EnumValue(Protocol):
+  @property
+  def raw(self) -> int: ...
+
+
+class ModelFrame(Protocol):
+  @property
+  def meta(self) -> LaneChangeMeta: ...
+
+
 @dataclass
 class Frame:
   """What the sources read, taken from one model frame and the newest carState / carControl / oniqNavi."""
-  model: object
+  model: ModelFrame | None  # navigation-only replay has no model
   v_ego: float
   engaged: bool
   navi: object | None = None  # oniqNavi, None when navid is not running or its message is stale
 
 
 def lane_change(f: Frame) -> int:
+  if f.model is None:
+    return NONE
   meta = f.model.meta
   return DIRECTIONS.get(meta.laneChangeDirection.raw, NONE) if meta.laneChangeState.raw == LANE_CHANGE_STARTING else NONE
 
@@ -79,7 +100,7 @@ def turn_probs(model) -> tuple[float, float]:
 
 
 def turn(f: Frame) -> int:
-  if f.v_ego > TURN_MAX_MS:
+  if f.model is None or f.v_ego > TURN_MAX_MS:
     return NONE
   left, right = turn_probs(f.model)
   if left >= TURN_ON and left > right:
