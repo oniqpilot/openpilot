@@ -91,8 +91,8 @@ class TestFlag(unittest.TestCase):
     self.assertFalse(flag(CP))
 
   def test_modes(self):
-    # 2 was "test + openpilot's lane change", removed in review r1 (our lamp latched DesireHelper): now off
-    for raw, mode in ((0, 0), (1, 1), (2, 0), (3, 0), (-1, 0), ("x", 0), (None, 0)):
+    # 2 is driving (D3 2026-12-18, drive.py); the old 2 ("test + openpilot's lane change") was removed in review r1
+    for raw, mode in ((0, 0), (1, 1), (2, 2), (3, 0), (-1, 0), ("x", 0), (None, 0)):
       CP = ioniq9_params()
       before = CP.safetyConfigs[-1].safetyParam
       bp = BlinkerPiggyback(CP, FakeParams(**{PARAM_MODE: raw}))
@@ -294,8 +294,8 @@ class TestController(unittest.TestCase):
         self.assertEqual(bytes(15), dat[17:])
 
   def test_nothing_when_off(self):
-    for mode in (0, 2):  # 2: the removed lane-change mode is off
-      self.assertEqual([[]] * 20, self.frames(mode, [LEFT] * 10 + [RIGHT] * 10))
+    # mode 2 sets the flag too: there card replaces openpilot's blinker fields with the owner's (test_drive TestCard)
+    self.assertEqual([[]] * 20, self.frames(0, [LEFT] * 10 + [RIGHT] * 10))
 
   def test_panda_takes_the_controller_frames(self):
     from opendbc.car.structs import CarParams
@@ -387,7 +387,7 @@ class TestCard(OpenpilotTestCase):
       return CP.safetyConfigs[-1].safetyParam
 
   def test_carparams_written_with_the_flag(self):
-    for mode, on in ((None, False), (1, True), (2, False), (0, False)):
+    for mode, on in ((None, False), (1, True), (2, True), (3, False), (0, False)):
       c = self.make_car(mode)
       self.assertEqual(on, bool(self.written_param() & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK), mode)
       self.assertEqual(self.written_param() & ~HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK, 1033)  # the rest untouched

@@ -1,0 +1,481 @@
+"""drive.py: the lamp owner while driving (OniqBlinkerPiggyback 2), and its two card calls."""
+import unittest
+
+from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.structs import car
+from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.common.test import OpenpilotTestCase
+from openpilot.oniq.blinker import drive
+from openpilot.oniq.blinker.drive import (IDLE, LATCHED, LEFT, TAIL, DriveOwner, Inputs, lever_crc, parse_hazard,
+                                          parse_lever)
+from openpilot.oniq.blinker.piggyback import PARAM_MODE, BlinkerPiggyback
+from openpilot.oniq.blinker.tests.test_piggyback import FakeParams, ioniq9_params
+from openpilot.oniq.blinker.triggers import LEFT as WANT_LEFT, RIGHT as WANT_RIGHT
+
+MS = 1_000_000
+STEP = 10 * MS  # card runs at 100 Hz
+
+
+def lever_frame(left=False, right=False, tap_left=False, tap_right=False, counter=4) -> bytes:
+  d = bytearray(8)
+  d[1] = counter << 4
+  d[3] = 0x40 if left else 0
+  d[4] = (0x01 if right else 0) | (0x10 if tap_left else 0) | (0x40 if tap_right else 0)
+  d[0] = lever_crc(d)
+  return bytes(d)
+
+
+def lamp_frame(hazard=False) -> bytes:
+  return bytes([0xF3, 0xD0, 0, 0x40, 0x44 if hazard else 0x40, 0, 0, 0x40])
+
+
+def panda(param=1033 | 8192, errors=(0, 0, 0), bus_off=(False, False, False), overflow=0, tx=(100, 0, 100), rx=(100, 100, 100)):
+  ps = log.PandaState.new_message()
+  ps.safetyParam = param
+  ps.txBufferOverflow = overflow
+  for b in range(3):
+    s = getattr(ps, f"canState{b}")
+    s.totalErrorCnt, s.busOff, s.totalTxCnt, s.totalRxCnt = errors[b], bus_off[b], tx[b], rx[b]
+  return ps.as_reader()
+
+
+class Sim:
+  """drives a DriveOwner frame by frame; the lever frame comes at 5 Hz and pandaStates at 10 Hz, as on the car"""
+
+  def __init__(self):
+    self.o = DriveOwner()
+    self.t = 1_000 * MS
+    self.lamps = [False, False]
+    self.lever = lever_frame()
+    self.hazard = False
+    self.panda = panda()
+    self.tx, self.rx = [100, 0, 100], [100, 100, 100]
+    self.kw = {"can_valid": True, "drive": True, "engaged": True}
+    self.wants: tuple[int, ...] = ()
+    self.n = 0
+
+  def step(self, wants=None, **kw) -> int:
+    self.t += STEP
+    self.n += 1
+    frames = []
+    if self.n % 20 == 0:
+      frames.append((0x3C1, self.lever, 0))
+      frames.append((0x413, lamp_frame(self.hazard), 0))
+    self.o.can(self.t, frames)
+    if self.n % 10 == 0:  # TX and RX move on bus 0 and 2 (the drives); bus 1 never transmits
+      for b in (0, 2):
+        self.tx[b] += 10
+      for b in range(3):
+        self.rx[b] += 10
+      self.panda_ns = self.t
+      self.panda = panda(tx=tuple(self.tx), rx=tuple(self.rx), **kw.pop("panda_kw", {}))
+    args = {**self.kw, **{k: v for k, v in kw.items() if k in self.kw}}
+    w = self.wants if wants is None else wants
+    return self.o.step(Inputs(self.t, tuple(self.lamps), args["can_valid"], args["drive"], args["engaged"], w, self.panda,
+                              getattr(self, "panda_ns", self.t)))
+
+  def run(self, n, **kw) -> list[int]:
+    return [self.step(**kw) for _ in range(n)]
+
+  def warm(self):
+    self.run(250)  # lever fresh, driver quiet, a pandaStates history
+    return self
+
+
+class TestDecode(unittest.TestCase):
+  def test_lever(self):
+    self.assertEqual(lever_frame()[0], bytes.fromhex("bb40000000000000")[0])  # the neutral frame logged at E1-A
+    self.assertFalse(parse_lever(bytes.fromhex("bb40000000000000")).active)
+    self.assertTrue(parse_lever(lever_frame(left=True)).left)
+    self.assertTrue(parse_lever(lever_frame(right=True)).right)
+    self.assertTrue(parse_lever(lever_frame(tap_left=True)).tap_left)
+    self.assertTrue(parse_lever(lever_frame(tap_right=True)).tap_right)
+
+  def test_bad_lever_frames_are_not_read(self):
+    bad = bytearray(lever_frame(left=True))
+    bad[0] ^= 1
+    self.assertIsNone(parse_lever(bytes(bad)))
+    self.assertIsNone(parse_lever(lever_frame(left=True) + bytes(16)))  # bus 1 carries a 24-byte message with this id
+
+  def test_hazard(self):
+    self.assertTrue(parse_hazard(lamp_frame(hazard=True)))
+    self.assertFalse(parse_hazard(lamp_frame()))
+    self.assertIsNone(parse_hazard(bytes(4)))
+
+
+class TestStart(unittest.TestCase):
+  def test_lamp_for_the_wanted_side(self):
+    s = Sim().warm()
+    s.wants = (WANT_LEFT,)
+    self.assertEqual([LEFT] * 5, s.run(5))
+    self.assertEqual((True, False), s.o.masks)
+    s.lamps[0] = True
+    s.wants = (WANT_RIGHT,)
+    self.assertEqual(0, s.step())
+    self.assertEqual(TAIL, s.o.state)  # never straight to the other side
+
+  def test_refusals(self):
+    cases = {
+      "not engaged": {"engaged": False}, "not in D": {"drive": False}, "canValid": {"can_valid": False},
+    }
+    for name, kw in cases.items():
+      s = Sim().warm()
+      self.assertEqual([0] * 5, s.run(5, wants=(WANT_LEFT,), **kw), name)
+      self.assertEqual(IDLE, s.o.state, name)
+
+  def test_conflicting_wants(self):
+    s = Sim().warm()
+    self.assertEqual([0] * 5, s.run(5, wants=(WANT_LEFT, WANT_RIGHT)))
+
+  def test_lamp_on(self):
+    s = Sim().warm()
+    s.lamps = [False, True]
+    self.assertEqual([0] * 5, s.run(5, wants=(WANT_LEFT,)))
+
+  def test_lever_stale(self):
+    s = Sim()
+    s.run(250)
+    s.o.lever_ns = s.t - drive.LEVER_FRESH_NS - 1
+    self.assertEqual(0, s.o.step(Inputs(s.t, (False, False), True, True, True, (WANT_LEFT,), s.panda, s.t)))
+
+  def test_driver_recently(self):
+    s = Sim().warm()
+    s.lever = lever_frame(tap_left=True)
+    s.run(20)
+    s.lever = lever_frame()
+    self.assertEqual([0] * 150, s.run(150, wants=(WANT_LEFT,)))  # 2 s quiet after the last lever activity
+    self.assertEqual(LEFT, s.run(60, wants=(WANT_LEFT,))[-1])
+
+  def test_panda(self):
+    for name, kw in (("no piggyback bit", {"param": 1033}), ("busOff", {"bus_off": (False, True, False)})):
+      s = Sim().warm()
+      s.panda = panda(**kw)
+      self.assertEqual(0, s.o.step(Inputs(s.t + STEP, (False, False), True, True, True, (WANT_LEFT,), s.panda, s.t)), name)
+    s = Sim().warm()
+    self.assertEqual(0, s.o.step(Inputs(s.t + STEP, (False, False), True, True, True, (WANT_LEFT,), None, 0)))
+
+
+class TestEnd(unittest.TestCase):
+  def lit(self, side=WANT_LEFT):
+    s = Sim().warm()
+    s.wants = (side,)
+    s.run(20)
+    s.lamps[0 if side == WANT_LEFT else 1] = True
+    s.run(20)
+    return s
+
+  def test_tail_masks_until_the_lamp_goes_off(self):
+    s = self.lit()
+    s.wants = ()
+    self.assertEqual(0, s.step())
+    self.assertEqual(TAIL, s.o.state)
+    self.assertEqual((True, False), s.o.masks)
+    s.run(50)
+    self.assertEqual((True, False), s.o.masks)
+    s.lamps[0] = False
+    s.step()
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
+    s.wants = (WANT_LEFT,)
+    self.assertEqual(0, s.run(140)[-1])  # min off-time from the end
+    self.assertEqual(LEFT, s.run(20)[-1])
+
+  def test_no_lamp_gives_up(self):
+    s = Sim().warm()
+    s.wants = (WANT_LEFT,)
+    out = s.run(110)
+    self.assertEqual([LEFT] * 100 + [0] * 10, out)
+    self.assertEqual(IDLE, s.o.state)
+    self.assertEqual([0] * 890, s.run(890))  # GIVE_UP_OFF_NS
+    self.assertIn(LEFT, s.run(120))
+
+  def test_max_on(self):
+    s = self.lit()
+    out = s.run(drive.MAX_ON_NS // STEP)
+    self.assertEqual(0, out[-1])
+
+  def test_gate_ends_it(self):
+    for kw in ({"engaged": False}, {"drive": False}):
+      s = self.lit()
+      self.assertEqual(0, s.step(**kw))
+      self.assertEqual(TAIL, s.o.state)
+
+
+class TestDriver(unittest.TestCase):
+  """the lever wins at once; the side the driver chose is never masked"""
+
+  def lit(self):
+    s = TestEnd().lit()
+    self.assertEqual(LEFT, s.step())
+    return s
+
+  def lever(self, s, **kw):
+    s.lever = lever_frame(**kw)
+    while s.n % 20:  # up to the next lever frame
+      out = s.step()
+    out = s.step()
+    return out
+
+  def test_same_side_lever_takes_the_lamp(self):
+    for kw in ({"left": True}, {"tap_left": True}):
+      s = self.lit()
+      s.lever = lever_frame(**kw)
+      outs = [s.step() for _ in range(20)]
+      self.assertEqual(0, outs[-1], kw)
+      i = outs.index(0)
+      self.assertEqual([LEFT] * i, outs[:i])
+      self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks), kw)  # the driver's lamp reads as the driver's
+
+  def test_one_tap_frame_takes_the_lamp_at_once(self):
+    s = self.lit()
+    s.lever = lever_frame(tap_left=True)
+    while s.n % 20 != 19:
+      s.step()
+    s.step()  # the only tap frame; the driver's 5 flashes run on from it
+    s.lever = lever_frame()
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
+
+  def test_other_side_lever(self):
+    s = self.lit()
+    s.lever = lever_frame(right=True)
+    s.run(20)
+    s.lamps[1] = True  # the driver's right lamp; ours is still in its tail
+    s.step()
+    self.assertEqual(TAIL, s.o.state)
+    self.assertEqual((True, False), s.o.masks)  # DesireHelper sees the right blinker alone
+    s.lamps[0] = False
+    s.step()
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
+
+  def test_hazard(self):
+    s = self.lit()
+    s.hazard = True
+    s.run(20)
+    s.lamps = [True, True]
+    s.run(5)
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
+    self.assertNotEqual(LATCHED, s.o.state)
+
+
+class TestLatch(unittest.TestCase):
+  """stop conditions while ON or in the tail: cancel and stay off until card restarts"""
+
+  def latched(self, s, reason):
+    self.assertEqual(LATCHED, s.o.state, reason)
+    self.assertIn(reason, s.o.latched)
+    s.lamps = [False, False]
+    s.wants = (WANT_LEFT,)
+    self.assertEqual([0] * 3000, s.run(3000))  # 30 s with every gate open
+    self.assertEqual((False, False), s.o.masks)
+
+  def test_other_lamp_without_the_driver(self):
+    s = TestEnd().lit()
+    s.lamps[1] = True
+    self.assertEqual(0, s.step())
+    self.latched(s, "lamp on the other side")
+
+  def test_can_valid(self):
+    s = TestEnd().lit()
+    self.assertEqual(0, s.step(can_valid=False))
+    self.latched(s, "canValid")
+
+  def test_bus_counters(self):
+    for kw, reason in (({"errors": (1, 0, 0)}, "totalErrorCnt"), ({"overflow": 1}, "txBufferOverflow"),
+                       ({"bus_off": (False, False, True)}, "busOff"), ({"errors": (0, 5, 0)}, "bus 1")):
+      s = TestEnd().lit()
+      out = s.run(10, panda_kw=kw)
+      self.assertEqual(0, out[-1], reason)
+      self.latched(s, reason)
+
+  def test_counters_in_the_tail(self):
+    s = TestEnd().lit()
+    s.wants = ()
+    s.step()
+    self.assertEqual(TAIL, s.o.state)
+    s.run(10, panda_kw={"errors": (1, 0, 0)})
+    self.latched(s, "totalErrorCnt")
+
+  def test_tx_stall(self):
+    s = TestEnd().lit()
+    for _ in range(60):
+      s.tx[0] -= 10 if s.n % 10 == 9 else 0  # bus 0 TX holds still while RX rises
+      s.step()
+    self.latched(s, "TX stalled")
+
+  def test_lamp_stuck_after_the_end(self):
+    s = TestEnd().lit()
+    s.wants = ()
+    s.run(drive.TAIL_NS // STEP + 1)
+    self.latched(s, "still on")
+
+  def test_idle_counters_are_not_ours(self):
+    s = Sim().warm()
+    s.run(10, panda_kw={"errors": (3, 3, 3)})  # e.g. the boot burst on bus 1
+    s.wants = (WANT_LEFT,)
+    self.assertEqual(LEFT, s.run(5, panda_kw={"errors": (3, 3, 3)})[-1])
+
+
+def can_list(frames):
+  return [(0, frames)]
+
+
+class TestObserve(unittest.TestCase):
+  """BlinkerPiggyback.observe: card's CarState gets our lamp masked; mode 0 and 1 leave it alone"""
+
+  class SM(dict):
+    def __init__(self, panda_state, enabled=True, t=0):
+      cc = car.CarControl.new_message()
+      cc.enabled = enabled
+      super().__init__(pandaStates=[panda_state], carControl=cc.as_reader())
+      self.seen = {"pandaStates": True, "oniqBlinker": True}
+      self.logMonoTime = {"pandaStates": t, "oniqBlinker": t}
+
+    def update(self, timeout=0):
+      pass
+
+  def wants_sm(self, sides, t):
+    msg = log.Event.new_message()
+    w = msg.init("oniqBlinker").init("wants", len(sides))
+    for x, side in zip(w, sides, strict=True):
+      x.side = side
+    sm = self.SM(panda(), t=t)
+    sm["oniqBlinker"] = msg.oniqBlinker.as_reader()
+    return sm
+
+  def cs(self, left=False, right=False):
+    from opendbc.car.structs import CarState
+    c = CarState()
+    c.leftBlinker, c.rightBlinker, c.canValid, c.gearShifter = left, right, True, CarState.GearShifter.drive
+    return c
+
+  def run_frames(self, bp, n, sides, left_lamp_after=None):
+    t, out = 1_000 * MS, []
+    for i in range(n):
+      t += STEP
+      cs = self.cs(left=left_lamp_after is not None and i >= left_lamp_after)
+      frames = [(0x3C1, lever_frame(), 0)] if i % 20 == 0 else []
+      bp.observe(cs, can_list(frames), self.SM(panda(), t=t), wants_sm=self.wants_sm(sides, t), now=t)
+      out.append((bp.blink, cs.leftBlinker))
+    return out
+
+  def test_mask(self):
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    out = self.run_frames(bp, 300, [0], left_lamp_after=15)  # Side left = 0; the lamp lights 0.15 s after the start
+    self.assertEqual([LEFT] * 300, [b for b, _ in out])
+    self.assertFalse(any(lamp for _, lamp in out))  # our lamp never reaches the published CarState
+
+  def test_off_modes_untouched(self):
+    for mode in (0, 1):
+      bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: mode}))
+      out = self.run_frames(bp, 300, [0], left_lamp_after=250)
+      self.assertEqual([0] * 300, [b for b, _ in out])
+      self.assertEqual([i >= 250 for i in range(300)], [lamp for _, lamp in out])
+
+  def test_stale_wants_are_none(self):
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    t = 1_000 * MS
+    for i in range(300):
+      t += STEP
+      frames = [(0x3C1, lever_frame(), 0)] if i % 20 == 0 else []
+      bp.observe(self.cs(), can_list(frames), self.SM(panda(), t=t), wants_sm=self.wants_sm([0], t - 400 * MS), now=t)
+      self.assertEqual(0, bp.blink)
+
+
+class TestDesireHelper(unittest.TestCase):
+  """our lamp, masked, never moves DesireHelper; the driver's lever does. Both LaneChangeNeedTorque values."""
+
+  def dh_states(self, need_torque, lever_at=None):
+    from opendbc.car.structs import CarState
+    from openpilot.oniq.lanechange.lever import LeverDesireHelper
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    dh = LeverDesireHelper(need_torque=need_torque, lever_min_kph=0)
+    obs = TestObserve()
+    t, states = 1_000 * MS, []
+    for i in range(1000):
+      t += STEP
+      cs = CarState()
+      cs.vEgo, cs.canValid, cs.gearShifter = 25.0, True, CarState.GearShifter.drive
+      cs.leftBlinker = i >= 15  # the lamp: ours from 0.15 s after the start, the driver's once the lever is used
+      cs.steeringPressed, cs.steeringTorque = True, 200.0  # torque toward the left, the stock start condition
+      lever = lever_frame(left=lever_at is not None and i >= lever_at)
+      frames = [(0x3C1, lever, 0)] if i % 20 == 0 else []
+      bp.observe(cs, can_list(frames), obs.SM(panda(), t=t), wants_sm=obs.wants_sm([0], t), now=t)
+      if i % 5 == 0:  # modeld runs at 20 Hz on the published CarState
+        dh.update(cs, True, 0.0)
+        states.append(dh.lane_change_state)
+    return states
+
+  def test_our_lamp_never_starts_a_lane_change(self):
+    for need_torque in (0, 1):
+      self.assertEqual({log.LaneChangeState.off}, set(self.dh_states(need_torque)), need_torque)
+
+  def test_the_driver_lever_does(self):
+    for need_torque in (0, 1):
+      states = self.dh_states(need_torque, lever_at=600)
+      self.assertNotEqual({log.LaneChangeState.off}, set(states[121:]), need_torque)
+
+
+class TestCard(OpenpilotTestCase):
+  """card.py: state_update hands each CAN batch to observe, and returns (and publishes) the CarState it masked"""
+
+  def test_state_update_masks(self):
+    from opendbc.car.car_helpers import interfaces
+    from openpilot.selfdrive.car import card
+    for mode, masked in ((2, True), (0, False)):
+      Params().put_bool("OpenpilotEnabledToggle", True, block=True)
+      Params().put(PARAM_MODE, mode, block=True)
+      CI = CarInterface(ioniq9_params())
+      c = card.Car(CI, interfaces[CI.CP.carFingerprint].RadarInterface(CI.CP))
+      bp = c.blinker_piggyback
+      if bp.owner is not None:
+        def step(i, o=bp.owner):
+          o.masks = (True, False)  # as while our left lamp is on
+          return 0
+        bp.owner.step = step
+        bp.wants_sm = TestObserve().wants_sm([], 0)
+      orig_update, orig_drain = c.CI.update, card.messaging.drain_sock_raw
+
+      def update(can_list, orig=orig_update):
+        CS = orig(can_list)
+        CS.leftBlinker = True
+        return CS
+      c.CI.update = update
+      card.messaging.drain_sock_raw = lambda *a, **k: []
+      try:
+        CS, _ = c.state_update()
+      finally:
+        card.messaging.drain_sock_raw = orig_drain
+      self.assertEqual(not masked, CS.leftBlinker, mode)
+
+
+class TestWire(OpenpilotTestCase):
+  """blinkerd -> oniqBlinker -> card's own SubMaster, over real msgq sockets (every other test uses fakes)"""
+
+  def test_a_published_want_reaches_the_owner(self):
+    import time
+    from openpilot.cereal import messaging
+    from openpilot.oniq.blinker import blinkerd
+    from openpilot.oniq.blinker.tests import test_triggers as tt
+    bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+    seen = []
+    step = bp.owner.step
+    bp.owner.step = lambda i: seen.append(i.wants) or step(i)
+
+    def observe():
+      t = time.monotonic_ns()
+      bp.observe(TestObserve().cs(), can_list([]), TestObserve.SM(panda(), t=t))
+
+    observe()  # card subscribes before blinkerd publishes
+    d = blinkerd.Daemon(tt.FakeSM(tt.model("laneChangeStarting", "right")), messaging.PubMaster(["oniqBlinker"]),
+                        tt.FakeParams({"OniqBlinkerLaneChange"}))
+    for _ in range(50):
+      d.tick()
+      time.sleep(0.01)
+      observe()
+      if seen[-1]:
+        break
+    self.assertEqual((WANT_RIGHT,), seen[-1])
+
+
+if __name__ == "__main__":
+  unittest.main()

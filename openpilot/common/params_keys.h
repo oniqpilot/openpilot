@@ -123,8 +123,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_UploadsIgnored", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_UpdateFailed", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_DriverMonitoringUncertain", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"OniqBlinkerPiggyback", {PERSISTENT, INT, "0"}},  // oniq: SPAS2 blinker piggyback, 0 off (default), 1 test requests only (2 removed in review r1: reads as off)
+    {"OniqBlinkerAvoid", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp while the planned path swerves in the lane (drive mode 2, default off)
+    {"OniqBlinkerLaneChange", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp during openpilot's lane change (drive mode 2, default off)
+    {"OniqBlinkerNavi", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp before the factory navi's next turn (drive mode 2, needs OniqNavi, default off)
+    {"OniqBlinkerPiggyback", {PERSISTENT, INT, "0"}},  // oniq: SPAS2 blinker piggyback, 0 off (default), 1 parked test requests, 2 driving (triggers below, lever yields)
     {"OniqBlinkerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, STRING}},  // oniq: one-shot "left <ms>" / "right <ms>" / "cancel"
+    {"OniqBlinkerTurn", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp when the model predicts a turn (drive mode 2, default off)
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)

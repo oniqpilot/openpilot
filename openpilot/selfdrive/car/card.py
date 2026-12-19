@@ -175,6 +175,7 @@ class Car:
     RD: structs.RadarDataT | None = self.RI.update(can_list)
 
     self.sm.update(0)
+    self.blinker_piggyback.observe(CS, can_list, self.sm)  # oniq: drive mode only; masks our own turn lamp in CS
 
     can_rcv_valid = len(can_strs) > 0
 

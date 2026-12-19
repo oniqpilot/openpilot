@@ -5,16 +5,16 @@ set and HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK is in the panda safety param; th
 SPAS2, sets BLINKER_CONTROL and sends it right behind (opendbc safety hyundai_canfd.h, panda fdcan.h). This module is the
 host side of that: whether the flag is set, and what goes into CarControl's blinker fields.
 
-User decision 2026-12-17 (card blinker-option-a): build the output only. When to light the lamp is a separate decision,
-so the only source is a one-shot test request. No navigation trigger, and no lane-change trigger: an earlier mode 2
-followed openpilot's lane change, but the car's blinker state comes from the lamps, so the lamp we lit kept stock
-DesireHelper in preLaneChange after the change until a cap ended it (review r1). It is removed until the trigger decision
-brings a lamp-independent lever signal; openpilot's own lane-change blinkers are always masked.
+User decision 2026-12-17 (card blinker-option-a): build the output, tested parked with one-shot requests (mode 1).
+User decision D3 2026-12-18: use it while driving (mode 2, drive.py): triggers in blinkerd (triggers.py), one owner in
+card, the driver's lever from 0x3C1 (the earlier lane-change mode 2 was removed in review r1 because the lamp we lit read
+as the driver's blinker; drive.py masks it). openpilot's own CarControl blinker fields are always replaced.
 
 Settings:
   OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
-    1 test requests (the parked E1-A test). Any other value is off. Read once at start (the panda flag is set with the
-    safety mode); a change needs an onroad restart.
+    1 test requests (the parked E1-A test). 2 driving: drive.py decides the lamp from blinkerd's wants (each trigger
+    has its own toggle, default off) and masks our lamp in CarState. Any other value is off. Read once at start (the
+    panda flag is set with the safety mode); a change needs an onroad restart.
   OniqBlinkerTest: "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request, "cancel" ends one; an optional
     last word (a token, e.g. a timestamp) makes each write distinct. card never writes the key: it acts when the value
     changes (read at 10 Hz), so a cancel written at any moment is seen at the next read and nothing can erase it. The
@@ -36,9 +36,10 @@ PARAM_TEST = "OniqBlinkerTest"
 SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
 ANGLE_CAMERA_SCC = int(HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
 
-MODE_OFF, MODE_TEST = 0, 1
+MODE_OFF, MODE_TEST, MODE_DRIVE = 0, 1, 2
 LEFT, RIGHT = 3, 4
 PARK = car.CarState.GearShifter.park
+DRIVE = car.CarState.GearShifter.drive
 TEST_MIN_MS, TEST_MAX_MS = 100, 3000
 PARAM_READ_NS = 100_000_000  # the test param is read at 10 Hz
 # ASCII digits only (str.isdigit() takes "²", which int() refuses), ASCII spaces or tabs between the words (\s would take
@@ -60,7 +61,7 @@ def read_mode(params) -> int:
     mode = int(params.get(PARAM_MODE, return_default=True) or 0)
   except (TypeError, ValueError):
     mode = MODE_OFF
-  return MODE_TEST if mode == MODE_TEST else MODE_OFF
+  return mode if mode in (MODE_TEST, MODE_DRIVE) else MODE_OFF
 
 
 def parse_test(raw) -> tuple[str, int] | None:
@@ -93,9 +94,45 @@ class BlinkerPiggyback:
       sc.safetyParam = (sc.safetyParam | SPAS_PIGGYBACK) if self.mode else (sc.safetyParam & ~SPAS_PIGGYBACK)
     self.test: TestRequest | None = None
     self.last_read_ns: int | None = None
-    self.last_raw = params.get(PARAM_TEST) if self.mode else None  # a value from before this start is not acted on
+    self.last_raw = params.get(PARAM_TEST) if self.mode == MODE_TEST else None  # a value from before this start is not acted on
+    self.drive = None
+    if self.mode == MODE_DRIVE:
+      from openpilot.oniq.blinker import drive  # here, not at the top: drive -> monitor -> this module
+      self.drive = drive
+    self.owner = self.drive.DriveOwner() if self.drive else None
+    self.wants_sm = None  # SubMaster(['oniqBlinker']), made at the first observe (tests pass their own)
+    self.blink = 0
     if self.mode:
       cloudlog.event("oniq_blinker_piggyback", mode=self.mode)
+
+  def observe(self, CS, can_list, sm, wants_sm=None, now: int | None = None) -> None:
+    """mode 2, every CAN batch before carState goes out: feed the owner and mask our lamp in CS (in place). Nothing
+    when the mode is 0 or 1. sm: card's SubMaster (carControl, pandaStates); can_list: card's can_capnp_to_list."""
+    if self.owner is None:
+      return
+    d = self.drive
+    now = d.now_ns() if now is None else now
+    if wants_sm is None:
+      if self.wants_sm is None:
+        from openpilot.cereal import messaging
+        self.wants_sm = messaging.SubMaster(['oniqBlinker'])
+      self.wants_sm.update(0)
+      wants_sm = self.wants_sm
+    for _, frames in can_list:
+      self.owner.can(now, [f for f in frames if f[0] in (d.LEVER_ADDR, d.LAMP_ADDR)])
+    wants: tuple[int, ...] = ()
+    if wants_sm.seen['oniqBlinker'] and now - wants_sm.logMonoTime['oniqBlinker'] <= d.WANT_FRESH_NS:
+      wants = tuple(w.side.raw + 1 for w in wants_sm['oniqBlinker'].wants)  # Side left 0 / right 1 -> triggers LEFT / RIGHT
+    panda = None
+    if sm.seen['pandaStates'] and len(sm['pandaStates']) and now - sm.logMonoTime['pandaStates'] <= d.PANDA_FRESH_NS:
+      panda = sm['pandaStates'][0]
+    cc = sm['carControl']
+    self.blink = self.owner.step(d.Inputs(now, (CS.leftBlinker, CS.rightBlinker), CS.canValid, CS.gearShifter == DRIVE,
+                                        cc.enabled, wants, panda, sm.logMonoTime['pandaStates']))
+    if self.owner.masks[0]:
+      CS.leftBlinker = False
+    if self.owner.masks[1]:
+      CS.rightBlinker = False
 
   def _read_test(self, CS, CC, now_ns: int):
     if self.last_read_ns is not None and now_ns - self.last_read_ns < PARAM_READ_NS:
@@ -138,7 +175,7 @@ class BlinkerPiggyback:
     """CarControl for the controller: unchanged when off, else with the blinker fields set to the request"""
     if not self.mode:
       return CC
-    blink = self.requested(CS, CC, now_ns)
+    blink = self.blink if self.mode == MODE_DRIVE else self.requested(CS, CC, now_ns)
     left, right = blink == LEFT, blink == RIGHT
     if (CC.leftBlinker, CC.rightBlinker) == (left, right):
       return CC

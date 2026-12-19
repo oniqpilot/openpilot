@@ -200,7 +200,42 @@ struct HioniqFrame @0xb86e6369214c01c8 {
   ts @2 :UInt64;  # monotonic ns when produced
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+# oniq: SPAS2 turn-lamp requests while driving (oniq/blinker). blinkerd publishes what each enabled trigger wants this
+# model frame; card's owner (oniq/blinker/drive.py) alone decides the lamp, with the driver's lever and the bus gates.
+# A feature that wants the lamp adds a source to blinkerd (oniq/blinker/triggers.py SOURCES) with its reason.
+struct OniqBlinker @0xf416ec09499d9d19 {
+  version @0 :UInt8;
+  ts @1 :UInt64;              # monotonic ns when produced
+  engaged @2 :Bool;           # carControl.enabled, the gate of every trigger
+  wants @3 :List(Want);       # the triggers asking for a lamp now, after each one's hold; empty: no lamp wanted
+  enabled @4 :List(Reason);   # the triggers switched on (Params)
+  # trigger inputs as read this frame, for replay and tuning (nan when not available)
+  avoidOffset @5 :Float32;    # m, planned path minus lane centre at 2 s, + right
+  turnLeftProb @6 :Float32;   # modelV2.meta.desirePrediction turnLeft, max of the first two horizons
+  turnRightProb @7 :Float32;
+  naviDistance @8 :Float32;   # m to oniqNavi.nextTurn (nan when none)
+  error @9 :Text;             # the exception of a failed frame, empty when none
+
+  enum Side {
+    left @0;
+    right @1;
+  }
+
+  # reason codes: the triggers in this tree and the reserved ones later features use (PM 2026-12-18)
+  enum Reason {
+    laneChange @0;            # openpilot's lane change in progress (modelV2.meta.laneChangeState)
+    turn @1;                  # the model predicts a turn (desirePrediction)
+    avoid @2;                 # the planned path swerves within the lane (e.g. around a parked car)
+    navi @3;                  # the factory navi's next turn is close (oniqNavi.nextTurn)
+    autoLaneChange @4;        # reserved: system-initiated lane change
+    overtake @5;              # reserved
+    atc @6;                   # reserved: navi-driven automatic turn control
+  }
+
+  struct Want {
+    side @0 :Side;
+    reason @1 :Reason;
+  }
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {
