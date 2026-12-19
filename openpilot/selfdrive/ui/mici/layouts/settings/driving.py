@@ -30,6 +30,9 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
+                                         description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
+                                                        "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -40,6 +43,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      lane_center_toggle,
       enable_openpilot,
     ])
 
@@ -48,6 +52,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("OniqLaneCenterBias", lane_center_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

@@ -93,3 +93,7 @@ openpilot/selfdrive/pandad/panda_comms.h   # P0 2026-12-18: bulk_write/spi_trans
 openpilot/selfdrive/pandad/spi.cc   # P0 2026-12-18: check a CAN write's nack_deadline before every transfer attempt (SpiError::EXPIRED); count endpoint-3 NACKs, expired writes and the longest refusal
 openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendcan_age (extras, every platform) and tests/test_pandad_can_tx (extras, Linux; links the panda library with spi.cc and can_tx.cc)
 openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_tx when built
+openpilot/selfdrive/controls/controlsd.py   # lane-centre bias: one hook (oniq/lanecenter/bias_hook.py) adds a bounded curvature (|1/m| <= 2.4e-4, before clip_curvature) to the model's; 0 unless OniqLaneCenterBias is set, the car is the Ioniq 9 and lateral control is active
+openpilot/common/params_keys.h   # lane-centre bias: OniqLaneCenterBias (BOOL, default 1; acts only on the Ioniq 9)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lane-centre bias: the OniqLaneCenterBias toggle (차선 가운데 보정) and its refresh entry
+openpilot/selfdrive/ui/translations/app_ko.po   # lane-centre bias: Korean for the 차선 가운데 보정 toggle and its description
