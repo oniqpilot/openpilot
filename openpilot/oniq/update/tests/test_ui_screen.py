@@ -390,6 +390,7 @@ def test_home_shortcuts(screen):
   from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
   from openpilot.system.ui.lib.application import MousePos
   ui = screen.ui_
+  ui.params.put_bool("HioniqFrame", True, block=True)  # the logo is a shortcut only with the bridge on
   page = ui.show(MiciHomeLayout())
   settings = SettingsLayout()
   hits, alerts = [], [0]
@@ -417,7 +418,11 @@ def test_home_shortcuts(screen):
 
 @pytest.mark.parametrize("bridge_on", [True, False])
 def test_home_logo_opens_the_qr_first(screen, monkeypatch, bridge_on):
-  """The device path: the main layout's home, the logo tap, then the Hioniq page with the QR in view."""
+  """The device path: the main layout's home and the logo tap.
+
+  Bridge on: the Hioniq page with the whole QR in view. Bridge off: the logo opens settings, as before the shortcut,
+  and the Hioniq page (from settings) shows the placeholder in the QR's place.
+  """
   from openpilot.selfdrive.ui.mici.layouts import home, main, onboarding
   from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
   from openpilot.selfdrive.ui.ui_state import device
@@ -444,6 +449,10 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, bridge_on):
   assert logo is not None
   ui.tap(SimpleNamespace(rect=logo))
   ui.frames(20)
+  if not bridge_on:
+    assert ui.app.get_active_widget() is layout._settings_layout
+    layout._settings_layout.show_hioniq()
+    ui.frames(20)
   page = ui.app.get_active_widget()
   assert isinstance(page, hioniq.HioniqLayoutMici)
 

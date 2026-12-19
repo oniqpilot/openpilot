@@ -196,7 +196,9 @@ class MiciHomeLayout(Widget):
 
   def _target_at(self, mouse_pos: MousePos):
     point = rl.Vector2(mouse_pos.x, mouse_pos.y)
-    if self._symbol_rect is not None and rl.check_collision_point_rec(point, self._symbol_rect):
+    # With the Hioniq bridge off the logo is decoration again, as before the shortcut: a tap on it opens settings.
+    if (self._symbol_rect is not None and rl.check_collision_point_rec(point, self._symbol_rect)
+        and ui_state.params.get_bool("HioniqFrame")):
       return self._on_hioniq
     if self._alert_count_callback and self._alert_count_callback() > 0 and rl.check_collision_point_rec(point, self._alerts_pill.rect):
       return self._on_alerts_click
