@@ -33,6 +33,21 @@ class FakeSM:
     cs.carState.gearShifter = gear
     cs.carState.vEgo = speed
     self.data["carState"] = cs.carState
+    cs.carState.vEgoRaw = speed
+    cs.carState.standstill = speed == 0.0
+    cs.carState.canValid = car_valid
+    for name in ("carControl", "selfdriveState", "carParams"):
+      msg = messaging.new_message(name, valid=True)
+      self.data[name] = getattr(msg, name)
+      self.logMonoTime[name] = time.monotonic_ns()
+      self.valid[name] = True
+      self.seen[name] = True
+    self.data["carParams"].brand = "hyundai"
+    self.data["carParams"].carFingerprint = "HYUNDAI_IONIQ_9"
+    if ignition is not None:
+      ps.pandaStates[0].harnessStatus = "normal"
+      ps.pandaStates[0].voltage = 13800
+
     if car_state:
       self.logMonoTime["carState"] = time.monotonic_ns() - int(car_age_s * 1e9)
 
