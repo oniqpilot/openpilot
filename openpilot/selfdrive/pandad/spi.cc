@@ -232,15 +232,14 @@ int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint1
   double first_nack = 0;
   bool expired = false;
   while (true) {
-    // nothing is sent past nack_deadline, first try or retry: what it carries is too old by then. Checked right
-    // before each transfer, so a wait (NACK backoff, another thread holding the SPI lock) can't carry a try past it
-    if (millis_since_boot() > nack_deadline) {
-      expired = true;
-      ret = SpiError::EXPIRED;
+    // nothing is sent past nack_deadline, first try or retry: what it carries is too old by then. spi_transfer checks
+    // it once it holds the SPI lock, so no wait (NACK backoff, another thread's transfer) can carry a try past it
+    ret = spi_transfer(endpoint, id, tx_data, tx_len, rx_data, max_rx_len, deadline, nack_deadline);
+    if (ret >= 0) {
       break;
     }
-    ret = spi_transfer(endpoint, id, tx_data, tx_len, rx_data, max_rx_len, deadline);
-    if (ret >= 0) {
+    if (ret == SpiError::EXPIRED) {
+      expired = true;
       break;
     }
 
@@ -319,17 +318,27 @@ int PandaSpiHandle::lltransfer(spi_ioc_transfer &t) {
   return ret;
 }
 
-// One request and its response. Resends until the panda got the request and we got its response,
-// or the deadline. Every transfer either sees all of what the panda queued from its first byte, or
-// nothing it can mistake for a response. Returns the response length, or a negative SpiError
-int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline) {
+// One request and its response, with the SPI bus to ourselves. A request past send_by is not sent: the lock can be
+// held by another thread's transfer for longer than a CAN write may wait, so it's checked once we have the lock
+int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
+                                 double deadline, double send_by) {
+  LockEx lock(spi_fd, hw_lock);
+  if (millis_since_boot() > send_by) {
+    return SpiError::EXPIRED;
+  }
+  return spi_exchange(endpoint, id, tx_data, tx_len, rx_data, max_rx_len, deadline, send_by);
+}
+
+// Resends the request until the panda got it and we got its response, or the deadline; never past send_by (a request
+// sent again then may be the panda's first copy of it). Every transfer either sees all of what the panda queued from
+// its first byte, or nothing it can mistake for a response. Returns the response length, or a negative SpiError
+int PandaSpiHandle::spi_exchange(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
+                                 double deadline, double send_by) {
   static const auto poll = [] {
     std::array<uint8_t, SPI_BUF_SIZE> p;
     p.fill(SPI_POLL);
     return p;
   }();
-
-  LockEx lock(spi_fd, hw_lock);
 
   // the response is always read in one transfer of rx_len
   const uint32_t rx_len = sizeof(spi_resp_header) + max_rx_len + SPI_CRC_SIZE;
@@ -404,6 +413,9 @@ int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data
     }
     if (millis_since_boot() > alive + SPI_SILENT_TIMEOUT) {
       return SpiError::SILENT;
+    }
+    if (millis_since_boot() > send_by) {
+      return SpiError::EXPIRED;
     }
   }
 }

@@ -86,9 +86,15 @@
 #   Round 5 (PM): a host frame safety_tx_hook accepted removes the queued forwarded frames of its address that the
 #   safety mode no longer forwards to that bus (first MDPS / cluster copy), so the receiver never gets an older counter
 #   after the copy; only forwarded frames, nothing the hook accepted (a5d59a1e).
+#   Round 6 (reviews panda r3 / openpilot r2): a host frame taken over 10 ms after it was queued (a bus stall's first
+#   ~10 ms of frames) is dropped and counted in age_drop only if safety_tx_hook accepting it changed no safety state;
+#   copies and steering commands still go however late. can_tx_stats_t keeps the first version's 40 bytes in place and
+#   appends wait_nack and age_drop (64 bytes; ship with pandad). Panda.can_send_many reads its input once and takes the
+#   buses in turn, so timeout=0 never starves a bus. pandad checks the CAN write's deadline once it holds the SPI lock
+#   (35ad50be).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	a5d59a1eede85eb0929625a2b63dcfa93b6d4b70	https://github.com/oniqpilot/panda.git
+panda	35ad50be979646c4c80864ff3e9b7c400fe3277b	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

@@ -18,7 +18,7 @@ struct SpiError {
     NACK = -2,
     ACK_TIMEOUT = -3,
     SILENT = -4,
-    EXPIRED = -5,  // not sent: past its nack_deadline
+    EXPIRED = -5,  // past its nack_deadline: not sent, or sent but its response lost before a resend
   };
 };
 
@@ -48,10 +48,12 @@ public:
   CanTxNackStats take_can_tx_nack_stats();
 
 protected:
-  // no device: a test transport overrides spi_transfer (tests/test_pandad_can_tx.cc)
+  // no device: a test transport overrides spi_exchange (tests/test_pandad_can_tx.cc)
   PandaSpiHandle() = default;
-  // one transfer; returns the response length or a SpiError. virtual for that test transport only
-  virtual int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline);
+  // one request and its response on the bus, called with the SPI lock held; returns the response length or a SpiError.
+  // virtual for that test transport only
+  virtual int spi_exchange(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
+                           double deadline, double send_by);
 
 private:
   int spi_fd = -1;
@@ -73,6 +75,8 @@ private:
 
   int spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, unsigned int timeout,
                          double nack_deadline=INFINITY);
+  int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
+                   double deadline, double send_by);
   int lltransfer(struct spi_ioc_transfer &t);
 
   spi_header header;

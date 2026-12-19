@@ -1,8 +1,11 @@
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "common/tests/native_test.h"
@@ -14,9 +17,9 @@
 #include "selfdrive/pandad/sendcan_age.h"
 
 // pandad's CAN TX path end to end, from the bytes the sendcan subscriber receives (can_tx::on_sendcan) through
-// Panda::can_send and the real SPI retry loop (spi.cc spi_transfer_retry), down to a test transport standing in for
-// spi_transfer: it records every transfer the loop starts and answers like the panda (NACK for a write with a frame
-// for a refused bus, the 0xc7 reply for the stats request). The "can tx:" line comes from can_tx::stats_line, which
+// Panda::can_send, the real SPI retry loop (spi.cc spi_transfer_retry) and the real SPI lock (spi_transfer), down to a
+// test transport standing in for spi_exchange: it records every transfer that reaches the bus and answers like the
+// panda (NACK for a write with a frame for a refused bus, the 0xc7 reply for the stats request). The "can tx:" line comes from can_tx::stats_line, which
 // pandad's log_can_tx_stats logs as is.
 
 struct Transfer {
@@ -32,9 +35,12 @@ public:
   std::vector<uint8_t> stats_reply;  // what 0xc7 answers
   std::vector<Transfer> transfers;
   size_t max_transfers = 20000;      // a loop that never gives up is cut here, so the checks report it
+  double slow_control_ms = 0;        // a control request holds the bus (and the SPI lock) this long
+  std::atomic<bool> in_slow_control{false};
 
 protected:
-  int spi_transfer(uint8_t endpoint, uint32_t, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double) override {
+  int spi_exchange(uint8_t endpoint, uint32_t, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double,
+                   double) override {
     Transfer t = {endpoint, {}, 0, millis_since_boot()};
     if (endpoint == 3) {
       for (uint16_t pos = 0; pos < tx_len;) {
@@ -47,6 +53,11 @@ protected:
       t.request = reinterpret_cast<ControlPacket_t *>(tx_data)->request;
     }
     transfers.push_back(t);
+    if ((endpoint == 0) && (slow_control_ms > 0)) {
+      in_slow_control = true;
+      std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>(slow_control_ms * 1000)));
+      in_slow_control = false;
+    }
     if (transfers.size() > max_transfers) {
       return 0;
     }
@@ -141,6 +152,31 @@ static void deadline_before_every_transfer() {
   CHECK((s2.expired == 1) && (s2.nacks == 0) && (s2.longest_ms == 0));
 }
 
+// review op-r2 B1: the deadline is checked once the write holds the SPI lock. Another thread's control request holds
+// the lock for 30 ms; a CAN write that may wait 5 ms gets the lock past its deadline and is never sent
+static void deadline_checked_after_the_spi_lock() {
+  TestPanda p;
+  p.spi->slow_control_ms = 30;
+  (void)p.spi->take_can_tx_nack_stats();
+  std::thread control([&] {
+    uint8_t buf[64];
+    (void)p.spi->control_read(0xc7, 0, 0, buf, sizeof(buf));
+  });
+  while (!p.spi->in_slow_control) {
+    std::this_thread::yield();
+  }
+  uint8_t frame[6 + 8] = {};  // one 8-byte frame for bus 0
+  frame[0] = (8 << 4) | (0 << 1);
+  const double deadline = millis_since_boot() + 5.0;
+  const int ret = p.spi->bulk_write(3, frame, sizeof(frame), 0, deadline);
+  const double returned = millis_since_boot();
+  control.join();
+  CHECK(ret == SpiError::EXPIRED);
+  CHECK(returned > deadline);  // it did wait for the lock
+  CHECK(p.can_writes().empty());
+  CHECK(p.spi->take_can_tx_nack_stats().expired == 1);
+}
+
 // one write per bus, bus 0 first: a refused bus is given up within 5 ms and doesn't hold up the other
 static void a_refused_bus_holds_up_only_itself() {
   for (uint8_t stuck : {2, 0}) {
@@ -209,7 +245,7 @@ static void stats_line_reports_host_and_panda() {
   line = can_tx::stats_line(&p);
   REQUIRE(line.has_value());
   CHECK(line->warning);
-  CHECK(has(line->text, "depth [0,0,229] maxDepth [0,0,229] fwdDrop [0,0,5] hostDrop [0,1,0] waitNack [2,0,0] pandaNack 3 |"));
+  CHECK(has(line->text, "depth [0,0,229] maxDepth [0,0,229] fwdDrop [0,0,5] hostDrop [0,1,0] waitNack [2,0,0] ageDrop [0,0,0] pandaNack 3 |"));
   CHECK(has(line->text, "stale 1 msgs 4 frames oldest 41 ms"));
 
   // a write given up: expired, with the NACKs behind it
@@ -221,7 +257,7 @@ static void stats_line_reports_host_and_panda() {
   line = can_tx::stats_line(&p);
   REQUIRE(line.has_value());
   CHECK(line->warning);
-  CHECK(has(line->text, "fwdDrop [0,0,0] hostDrop [0,0,0] waitNack [0,0,0] pandaNack 0 |"));
+  CHECK(has(line->text, "fwdDrop [0,0,0] hostDrop [0,0,0] waitNack [0,0,0] ageDrop [0,0,0] pandaNack 0 |"));
   CHECK(has(line->text, "expired 1 stale 0 msgs"));
   CHECK(!has(line->text, "| nack 0 "));
 
@@ -233,7 +269,15 @@ static void stats_line_reports_host_and_panda() {
   line = can_tx::stats_line(&p);
   REQUIRE(line.has_value());
   CHECK(line->warning);
-  CHECK(has(line->text, "waitNack [0,0,4] pandaNack 0 |"));
+  CHECK(has(line->text, "waitNack [0,0,4] ageDrop [0,0,0] pandaNack 0 |"));
+
+  // only the panda dropped host frames taken late (round 6): still a warning
+  s.age_drop[0] = 3;
+  p.spi->stats_reply = reply(s);
+  line = can_tx::stats_line(&p);
+  REQUIRE(line.has_value());
+  CHECK(line->warning);
+  CHECK(has(line->text, "waitNack [0,0,0] ageDrop [3,0,0] pandaNack 0 |"));
 
   // nothing happened: quiet, logged only every 10th interval
   int logged = 0;
@@ -248,6 +292,7 @@ static void stats_line_reports_host_and_panda() {
 int main() {
   return run_native_test([] {
     deadline_before_every_transfer();
+    deadline_checked_after_the_spi_lock();
     a_refused_bus_holds_up_only_itself();
     stale_message_never_written();
     stats_line_reports_host_and_panda();

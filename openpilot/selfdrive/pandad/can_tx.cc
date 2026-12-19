@@ -59,22 +59,24 @@ std::optional<Line> stats_line(Panda *panda) {
       last = s;
       have_last = true;
     }
-    uint32_t fwd[PANDA_CAN_CNT], host[PANDA_CAN_CNT], held[PANDA_CAN_CNT];
+    uint32_t fwd[PANDA_CAN_CNT], host[PANDA_CAN_CNT], held[PANDA_CAN_CNT], late[PANDA_CAN_CNT];
     uint16_t max_depth = 0;
     for (uint32_t i = 0; i < PANDA_CAN_CNT; i++) {
       fwd[i] = s.fwd_drop[i] - last.fwd_drop[i];
       host[i] = s.host_drop[i] - last.host_drop[i];
       held[i] = s.wait_nack[i] - last.wait_nack[i];
+      late[i] = s.age_drop[i] - last.age_drop[i];
       max_depth = std::max(max_depth, s.max_depth[i]);
-      anomaly = anomaly || (fwd[i] > 0) || (host[i] > 0) || (held[i] > 0);
+      anomaly = anomaly || (fwd[i] > 0) || (host[i] > 0) || (held[i] > 0) || (late[i] > 0);
     }
     const uint32_t panda_nacks = s.spi_nack - last.spi_nack;
     anomaly = anomaly || (panda_nacks > 0) || (max_depth >= 64);
     last = s;
     snprintf(panda_part, sizeof(panda_part),
-             "depth [%u,%u,%u] maxDepth [%u,%u,%u] fwdDrop [%u,%u,%u] hostDrop [%u,%u,%u] waitNack [%u,%u,%u] pandaNack %u",
+             "depth [%u,%u,%u] maxDepth [%u,%u,%u] fwdDrop [%u,%u,%u] hostDrop [%u,%u,%u] waitNack [%u,%u,%u] ageDrop [%u,%u,%u] "
+             "pandaNack %u",
              s.depth[0], s.depth[1], s.depth[2], s.max_depth[0], s.max_depth[1], s.max_depth[2],
-             fwd[0], fwd[1], fwd[2], host[0], host[1], host[2], held[0], held[1], held[2], panda_nacks);
+             fwd[0], fwd[1], fwd[2], host[0], host[1], host[2], held[0], held[1], held[2], late[0], late[1], late[2], panda_nacks);
   } else {
     anomaly = true;
     snprintf(panda_part, sizeof(panda_part), "panda n/a");
