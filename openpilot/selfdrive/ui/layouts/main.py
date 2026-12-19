@@ -8,6 +8,7 @@ from openpilot.selfdrive.ui.layouts.home import HomeLayout
 from openpilot.selfdrive.ui.layouts.settings.settings import SettingsLayout, PanelType
 from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.selfdrive.hioniq.bookmark import BookmarkTick
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
 
@@ -23,6 +24,7 @@ class MainLayout(Widget):
     super().__init__()
 
     self._pm = messaging.PubMaster(['bookmarkButton', 'userBookmark'])
+    gui_app.add_nav_stack_tick(BookmarkTick(self._on_bookmark_clicked, lambda: ui_state.started))  # oniq: Hioniq car screen bookmark
 
     self._sidebar = Sidebar()
     self._current_mode = MainState.HOME

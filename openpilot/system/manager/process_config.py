@@ -81,7 +81,8 @@ def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("HioniqBody")
 
 def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, read-only, LAN on wlan0 with a token.
+  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, LAN on wlan0 with a token. It reads the bus
+  # and takes one request from the app, the bookmark button, which it hands to the UI (selfdrive/hioniq/bookmark.py).
   # Its own gate (bridged.may_run: tripped latch, launch budget) is imported only once it is on. Never raises.
   if not (started and params.get_bool("HioniqFrame")):
     return False

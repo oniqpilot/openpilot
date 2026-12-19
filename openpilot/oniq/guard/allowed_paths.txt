@@ -97,3 +97,6 @@ openpilot/common/params_keys.h   # smooth stop: SmoothStop (12.13 name, BOOL, de
 openpilot/selfdrive/car/card.py   # smooth stop: one line at start sets the car controller's SmoothStop switch from the param (off sends exactly what stock sends)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # smooth stop: the 「부드러운 정지」 toggle (SmoothStop), shown with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # smooth stop: the toggle's Korean label and description
+openpilot/selfdrive/ui/mici/layouts/main.py   # hioniq bookmark button: one nav stack tick (selfdrive/hioniq/bookmark.py BookmarkTick) calls the swipe's own _on_bookmark_clicked for a bridge request; the UI stays the only userBookmark publisher (msgq has one per service)
+openpilot/selfdrive/ui/layouts/main.py   # hioniq bookmark button: the same tick for the comma 3X layout, calling its flag handler _on_bookmark_clicked
+openpilot/common/params_keys.h   # hioniq bookmark button: HioniqBookmarkRequest (JSON list of the bridge's accepted requests as monotonic ms; cleared on manager start and onroad)
