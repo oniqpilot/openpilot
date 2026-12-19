@@ -79,10 +79,13 @@
 #   (2): no frame is dropped after safety_tx_hook accepted it (an accepted Hyundai 0xEA / 0x161 copy blocks the OEM
 #   frame), so the dequeue drop is gone; instead an SPI write is refused before the hook while a queue it has frames for
 #   has a head frame that waited over 10 ms, counted in wait_nack (replaces age_drop) (f25df854); fdcan test of an
-#   accepted MDPS copy held 200 ms on bus 2 (d77d36ab).
+#   accepted MDPS copy held 200 ms on bus 2 (d77d36ab). PM call (4): each bus has a host lane (186 frames) and a
+#   forwarding lane (229), the host lane sent first, so an MDPS copy waits for one frame slot at most instead of the
+#   forwarded backlog (seg 30 model: longest 0xEA gap 1.5 s -> 10 ms); the head-wait refusal looks at the host lane only;
+#   forwarded frames wait at most one more slot per host frame (seg 30 model: 80 -> 84 ms) (4ce09790).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	d77d36ab8a6e820bd3dd6ffd2204fe8bea8e3a3a	https://github.com/oniqpilot/panda.git
+panda	4ce0979007761ebaf0e53e043426ce809772b910	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git
