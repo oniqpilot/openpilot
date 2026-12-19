@@ -12,6 +12,8 @@ import math
 
 import numpy as np
 
+from openpilot.oniq.long.stop_params import stop_feature_enabled
+
 PARAM = "SmoothModelStop"
 
 V_STOP = 0.3  # m/s; the plan's stop: where its speed first falls below this
@@ -117,14 +119,7 @@ class SmoothModelStop:
   def create(cls, CP, params=None) -> 'SmoothModelStop | None':
     if not CP.openpilotLongitudinalControl:
       return None
-    if params is None:
-      from openpilot.common.params import Params
-      params = Params()
-    try:
-      on = params.get_bool(PARAM)
-    except Exception:  # an unreadable param is off, never a crash in plannerd
-      on = False
-    return cls() if on else None
+    return cls() if stop_feature_enabled(PARAM, params) else None
 
   def _stand_down(self, reason: str):
     """One-way back to stock until the model no longer plans this stop."""

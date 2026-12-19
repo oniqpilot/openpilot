@@ -29,6 +29,8 @@ import math
 
 import numpy as np
 
+from openpilot.oniq.long.stop_params import stop_feature_enabled
+
 PARAM = "EarlyLeadDecel"
 
 STOP_DISTANCE = 6.0  # m, long_mpc.STOP_DISTANCE (the MPC's gap to a stopped lead)
@@ -71,14 +73,7 @@ class EarlyLeadDecel:
   def create(cls, CP, params=None) -> 'EarlyLeadDecel | None':
     if not CP.openpilotLongitudinalControl:
       return None
-    if params is None:
-      from openpilot.common.params import Params
-      params = Params()
-    try:
-      on = params.get_bool(PARAM)
-    except Exception:  # an unreadable param is off, never a crash in plannerd
-      on = False
-    return cls(True) if on else None
+    return cls() if stop_feature_enabled(PARAM, params) else None
 
   def _radar_lead(self, lead, dt: float):
     ok = bool(lead.present) and bool(lead.radar) and all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vRel))

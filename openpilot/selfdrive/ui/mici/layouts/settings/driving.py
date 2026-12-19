@@ -58,6 +58,7 @@ class DrivingLayoutMici(NavScroller):
       hud_extras_toggle,
       smooth_stop_toggle,
       early_decel_toggle,
+      model_stop_toggle,
       enable_openpilot,
     ])
 
