@@ -1712,6 +1712,14 @@ msgstr "주행 성향"
 msgid "driving screen extras"
 msgstr "주행 화면 추가 표시"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "smooth stop"
+msgstr "부드러운 정지"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nApplies from the next drive. Not an emergency braking function."
+msgstr "openpilot 이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n다음 주행부터 적용됩니다. 비상 제동 기능이 아닙니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

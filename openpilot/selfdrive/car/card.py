@@ -142,6 +142,9 @@ class Car:
 
     # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
     self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
+    # oniq: smooth stop (opendbc hyundai smooth_stop.py), read once per drive; off sends exactly what stock sends
+    if controller_available and hasattr(self.CI.CC, "smooth_stop"):
+      self.CI.CC.smooth_stop.enabled = self.params.get_bool("SmoothStop")
 
     # Write previous route's CarParams
     prev_cp = self.params.get("CarParamsPersistent")
