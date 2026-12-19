@@ -35,6 +35,7 @@ from opendbc.car.structs import CarParams, car
 from openpilot.common.swaglog import cloudlog
 
 PARAM_MODE = "OniqBlinkerPiggyback"
+LANE_CHANGE_REASON = "laneChange"  # custom.OniqBlinker.Reason, compared by name (capnp enum)
 PARAM_LANE_CHANGE_LAMP = "OniqLaneChangeLamp"  # on: drive mode with the laneChange source (user 2026-12-19, default on)
 PARAM_TEST = "OniqBlinkerTest"
 SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
@@ -133,14 +134,17 @@ class BlinkerPiggyback:
     for _, frames in can_list:
       self.owner.can(now, [f for f in frames if f[0] in (d.LEVER_ADDR, d.LAMP_ADDR)])
     wants: tuple[int, ...] = ()
+    lane_change_only = False
     if wants_sm.seen['oniqBlinker'] and now - wants_sm.logMonoTime['oniqBlinker'] <= d.WANT_FRESH_NS:
-      wants = tuple(w.side.raw + 1 for w in wants_sm['oniqBlinker'].wants)  # Side left 0 / right 1 -> triggers LEFT / RIGHT
+      held = wants_sm['oniqBlinker'].wants
+      wants = tuple(w.side.raw + 1 for w in held)  # Side left 0 / right 1 -> triggers LEFT / RIGHT
+      lane_change_only = len(held) > 0 and all(w.reason == LANE_CHANGE_REASON for w in held)
     panda = None
     if sm.seen['pandaStates'] and len(sm['pandaStates']) and now - sm.logMonoTime['pandaStates'] <= d.PANDA_FRESH_NS:
       panda = sm['pandaStates'][0]
     cc = sm['carControl']
     self.blink = self.owner.step(d.Inputs(now, (CS.leftBlinker, CS.rightBlinker), CS.canValid, CS.gearShifter == DRIVE,
-                                        cc.enabled, wants, panda, sm.logMonoTime['pandaStates']))
+                                        cc.enabled, wants, panda, sm.logMonoTime['pandaStates'], lane_change_only))
     if self.owner.masks[0]:
       CS.leftBlinker = False
     if self.owner.masks[1]:

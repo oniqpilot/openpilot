@@ -26,7 +26,9 @@ Every transition is a cloudlog event `oniq_blinker_drive` (no onroad alert).
 Handover (user 2026-12-19, keep the lamp on until the lane change completes): a start is also allowed while the driver's
 own lamp is on, on the wanted side only, once the driver's lever (last used on that side) has been quiet for
 DRIVER_QUIET_NS. That is the one-touch flashing on (~4.08 s after a single lever frame): our request continues it, so a
-lane change still under way when the flashes run out keeps its lamp. Until the one-touch would have ended
+lane change still under way when the flashes run out keeps its lamp. Only for the laneChange trigger's wants
+(Inputs.lane_change_only): a turn or navi want over a driver's one-touch still waits for the lamp to go off, so a
+driver's request waiting in preLaneChange is never masked. Until the one-touch would have ended
 (ONE_TOUCH_NS after the lever frame) the lamp proves nothing, so "lamp seen" and the NO_LAMP give-up count from then.
 """
 from dataclasses import dataclass
@@ -98,6 +100,7 @@ class Inputs:
   wants: tuple[int, ...]     # sides (triggers.LEFT / RIGHT) wanted, fresh only
   panda: object | None       # pandaStates[0], fresh only
   panda_ns: int = 0          # its logMonoTime
+  lane_change_only: bool = False  # every want is the laneChange trigger's: only then may a start take over a lamp
 
 
 class DriveOwner:
@@ -167,7 +170,8 @@ class DriveOwner:
   def _handover(self, i: Inputs, side: int) -> bool:
     """only the wanted side's lamp is on and the driver's last lever use was that side (quiet checked by the caller)"""
     ours = 0 if side == LEFT else 1
-    return i.lamps[ours] and not i.lamps[1 - ours] and self.driver_ns is not None and self.driver_side == side
+    return i.lane_change_only and i.lamps[ours] and not i.lamps[1 - ours] and self.driver_ns is not None and \
+      self.driver_side == side
 
   def _start_refusal(self, i: Inputs, side: int) -> str | None:
     if not (i.engaged and i.drive and i.can_valid):

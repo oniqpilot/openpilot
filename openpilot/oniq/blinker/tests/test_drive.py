@@ -53,6 +53,7 @@ class Sim:
     self.tx, self.rx = [100, 0, 100], [100, 100, 100]
     self.kw = {"can_valid": True, "drive": True, "engaged": True}
     self.wants: tuple[int, ...] = ()
+    self.lane_change_only = False
     self.n = 0
 
   def step(self, wants=None, **kw) -> int:
@@ -73,7 +74,7 @@ class Sim:
     args = {**self.kw, **{k: v for k, v in kw.items() if k in self.kw}}
     w = self.wants if wants is None else wants
     return self.o.step(Inputs(self.t, tuple(self.lamps), args["can_valid"], args["drive"], args["engaged"], w, self.panda,
-                              getattr(self, "panda_ns", self.t)))
+                              getattr(self, "panda_ns", self.t), self.lane_change_only))
 
   def run(self, n, **kw) -> list[int]:
     return [self.step(**kw) for _ in range(n)]
@@ -167,7 +168,14 @@ class TestHandover(unittest.TestCase):
     s.lamps = [side == "left", side == "right"]
     s.step()  # the single tap frame; its flashes (the lamp, as carstate reads it) run on for ~4.6 s
     s.lever = lever_frame()
+    s.lane_change_only = True
     return s
+
+  def test_only_for_the_lane_change_trigger(self):
+    s = self.one_touch()
+    s.lane_change_only = False  # a turn or navi want: the driver's lamp, maybe waiting in preLaneChange, is left alone
+    self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
+    self.assertEqual((False, False), s.o.masks)
 
   def test_takes_over_the_driver_lamp_after_the_quiet_time(self):
     s = self.one_touch()
@@ -405,6 +413,23 @@ class TestObserve(unittest.TestCase):
     sm = self.SM(panda(), t=t)
     sm["oniqBlinker"] = msg.oniqBlinker.as_reader()
     return sm
+
+  def test_lane_change_only_flag_comes_from_the_reasons(self):
+    from openpilot.cereal import custom
+    seen = []
+    for reasons, expect in (([custom.OniqBlinker.Reason.laneChange], True), ([custom.OniqBlinker.Reason.navi], False),
+                            ([custom.OniqBlinker.Reason.laneChange, custom.OniqBlinker.Reason.turn], False), ([], False)):
+      bp = BlinkerPiggyback(ioniq9_params(), FakeParams(**{PARAM_MODE: 2}))
+      bp.owner.step = lambda i: seen.append(i.lane_change_only) or 0
+      t = 1_000 * MS
+      sm = self.wants_sm([0] * len(reasons), t)
+      msg = log.Event.new_message()
+      w = msg.init("oniqBlinker").init("wants", len(reasons))
+      for x, r in zip(w, reasons, strict=True):
+        x.side, x.reason = 0, r
+      sm["oniqBlinker"] = msg.oniqBlinker.as_reader()
+      bp.observe(self.cs(), can_list([]), self.SM(panda(), t=t), wants_sm=sm, now=t)
+      self.assertEqual(expect, seen[-1], reasons)
 
   def cs(self, left=False, right=False):
     from opendbc.car.structs import CarState

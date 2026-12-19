@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from openpilot.oniq.blinker.drive import LAMP_ADDR, LEVER_ADDR, SPAS_PIGGYBACK, DriveOwner, Inputs
-from openpilot.oniq.blinker.triggers import LEFT, RIGHT, SOURCES, Frame, Triggers
+from openpilot.oniq.blinker.triggers import LEFT, RIGHT, SOURCES, Frame, Reason, Triggers
 
 LAMP_ON_NS = 180_000_000
 LAMP_OFF_NS = 860_000_000
@@ -51,6 +51,7 @@ class Run:
   open: dict = field(default_factory=dict)      # reason -> (side, start, v, engaged)
   episodes: list = field(default_factory=list)
   wants: tuple = ()
+  lane_change_only: bool = False
   ours_on: int | None = None   # simulated lamp of ours
   ours_off: int | None = None
   ours_side: int = 0
@@ -135,6 +136,7 @@ def replay_route(segments, runs: list[Run]) -> dict:
         f = Frame(m.modelV2, cs.vEgo, engaged, navi)
         wants = r.triggers.step(f)
         r.wants = tuple(side for side, _ in wants)
+        r.lane_change_only = bool(wants) and all(reason == Reason.laneChange for _, reason in wants)
         track_episodes(r, wants, t, cs.vEgo, engaged)
   end_t = (last_cs_t or 0) * 1e-9
   for side, start in lamp_open.items():
@@ -171,7 +173,7 @@ def owner_step(r: Run, t, cs, cc, panda, panda_ns) -> None:
     engaged = str(cs.gearShifter) == "drive" and cs.vEgo > MOVING_MS
   prev = r.owner.state
   blink = r.owner.step(Inputs(t, tuple(lamps), cs.canValid, str(cs.gearShifter) == "drive", engaged, r.wants,
-                              fresh_panda, panda_ns))
+                              fresh_panda, panda_ns, r.lane_change_only))
   r.outputs[blink] += 1
   r.masked_frames += any(r.owner.masks)
   if blink and prev != "on":
