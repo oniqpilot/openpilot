@@ -43,6 +43,12 @@ class LaneCenterBiasHook:
     self._frame = 0
     self._stale = 0
 
+  def suspend(self) -> None:
+    """Something else plans the curvature (controlsd's lateralManeuverPlan branch): apply nothing, and on return
+    wait for fresh lines as after a disengagement."""
+    self.bias.pause()
+    self._stale = STALE_FRAMES + 1
+
   def update(self, sm, cs, lat_active: bool) -> float:
     if not self.car_ok:
       return 0.0
@@ -54,6 +60,7 @@ class LaneCenterBiasHook:
       return 0.0
     if not lat_active:
       self.bias.pause()
+      self._stale = STALE_FRAMES + 1
       return 0.0
     if sm.updated['modelV2'] and sm.valid['modelV2']:
       self._stale = 0

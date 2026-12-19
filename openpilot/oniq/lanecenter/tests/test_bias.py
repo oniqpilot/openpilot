@@ -209,6 +209,20 @@ class TestGates(unittest.TestCase):
     assert k > 0 and abs(k - 1e-3) < 1e-4
     assert math.isnan(B.lane_curvature([0.0], [0.0], [0.0]))
 
+  def test_each_curvature_fades_on_its_own(self):
+    # rightward bias; the model steers left hard (outside, below OUTSIDE_FADE) while the lane bends right ahead
+    lc = learned()
+    for _ in range(40):
+      lc.update(inp(-0.12, model_curvature=-1.8e-3, lane_curvature=+1.5e-3))
+    assert lc.output == 0.0
+
+  def test_jumped_frames_still_take_room_away(self):
+    lc = learned()
+    assert lc.output > 0.0
+    for n in range(40):  # a lane split: confident lines alternate, the right one 1.0 m away every other frame
+      lc.update(inp(+0.40) if n % 2 == 0 else inp(-0.12))
+    assert lc.output == 0.0
+
   def test_long_lapse_leaks_to_zero(self):
     lc = learned()
     for _ in range(int(80 / B.DT)):
@@ -284,6 +298,29 @@ class TestHook(unittest.TestCase):
     for _ in range(30):
       out = hook.update(sm, cs, True)
     assert out == 0.0
+
+  def test_maneuver_plan_suspends_until_fresh_lines(self):
+    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"), FakeParams(True))
+    msg = {'modelV2': model_msg()}
+    cs = SimpleNamespace(vEgo=15.0, steeringPressed=False, leftBlinker=False, rightBlinker=False)
+
+    class SM:
+      updated = {'modelV2': True}
+      valid = {'modelV2': True}
+
+      def __getitem__(self, k):
+        return msg[k]
+    sm = SM()
+    for _ in range(400):
+      hook.update(sm, cs, True)
+    assert hook.bias.output > 0.0 and hook.bias.bias > 0.0
+    hook.suspend()
+    sm.updated = {'modelV2': False}
+    assert hook.update(sm, cs, True) == 0.0  # back on the model branch, no fresh frame yet
+    msg['modelV2'] = model_msg(-0.12)
+    msg['modelV2'].laneLineProbs = [0.5, 0.2, 0.2, 0.5]  # a fresh frame without usable lines
+    sm.updated = {'modelV2': True}
+    assert hook.update(sm, cs, True) == 0.0
 
   def test_other_car_setting_off_or_inactive_is_zero(self):
     assert self.run_hook("HYUNDAI_IONIQ_5", True) == 0.0

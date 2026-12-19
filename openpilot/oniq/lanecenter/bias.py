@@ -126,8 +126,9 @@ class LaneCenterBias:
     jumped = math.isfinite(self._last_offset) and abs(offset - self._last_offset) > JUMP_MAX
     self._last_offset = offset if math.isfinite(offset) else math.nan
     self.offset = offset
-    lines_ok = (math.isfinite(offset) and math.isfinite(width) and min(i.left_prob, i.right_prob) >= PROB_MIN and
-                WIDTH[0] < width < WIDTH[1] and not jumped)
+    lines_seen = (math.isfinite(offset) and math.isfinite(width) and min(i.left_prob, i.right_prob) >= PROB_MIN and
+                  WIDTH[0] < width < WIDTH[1])
+    lines_ok = lines_seen and not jumped  # a jump is not learned from, but its lines still count for room below
     error = TARGET - offset if lines_ok else 0.0
 
     if lines_ok:
@@ -139,6 +140,8 @@ class LaneCenterBias:
       self._since_lines += DT
       if self._since_lines > HOLD_S:
         self._room = 0.0
+      elif lines_seen and self.bias != 0.0:  # a jumped frame's confident lines can only take room away
+        self._room = min(self._room, self.room(i, math.copysign(1.0, self.bias)))
       elif self.bias != 0.0:  # a valid road edge still counts while the lines lapse
         edge = i.right_edge_y if self.bias > 0 else -i.left_edge_y
         if math.isfinite(edge):
@@ -172,9 +175,12 @@ class LaneCenterBias:
         self.bias *= math.exp(-DT / LEAK_TAU)
 
     # The output fades; the learned bias is kept through a bend, a lane change or a press and used again after it.
+    # Each curvature fades on its own: a bend ahead to one side is not hidden by a sharper steer to the other.
     side = math.copysign(1.0, self.bias)
-    inside = side * bend > 0.0  # curvature + right: pushing right in a right bend pushes to the inside
-    gain = 1.0 - _ramp(abs(bend), *(INSIDE_FADE if inside else OUTSIDE_FADE))
+    gain = 1.0
+    for k in (i.model_curvature, lane_k):
+      inside = side * k > 0.0  # curvature + right: pushing right in a right bend pushes to the inside
+      gain = min(gain, 1.0 - _ramp(abs(k), *(INSIDE_FADE if inside else OUTSIDE_FADE)))
     gain *= _ramp(i.v_ego, *APPLY_V) * self._room
     if i.steering_pressed or i.blinker or i.lane_change:
       gain = 0.0
