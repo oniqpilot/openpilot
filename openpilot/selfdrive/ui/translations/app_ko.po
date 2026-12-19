@@ -1712,6 +1712,30 @@ msgstr "주행 성향"
 msgid "driving screen extras"
 msgstr "주행 화면 추가 표시"
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "lane change by turn signal"
+msgstr "깜박이만으로 차선 변경"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Turn on the signal and openpilot changes lanes once that side is clear, with no steering nudge.\n"
+"Above 40 km/h. Steer the other way to cancel."
+msgstr ""
+"깜박이를 켜면 그쪽이 비었을 때 핸들을 밀지 않아도 openpilot이 차선을 바꿉니다.\n"
+"시속 40km 이상. 반대로 핸들을 돌리면 취소됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "keep turn signal on"
+msgstr "차선 변경 중 깜박이 유지"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Keeps the turn signal flashing until openpilot's lane change is done.\n"
+"Your own lever always wins. Applies from the next drive."
+msgstr ""
+"openpilot이 차선을 다 바꿀 때까지 깜박이를 켜 둡니다.\n"
+"직접 레버를 조작하면 늘 그쪽이 우선입니다. 다음 주행부터 적용됩니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

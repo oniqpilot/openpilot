@@ -69,11 +69,14 @@ def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("OniqNavi")
 
 def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only with OniqBlinkerPiggyback 2 (default 0); it only
-  # publishes requests, card's owner decides the lamp
+  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (OniqLaneChangeLamp, default on, or
+  # OniqBlinkerPiggyback 2); it only publishes requests, card's owner decides the lamp. Never raises.
+  if not started:
+    return False
   try:
-    return started and int(params.get("OniqBlinkerPiggyback", return_default=True) or 0) == 2
-  except (TypeError, ValueError):
+    from openpilot.oniq.blinker.piggyback import MODE_DRIVE, read_mode
+    return read_mode(params) == MODE_DRIVE
+  except Exception:
     return False
 
 HIONIQ_BODY_CARS = ("HYUNDAI_IONIQ_9",)  # oniq: the cars oniq/body decodes (opendbc ioniq9_body.IONIQ9_BODY_CARS)

@@ -156,6 +156,70 @@ class TestStart(unittest.TestCase):
     self.assertEqual(0, s.o.step(Inputs(s.t + STEP, (False, False), True, True, True, (WANT_LEFT,), None, 0)))
 
 
+class TestHandover(unittest.TestCase):
+  """user 2026-12-19: a lane change still under way when the driver's one-touch runs out keeps its lamp"""
+
+  def one_touch(self, side="left"):
+    s = Sim().warm()
+    while s.n % 20 != 19:
+      s.step()
+    s.lever = lever_frame(tap_left=side == "left", tap_right=side == "right")
+    s.lamps = [side == "left", side == "right"]
+    s.step()  # the single tap frame; its flashes (the lamp, as carstate reads it) run on for ~4.6 s
+    s.lever = lever_frame()
+    return s
+
+  def test_takes_over_the_driver_lamp_after_the_quiet_time(self):
+    s = self.one_touch()
+    outs = s.run(150, wants=(WANT_LEFT,))  # the lane change starts at once; the lever is 1.5 s quiet
+    self.assertEqual([0] * 150, outs)
+    outs = s.run(60, wants=(WANT_LEFT,))
+    self.assertIn(LEFT, outs)
+    self.assertEqual(LEFT, outs[-1])
+    self.assertEqual((True, False), s.o.masks)  # DesireHelper no longer reads the lamp as the driver's
+    self.assertEqual("start", [e for e in s.o.events if e["action"] == "start"][-1]["action"])
+    self.assertTrue([e for e in s.o.events if e["action"] == "start"][-1]["handover"])
+    # the one-touch would have ended at ~4.6 s; ours keeps the lamp on: no give-up
+    self.assertEqual([LEFT] * 400, s.run(400, wants=(WANT_LEFT,)))
+    self.assertTrue(s.o.lamp_seen)
+    # the lane change ends: our request stops, the lamp goes off, the owner is idle again
+    self.assertEqual(0, s.step(wants=()))
+    self.assertEqual(TAIL, s.o.state)
+    s.lamps = [False, False]
+    s.step(wants=())
+    self.assertEqual((IDLE, (False, False)), (s.o.state, s.o.masks))
+
+  def test_no_lamp_after_the_one_touch_gives_up(self):
+    s = self.one_touch()
+    s.run(210, wants=(WANT_LEFT,))
+    self.assertEqual(LEFT, s.step(wants=(WANT_LEFT,)))
+    self.assertFalse(s.o.lamp_seen)  # the driver's flashes do not count as ours
+    s.run(234, wants=(WANT_LEFT,))  # to ~4.46 s after the tap: still the driver's one-touch
+    self.assertEqual(LEFT, s.step(wants=(WANT_LEFT,)))
+    s.lamps = [False, False]  # our requests never lit it
+    outs = s.run(int((drive.ONE_TOUCH_NS + drive.NO_LAMP_NS) / STEP) - 446 - 2, wants=(WANT_LEFT,))
+    self.assertEqual(LEFT, outs[-1])  # the give-up counts from the end of the one-touch
+    outs = s.run(5, wants=(WANT_LEFT,))
+    self.assertEqual(0, outs[-1])
+    self.assertEqual("no lamp", [e for e in s.o.events if e["action"] == "end"][-1]["why"])
+
+  def test_not_over_the_other_side(self):
+    s = self.one_touch("right")
+    self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
+
+  def test_not_over_the_hazard(self):
+    s = Sim().warm()
+    s.hazard, s.lamps = True, [True, True]
+    s.run(20)
+    s.hazard = False
+    self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
+
+  def test_not_over_a_lamp_the_lever_did_not_ask_for(self):
+    s = Sim().warm()  # no lever activity at all, yet a lamp is on
+    s.lamps = [True, False]
+    self.assertEqual([0] * 300, s.run(300, wants=(WANT_LEFT,)))
+
+
 class TestEnd(unittest.TestCase):
   def lit(self, side=WANT_LEFT):
     s = Sim().warm()

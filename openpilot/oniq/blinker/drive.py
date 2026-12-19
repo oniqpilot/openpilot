@@ -22,6 +22,12 @@ States: IDLE -> ON(side) -> TAIL(side) -> IDLE, or LATCHED (until card restarts,
           our lamp still on TAIL_NS after the end. The 12-17/12-18 drives (1.4 h): every counter flat after the boot
           burst on bus 1, so a rise during our lamp is ours.
 Every transition is a cloudlog event `oniq_blinker_drive` (no onroad alert).
+
+Handover (user 2026-12-19, keep the lamp on until the lane change completes): a start is also allowed while the driver's
+own lamp is on, on the wanted side only, once the driver's lever (last used on that side) has been quiet for
+DRIVER_QUIET_NS. That is the one-touch flashing on (~4.08 s after a single lever frame): our request continues it, so a
+lane change still under way when the flashes run out keeps its lamp. Until the one-touch would have ended
+(ONE_TOUCH_NS after the lever frame) the lamp proves nothing, so "lamp seen" and the NO_LAMP give-up count from then.
 """
 from dataclasses import dataclass
 
@@ -43,6 +49,7 @@ GIVE_UP_OFF_NS = 10_000_000_000
 NO_LAMP_NS = 1_000_000_000      # E1-A: lamp on 0.13-0.18 s after the first frame
 MAX_ON_NS = 30_000_000_000
 TAIL_NS = 2_500_000_000         # E1-A off 0.45-0.86 s after the end, plus carstate's 0.5 s lamp hold
+ONE_TOUCH_NS = 4_600_000_000    # a one-touch flashes 4.08 s after its lever frame (12-19: 6/6), plus carstate's 0.5 s hold
 
 IDLE, ON, TAIL, LATCHED = "idle", "on", "tail", "latched"
 
@@ -99,6 +106,7 @@ class DriveOwner:
     self.side = 0              # LEFT / RIGHT while ON or TAIL
     self.since = 0             # ON: start; TAIL: end
     self.lamp_seen = False
+    self.seen_from = 0         # ON: the lamp counts as ours from here (a handover: after the driver's one-touch)
     self.off_until = 0
     self.lever_ns: int | None = None  # newest valid lever frame
     self.driver_ns: int | None = None  # newest lever activity or hazard
@@ -156,14 +164,19 @@ class DriveOwner:
       return []
     return self.check.panda_reasons(i.panda_ns, snapshot(i.panda), i.panda.txBufferOverflow, i.panda_ns)
 
-  def _start_refusal(self, i: Inputs) -> str | None:
+  def _handover(self, i: Inputs, side: int) -> bool:
+    """only the wanted side's lamp is on and the driver's last lever use was that side (quiet checked by the caller)"""
+    ours = 0 if side == LEFT else 1
+    return i.lamps[ours] and not i.lamps[1 - ours] and self.driver_ns is not None and self.driver_side == side
+
+  def _start_refusal(self, i: Inputs, side: int) -> str | None:
     if not (i.engaged and i.drive and i.can_valid):
       return "not engaged in D with canValid"
     if self.lever_ns is None or i.now - self.lever_ns > LEVER_FRESH_NS:
       return "no fresh lever frame"
     if self._driver_recent(i.now, DRIVER_QUIET_NS):
       return "driver lever or hazard"
-    if any(i.lamps):
+    if any(i.lamps) and not self._handover(i, side):
       return "a lamp is on"
     if i.now < self.off_until:
       return "off-time"
@@ -216,8 +229,8 @@ class DriveOwner:
       elif not (i.engaged and i.drive) or self.lever_ns is None or i.now - self.lever_ns > LEVER_FRESH_NS:
         self._end(i.now, "gate")
       else:
-        self.lamp_seen = self.lamp_seen or i.lamps[ours]
-        if not self.lamp_seen and i.now - self.since >= NO_LAMP_NS:
+        self.lamp_seen = self.lamp_seen or (i.lamps[ours] and i.now >= self.seen_from)
+        if not self.lamp_seen and i.now - max(self.since, self.seen_from) >= NO_LAMP_NS:
           self._end(i.now, "no lamp", GIVE_UP_OFF_NS)
 
     if self.state == TAIL:
@@ -233,15 +246,17 @@ class DriveOwner:
           return 0
 
     if self.state == IDLE and want:
-      refusal = self._start_refusal(i)
+      refusal = self._start_refusal(i, want)
       if refusal is not None and refusal != self.refused:
         self._event(i.now, "refused", why=refusal)
       self.refused = refusal or ""
       if refusal is None:
+        handover = any(i.lamps)
         self.side, self.since, self.lamp_seen = want, i.now, False
+        self.seen_from = max(i.now, self.driver_ns + ONE_TOUCH_NS) if handover and self.driver_ns is not None else i.now
         self._arm(i, want)
         self.state = ON
-        self._event(i.now, "start")
+        self._event(i.now, "start", handover=handover)
 
     mask_side = self.side if self.state in (ON, TAIL) else 0
     self.masks = (mask_side == LEFT, mask_side == RIGHT)

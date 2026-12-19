@@ -30,6 +30,12 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "LaneChangeLeverOnly",
+                                               description=tr("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
+                                                              "with no steering nudge.\nAbove 40 km/h. Steer the other way to cancel."))
+    lane_change_lamp_toggle = BigParamControl(tr("keep turn signal on"), "OniqLaneChangeLamp", toggle_callback=restart_needed_callback,
+                                              description=tr("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
+                                                             "Your own lever always wins. Applies from the next drive."))
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -40,6 +46,8 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      lever_lane_change_toggle,
+      lane_change_lamp_toggle,
       enable_openpilot,
     ])
 
@@ -48,6 +56,8 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("LaneChangeLeverOnly", lever_lane_change_toggle),
+      ("OniqLaneChangeLamp", lane_change_lamp_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

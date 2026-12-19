@@ -11,6 +11,9 @@ card, the driver's lever from 0x3C1 (the earlier lane-change mode 2 was removed 
 as the driver's blinker; drive.py masks it). openpilot's own CarControl blinker fields are always replaced.
 
 Settings:
+  OniqLaneChangeLamp (BOOL, default 1, settings 「차선 변경 중 깜박이 유지」): mode 2 with the laneChange trigger on (user
+    2026-12-19: 「깜박이 신호를 준다고해서, 기본 5번만 깜박이는게 아니라 차선변경이 될때까지 계속 켜둘수있도록 하면 좋겠어」). Off: the
+    two settings below decide, as before.
   OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
     1 test requests (the parked E1-A test). 2 driving: drive.py decides the lamp from blinkerd's wants (each trigger
     has its own toggle, default off) and masks our lamp in CarState. Any other value is off. Read once at start (the
@@ -32,6 +35,7 @@ from opendbc.car.structs import CarParams, car
 from openpilot.common.swaglog import cloudlog
 
 PARAM_MODE = "OniqBlinkerPiggyback"
+PARAM_LANE_CHANGE_LAMP = "OniqLaneChangeLamp"  # on: drive mode with the laneChange source (user 2026-12-19, default on)
 PARAM_TEST = "OniqBlinkerTest"
 SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
 ANGLE_CAMERA_SCC = int(HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
@@ -57,6 +61,14 @@ def eligible(CP) -> bool:
 
 
 def read_mode(params) -> int:
+  """OniqLaneChangeLamp on (its default) means drive mode, whatever OniqBlinkerPiggyback holds: the manager stores every
+  key's default on first boot, so the older key's stored 0 (or a 1 left from the parked test) cannot be relied on to
+  change. The parked test (mode 1) needs the lamp setting off."""
+  try:
+    if params.get_bool(PARAM_LANE_CHANGE_LAMP):
+      return MODE_DRIVE
+  except Exception:
+    pass  # unreadable: fall back to OniqBlinkerPiggyback
   try:
     mode = int(params.get(PARAM_MODE, return_default=True) or 0)
   except (TypeError, ValueError):
