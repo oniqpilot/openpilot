@@ -90,7 +90,7 @@ class TestRoad(unittest.TestCase):
     self.assertEqual(len(obs['groundToImage']), 12)
     self.assertAlmostEqual(obs['groundToImage'][0], 263.)
 
-  def test_projection_uses_live_camera_height(self):
+  def test_projection_uses_scaled_live_camera_height(self):
     from openpilot.cereal import messaging
     from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_road_frame
     k = DEVICE_CAMERAS[('mici', 'os04c10')].narrow_road.intrinsics
@@ -119,7 +119,7 @@ class TestRoad(unittest.TestCase):
       return tracker.frame(4, t+50_000_000, False)['obs']['groundToImage']
 
     def expected(h):
-      return (k @ get_view_frame_from_road_frame(0., 0.02, 0., h)).flatten().tolist()
+      return (k @ get_view_frame_from_road_frame(0., 0.02, 0., h / 0.895)).flatten().tolist()
 
     for height, used in (([1.32], 1.32), ([], 1.22), ([float('nan')], 1.22), ([1.3, 1.4], 1.22),
                          ([0.2], 1.0), ([3.0], 1.6)):
