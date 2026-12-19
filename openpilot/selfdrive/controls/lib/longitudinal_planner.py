@@ -17,6 +17,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.long.pack import LongPack  # oniq
 from openpilot.oniq.long.early_decel import EarlyLeadDecel  # oniq
+from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -43,6 +44,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
     self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
+    self.model_stop = SmoothModelStop.create(CP)  # oniq: None unless SmoothModelStop (default on) and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -124,6 +126,8 @@ class LongitudinalPlanner:
       candidates = self.long_pack.apply(self, sm, candidates, v_cruise, reset_state)
     if self.early_decel is not None:  # oniq: lower-only early light braking for a radar lead (openpilot/oniq/long/early_decel.py)
       candidates = self.early_decel.apply(self, sm, candidates, reset_state)
+    if self.model_stop is not None:  # oniq: even, tapered braking for a model-planned stop with no lead (openpilot/oniq/long/model_stop.py)
+      candidates = self.model_stop.apply(self, sm, candidates, reset_state)
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
