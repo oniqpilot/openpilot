@@ -31,11 +31,14 @@ Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start
     still works. A stand-in for 12.16's turn classifier: in replay of the fork drives, 2 lever-only starts at 33-35 km/h
     were signals for turns.
 """
+from pathlib import Path
+
 import numpy as np
 
 from openpilot.cereal import log
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.blinker.drive import LEVER_FRESH_NS
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -44,7 +47,6 @@ PARAM = "LaneChangeNeedTorque"
 PARAM_LEVER_ONLY = "LaneChangeLeverOnly"
 PARAM_MIN_KPH = "LaneChangeLeverMinKph"
 DEFAULT_NEED_TORQUE = 1
-DEFAULT_LEVER_ONLY = True
 DEFAULT_MIN_KPH = 40
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
 
@@ -127,9 +129,9 @@ class LeverDesireHelper(DesireHelper):
     super().__init__()
     self._fixed = need_torque
     self._fixed_min_kph = lever_min_kph
-    self._params = params if params is not None or (need_torque is not None and lever_min_kph is not None) else Params()
-    self.need_torque = need_torque if need_torque is not None else self._read_need_torque()
-    self.lever_min_kph = lever_min_kph if lever_min_kph is not None else self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
+    self._params = params
+    self.need_torque = DEFAULT_NEED_TORQUE
+    self.lever_min_kph = DEFAULT_MIN_KPH if lever_min_kph is None else lever_min_kph
     self._frame = 0
     self.left = Side(-1.0)
     self.right = Side(1.0)
@@ -138,30 +140,54 @@ class LeverDesireHelper(DesireHelper):
     self._blocked_until_ns = 0
     self._last_check_ns = 0
 
-  def _read_need_torque(self) -> int:
-    """0 (lever) when LaneChangeLeverOnly is on, unless LaneChangeNeedTorque < 0 turns lane changes off"""
-    need_torque = self._read_param(PARAM, DEFAULT_NEED_TORQUE)
-    if need_torque >= 0 and self._read_bool(PARAM_LEVER_ONLY, DEFAULT_LEVER_ONLY):
-      return 0
-    return need_torque
+    self._refresh_settings()
 
-  def _read_bool(self, key: str, default: bool) -> bool:
-    if self._params is None:
-      return default
-    try:
-      value = self._params.get(key, return_default=True)
-    except Exception:
-      return default
-    return default if value is None else bool(value)
+  def _refresh_settings(self) -> None:
+    """Only a complete, valid settings snapshot may authorize a torque-free start.
+    The manager persists defaults. Asking Params for defaults here would hide missing or malformed values."""
+    if self._fixed is not None and (self._fixed < 0 or self._fixed_min_kph is not None):
+      self.need_torque = self._fixed
+      return
 
-  def _read_param(self, key: str, default: int) -> int:
-    if self._params is None:
-      return default
+    key = PARAM
     try:
-      value = self._params.get(key, return_default=True)
-    except Exception:
-      return default  # unreadable: the safe default
-    return default if value is None else int(value)
+      if self._params is None:
+        self._params = Params()
+      params = self._params
+      mode = self._fixed
+      if mode is None:
+        mode = params.get(key)
+        if type(mode) is not int or mode > 1:
+          raise ValueError("expected negative (disabled), 0 or 1")
+        if mode < 0:
+          self.need_torque = mode
+          return
+        key = PARAM_LEVER_ONLY
+        lever_only = params.get(key)
+        if type(lever_only) is not bool:
+          raise ValueError("expected a boolean")
+        # Params decodes every byte string except b"1" as False. A malformed
+        # toggle must not expose a legacy LaneChangeNeedTorque=0.
+        if not lever_only and Path(params.get_param_path(key)).read_bytes() != b"0":
+          raise ValueError("invalid stored boolean")
+        if lever_only:
+          mode = 0
+      if self._fixed_min_kph is None:
+        key = PARAM_MIN_KPH
+        minimum = params.get(key)
+        if type(minimum) is not int or minimum <= 0:
+          raise ValueError("expected positive integer km/h")
+        self.lever_min_kph = minimum
+      self.need_torque = mode
+    except (OSError, UnknownKeyName, KeyError, ValueError, TypeError, OverflowError, RuntimeError) as exc:
+      # Keep a known disable. A failed refresh must not leave a lever start
+      # armed or switch an active lever change into stock mode without vetoes.
+      if self.need_torque == 0 and self.lane_change_state == LaneChangeState.laneChangeStarting:
+        self._cancel()
+      self.lever_armed = False
+      if self.need_torque >= 0:
+        self.need_torque = DEFAULT_NEED_TORQUE
+      cloudlog.warning(f"Lane change setting {key} unavailable or invalid ({exc!r}), need_torque={self.need_torque}")
 
   def _set_desire(self) -> None:
     self.desire = log.Desire.none
@@ -213,10 +239,7 @@ class LeverDesireHelper(DesireHelper):
 
   def update(self, carstate, lateral_active, lane_change_prob, model=None):
     if self._frame % PARAM_READ_FRAMES == 0:
-      if self._fixed is None:
-        self.need_torque = self._read_need_torque()
-      if self._fixed_min_kph is None:
-        self.lever_min_kph = self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
+      self._refresh_settings()
     self._frame += 1
 
     geometry = trajectories(model) if model is not None else None
