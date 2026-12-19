@@ -44,8 +44,8 @@ struct can_frame {
 
 
 class Panda {
-private:
-  std::unique_ptr<PandaSpiHandle> handle;
+protected:
+  std::unique_ptr<PandaSpiHandle> handle;  // protected: tests/test_pandad_can_send.cc puts a fake handle here
 
 public:
   Panda(std::string serial);
@@ -67,13 +67,16 @@ public:
   void set_ir_pwr(uint16_t ir_pwr);
   std::optional<health_t> get_state();
   std::optional<can_health_t> get_can_state(uint16_t can_number);
+  std::optional<can_tx_stats_t> get_can_tx_stats();
+  PandaSpiHandle::CanTxNackStats take_can_tx_nack_stats();
   void set_loopback(bool loopback);
   std::optional<std::vector<uint8_t>> get_firmware_version();
   bool up_to_date();
   void set_power_saving(bool power_saving);
   void send_heartbeat(bool engaged);
   void set_can_fd_auto(uint16_t bus, bool enabled);
-  void can_send(const capnp::List<cereal::CanData>::Reader &can_data_list);
+  // false if a write was given up at nack_deadline (millis_since_boot()): the rest of the message isn't sent
+  bool can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline=INFINITY);
   bool can_receive(std::vector<can_frame>& out_vec);
   void can_reset_communications();
 
@@ -83,8 +86,10 @@ protected:
   uint32_t receive_buffer_size = 0;
 
   Panda() {}
+  // only_bus: pack only the frames for that bus (ALL_BUSES: every frame for this panda)
+  static constexpr uint8_t ALL_BUSES = 0xFF;
   void pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data_list,
-                         std::function<void(uint8_t *, size_t)> write_func);
+                         std::function<void(uint8_t *, size_t)> write_func, uint8_t only_bus = ALL_BUSES);
   bool unpack_can_buffer(uint8_t *data, uint32_t &size, std::vector<can_frame> &out_vec);
   uint8_t calculate_checksum(uint8_t *data, uint32_t len);
 };

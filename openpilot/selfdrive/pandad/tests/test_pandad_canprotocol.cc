@@ -7,6 +7,7 @@
 struct PandaTest : public Panda {
   PandaTest(int can_list_size, cereal::PandaState::PandaType hw_type);
   void test_can_send();
+  void test_can_send_per_bus();
   void test_can_recv(uint32_t chunk_size = 0);
   void test_chunked_can_recv();
 
@@ -66,6 +67,31 @@ void PandaTest::test_can_send() {
   CHECK(cnt == can_list_size);
 }
 
+// Panda::can_send writes each bus's frames on their own: every chunk holds one bus, every frame for this panda is in
+// exactly one bus's chunks, in its order
+void PandaTest::test_can_send_per_bus() {
+  int cnt = 0;
+  for (uint8_t bus = 0; bus < PANDA_BUS_OFFSET; bus++) {
+    uint32_t last_addr = 0;
+    bool first = true;
+    this->pack_can_buffer(can_data_list, [&](uint8_t *chunk, size_t size) {
+      CHECK(size <= 2 * USB_TX_SOFT_LIMIT);
+      for (size_t pos = 0, pckt_len = 0; pos < size; pos += pckt_len) {
+        can_header header;
+        memcpy(&header, &chunk[pos], sizeof(can_header));
+        pckt_len = sizeof(can_header) + dlc_to_len[header.data_len_code];
+        CHECK(header.bus == bus);
+        CHECK(header.addr % 3 == bus);  // the test frames: src = addr % 3
+        CHECK(first || header.addr > last_addr);
+        last_addr = header.addr;
+        first = false;
+        ++cnt;
+      }
+    }, bus);
+  }
+  CHECK(cnt == can_list_size);
+}
+
 void PandaTest::test_can_recv(uint32_t rx_chunk_size) {
   std::vector<can_frame> frames;
   this->pack_can_buffer(can_data_list, [&](uint8_t *data, uint32_t size) {
@@ -100,6 +126,7 @@ void test_can_protocol() {
     for (int can_list_size : {1, 3, 5, 10, 30, 60, 100, 200}) {
       PandaTest send_test(can_list_size, hw_type);
       send_test.test_can_send();
+      send_test.test_can_send_per_bus();
 
       PandaTest receive_test(can_list_size, hw_type);
       receive_test.test_can_recv();

@@ -8,7 +8,9 @@
 
 #include "openpilot/cereal/messaging/messaging.h"
 #include "common/swaglog.h"
+#include "common/timing.h"
 #include "common/util.h"
+#include "selfdrive/pandad/sendcan_age.h"
 
 const bool PANDAD_MAXOUT = getenv("PANDAD_MAXOUT") != nullptr;
 
@@ -85,6 +87,16 @@ std::optional<can_health_t> Panda::get_can_state(uint16_t can_number) {
   return err >= 0 ? std::make_optional(can_health) : std::nullopt;
 }
 
+std::optional<can_tx_stats_t> Panda::get_can_tx_stats() {
+  can_tx_stats_t stats {};
+  int err = handle->control_read(0xc7, 0, 0, (unsigned char*)&stats, sizeof(stats));
+  return err == (int)sizeof(stats) ? std::make_optional(stats) : std::nullopt;
+}
+
+PandaSpiHandle::CanTxNackStats Panda::take_can_tx_nack_stats() {
+  return handle->take_can_tx_nack_stats();
+}
+
 void Panda::set_loopback(bool loopback) {
   handle->control_write(0xe5, loopback, 0);
 }
@@ -137,14 +149,14 @@ static uint8_t len_to_dlc(uint8_t len) {
 }
 
 void Panda::pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data_list,
-                            std::function<void(uint8_t *, size_t)> write_func) {
+                            std::function<void(uint8_t *, size_t)> write_func, uint8_t only_bus) {
   int32_t pos = 0;
   uint8_t send_buf[2 * USB_TX_SOFT_LIMIT];
 
   for (const auto &cmsg : can_data_list) {
     // check if the message is intended for this panda
     uint8_t bus = cmsg.getSrc();
-    if (bus >= PANDA_BUS_OFFSET) {
+    if ((bus >= PANDA_BUS_OFFSET) || ((only_bus != ALL_BUSES) && (bus != only_bus))) {
       continue;
     }
     auto can_data = cmsg.getDat();
@@ -178,10 +190,23 @@ void Panda::pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data
   if (pos > 0) write_func(send_buf, pos);
 }
 
-void Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list) {
-  pack_can_buffer(can_data_list, [=](uint8_t* data, size_t size) {
-    handle->bulk_write(3, data, size);
-  });
+bool Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline) {
+  // one write per bus: the panda takes a write only if all of its frames fit, so a bus with a full TX queue refuses
+  // only its own frames, and the car's control frames on bus 0 never wait behind a stuck camera bus. A refused bus is
+  // given up after sendcan_age::BUS_NACK_BUDGET_MS (or at nack_deadline), and the next bus still goes
+  bool sent = true;
+  for (uint8_t bus = 0; bus < PANDA_BUS_OFFSET; bus++) {
+    bool bus_sent = true;
+    pack_can_buffer(can_data_list, [&](uint8_t* data, size_t size) {
+      // each write holds whole frames, so giving one up never leaves the panda half a frame
+      if (bus_sent) {
+        const double deadline = sendcan_age::bus_nack_deadline_ms(millis_since_boot(), nack_deadline);
+        bus_sent = handle->bulk_write(3, data, size, TIMEOUT, deadline) >= 0;
+      }
+    }, bus);
+    sent = sent && bus_sent;
+  }
+  return sent;
 }
 
 bool Panda::can_receive(std::vector<can_frame>& out_vec) {

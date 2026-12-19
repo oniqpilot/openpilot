@@ -72,9 +72,43 @@
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
+#   Branch oniq/panda-tx-starvation continues it (P0 2026-12-18, seg 30: bus 0->2 forwarding behind a slow camera bus
+#   filled the bus-2 TX queue and SPI endpoint 3 refused every host write for ~1 s): forwarded frames leave the last 186
+#   slots of each TX queue to the host (dropped and counted past that), a host frame for a full queue is dropped before
+#   the safety hook, and control request 0xc7 reports queue depth and drops (07f9755a); an SPI CAN write is ACKed only
+#   when every bus it has frames for has room for all of them, and a write that completes no frame always is (review
+#   r1, 343b827b; pandad sends each bus as its own write, so a stuck bus refuses only its own frames, dd408860 tests
+#   it); gpio.h MISRA 12.2 fix exposed by it (cf28d9a7). Review r2: a host frame that waited more than 10 ms in a TX
+#   queue is dropped when it is popped, not sent or echoed (age_drop, so card's frame reaches the TX FIFO within
+#   40 + 10 ms), can_tx_stats_t gains age_drop (52 bytes; health hash changes, ship with pandad), Panda.can_send_many
+#   writes each bus on its own, and tests/comms compiles main_comms.h to check the 0xc7 reply (c65d6c80). PM ruling
+#   (2): no frame is dropped after safety_tx_hook accepted it (an accepted Hyundai 0xEA / 0x161 copy blocks the OEM
+#   frame), so the dequeue drop is gone; instead an SPI write is refused before the hook while a queue it has frames for
+#   has a head frame that waited over 10 ms, counted in wait_nack (replaces age_drop) (f25df854); fdcan test of an
+#   accepted MDPS copy held 200 ms on bus 2 (d77d36ab). PM call (4): each bus has a host lane (186 frames) and a
+#   forwarding lane (229), the host lane sent first, so an MDPS copy waits for one frame slot at most instead of the
+#   forwarded backlog (seg 30 model: longest 0xEA gap 1.5 s -> 10 ms); the head-wait refusal looks at the host lane only;
+#   forwarded frames wait at most one more slot per host frame (seg 30 model: 80 -> 84 ms) (4ce09790).
+#   Round 5 (PM): a host frame safety_tx_hook accepted removes the queued forwarded frames of its address that the
+#   safety mode no longer forwards to that bus (first MDPS / cluster copy), so the receiver never gets an older counter
+#   after the copy; only forwarded frames, nothing the hook accepted (a5d59a1e).
+#   Round 6 (reviews panda r3 / openpilot r2): a host frame taken over 10 ms after it was queued (a bus stall's first
+#   ~10 ms of frames) is dropped and counted in age_drop only if safety_tx_hook accepting it changed no safety state;
+#   copies and steering commands still go however late. can_tx_stats_t keeps the first version's 40 bytes in place and
+#   appends wait_nack and age_drop (64 bytes; ship with pandad). Panda.can_send_many reads its input once and takes the
+#   buses in turn, so timeout=0 never starves a bus. pandad checks the CAN write's deadline once it holds the SPI lock
+#   (35ad50be). The late drop applies only to the backlog of a real stall (a head that waited over 10 ms at the head),
+#   so a deep queue on a bus that keeps sending goes whole; can_send_many finishes a partly taken chunk first (9c115df5).
+#   Round 7 (reviews panda r4 / openpilot r3): frames dropped late refresh USB endpoint 3 (it NAKed for room and
+#   nothing else would resume it); Panda.can_tx_stats reads only the released 40-byte and the new 64-byte reply (the
+#   unreleased 52-byte layout is refused, PM ruling); can_send_many checks the deadline before every retry, one chunk
+#   per bus per turn, no empty writes (5c91b826). PM-accepted known limit: an engaged 0xCB admitted in the ~10 ms
+#   before refusals start leaves late after a bus-0 stall.
+#   Round 8 (reviews panda r5 / openpilot r4): can_send_many retries a refused bus on its next turn while before the
+#   deadline, and waits only if the retry after the wait still starts before it, else raises at once (27b35d27).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	c121d0ef26dbbe0e088dce9b1f3c08b3ce07f8c5	https://github.com/oniqpilot/opendbc.git
-panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
+panda	27b35d273a930c0ba534c4bee986be186209e9e1	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

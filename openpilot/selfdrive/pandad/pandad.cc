@@ -1,6 +1,8 @@
 #include "selfdrive/pandad/pandad.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <cassert>
 #include <cerrno>
@@ -16,6 +18,7 @@
 #include "common/timing.h"
 #include "common/util.h"
 #include "common/hardware/hw.h"
+#include "selfdrive/pandad/can_tx.h"
 
 #define MAX_IR_PANDA_VAL 50
 #define CUTOFF_IL 400
@@ -50,7 +53,6 @@ Panda *connect(std::string serial) {
 void can_send_thread(Panda *panda, bool fake_send) {
   util::set_thread_name("pandad_can_send");
 
-  AlignedBuffer aligned_buf;
   std::unique_ptr<SubSocket> subscriber(SubSocket::create("sendcan", false, services.at("sendcan").queue_size));
   assert(subscriber != NULL);
   subscriber->setTimeout(100);
@@ -58,19 +60,18 @@ void can_send_thread(Panda *panda, bool fake_send) {
   // run as fast as messages come in
   while (!do_exit) {
     std::unique_ptr<Message> msg(subscriber->receive());
-    if (!msg) {
+    if (!msg || fake_send) {
       continue;
     }
+    can_tx::on_sendcan(panda, msg->getData(), msg->getSize(), nanos_since_boot());
+  }
+}
 
-    capnp::FlatArrayMessageReader cmsg(aligned_buf.align(msg.get()));
-    cereal::Event::Reader event = cmsg.getRoot<cereal::Event>();
-
-    // Don't send if older than 1 second
-    if ((nanos_since_boot() - event.getLogMonoTime() < 1e9) && !fake_send) {
-      panda->can_send(event.getSendcan());
-    } else {
-      LOGE("sendcan too old to send: %" PRIu64 ", %" PRIu64, nanos_since_boot(), event.getLogMonoTime());
-    }
+// Once a second: the panda's CAN TX queues and the host's refusals and drops (can_tx.h). LOGW when anything was
+// dropped or refused or a queue got deep, else every 10 s, so the next drive shows the TX path whether or not it stalls.
+void log_can_tx_stats(Panda *panda) {
+  if (const auto line = can_tx::stats_line(panda)) {
+    cloudlog(line->warning ? CLOUDLOG_WARNING : CLOUDLOG_INFO, "%s", line->text.c_str());
   }
 }
 
@@ -373,6 +374,11 @@ void pandad_run(Panda *panda) {
     // Send out peripheralState at 2Hz
     if (rk.frame() % 50 == 0) {
       send_peripheral_state(panda, &pm);
+    }
+
+    // CAN TX queue stats at 1 Hz (log only)
+    if (rk.frame() % 100 == 55) {
+      log_can_tx_stats(panda);
     }
 
     // Forward logs from panda to cloudlog if available
