@@ -1,4 +1,5 @@
 from openpilot.cereal import log
+from openpilot.oniq.driver_style.ui import ManualReferenceButton
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
@@ -20,6 +21,7 @@ class DrivingLayoutMici(NavScroller):
                                                                   "Aggressive follows closer, with firmer gas and braking.\n"  # noqa: ISC002
                                                                   "Relaxed follows at the same distance as Standard, with gentler acceleration.\n"  # noqa: ISC002
                                                                   "Use the steering wheel distance button on supported cars."))
+    self._manual_reference = ManualReferenceButton()
     self._initial_cruise_speed = InitialCruiseSpeedButton()
     self._initial_cruise_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
     ldw_toggle = BigParamControl(tr("lane departure warnings"), "IsLdwEnabled",
@@ -45,6 +47,7 @@ class DrivingLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self._personality_toggle,
       self._initial_cruise_speed,
+      self._manual_reference,
       always_on_dm_toggle,
       ldw_toggle,
       hud_extras_toggle,
@@ -88,6 +91,7 @@ class DrivingLayoutMici(NavScroller):
   def _update_toggles(self):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
+    self._manual_reference.refresh()
 
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)

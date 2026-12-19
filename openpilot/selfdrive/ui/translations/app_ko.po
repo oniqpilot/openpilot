@@ -2723,3 +2723,83 @@ msgstr "눌러서 보기"
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Turn on the Hioniq bridge to show the QR code"
 msgstr "QR 코드를 보려면 하이오닉 연결을 켜세요"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "My driving reference"
+msgstr "내 운전 기준"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Not measured"
+msgstr "측정 없음"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Right"
+msgstr "오른쪽"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Left"
+msgstr "왼쪽"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Centre"
+msgstr "가운데"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "{} manual trips"
+msgstr "직접 운전 {}회"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Measured driving, shown for reference."
+msgstr "직접 운전에서 측정한 참고값입니다."
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Driving settings stay unchanged."
+msgstr "주행 설정은 바뀌지 않습니다."
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Following and coasting"
+msgstr "차간 간격과 타력 주행"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Following: {} s ({} samples)"
+msgstr "차간 시간 {}초 · {}건"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Coasting: {} s ({} samples)"
+msgstr "타력 주행 {}초 · {}건"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Final part of a stop"
+msgstr "정지 직전 구간"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "From 0.3 m/s to standstill"
+msgstr "0.3m/s부터 완전히 설 때까지"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "{} s / {} cm ({} samples)"
+msgstr "{}초 / {}cm · {}건"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "This is after initial braking."
+msgstr "처음 제동한 시점부터의 값은 아닙니다."
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Camera in lane"
+msgstr "차로 안의 카메라 위치"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "{}: {} cm from lane centre"
+msgstr "차로 가운데에서 {} {}cm"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "{} seconds of lane samples"
+msgstr "차로 측정 {}초"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "View measured manual driving"
+msgstr "직접 운전에서 측정한 값 보기"
+
+#: openpilot/oniq/driver_style/ui.py
+msgid "Lane position not measured"
+msgstr "차로 안의 위치 측정 없음"
