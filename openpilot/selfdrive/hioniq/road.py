@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import struct
 import time
@@ -11,17 +12,26 @@ from threading import Event
 
 from openpilot.selfdrive.hioniq.ws import OP_BINARY, encode_frame
 
+log = logging.getLogger("hioniq_bridge")
+WARNING_INTERVAL_NS = 60_000_000_000
 RATE = 128 * 1024
 ENCODE = 'qNarrowRoadEncodeData'
 SAMPLES = ('carState', 'deviceMotion', 'extrinsicsCalibration', 'modelV2', 'radarState', 'deviceState', 'narrowRoadCameraState')
 
 
 class RoadQueue:
-  def __init__(self):
+  def __init__(self, hub: RoadHub):
+    self.hub = hub
     self.queue = asyncio.Queue(maxsize=12)
     self.size = 0
     self.credit = RATE
     self.last = time.monotonic()
+    self.need_key = True
+
+  def reset(self):
+    while not self.queue.empty():
+      self.queue.get_nowait()
+    self.size = 0
     self.need_key = True
 
   def offer(self, header, data):
@@ -32,10 +42,7 @@ class RoadQueue:
     self.last = now
     cost = len(header_bytes(header, 999999)) + len(data) + 18
     if self.queue.full() or cost > self.credit or self.size + cost > 2 * RATE:
-      while not self.queue.empty():
-        self.queue.get_nowait()
-      self.size = 0
-      self.need_key = True
+      self.reset()
       return
     self.need_key = False
     self.size += cost
@@ -47,9 +54,19 @@ class RoadQueue:
       header, data, cost = await self.queue.get()
       self.size -= cost
       age = (time.monotonic_ns() - header['eofNs']) // 1_000_000
-      if 0 <= age <= 400:
-        meta = header_bytes(header, age)
-        await ws._write(encode_frame(OP_BINARY, b'HRS1' + struct.pack('>I', len(meta)) + meta + data))
+      if not 0 <= age <= 400:
+        self.reset()
+        continue
+      meta = header_bytes(header, age)
+      eof = header['eofNs']
+
+      def fresh(stamp=eof):
+        if stamp <= self.hub.invalid_before_ns or time.monotonic_ns() - stamp > 400_000_000:
+          self.reset()
+          return False
+        return True
+
+      await ws._write(encode_frame(OP_BINARY, b'HRS1' + struct.pack('>I', len(meta)) + meta + data), still_valid=fresh)
 
 
 def header_bytes(header, age):
@@ -60,10 +77,29 @@ class RoadHub:
   def __init__(self):
     self.clients = set()
     self.enabled = Event()
-    self.loop = None
+    self.loop: asyncio.AbstractEventLoop | None = None
+    self.invalid_before_ns = 0
+
+  def post(self, callback, *args):
+    loop = self.loop
+    if loop is not None:
+      try:
+        loop.call_soon_threadsafe(callback, *args)
+      except RuntimeError:
+        if not loop.is_closed():
+          raise
+
+  def invalidate(self, now: int):
+    # Reader thread: fence queued callbacks and pending writes before scheduling loop cleanup.
+    self.invalid_before_ns = now
+    self.post(self.reset)
+
+  def reset(self):
+    for client in self.clients:
+      client.reset()
 
   async def serve(self, ws, normal):
-    client = RoadQueue()
+    client = RoadQueue(self)
     self.loop = asyncio.get_running_loop()
     self.clients.add(client)
     self.enabled.set()
@@ -78,6 +114,8 @@ class RoadHub:
       await asyncio.gather(sender, return_exceptions=True)
 
   def offer(self, header, data):
+    if header['eofNs'] <= self.invalid_before_ns:
+      return
     for client in self.clients:
       client.offer(header, data)
 
@@ -150,7 +188,10 @@ class Tracker:
     k = camera.intrinsics
     k[0] *= 526 / camera.width
     k[1] *= 330 / camera.height
-    matrix = k @ get_view_frame_from_road_frame(*cal.rpyCalib, 1.22)
+    if len(cal.rpyCalib) != 3:
+      raise ValueError("invalid calibration shape")
+    roll, pitch, yaw_calib = cal.rpyCalib
+    matrix = k @ get_view_frame_from_road_frame(roll, pitch, yaw_calib, 1.22)
     x, y, yaw = pose
     a, b, angle = self.poses[model.frameId]
     dx = (a-x)*math.cos(yaw) + (b-y)*math.sin(yaw)
@@ -169,18 +210,51 @@ class Tracker:
 class RoadReader:
   """Owned by SharedBus. Allocate at most one extra subscription per missing topic, even across rebinds."""
   def __init__(self):
-    self.hub = None
+    self.hub: RoadHub | None = None
     self.sockets = {}
-    self.tracker = None
+    self.tracker: Tracker | None = None
+    self.epoch = 0
+    self.next_warning_ns = 0
+    self.suppressed = 0
+
+  def discard(self):
+    if self.tracker is not None:
+      self.epoch = self.tracker.epoch
+      self.tracker = None
 
   def receive(self, bus, events):
     hub = self.hub
     if hub is None or not hub.enabled.is_set():
-      self.tracker = None
+      self.discard()
       return
+    from capnp import KjException
+    from msgq import IpcError
+    try:
+      self._read(bus, events, hub)
+      return
+    except (OSError, IpcError):
+      reason = "camera IPC unavailable"
+    except (KjException, ValueError, OverflowError):
+      reason = "invalid road data"
+    except ImportError:
+      reason = "camera projection unavailable"
+
+    self.discard()
+    now = time.monotonic_ns()
+    hub.invalidate(now)
+    if now >= self.next_warning_ns:
+      # Never log exception text, tracebacks, addresses, timestamps or frame contents.
+      log.warning("road stream reset (%s), suppressed=%d", reason, self.suppressed)
+      self.next_warning_ns = now + WARNING_INTERVAL_NS
+      self.suppressed = 0
+    else:
+      self.suppressed += 1
+
+  def _read(self, bus, events, hub: RoadHub):
     api = bus._messaging
     if self.tracker is None:
       self.tracker = Tracker()
+      self.tracker.epoch = self.epoch
       for service in (*SAMPLES, ENCODE):
         if service not in bus.services and service not in self.sockets:
           self.sockets[service] = api.sub_sock(service, conflate=service != ENCODE)
@@ -198,11 +272,11 @@ class RoadReader:
       if (frame.width, frame.height) != (526, 330) or str(frame.idx.type) != 'qcameraH264':
         continue
       idx = frame.idx
-      if not event.valid or not 0 <= time.monotonic_ns() - idx.timestampEof <= 350_000_000:
+      if not event.valid or idx.timestampEof <= hub.invalid_before_ns or not 0 <= time.monotonic_ns() - idx.timestampEof <= 350_000_000:
         continue
       key = bool(idx.flags & 8)
       header = self.tracker.frame(idx.frameId, idx.timestampEof, key)
       data = (bytes(frame.header) if key else b'') + bytes(frame.data)
       if len(data) <= RATE:
         header_bytes(header, 0)  # reject non-finite metadata before crossing threads
-        hub.loop.call_soon_threadsafe(hub.offer, header, data)
+        hub.post(hub.offer, header, data)

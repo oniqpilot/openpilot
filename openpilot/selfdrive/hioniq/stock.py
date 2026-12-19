@@ -269,11 +269,7 @@ class StockBus:
   def receive(self) -> list[Any]:
     from_bytes = self._messaging.log_from_bytes
     events = [from_bytes(raw) for sock in self._latest if (raw := sock.receive(non_blocking=True)) is not None]
-    try:
-      self.road.receive(self, events)
-    except Exception:
-      # An unavailable camera service or malformed video must never interrupt scene delivery.
-      self.road.tracker = None
+    self.road.receive(self, events)
     events += [from_bytes(raw) for raw in self._messaging.drain_sock_raw(self._can)]
     return self.adapter.adapt(events)
 

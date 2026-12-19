@@ -1,8 +1,11 @@
+import asyncio
+import time
 import unittest
+from unittest.mock import Mock, patch
 from types import SimpleNamespace as Obj
 
 from openpilot.selfdrive.hioniq.road import RATE, RoadHub, RoadQueue, RoadReader, Tracker
-from openpilot.selfdrive.hioniq.ws import Reject, Request
+from openpilot.selfdrive.hioniq.ws import Reject, Request, Upgrade
 
 
 def event(name, t, **values):
@@ -30,7 +33,7 @@ class TestRoad(unittest.TestCase):
     self.assertEqual(new['pose'], first['pose'])
 
   def test_backpressure(self):
-    q = RoadQueue()
+    q = RoadQueue(RoadHub())
     q.offer({'key': False}, b'x')
     self.assertTrue(q.queue.empty())
     q.offer({'key': True}, b'y')
@@ -53,9 +56,13 @@ class TestRoad(unittest.TestCase):
     req = Request('/', {}, {'hioniq-protocol-min': ['1'], 'hioniq-protocol-max': ['2'], 'hioniq-road': ['1']}, 'local')
     self.assertIsInstance(out.handle(req), Reject)
     req.query['token'] = 'test'
-    self.assertIn('road.v1', out.handle(req).headers['Hioniq-Capabilities'])
+    reply = out.handle(req)
+    assert isinstance(reply, Upgrade)
+    self.assertIn('road.v1', reply.headers['Hioniq-Capabilities'])
     req.headers.pop('hioniq-road')
-    self.assertNotIn('road.v1', out.handle(req).headers['Hioniq-Capabilities'])
+    reply = out.handle(req)
+    assert isinstance(reply, Upgrade)
+    self.assertNotIn('road.v1', reply.headers['Hioniq-Capabilities'])
 
   def test_stock_camera_projection(self):
     from openpilot.cereal import messaging
@@ -86,9 +93,7 @@ class TestRoad(unittest.TestCase):
 
 class TestRoadWire(unittest.IsolatedAsyncioTestCase):
   async def test_keyframe_wire_and_cleanup(self):
-    import asyncio
     import json
-    import time
     from openpilot.cereal import messaging
     from openpilot.selfdrive.hioniq.road import ENCODE, SAMPLES
 
@@ -120,5 +125,96 @@ class TestRoadWire(unittest.IsolatedAsyncioTestCase):
       self.assertNotIn('obs', header)
       self.assertEqual(payload[end:], b'headervideo')
 
-    await hub.serve(Obj(_write=sent.put), session)
+    async def write(data, *, still_valid):
+      if still_valid():
+        await sent.put(data)
+
+    await hub.serve(Obj(_write=write), session)
     self.assertFalse(hub.enabled.is_set())
+
+
+class TestRoadRecovery(unittest.IsolatedAsyncioTestCase):
+  async def asyncSetUp(self):
+    from openpilot.selfdrive.hioniq.road import SAMPLES
+    from openpilot.selfdrive.hioniq.stock import StockBus
+
+    self.hub = RoadHub()
+    self.hub.loop = asyncio.get_running_loop()
+    self.hub.enabled.set()
+    self.client = RoadQueue(self.hub)
+    self.hub.clients.add(self.client)
+    self.bus = StockBus.__new__(StockBus)
+    self.bus.road = RoadReader()
+    self.bus.road.hub = self.hub
+    self.bus.services = list(SAMPLES)
+    self.bus._latest = [Obj(receive=lambda non_blocking: b'scene')]
+    self.bus._can = object()
+    self.bus.adapter = Mock(adapt=lambda events: events)
+    self.scene = event('carState', 1)
+    self.sock = Obj(receive=lambda non_blocking: None)
+    self.api = Mock(sub_sock=lambda name, conflate: self.sock,
+                    log_from_bytes=lambda raw: self.scene, drain_sock_raw=lambda sock: [])
+    self.bus._messaging = self.api
+
+  async def test_fault_drops_queue_callbacks_and_locked_write_until_fresh_key(self):
+    from openpilot.selfdrive.hioniq.ws import WebSocket
+
+    self.bus.receive()
+    assert self.bus.road.tracker is not None
+    self.bus.road.tracker.epoch = 12
+    stale = {'key': True, 'eofNs': time.monotonic_ns()}
+    self.hub.offer(stale, b'old')
+    writer = Mock(drain=lambda: asyncio.sleep(0))
+    ws = WebSocket(asyncio.StreamReader(), writer, 'local')
+    async with ws._write_lock:
+      sender = asyncio.create_task(self.client.send(ws))
+      self.addAsyncCleanup(self.cancel_sender, sender)
+      await asyncio.sleep(0)
+      self.assertTrue(self.client.queue.empty())
+      self.hub.offer(stale, b'queued')
+      asyncio.get_running_loop().call_soon(self.hub.offer, stale, b'pending')
+      self.sock.receive = Mock(side_effect=ValueError('secret frame bytes'))
+      with self.assertLogs('hioniq_bridge', 'WARNING') as logs:
+        for _ in range(10):
+          self.assertEqual(self.bus.receive(), [self.scene])
+      self.assertEqual(len(logs.output), 1)
+      self.assertNotIn('secret', str(logs.output))
+      self.assertIsNone(self.bus.road.tracker)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    writer.write.assert_not_called()
+    self.assertTrue(self.client.queue.empty())
+    self.assertTrue(self.client.need_key)
+    self.sock.receive = lambda non_blocking: None
+    self.bus.receive()
+    assert self.bus.road.tracker is not None
+    self.assertGreaterEqual(self.bus.road.tracker.epoch, 12)
+    self.hub.offer(stale, b'late')
+    self.hub.offer({'key': False, 'eofNs': time.monotonic_ns()}, b'delta')
+    self.assertTrue(self.client.queue.empty())
+    self.hub.offer({'key': True, 'eofNs': time.monotonic_ns()}, b'fresh')
+    await asyncio.sleep(0)
+    writer.write.assert_called_once()
+    self.assertTrue(writer.write.call_args.args[0].endswith(b'fresh'))
+
+  async def cancel_sender(self, sender):
+    sender.cancel()
+    await asyncio.gather(sender, return_exceptions=True)
+
+  async def test_ipc_and_capnp_faults_are_bounded_and_scene_errors_propagate(self):
+    from openpilot.cereal import messaging
+    self.sock.receive = Mock(side_effect=messaging.IpcError(b'private details'))
+    with patch('openpilot.selfdrive.hioniq.road.time.monotonic_ns', side_effect=[1, 2, 61_000_000_001]), \
+         self.assertLogs('hioniq_bridge', 'WARNING') as logs:
+      self.assertEqual(self.bus.receive(), [self.scene])
+      self.sock.receive = lambda non_blocking: b'badframe'
+      self.api.log_from_bytes = lambda raw: self.scene if raw == b'scene' else messaging.log_from_bytes(raw)
+      for _ in range(2):
+        self.assertEqual(self.bus.receive(), [self.scene])
+    self.assertEqual(len(logs.output), 2)
+    self.assertIn('suppressed=1', logs.output[-1])
+    self.assertNotIn('private', str(logs.output))
+    self.assertNotIn('badframe', str(logs.output))
+    self.bus._latest[0].receive = Mock(side_effect=ValueError('scene'))
+    with self.assertRaisesRegex(ValueError, 'scene'):
+      self.bus.receive()
