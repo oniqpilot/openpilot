@@ -225,3 +225,125 @@ def test_offroad_approval_cannot_change_into_park_apply(tmp_path, monkeypatch):
   monkeypatch.setattr(sm, "update", after_cleanup)
   assert not g.confirm_reboot(params, folder)
   assert not params.get_bool("DoReboot")
+
+
+@pytest.mark.parametrize("first", [None, "other"])
+def test_apply_reads_one_exact_request_snapshot(tmp_path, monkeypatch, first):
+  params, folder, _head = staged(tmp_path, monkeypatch)
+  real_get = params.get
+  calls = []
+  def racing_get(key, *args, **kwargs):
+    if key == APPLY_KEY:
+      calls.append(key)
+      if len(calls) == 1:
+        return None if first is None else {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": "e" * 40}
+    return real_get(key, *args, **kwargs)
+  monkeypatch.setattr(params, "get", racing_get)
+  g = UpdatedGate()
+  assert not g.apply(ready(), params, folder)
+  assert calls == [APPLY_KEY]
+  assert not params.get_bool("DoReboot")
+  assert not Path(folder, APPROVAL).exists()
+  assert g.applied is None
+
+
+def test_success_uses_validated_identity_even_when_later_get_would_differ(tmp_path, monkeypatch):
+  params, folder, head = staged(tmp_path, monkeypatch)
+  real_get = params.get
+  calls = []
+  def racing_get(key, *args, **kwargs):
+    if key == APPLY_KEY:
+      calls.append(key)
+      if len(calls) > 1:
+        return {"time": monotonic_ms(), "branch": ONIQ_CHANNEL, "commit": "f" * 40}
+    return real_get(key, *args, **kwargs)
+  monkeypatch.setattr(params, "get", racing_get)
+  g = UpdatedGate()
+  assert g.apply(ready(), params, folder)
+  assert g.applied == (ONIQ_CHANNEL, head)
+  assert calls == [APPLY_KEY]
+  g.withdraw_reboot(params, folder)
+  assert not Path(folder, APPROVAL).exists()
+
+
+def test_observer_start_failure_vetoes_reboot(tmp_path, monkeypatch):
+  import threading
+  params, folder, _ = staged(tmp_path, monkeypatch)
+  g = UpdatedGate()
+  assert g.apply(ready(), params, folder)
+  def broken(_):
+    raise RuntimeError("cannot start observer")
+  monkeypatch.setattr(threading.Thread, "start", broken)
+  assert g.reboot_witnesses(params) == ()
+  assert g._veto.is_set()
+  assert not g.confirm_reboot(params, folder)
+  assert not params.get_bool("DoReboot")
+
+
+
+def test_request_removal_failure_never_sets_reboot_or_leaves_approval(tmp_path, monkeypatch):
+  params, folder, _ = staged(tmp_path, monkeypatch)
+  real_remove = params.remove
+  def remove(key):
+    if key == APPLY_KEY:
+      raise OSError("request removal failed")
+    return real_remove(key)
+  monkeypatch.setattr(params, "remove", remove)
+  g = UpdatedGate()
+  assert not g.apply(ready(), params, folder)
+  assert g.applied is None
+  assert not params.get_bool("DoReboot")
+  assert not Path(folder, APPROVAL).exists()
+
+
+def test_manager_identity_is_set_before_reboot_flag(tmp_path, monkeypatch):
+  params, folder, head = staged(tmp_path, monkeypatch)
+  g = UpdatedGate()
+  put = params.put_bool
+  def checked(key, value, block=False):
+    if key == "DoReboot" and value:
+      assert g.applied == (ONIQ_CHANNEL, head) and g._sm is sm
+      assert params.get(APPLY_KEY) is None
+      assert g._park_apply
+    return put(key, value, block=block)
+  sm = ready()
+  monkeypatch.setattr(params, "put_bool", checked)
+  assert g.apply(sm, params, folder)
+
+
+@pytest.mark.parametrize("failure", ["late_poll", "regressed_stamp", "lost_publisher"])
+def test_cleanup_observer_cannot_ignore_gaps_or_regression(monkeypatch, failure):
+  g, sm = UpdatedGate(), ready()
+  g._sm = sm
+  g._observer_started_ns = time.monotonic_ns()
+  def update(_):
+    if failure == "late_poll":
+      time.sleep(0.21)
+    elif failure == "regressed_stamp":
+      sm.logMonoTime["carState"] -= 1
+    else:
+      sm.valid["selfdriveState"] = False
+  monkeypatch.setattr(sm, "update", update)
+  g._observe_park()
+  assert g._veto.is_set()
+
+
+
+def test_partial_reboot_flag_write_and_failed_removal_cannot_take_stock_path(tmp_path, monkeypatch):
+  params, folder, _ = staged(tmp_path, monkeypatch)
+  put, remove = params.put_bool, params.remove
+  def broken_put(key, value, block=False):
+    put(key, value, block=block)
+    if key == "DoReboot":
+      raise OSError("failed after write")
+  def broken_remove(key):
+    if key == "DoReboot":
+      raise OSError("read-only reboot flag")
+    return remove(key)
+  monkeypatch.setattr(params, "put_bool", broken_put)
+  monkeypatch.setattr(params, "remove", broken_remove)
+  g = UpdatedGate()
+  assert not g.apply(ready(), params, folder)
+  assert params.get_bool("DoReboot")
+  assert not g.confirm_reboot(params, folder)
+  assert not Path(folder, APPROVAL).exists()
