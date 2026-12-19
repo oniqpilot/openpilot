@@ -81,7 +81,7 @@ class EarlyLeadDecel:
     return cls(True) if on else None
 
   def _radar_lead(self, lead, dt: float):
-    ok = bool(lead.status) and bool(lead.radar) and all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vRel))
+    ok = bool(lead.present) and bool(lead.radar) and all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vRel))
     if not ok or (math.isfinite(self.last_d) and abs(lead.dRel - self.last_d) > JUMP):
       self.seen = 0.0
     else:

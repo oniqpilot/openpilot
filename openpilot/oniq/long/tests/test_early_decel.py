@@ -23,14 +23,15 @@ STANDARD = log.LongitudinalPersonality.standard
 
 
 def lead(d=100., v_lead=0., v_ego=14., radar=True, status=True, a=0.):
-  return NS(status=status, present=status, dRel=d, vLead=v_lead, vRel=v_lead - v_ego, aLeadK=a, aLeadTau=1.5,
+  """A radarState lead with the 1.0 schema's field names only (LeadData has `present`, no `status`)."""
+  return NS(present=status, dRel=d, vLead=v_lead, vRel=v_lead - v_ego, aLeadK=a, aLeadTau=1.5,
             modelProb=0.99 if status else 0., radar=radar, yRel=0.)
 
 
 def sm_of(lead0, v_ego=14., a_ego=0.):
   n = len(ModelConstants.LEAD_T_IDXS)
   model = NS(action=NS(desiredAcceleration=10., shouldStop=False), position=NS(x=[], t=[]), velocity=NS(x=[]),
-             orientationRate=NS(z=[]), leadsV3=[NS(prob=0.99 if lead0.status else 0., a=[lead0.aLeadK] * n), NS(prob=0., a=[0.] * n)])
+             orientationRate=NS(z=[]), leadsV3=[NS(prob=0.99 if lead0.present else 0., a=[lead0.aLeadK] * n), NS(prob=0., a=[0.] * n)])
 
   class Sm(dict):
     valid = alive = dict.fromkeys(('carState', 'modelV2', 'radarState'), True)
@@ -102,6 +103,20 @@ class TestApply(OpenpilotTestCase):
     for bad in (math.nan, math.inf):
       e = EarlyLeadDecel()
       self.assertEqual(steady(e, lead(bad), frames=100), STOCK)
+
+  def test_reads_a_real_radar_state_message(self):
+    import openpilot.cereal.messaging as messaging
+    msg = messaging.new_message('radarState')
+    l0 = msg.radarState.leadOne
+    l0.present, l0.radar, l0.dRel, l0.vLead, l0.vRel = True, True, 100., 0., -14.
+    reader = msg.as_reader().radarState
+    sm = sm_of(lead(100.))
+    sm['radarState'] = reader
+    e = EarlyLeadDecel()
+    for _ in range(int(ed.PERSIST / DT_MDL) + 2):
+      out = e.apply(planner_stub(), sm, STOCK, False)
+    self.assertTrue(e.holding)
+    self.assertLess(out[-1][0], 0.0)
 
   def test_a_new_lead_restarts_the_persistence(self):
     e = EarlyLeadDecel()
