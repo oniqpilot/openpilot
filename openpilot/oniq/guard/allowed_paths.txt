@@ -40,7 +40,7 @@ openpilot/cereal/services.py   # lane-centre shadow estimator: register laneCent
 openpilot/system/manager/process_config.py   # lane-centre shadow estimator: lanecenterd, only onroad and only with Params LaneCenterShadow (opt-in); publishes a log, nothing reads it to steer; an OptionalProcess (oniq/lanecenter/process.py): never reported as required, so its exit cannot raise processNotRunning, and restarted after a death; stock navi receiver: navid (oniq/navi), only onroad and only with Params OniqNavi (opt-in), an OptionalProcess; reads can and carState, publishes oniqNavi for display, sends nothing
 openpilot/oniq/navi/   # reserved for the stock navi receiver tab (feature/oniq-navi)
 openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-long-pack)
-openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: one hook, LongPack (oniq/long/pack.py) adds a lower-only cap candidate and an accel ceiling; None unless OniqLongPack is set and openpilot longitudinal
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: one hook, LongPack (oniq/long/pack.py) adds a lower-only cap candidate and an accel ceiling; None unless OniqLongPack is set and openpilot longitudinal. Early lead decel: a second hook, EarlyLeadDecel (oniq/long/early_decel.py), a lower-only early light-braking candidate for a radar lead; None unless EarlyLeadDecel (default 1) and openpilot longitudinal. Smooth model stop: a third hook, SmoothModelStop (oniq/long/model_stop.py), shapes the e2e candidate of a model-planned stop with no lead; None unless SmoothModelStop (default 0) and openpilot longitudinal
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
@@ -115,3 +115,5 @@ openpilot/cereal/log.capnp   # driver veto: Event customReserved9 @116 -> oniqLe
 openpilot/cereal/services.py   # driver veto: register oniqLever from card (5 Hz, logged)
 openpilot/selfdrive/car/card.py   # driver veto: publish CRC-checked lever cancellations independently of the lamp setting
 openpilot/selfdrive/modeld/modeld.py   # driver veto: check lever and target blind spot before consuming the desire pulse
+openpilot/common/params_keys.h   # early lead decel: EarlyLeadDecel (BOOL, default 1 = on, user request 2026-12-19), read by the longitudinal planner
+openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, default 0 = off), read by the longitudinal planner

@@ -1752,6 +1752,22 @@ msgstr ""
 "openpilot이 차선을 다 바꿀 때까지 깜박이를 켜 둡니다.\n"
 "직접 레버를 조작하면 늘 그쪽이 우선입니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "early slowdown for the car ahead"
+msgstr "앞차 보이면 미리 감속"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nApplies from the next drive. Never brakes less than openpilot would."
+msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\n다음 주행부터 적용됩니다. openpilot 보다 덜 밟는 일은 없습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "smooth stop with no car ahead"
+msgstr "앞차 없는 정지도 부드럽게"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nApplies from the next drive. This adjustment stops when a lead is detected."
+msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n다음 주행부터 적용됩니다. 앞차가 감지되면 이 조절을 중단합니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

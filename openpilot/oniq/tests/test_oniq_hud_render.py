@@ -28,6 +28,12 @@ def probe(scenario: str) -> dict:
 
 
 class TestHudToggle(OpenpilotTestCase):
+  def test_model_stop_visibility_taps_reopen_and_refresh(self):
+    self.assertEqual(probe("model-stop"), {
+      "stock_visible": False, "long_visible": True, "initial": True, "after_tap": False,
+      "reopened": False, "after_second_tap": True, "refreshed": True,
+    })
+
   def test_toggle_is_in_the_settings_and_persists(self):
     out = probe("toggle")
     self.assertEqual(out["in_scroller"], 1)

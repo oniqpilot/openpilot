@@ -47,6 +47,17 @@ class DrivingLayoutMici(NavScroller):
     lane_change_lamp_toggle = BigParamControl(tr("keep turn signal on"), "OniqLaneChangeLamp", toggle_callback=restart_needed_callback,
                                               description=tr("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
                                                              "Your own lever always wins. Applies from the next drive."))
+    early_decel_toggle = BigParamControl(tr("early slowdown for the car ahead"), "EarlyLeadDecel",
+                                         description=tr("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
+                                                        "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
+                                                        "Applies from the next drive. Never brakes less than openpilot would."))
+    early_decel_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    model_stop_toggle = BigParamControl(tr("smooth stop with no car ahead"), "SmoothModelStop",
+                                        description=tr("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
+                                                       "(e.g. first at a red light), adjust braking near the stop. "  # noqa: ISC002
+                                                       "The stopping position may change.\n"  # noqa: ISC002
+                                                       "Applies from the next drive. This adjustment stops when a lead is detected."))
+    model_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -62,6 +73,8 @@ class DrivingLayoutMici(NavScroller):
       lane_center_toggle,
       lever_lane_change_toggle,
       lane_change_lamp_toggle,
+      early_decel_toggle,
+      model_stop_toggle,
       enable_openpilot,
     ])
 
@@ -74,6 +87,8 @@ class DrivingLayoutMici(NavScroller):
       ("OniqLaneCenterBias", lane_center_toggle),
       ("LaneChangeLeverOnly", lever_lane_change_toggle),
       ("OniqLaneChangeLamp", lane_change_lamp_toggle),
+      ("EarlyLeadDecel", early_decel_toggle),
+      ("SmoothModelStop", model_stop_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

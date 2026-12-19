@@ -233,7 +233,38 @@ def _navi_live() -> dict:
   return out
 
 
-SCENARIOS = {"toggle": _toggle, "road": _road, "navi": _navi, "navi-live": _navi_live}
+def _model_stop_toggle() -> dict:
+  from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
+  from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
+  from openpilot.selfdrive.ui.ui_state import ui_state
+  from openpilot.system.ui.lib.application import MousePos
+
+  key = "SmoothModelStop"
+  Params().put_bool(key, True, block=True)
+
+  def control(panel):
+    item, = [c for c in panel._scroller.items if isinstance(c, BigParamControl) and c.param == key]
+    return item
+
+  layout = DrivingLayoutMici()
+  toggle = control(layout)
+  ui_state.has_longitudinal_control = False
+  out = {"stock_visible": toggle.is_visible}
+  ui_state.has_longitudinal_control = True
+  out["long_visible"] = toggle.is_visible
+  out["initial"] = toggle._checked
+  toggle._handle_mouse_release(MousePos(0, 0))
+  out["after_tap"] = Params().get_bool(key)
+  reopened = control(DrivingLayoutMici())
+  out["reopened"] = reopened._checked
+  reopened._handle_mouse_release(MousePos(0, 0))
+  out["after_second_tap"] = Params().get_bool(key)
+  layout._update_toggles()
+  out["refreshed"] = toggle._checked
+  return out
+
+
+SCENARIOS = {"model-stop": _model_stop_toggle, "toggle": _toggle, "road": _road, "navi": _navi, "navi-live": _navi_live}
 
 
 def main(argv: list[str]) -> None:
