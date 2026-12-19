@@ -418,7 +418,6 @@ def test_home_shortcuts(screen):
 @pytest.mark.parametrize("bridge_on", [True, False])
 def test_home_logo_opens_the_qr_first(screen, monkeypatch, bridge_on):
   """The device path: the main layout's home, the logo tap, then the Hioniq page with the QR in view."""
-  from types import SimpleNamespace
   from openpilot.selfdrive.ui.mici.layouts import home, main, onboarding
   from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
   from openpilot.selfdrive.ui.ui_state import device
@@ -432,6 +431,14 @@ def test_home_logo_opens_the_qr_first(screen, monkeypatch, bridge_on):
   ui.params.put_bool("HioniqFrame", bridge_on, block=True)
 
   layout = main.MiciMainLayout()
+  try:
+    _tap_logo_and_check_qr(ui, layout, hioniq, bridge_on)
+  finally:
+    ui.reset()  # the next tests take `ui` without `screen`: drop main's nav ticks and stack here
+
+
+def _tap_logo_and_check_qr(ui, layout, hioniq, bridge_on):
+  from types import SimpleNamespace
   ui.frames(30)
   logo = layout._home_layout._symbol_rect
   assert logo is not None
