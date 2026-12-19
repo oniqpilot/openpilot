@@ -375,8 +375,8 @@ def test_device_home_rows(screen, monkeypatch):
   assert page._version_text == "Release 1.0.1"
   assert page._ip_label.text == "192.168.1.23"
   rows = [page._openpilot_label, page._version_label, page._ip_label]
-  assert [row.font_size for row in rows] == [55, 30, 26]
-  assert [row.rect.y - page.rect.y for row in rows] == [14, 83, 125]
+  assert [row.font_size for row in rows] == [72, 30, 26]
+  assert [row.rect.y - page.rect.y for row in rows] == [14, 100, 142]
   monkeypatch.setattr(home, "iface_ipv4", lambda iface: None)
   page._next_ip_refresh = 0
   screen.ui_.frames(2)
@@ -390,7 +390,7 @@ def test_home_shortcuts(screen):
   from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
   from openpilot.system.ui.lib.application import MousePos
   ui = screen.ui_
-  ui.params.put_bool("HioniqFrame", True, block=True)  # the logo is a shortcut only with the bridge on
+  ui.params.put_bool("HioniqFrame", False, block=True)  # even an explicit OFF can reach its connection switch
   page = ui.show(MiciHomeLayout())
   settings = SettingsLayout()
   hits, alerts = [], [0]
@@ -421,8 +421,8 @@ def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
   """The device path: the main layout's home and the logo tap.
 
   Bridge on: the Hioniq page with the whole QR in view (a grey placeholder there instead when there is no Wi-Fi).
-  Bridge off: the logo opens settings, as before the shortcut, and the Hioniq page (from settings) shows the
-  placeholder in the QR's place. What is on screen is checked in pixels, not only in widget state.
+  Bridge off: the logo directly opens Hioniq and shows the actionable placeholder in the QR's place.
+  The drawn pixels are checked alongside widget state.
   """
   from openpilot.selfdrive.ui.mici.layouts import home, main, onboarding
   from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
@@ -466,12 +466,9 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, case):
   assert logo is not None
   ui.tap(SimpleNamespace(rect=logo))
   ui.frames(20)
-  if case == "bridge_off":
-    assert ui.app.get_active_widget() is layout._settings_layout
-    layout._settings_layout.show_hioniq()
-    ui.frames(20)
   page = ui.app.get_active_widget()
   assert isinstance(page, hioniq.HioniqLayoutMici)
+  assert ui.params.get_bool("HioniqFrame") is (case != "bridge_off")
 
   items = [w for w in page._scroller.items if w.is_visible]
   assert items[:2] == [page._qr, page._bridge]
@@ -534,3 +531,11 @@ def test_large_screen_reboot_and_update_asks_too(screen, big_staged, monkeypatch
   alert = UpdateAlert()
   alert.reboot_btn._click_callback()
   assert screen.ui_.params.get("OniqUpdateApplyRequest")["commit"] == big_staged
+
+
+def test_hioniq_default_and_explicit_off(screen):
+  params = screen.ui_.params
+  params.remove("HioniqFrame")
+  assert params.get_default_value("HioniqFrame") is True
+  params.put_bool("HioniqFrame", False, block=True)
+  assert params.get_bool("HioniqFrame") is False
