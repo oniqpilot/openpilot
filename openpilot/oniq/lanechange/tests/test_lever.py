@@ -15,7 +15,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
 V = 20.0  # m/s, above the stock 20 mph minimum
@@ -378,6 +378,30 @@ class TestRearm(OpenpilotTestCase):
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
 
 
+class TestOneTouch(OpenpilotTestCase):
+  """user 2026-12-19: a one-touch lamp (~4 s) that runs out keeps a started change going; one that runs out before the
+  start (blocked) changes nothing"""
+
+  def test_lamp_ending_after_the_start_keeps_the_change(self):
+    d = Drive()
+    d.warm()
+    d.step(carstate=cs(left=True))
+    assert d.step(carstate=cs(left=True), prob=0.3) == STARTING
+    assert d.step(60, carstate=cs(left=True), prob=0.9) == STARTING
+    # the one-touch ends (or our own lamp, masked, reads off) mid-change: the change goes on while the model holds it
+    assert d.step(40, carstate=cs(), prob=0.9) == STARTING
+    assert d.dh.desire == log.Desire.laneChangeLeft
+    assert d.step(carstate=cs(), prob=0.01) == OFF  # done: off, not waiting for a next lane
+
+  def test_lamp_ending_before_the_start_changes_nothing(self):
+    d = Drive()
+    d.warm()
+    assert d.step(20, carstate=cs(left=True, lbsd=True)) == PRE  # held by the blind spot
+    assert d.step(carstate=cs(lbsd=True)) == OFF  # the one-touch ran out first
+    assert d.step(int(BSD_HOLD_SEC / DT_MDL) + 20, carstate=cs()) == OFF  # the side clears later: still nothing
+    assert d.dh.desire == log.Desire.none
+
+
 class TestSetting(OpenpilotTestCase):
   def test_off_never_changes_lanes(self):
     d = Drive(need_torque=-1)
@@ -385,15 +409,38 @@ class TestSetting(OpenpilotTestCase):
     assert d.step(40, carstate=cs(left=True, pressed=True, torque=1.0)) == OFF
     assert d.dh.desire == log.Desire.none
 
-  def test_defaults_are_stock_torque_and_40kph(self):
-    # PM decision 2026-12-17: lever-only is opt-in until a yellow-line check exists
-    assert Params().get(PARAM, return_default=True) == 1
-    assert Params().get(PARAM_MIN_KPH, return_default=True) == 40
-    d = LeverDesireHelper()
-    assert d.need_torque == 1 and d.lever_min_kph == 40
+  @staticmethod
+  def manager_defaults():
+    """the manager stores every key's default on the first boot (manager_init): the car runs with these values"""
+    params = Params()
+    for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH):
+      params.put(key, params.get(key, return_default=True), block=True)
 
-  def test_default_install_needs_torque(self):
+  def test_defaults_are_lever_only_and_40kph(self):
+    # user decision 2026-12-19: the lever starts the change without torque, by default (a new key, LaneChangeLeverOnly)
+    assert Params().get(PARAM, return_default=True) == 1
+    assert Params().get(PARAM_LEVER_ONLY, return_default=True) is True
+    assert Params().get(PARAM_MIN_KPH, return_default=True) == 40
+    self.manager_defaults()
     d = LeverDesireHelper()
+    assert d.need_torque == 0 and d.lever_min_kph == 40
+
+  def test_default_install_starts_without_torque(self):
+    self.manager_defaults()
+    d = LeverDesireHelper()
+    m = model()
+    for _ in range(int(1.0 / DT_MDL)):
+      d.update(cs(), True, 0.0, m)
+    d.update(cs(left=True), True, 0.0, m)
+    assert d.lane_change_state == PRE
+    d.update(cs(left=True), True, 0.0, m)
+    assert d.lane_change_state == STARTING  # the second frame: 0.1 s after the lamp, no torque
+
+  def test_lever_only_off_needs_torque(self):
+    self.manager_defaults()
+    Params().put_bool(PARAM_LEVER_ONLY, False, block=True)
+    d = LeverDesireHelper()
+    assert d.need_torque == 1
     m = model()
     for _ in range(int(1.0 / DT_MDL)):
       d.update(cs(), True, 0.0, m)
@@ -403,8 +450,27 @@ class TestSetting(OpenpilotTestCase):
     d.update(cs(left=True, pressed=True, torque=1.0), True, 0.0, m)
     assert d.lane_change_state == STARTING
 
+  def test_stored_torque_value_does_not_block_lever_only(self):
+    # the 12-17 build's manager stored LaneChangeNeedTorque=1 on the car: the new key still turns the lever start on
+    self.manager_defaults()
+    Params().put(PARAM, 1, block=True)
+    assert LeverDesireHelper().need_torque == 0
+
+  def test_negative_need_torque_still_turns_lane_changes_off(self):
+    self.manager_defaults()
+    Params().put(PARAM, -1, block=True)
+    d = LeverDesireHelper()
+    assert d.need_torque == -1
+    m = model()
+    for _ in range(int(1.0 / DT_MDL)):
+      d.update(cs(), True, 0.0, m)
+    for _ in range(10):
+      d.update(cs(left=True, pressed=True, torque=1.0), True, 0.0, m)
+    assert d.lane_change_state == OFF
+
   def test_param_is_read(self):
     params = Params()
+    params.put_bool(PARAM_LEVER_ONLY, False, block=True)
     params.put(PARAM, 1, block=True)
     d = LeverDesireHelper()
     assert d.need_torque == 1

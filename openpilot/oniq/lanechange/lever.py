@@ -19,10 +19,12 @@ side-radar object check (fork-only radarState side leads), the turn classifier, 
 Stock behaviour is kept as is: the torque start (blind spot blocks it), 20 mph minimum, 10 s timeout in
 laneChangeStarting, lever off in preLaneChange cancels, lateral off resets.
 
-Settings (PM decision 2026-12-17):
-  `LaneChangeNeedTorque` (12.16 name and values): 1 stock, torque needed (DEFAULT: without the yellow-line check a
-    flick toward a centre line could start; this class then changes nothing), 0 lever only (opt-in; 12.16's default),
-    < 0 no lane change (12.16: the driver blinker does nothing).
+Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start the default):
+  `LaneChangeLeverOnly` (BOOL, default 1, settings 「깜박이만으로 차선 변경」): the lever starts the change without torque.
+    User 2026-12-19: 「깜박이 넣으면 조건에 맞았을때 바로 차선변경되도록해주세요. 핸들 토크없이」. A new key, so a value the 12-17
+    build stored in LaneChangeNeedTorque cannot keep the old torque rule on.
+  `LaneChangeNeedTorque` (12.16 name and values): with LaneChangeLeverOnly off, 1 stock (torque needed), 0 lever only;
+    < 0 no lane change at all (12.16: the driver blinker does nothing), whatever LaneChangeLeverOnly says.
   `LaneChangeLeverMinKph` (default 40): the lever-only start needs at least this speed; below it the stock torque start
     still works. A stand-in for 12.16's turn classifier: in replay of the fork drives, 2 lever-only starts at 33-35 km/h
     were signals for turns.
@@ -36,8 +38,10 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneCha
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 PARAM = "LaneChangeNeedTorque"
+PARAM_LEVER_ONLY = "LaneChangeLeverOnly"
 PARAM_MIN_KPH = "LaneChangeLeverMinKph"
 DEFAULT_NEED_TORQUE = 1
+DEFAULT_LEVER_ONLY = True
 DEFAULT_MIN_KPH = 40
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
 
@@ -121,13 +125,27 @@ class LeverDesireHelper(DesireHelper):
     self._fixed = need_torque
     self._fixed_min_kph = lever_min_kph
     self._params = params if params is not None or (need_torque is not None and lever_min_kph is not None) else Params()
-    self.need_torque = need_torque if need_torque is not None else self._read_param(PARAM, DEFAULT_NEED_TORQUE)
+    self.need_torque = need_torque if need_torque is not None else self._read_need_torque()
     self.lever_min_kph = lever_min_kph if lever_min_kph is not None else self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
     self._frame = 0
     self.left = Side(-1.0)
     self.right = Side(1.0)
     self.lever_armed = False  # this preLaneChange came from a lamp edge while engaged and may start without torque
     self._prev_lateral_active = False
+
+  def _read_need_torque(self) -> int:
+    """0 (lever) when LaneChangeLeverOnly is on, unless LaneChangeNeedTorque < 0 turns lane changes off"""
+    need_torque = self._read_param(PARAM, DEFAULT_NEED_TORQUE)
+    if need_torque >= 0 and self._read_bool(PARAM_LEVER_ONLY, DEFAULT_LEVER_ONLY):
+      return 0
+    return need_torque
+
+  def _read_bool(self, key: str, default: bool) -> bool:
+    try:
+      value = self._params.get(key, return_default=True)
+    except Exception:
+      return default
+    return default if value is None else bool(value)
 
   def _read_param(self, key: str, default: int) -> int:
     try:
@@ -152,7 +170,7 @@ class LeverDesireHelper(DesireHelper):
   def update(self, carstate, lateral_active, lane_change_prob, model=None):
     if self._frame % PARAM_READ_FRAMES == 0:
       if self._fixed is None:
-        self.need_torque = self._read_param(PARAM, DEFAULT_NEED_TORQUE)
+        self.need_torque = self._read_need_torque()
       if self._fixed_min_kph is None:
         self.lever_min_kph = self._read_param(PARAM_MIN_KPH, DEFAULT_MIN_KPH)
     self._frame += 1
