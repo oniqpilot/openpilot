@@ -90,6 +90,44 @@ class TestRoad(unittest.TestCase):
     self.assertEqual(len(obs['groundToImage']), 12)
     self.assertAlmostEqual(obs['groundToImage'][0], 263.)
 
+  def test_projection_uses_live_camera_height(self):
+    from openpilot.cereal import messaging
+    from openpilot.common.transformations.camera import DEVICE_CAMERAS, get_view_frame_from_road_frame
+    k = DEVICE_CAMERAS[('mici', 'os04c10')].narrow_road.intrinsics
+    k[0] *= 526 / 1344
+    k[1] *= 330 / 760
+
+    def projection(height):
+      tracker = Tracker()
+      t = 2_000_000_000
+
+      def sample(kind, **fields):
+        msg = messaging.new_message(kind, valid=True, logMonoTime=t)
+        obj = getattr(msg, kind)
+        for key, value in fields.items():
+          setattr(obj, key, value)
+        tracker.add(messaging.log_from_bytes(msg.to_bytes()))
+
+      sample('deviceState', deviceType='mici')
+      sample('narrowRoadCameraState', sensor='os04c10')
+      sample('extrinsicsCalibration', calStatus='calibrated', rpyCalib=[0., 0.02, 0.], height=height)
+      sample('carState', gearShifter='drive', canValid=True, vEgo=10.)
+      sample('deviceMotion', angularVelocityDevice={'z': 0., 'valid': True})
+      sample('radarState', leadOne={'present': True, 'dRel': 20., 'yRel': 0.})
+      sample('modelV2', frameId=3, roadEdges=[{'x': [5., 10., 20.], 'y': [y]*3} for y in (-3., 3.)])
+      tracker.frame(3, t, True)
+      return tracker.frame(4, t+50_000_000, False)['obs']['groundToImage']
+
+    def expected(h):
+      return (k @ get_view_frame_from_road_frame(0., 0.02, 0., h)).flatten().tolist()
+
+    for height, used in (([1.32], 1.32), ([], 1.22), ([float('nan')], 1.22), ([1.3, 1.4], 1.22),
+                         ([0.2], 1.0), ([3.0], 1.6)):
+      with self.subTest(height=height):
+        for got, want in zip(projection(height), expected(used), strict=True):
+          self.assertAlmostEqual(got, want, places=4)
+    self.assertGreater(abs(projection([1.32])[7] - projection([])[7]), 1.)
+
 
 class TestRoadWire(unittest.IsolatedAsyncioTestCase):
   async def test_keyframe_wire_and_cleanup(self):

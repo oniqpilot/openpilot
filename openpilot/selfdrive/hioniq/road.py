@@ -16,7 +16,18 @@ log = logging.getLogger("hioniq_bridge")
 WARNING_INTERVAL_NS = 60_000_000_000
 RATE = 128 * 1024
 ENCODE = 'qNarrowRoadEncodeData'
+# calibrationd publishes 1.22 m until it has a height estimate; keep it as the fallback.
+DEFAULT_CAMERA_HEIGHT = 1.22
+CAMERA_HEIGHT_RANGE = (1.0, 1.6)
 SAMPLES = ('carState', 'deviceMotion', 'extrinsicsCalibration', 'modelV2', 'radarState', 'deviceState', 'narrowRoadCameraState')
+
+
+def camera_height(cal) -> float:
+  """Live calibrated camera height (m), clamped; the default when the message carries none."""
+  if len(cal.height) != 1 or not math.isfinite(cal.height[0]):
+    return DEFAULT_CAMERA_HEIGHT
+  lo, hi = CAMERA_HEIGHT_RANGE
+  return min(max(float(cal.height[0]), lo), hi)
 
 
 class RoadQueue:
@@ -191,7 +202,7 @@ class Tracker:
     if len(cal.rpyCalib) != 3:
       raise ValueError("invalid calibration shape")
     roll, pitch, yaw_calib = cal.rpyCalib
-    matrix = k @ get_view_frame_from_road_frame(roll, pitch, yaw_calib, 1.22)
+    matrix = k @ get_view_frame_from_road_frame(roll, pitch, yaw_calib, camera_height(cal))
     x, y, yaw = pose
     a, b, angle = self.poses[model.frameId]
     dx = (a-x)*math.cos(yaw) + (b-y)*math.sin(yaw)
