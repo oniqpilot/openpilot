@@ -91,10 +91,11 @@
 #   copies and steering commands still go however late. can_tx_stats_t keeps the first version's 40 bytes in place and
 #   appends wait_nack and age_drop (64 bytes; ship with pandad). Panda.can_send_many reads its input once and takes the
 #   buses in turn, so timeout=0 never starves a bus. pandad checks the CAN write's deadline once it holds the SPI lock
-#   (35ad50be).
+#   (35ad50be). The late drop applies only to the backlog of a real stall (a head that waited over 10 ms at the head),
+#   so a deep queue on a bus that keeps sending goes whole; can_send_many finishes a partly taken chunk first (9c115df5).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	35ad50be979646c4c80864ff3e9b7c400fe3277b	https://github.com/oniqpilot/panda.git
+panda	9c115df510af5a9082b629019c576315f2a0c842	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git
