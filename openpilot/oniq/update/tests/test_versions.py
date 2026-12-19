@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -8,9 +9,16 @@ from openpilot.oniq.update.release_info import RELEASE_PATH
 from openpilot.oniq.update.versions import is_older, is_release_version, same_version, version_key
 
 
-def test_the_running_release_is_the_first_on_stock_1_0():
+def test_running_release_matches_built_core_and_positive_patch():
   release = json.loads(Path(BASEDIR, RELEASE_PATH).read_text(encoding="utf-8"))
-  assert release["version"] == "1.0.1" and version_key(release["version"]) == (1, 1, 0, 1)
+  header = Path(BASEDIR, "openpilot/common/version.h").read_text(encoding="utf-8")
+  match = re.search(r'^#define\s+COMMA_VERSION\s+"([0-9]+)\.([0-9]+)"\s*$', header, re.MULTILINE)
+  assert match is not None
+  major, minor = map(int, match.groups())
+  key = version_key(release["version"])
+  assert key is not None and key[:3] == (1, major, minor) and key[3] > 0
+  assert release["version"] == f"{major}.{minor}.{key[3]}"
+  assert release["base"] == f"openpilot v{major}.{minor}"
 
 
 @pytest.mark.parametrize("older, newer", [
