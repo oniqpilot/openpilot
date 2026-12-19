@@ -83,9 +83,12 @@
 #   forwarding lane (229), the host lane sent first, so an MDPS copy waits for one frame slot at most instead of the
 #   forwarded backlog (seg 30 model: longest 0xEA gap 1.5 s -> 10 ms); the head-wait refusal looks at the host lane only;
 #   forwarded frames wait at most one more slot per host frame (seg 30 model: 80 -> 84 ms) (4ce09790).
+#   Round 5 (PM): a host frame safety_tx_hook accepted removes the queued forwarded frames of its address that the
+#   safety mode no longer forwards to that bus (first MDPS / cluster copy), so the receiver never gets an older counter
+#   after the copy; only forwarded frames, nothing the hook accepted (a5d59a1e).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	4ce0979007761ebaf0e53e043426ce809772b910	https://github.com/oniqpilot/panda.git
+panda	a5d59a1eede85eb0929625a2b63dcfa93b6d4b70	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git
