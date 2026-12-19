@@ -70,8 +70,9 @@
 #   Branch feature/smooth-stop-v2 (102ce251): with openpilot longitudinal the Hyundai CAN FD controller delays StopReq
 #   until the car is nearly stopped (0.05 m/s) and glides on a light, jerk-limited request (smooth_stop.py, Param SmoothStop, default on;
 #   off sends exactly stock; falls back to stock on FCW, rising speed, no slowing, >0.6 m or >3 s; no panda change;
-#   smooth-stop-v2 report 2026-12-19).
-#   68 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
+#   smooth-stop-v2 report 2026-12-19). Review r1: a strong current request passes at entry; FCW, the switch, bad input and a
+#   stock jump drop to stock in the glide and the hold, every frame; carOutput reports the shaped request (863c5f69).
+#   69 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
 # panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
@@ -111,7 +112,7 @@
 #   Round 8 (reviews panda r5 / openpilot r4): can_send_many retries a refused bus on its next turn while before the
 #   deadline, and waits only if the retry after the wait still starts before it, else raises at once (27b35d27).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	102ce251e4a5d7506873f60f689db444032c23d1	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	863c5f69f9d4a5edb678836601e72cbf1b3743a9	https://github.com/oniqpilot/opendbc.git
 panda	27b35d273a930c0ba534c4bee986be186209e9e1	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
