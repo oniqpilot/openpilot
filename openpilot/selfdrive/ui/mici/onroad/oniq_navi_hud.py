@@ -33,12 +33,10 @@ class NaviView:
 
 
 def _limit(navi) -> int | None:
-  """The cluster's own sign first, then the navi status sign, then the HDA limit."""
+  """Cluster then status. HDA can describe a warning ahead, not the posted sign."""
   for sign in (navi.clusterSign, navi.statusSign):
-    if sign.valid and sign.kph > 0:
+    if sign.valid and 0 < sign.kph < 127:
       return int(sign.kph)
-  if navi.hda.valid and navi.hda.limitKph > 0:
-    return int(navi.hda.limitKph)
   return None
 
 
