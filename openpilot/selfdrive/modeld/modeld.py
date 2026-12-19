@@ -38,6 +38,7 @@ from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
+from openpilot.oniq.blinker.drive import now_ns as lever_now_ns
 from openpilot.oniq.lanechange.lever import LeverDesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
@@ -319,7 +320,7 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay"])
+                  "carControl", "controlsState", "lateralDelay", "oniqLever"])
 
   publish_state = PublishState()
   params = Params()
@@ -385,6 +386,8 @@ def main(demo=False):
       meta_extra = meta_main
 
     sm.update(0)
+    lever = sm["oniqLever"] if CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
+    DH.before_inference(sm["carState"], lever, lever_now_ns())
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId

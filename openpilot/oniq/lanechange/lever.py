@@ -11,6 +11,8 @@ Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts t
     (1 s and 2 s), a confident outer line bounds it as well as the road edge, and it fails closed: every one of the
     last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
     the lane closed). A malformed model frame is no room, never an exception;
+  - in lever mode, abort on a target blind spot or opposite lamp. Ioniq 9 also checks the physical lever before
+    inference, independently of lamp masking. Clearing desire cannot undo a pulse already consumed by the model;
   - driver torque against the change cancels it, and the lamp is ignored until it goes off (`desire_helper.py:869-893`);
   - holding the lever through a finished change needs torque for the next one (`next_lane_change`, `:853-859`).
 Not ported (stock has no input for them): the yellow-line check (a fork-only carState lane-line colour field), the
@@ -34,6 +36,7 @@ import numpy as np
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
+from openpilot.oniq.blinker.drive import LEVER_FRESH_NS
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
@@ -132,6 +135,8 @@ class LeverDesireHelper(DesireHelper):
     self.right = Side(1.0)
     self.lever_armed = False  # this preLaneChange came from a lamp edge while engaged and may start without torque
     self._prev_lateral_active = False
+    self._blocked_until_ns = 0
+    self._last_check_ns = 0
 
   def _read_need_torque(self) -> int:
     """0 (lever) when LaneChangeLeverOnly is on, unless LaneChangeNeedTorque < 0 turns lane changes off"""
@@ -141,6 +146,8 @@ class LeverDesireHelper(DesireHelper):
     return need_torque
 
   def _read_bool(self, key: str, default: bool) -> bool:
+    if self._params is None:
+      return default
     try:
       value = self._params.get(key, return_default=True)
     except Exception:
@@ -148,6 +155,8 @@ class LeverDesireHelper(DesireHelper):
     return default if value is None else bool(value)
 
   def _read_param(self, key: str, default: int) -> int:
+    if self._params is None:
+      return default
     try:
       value = self._params.get(key, return_default=True)
     except Exception:
@@ -166,6 +175,41 @@ class LeverDesireHelper(DesireHelper):
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
+
+  def _cancel(self) -> None:
+    self._off()
+    self.lever_armed = False
+    self.prev_one_blinker = True  # require both lamps off before a fresh edge
+    self._set_desire()
+
+  def _opposed(self, cs) -> bool:
+    left = self.lane_change_direction == LaneChangeDirection.left
+    opposite_lamp = cs.rightBlinker if left else cs.leftBlinker
+    blind = cs.leftBlindspot if left else cs.rightBlindspot
+    return opposite_lamp or (self.lane_change_state == LaneChangeState.laneChangeStarting and blind)
+
+  def before_inference(self, cs, lever, now_ns: int) -> None:
+    """Veto before modeld samples the previous frame's desire, including its first rising edge.
+    A short quiet interval covers a delayed opposite lamp edge when the original side is already masked."""
+    last_check = self._last_check_ns
+    self._last_check_ns = now_ns
+    if self.need_torque != 0:
+      return
+    if self.lane_change_state != LaneChangeState.off:
+      veto = self._opposed(cs)
+      if lever is not None:
+        cancel_ns = lever.cancelLeftNs if self.lane_change_direction == LaneChangeDirection.left else lever.cancelRightNs
+        veto |= not 0 < lever.sampleNs <= now_ns <= lever.sampleNs + LEVER_FRESH_NS
+        # A delayed model frame can outlive the freshness window even though
+        # card kept receiving samples. Retain any veto since our last check.
+        veto |= cancel_ns > 0 and (0 < last_check < cancel_ns or now_ns - cancel_ns <= LEVER_FRESH_NS)
+      if veto:
+        self._blocked_until_ns = now_ns + LEVER_FRESH_NS
+        self._cancel()
+    if now_ns < self._blocked_until_ns or (self._blocked_until_ns and (cs.leftBlinker or cs.rightBlinker)):
+      self.prev_one_blinker = True
+    else:
+      self._blocked_until_ns = 0
 
   def update(self, carstate, lateral_active, lane_change_prob, model=None):
     if self._frame % PARAM_READ_FRAMES == 0:
@@ -189,7 +233,11 @@ class LeverDesireHelper(DesireHelper):
     prev_state = self.lane_change_state
     prev_lateral_active = self._prev_lateral_active
     self._prev_lateral_active = lateral_active
+    opposed = self.need_torque == 0 and prev_state != LaneChangeState.off and self._opposed(carstate)
     super().update(carstate, lateral_active, lane_change_prob)
+    if opposed:
+      self._cancel()
+      return
 
     if self.need_torque > 0:
       self.lever_armed = False

@@ -238,7 +238,11 @@ struct OniqBlinker @0xf416ec09499d9d19 {
   }
 }
 
-struct CustomReserved9 @0xa1680744031fdb2d {
+# Ioniq 9 card -> modeld. Last veto per direction survives conflation and a return to neutral.
+struct OniqLever @0xa1680744031fdb2d {
+  sampleNs @0 :UInt64;
+  cancelLeftNs @1 :UInt64;
+  cancelRightNs @2 :UInt64;
 }
 
 struct CustomReserved10 @0xcb9fd56c7057593a {
