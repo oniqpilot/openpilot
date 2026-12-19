@@ -228,6 +228,10 @@ class Session:
     from openpilot.selfdrive.hioniq.ws import WsServer, play_live
 
     self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message)
+    from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
+    from openpilot.selfdrive.hioniq.road import RoadHub
+    if isinstance(self.source, DiagnosticSource):
+      self.source.road_hub = self._out.road_hub = RoadHub()
     if self.host is None:
       self._play = asyncio.create_task(play_live(self.source, self._out))
       return

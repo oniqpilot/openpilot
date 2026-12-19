@@ -157,12 +157,15 @@ class WebSocket:
     self._write_lock = asyncio.Lock()
     self._close_deadline: float | None = None  # loop time by which the socket is gone, flushed or aborted
 
-  async def _write(self, data: bytes) -> None:
+  async def _write(self, data: bytes, *, still_valid: Callable[[], bool] | None = None) -> None:
     if self.closed:
       raise ConnectionResetError("closed")
     async with self._write_lock:
       if self.closed:
         raise ConnectionResetError("closed")
+      # A road packet can expire or be invalidated while a scene write holds the lock.
+      if still_valid is not None and not still_valid():
+        return
       self.writer.write(data)
       try:
         await asyncio.wait_for(self.writer.drain(), self.write_timeout_s)

@@ -17,6 +17,7 @@ from typing import Any
 from openpilot.oniq.compat.view import AbsentField
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
+from openpilot.selfdrive.hioniq.road import RoadHub
 from openpilot.selfdrive.hioniq.stock import StockBus
 from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade, token_ok
 
@@ -397,9 +398,13 @@ class DiagnosticFrame(SceneFrame):
 class DiagnosticSource(LiveSource):
   def __init__(self, *, bus, params_dir, display_path: Path = DISPLAY_PATH):
     self.diagnostics: Diagnostics
+    self.road_hub: RoadHub | None = None
 
     def make_bus(addr):
-      self.diagnostics = Diagnostics(bus(addr), params_dir, display_path)
+      reader = bus(addr)
+      if hasattr(reader, "road"):
+        reader.road.hub = self.road_hub
+      self.diagnostics = Diagnostics(reader, params_dir, display_path)
       return self.diagnostics
 
     super().__init__(bus=make_bus, params_dir=params_dir)
@@ -422,6 +427,7 @@ class DiagnosticBroadcaster(Broadcaster):
 
   def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None):
     super().__init__(token)
+    self.road_hub: RoadHub | None = None
     self.v2 = Broadcaster(token)
     self.on_message = self.v2.on_message = on_message  # one handler for both wire versions (bookmark requests)
     self.recorder = recorder
@@ -464,4 +470,8 @@ class DiagnosticBroadcaster(Broadcaster):
     if version == 2:
       headers["Hioniq-Capabilities"] = CAPABILITIES
     clients = self.v2 if version == 2 else self
+    hub = self.road_hub
+    if version == 2 and hub is not None and request.header("Hioniq-Road") == "1":
+      headers["Hioniq-Capabilities"] += ", road.v1"
+      return Upgrade(lambda ws: hub.serve(ws, clients.serve_client), headers)
     return Upgrade(clients.serve_client, headers)
