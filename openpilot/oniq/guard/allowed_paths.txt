@@ -93,3 +93,7 @@ openpilot/selfdrive/pandad/panda_comms.h   # P0 2026-12-18: bulk_write/spi_trans
 openpilot/selfdrive/pandad/spi.cc   # P0 2026-12-18: check a CAN write's nack_deadline before every transfer attempt (SpiError::EXPIRED); count endpoint-3 NACKs, expired writes and the longest refusal
 openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendcan_age (extras, every platform) and tests/test_pandad_can_tx (extras, Linux; links the panda library with spi.cc and can_tx.cc)
 openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_tx when built
+openpilot/common/params_keys.h   # smooth stop: SmoothStop (12.13 name, BOOL, default 1 = on, user decision 2026-12-13), read by card.py for opendbc hyundai smooth_stop.py
+openpilot/selfdrive/car/card.py   # smooth stop: one line at start sets the car controller's SmoothStop switch from the param (off sends exactly what stock sends)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # smooth stop: the 「부드러운 정지」 toggle (SmoothStop), shown with openpilot longitudinal
+openpilot/selfdrive/ui/translations/app_ko.po   # smooth stop: the toggle's Korean label and description

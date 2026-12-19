@@ -131,7 +131,8 @@ FORK_PARAM_KEYS = ("HioniqBridgeEnabled", "HioniqBridgeLaunches", "HioniqBridgeS
 KEPT_FORK_PARAM_KEYS = ("LaneChangeNeedTorque",  # lever-only lane change, oniq/lanechange
                         # hioniq app bridge, selfdrive/hioniq (HioniqFrameLog defaults to 0 here, fork: 1)
                         "HioniqBridgeLaunches", "HioniqBridgeStarts", "HioniqBridgeStatus", "HioniqBridgeToken",
-                        "HioniqBridgeTripped", "HioniqFrameLog")
+                        "HioniqBridgeTripped", "HioniqFrameLog",
+                        "SmoothStop")  # smooth stop, opendbc hyundai smooth_stop.py (default 1 as the fork)
 
 
 class TestSlice69Params(unittest.TestCase):

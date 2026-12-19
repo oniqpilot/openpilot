@@ -30,6 +30,11 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
+                                         description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
+                                                        "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
+                                                        "Applies from the next drive. Not an emergency braking function."))
+    smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -40,6 +45,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      smooth_stop_toggle,
       enable_openpilot,
     ])
 
@@ -48,6 +54,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("SmoothStop", smooth_stop_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
