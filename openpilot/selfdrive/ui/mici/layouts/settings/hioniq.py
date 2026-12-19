@@ -9,6 +9,7 @@ from openpilot.common.qrcode import make_texture
 from openpilot.selfdrive.hioniq.bridged import IFACE, PORT, ensure_token, iface_ipv4, usable_ipv4
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -51,7 +52,9 @@ class PairingQR(Widget):
     self.set_rect(rl.Rectangle(0, 0, 180, 180))
     self._url = None
     self._texture = None
-    self._placeholder = UnifiedLabel(tr("Connect to Wi-Fi to show the QR code"), font_size=24, max_width=180)
+    self._placeholder = UnifiedLabel(tr("Connect to Wi-Fi to show the QR code"), font_size=24, font_weight=FontWeight.SEMI_BOLD,
+                                     text_color=rl.LIGHTGRAY, alignment=TextAlignment.CENTER,
+                                     alignment_vertical=TextAlignmentVertical.MIDDLE, line_height=1.15)
 
   def set_url(self, url: str | None):
     if self._url == url:
@@ -73,7 +76,9 @@ class PairingQR(Widget):
 
   def _render(self, rect):
     if self._texture is None:
-      self._placeholder.render(rect)
+      # The QR's place keeps its size: a grey square says why there is no code (bridge off, no Wi-Fi).
+      rl.draw_rectangle_rounded(rect, 0.08, 8, rl.Color(38, 38, 38, 255))
+      self._placeholder.render(rl.Rectangle(rect.x + 16, rect.y, rect.width - 32, rect.height))
       return
     rl.draw_texture_ex(self._texture, rl.Vector2(rect.x, rect.y), 0, rect.height / self._texture.height, rl.WHITE)
 
@@ -95,7 +100,8 @@ class HioniqLayoutMici(NavScroller):
     self._address = BigButton(tr("address"), "", scroll=True)
     self._token = BigButton(tr("token"), tr("tap to show"), scroll=True)
     self._token.set_click_callback(self._toggle_token)
-    self._scroller.add_widgets([self._bridge, self._qr, self._status, self._address, self._token])
+    # The QR comes first: the home logo opens this page to pair a phone.
+    self._scroller.add_widgets([self._qr, self._bridge, self._status, self._address, self._token])
 
   def _toggle_token(self):
     self._reveal_token = not self._reveal_token

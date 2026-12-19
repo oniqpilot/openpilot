@@ -415,6 +415,42 @@ def test_home_shortcuts(screen):
   assert isinstance(ui.app.get_active_widget(), HioniqLayoutMici)
 
 
+@pytest.mark.parametrize("bridge_on", [True, False])
+def test_home_logo_opens_the_qr_first(screen, monkeypatch, bridge_on):
+  """The device path: the main layout's home, the logo tap, then the Hioniq page with the QR in view."""
+  from types import SimpleNamespace
+  from openpilot.selfdrive.ui.mici.layouts import home, main, onboarding
+  from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
+  from openpilot.selfdrive.ui.ui_state import device
+  ui = screen.ui_
+  # main.py registers on global singletons: keep those registrations out of the other tests.
+  monkeypatch.setattr(device, "add_interactive_timeout_callback", lambda callback: None)
+  monkeypatch.setattr(ui.state, "add_on_body_changed_callbacks", lambda callback: None)
+  monkeypatch.setattr(onboarding.OnboardingWindow, "completed", property(lambda self: True))
+  for module in (home, hioniq):
+    monkeypatch.setattr(module, "iface_ipv4", lambda iface: "192.168.0.42")
+  ui.params.put_bool("HioniqFrame", bridge_on, block=True)
+
+  layout = main.MiciMainLayout()
+  ui.frames(30)
+  logo = layout._home_layout._symbol_rect
+  assert logo is not None
+  ui.tap(SimpleNamespace(rect=logo))
+  ui.frames(20)
+  page = ui.app.get_active_widget()
+  assert isinstance(page, hioniq.HioniqLayoutMici)
+
+  items = [w for w in page._scroller.items if w.is_visible]
+  assert items[:2] == [page._qr, page._bridge]
+  assert 0 <= page._qr.rect.x and page._qr.rect.x + page._qr.rect.width <= ui.app.width  # whole QR on screen
+  if bridge_on:
+    assert page._qr._texture is not None
+  else:
+    # Off: the QR's place says how to get one, and the bridge switch is the next item.
+    assert page._qr._texture is None
+    assert page._qr._placeholder.text == hioniq.tr("Turn on the Hioniq bridge to show the QR code")
+
+
 def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):
   from openpilot.oniq.update.ui import screen as screen_mod
   monkeypatch.delenv("NOBOARD", raising=False)
