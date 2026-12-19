@@ -10,19 +10,23 @@ An automatic download (OniqAutoFetch) is not kept alive by the screen: leaving P
 Every hook is fail-safe: an exception is logged and updated does not run, no reboot is requested, and the manager loop
 goes on (stock processes never depend on this file).
 """
+import threading
 import time
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.oniq.update.parked import (APPLY_KEY, AUTO_FETCH_KEY, SCREEN_KEY, accept_apply, clear_stale_updater_state, offroad_source_ready,
+from openpilot.oniq.update.parked import (APPLY_KEY, AUTO_FETCH_KEY, SCREEN_KEY, approve_apply_request, set_reboot_request,
+                                          clear_stale_updater_state, offroad_source_ready,
                                           offroad_update_allowed, screen_params, unmetered_network, update_allowed,
                                           staged_now, update_park_status, update_screen_active)
 from openpilot.oniq.update.policy import parked_auto_fetch
+from openpilot.oniq.update.vehicle import native_park_allowed
 from openpilot.oniq.update.staged_record import consume_approval
 
-SERVICES = ("deviceState", "pandaStates", "carState")  # the manager's SubMaster needs these (carState added)
-REBOOT_WITNESSES = ("pandad", "card")  # publish pandaStates and carState: kept running until the last vehicle check
-CONFIRM_TIMEOUT_S = 2.0  # for a fresh sample after the other processes stopped
+PARK_REBOOT_INTERLOCK = 2
+SERVICES = ("deviceState", "pandaStates", "carState", "carControl", "selfdriveState")  # reuse the manager subscriptions, no second reader
+REBOOT_WITNESSES = ("pandad", "card", "controlsd", "selfdrived", "hardwared")  # keep both vehicle and disabled-control evidence live through final check
+CONFIRM_TIMEOUT_S = 2.0  # compatibility constant; the final check no longer retries after a veto
 
 
 def enable_updated(started: bool, *, screen_active: bool = False, parked_status: bool | None = None,
@@ -43,6 +47,10 @@ class UpdatedGate:
     self._screen: Params | None = None
     self.applied: tuple[str, str] | None = None  # the build whose apply set DoReboot
     self._sm = None
+    self._park_apply = False
+    self._veto = threading.Event()
+    self._stop_observer = threading.Event()
+    self._observer: threading.Thread | None = None
 
   def init(self) -> None:
     """Manager start: a lease left in shm by an earlier UI never counts."""
@@ -84,16 +92,32 @@ class UpdatedGate:
     before and after the approval). Returns whether DoReboot was set; confirm_reboot() checks once more after cleanup."""
     try:
       request = params.get(APPLY_KEY)
+      started_mode: list[bool] = []
 
       def allowed_now() -> bool:
         sm.update(0)
-        return update_allowed(sm, params)
+        started = bool(sm["deviceState"].started)
+        if started_mode and started != started_mode[0]:
+          return False
+        if not started_mode:
+          started_mode.append(started)
+        return native_park_allowed(sm) if started else update_allowed(sm, params)
 
-      if not accept_apply(params, allowed_now, finalized, lambda: staged_now(finalized)):
+      approved = approve_apply_request(params, request, allowed_now, finalized, lambda: staged_now(finalized))
+      if approved is None:
         return False
-      self.applied, self._sm = (request["branch"], request["commit"]), sm
+      self.applied, self._sm = approved, sm
+      self._park_apply = started_mode[0]
+      self._veto.clear()
+      self._stop_observer.clear()
+      if not set_reboot_request(params, finalized, approved):
+        self.withdraw_reboot(params, finalized)
+        return False
       return True
     except Exception:
+      self._veto.set()
+      if self.applied is not None:
+        self.withdraw_reboot(params, finalized)
       cloudlog.exception("oniq update: apply request failed, no reboot")
       return False
 
@@ -101,9 +125,18 @@ class UpdatedGate:
     """The processes the manager's cleanup keeps for confirm_reboot (an update reboot only, not uninstall/shutdown)."""
     try:
       if self.applied is not None and not params.get_bool("DoUninstall") and not params.get_bool("DoShutdown"):
-        return REBOOT_WITNESSES
+        if self._park_apply and self._observer is None:
+          self._observer_started_ns = time.monotonic_ns()
+          self._observer = threading.Thread(target=self._observe_park, name="update-park", daemon=True)
+          try:
+            self._observer.start()
+          except Exception:
+            self._observer = None
+            raise
+        return REBOOT_WITNESSES if self._park_apply else ("pandad", "card")
     except Exception:
-      cloudlog.exception("oniq update: cannot read the exit reason")
+      self._veto.set()
+      cloudlog.exception("oniq update: cannot preserve reboot witnesses, reboot vetoed")
     return ()
 
   def confirm_reboot(self, params: Params, finalized: str) -> bool:
@@ -111,12 +144,19 @@ class UpdatedGate:
     fresh sample saying parked or off. Otherwise the approval is withdrawn (the launcher will not install that build) and
     DoReboot is cleared; the caller restarts the manager instead. A reboot that is not an update apply is stock's."""
     if self.applied is None:
-      return True
+      return not self._veto.is_set()
+    self._stop_observer.set()
+    if self._observer is not None:
+      self._observer.join(timeout=1.0)
+      if self._observer.is_alive():
+        self._veto.set()
+      self._observer = None
     try:
-      deadline = time.monotonic() + CONFIRM_TIMEOUT_S
-      while self._sm is not None and time.monotonic() < deadline:
+      if not self._veto.is_set() and self._sm is not None:
         self._sm.update(100)
-        if update_allowed(self._sm, params):
+        allowed = (native_park_allowed(self._sm) if self._park_apply else
+                   not self._sm["deviceState"].started and update_allowed(self._sm, params))
+        if allowed:
           return True
     except Exception:
       cloudlog.exception("oniq update: last vehicle check failed")
@@ -124,7 +164,31 @@ class UpdatedGate:
     self.withdraw_reboot(params, finalized)
     return False
 
+  def _observe_park(self) -> None:
+    """Own the manager's existing SubMaster during cleanup, latching any loss of P."""
+    try:
+      sm = self._sm
+      if sm is None:
+        self._veto.set()
+        return
+      previous_ns = self._observer_started_ns
+      previous_stamps = dict(sm.logMonoTime)
+      while not self._stop_observer.is_set():
+        sm.update(0)
+        now_ns = time.monotonic_ns()
+        regressed = any(sm.logMonoTime.get(k, 0) < v for k, v in previous_stamps.items())
+        if now_ns < previous_ns or now_ns - previous_ns > 200_000_000 or regressed or not native_park_allowed(sm):
+          self._veto.set()
+          return
+        previous_ns, previous_stamps = now_ns, dict(sm.logMonoTime)
+        self._stop_observer.wait(0.05)
+    except Exception:
+      self._veto.set()
+      cloudlog.exception("oniq update: Park witness failed during cleanup")
+
   def withdraw_reboot(self, params: Params, finalized: str) -> None:
+    self._veto.set()
+    self._stop_observer.set()
     applied = self.applied
     if applied is None:
       return
