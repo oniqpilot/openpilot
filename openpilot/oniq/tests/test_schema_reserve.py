@@ -1,6 +1,6 @@
-"""The schema reservation: four Event slots, their services, params and guard paths are reserved and inert.
+"""The schema reservation: four Event slots, their services, params and guard paths.
 
-Each tab extends only its own struct later; until then nothing publishes, every param defaults off and nothing runs.
+The paired Hioniq display defaults on. Camera sharing requires separate, per-drive permission.
 """
 import unittest
 
@@ -42,12 +42,13 @@ class TestSchemaReserve(unittest.TestCase):
         self.assertEqual(SERVICE_LIST[name].should_log, logged)
         self.assertGreater(SERVICE_LIST[name].frequency, 0)
 
-  def test_params_exist_and_default_off(self):
+  def test_reserved_param_defaults(self):
     params = Params()
     for key, typ in PARAMS.items():
       with self.subTest(key):
         self.assertEqual(params.get_type(key), typ)
-        self.assertEqual(params.get_default_value(key), 0 if typ == ParamKeyType.INT else False)
+        expected = 0 if typ == ParamKeyType.INT else key == "HioniqFrame"
+        self.assertEqual(params.get_default_value(key), expected)
 
   def test_guard_allows_reserved_dirs_only(self):
     allowed = guard.read_allowed()

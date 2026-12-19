@@ -2,6 +2,11 @@
 
 ## Privacy boundary
 
+The home-screen shortcut opens the pairing QR. Pairing alone does not enable video.
+Before driving, the device owner must separately enable **Video · unencrypted** on the Hioniq page.
+The permission defaults off and clears on manager start, on return to offroad or when the bridge is turned off.
+Revoking video while the bridge is running closes the active session on its next status tick (normally one second).
+The paired phone can reconnect for the ordinary display without video.
 An authenticated protocol-v2 client must explicitly request `Hioniq-Road: 1` for the server to advertise
 `road.v1` and start sending binary road packets. The bridge forwards **the full 526 × 330 front-camera
 image before masking**. This is a low-resolution H.264 stream, including non-road content such as

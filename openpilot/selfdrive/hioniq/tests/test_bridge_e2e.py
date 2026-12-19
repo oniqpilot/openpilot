@@ -189,6 +189,42 @@ class TestBridge(unittest.TestCase):
     self.enterContext(OpenpilotPrefix())  # a params dir of its own: the runner runs test files in parallel
     self.params = Params()
 
+  def test_revocation_closes_active_video_even_before_the_next_address_check(self):
+    from unittest.mock import AsyncMock
+    params = self.params
+    token = ensure_token(params)
+    params.put_bool("HioniqRoadVideo", True, block=True)
+    bridge = Bridge(params, token, lookup=lambda _: None)
+    active = bridge.make_session("127.0.0.1", 8765, token)
+    active.stop = AsyncMock()
+    bridge.session = active
+    bridge._next_check = float("inf")
+    self.assertTrue(active.allow_road)
+    params.remove("HioniqRoadVideo")
+    asyncio.run(bridge.step())
+    active.stop.assert_awaited_once()
+    self.assertIsNone(bridge.session)
+    self.assertFalse(bridge.make_session("127.0.0.1", 8765, token).allow_road)
+
+  def test_video_permission_is_separate_and_expires_after_a_drive(self):
+    from openpilot.common.params import ParamKeyFlag
+    params = self.params
+    params.put_bool("HioniqFrame", True, block=True)
+    bridge = Bridge(params, "test")
+    def session():
+      return bridge.make_session("127.0.0.1", 8765, "test")
+
+    self.assertFalse(session().allow_road)
+    params.put_bool("HioniqRoadVideo", True, block=True)
+    self.assertTrue(session().allow_road)
+    self.assertFalse(bridge.make_session(None, 8765, "test").allow_road)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+    self.assertFalse(session().allow_road)
+    self.assertTrue(params.get_bool("HioniqFrame"))
+    params.put_bool("HioniqRoadVideo", True, block=True)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
+    self.assertFalse(session().allow_road)
+
   def test_a_rotation_turns_the_old_token_away_and_serves_the_new_one_without_a_new_launch(self):
     params = self.params
     params.put("HioniqBridgeLaunches", 1, block=True)  # this process's launch, as main() counts it

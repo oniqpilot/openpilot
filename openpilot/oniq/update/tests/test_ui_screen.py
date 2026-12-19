@@ -529,6 +529,7 @@ def test_large_screen_reboot_and_update_asks_too(screen, big_staged, monkeypatch
   from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert
   monkeypatch.setattr(HARDWARE, "reboot", lambda *a, **k: pytest.fail("a direct reboot skips the approval"))
   alert = UpdateAlert()
+  assert alert.reboot_btn._click_callback is not None
   alert.reboot_btn._click_callback()
   assert screen.ui_.params.get("OniqUpdateApplyRequest")["commit"] == big_staged
 
@@ -539,3 +540,21 @@ def test_hioniq_default_and_explicit_off(screen):
   assert params.get_default_value("HioniqFrame") is True
   params.put_bool("HioniqFrame", False, block=True)
   assert params.get_bool("HioniqFrame") is False
+
+
+def test_pairing_does_not_enable_video(ui):
+  from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
+  ui.params.put_bool("HioniqFrame", True, block=True)
+  ui.params.remove("HioniqRoadVideo")
+  try:
+    page = ui.show(HioniqLayoutMici())
+    assert page._scroller.items[0] is page._qr
+    assert not ui.params.get_bool("HioniqRoadVideo")
+    ui.show(page, page._video)
+    ui.tap(page._video)
+    assert ui.params.get_bool("HioniqRoadVideo")
+    ui.tap(page._video)
+    assert not ui.params.get_bool("HioniqRoadVideo")
+  finally:
+    ui.params.remove("HioniqRoadVideo")
+    ui.reset()

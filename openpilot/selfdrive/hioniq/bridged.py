@@ -12,7 +12,7 @@ authenticated client's exact request becomes HioniqBookmarkRequest, rate-limited
 socket.
 
 oniq (stock v1.0 core), what changed from 12.16 (release b5f3039c):
-  - Params HioniqFrame turns it on (12.16: HioniqBridgeEnabled); off by default. HioniqFrameLog is off by default too.
+  - Params HioniqFrame turns it on (12.16: HioniqBridgeEnabled); on by default. Frame logging and camera sharing are off by default.
   - the wire is ws.py on the standard library (the car's Python has no aiohttp), the bus is stock.StockBus, and the
     pinned live reader reads stock CarParams (stock.install()).
   - the manager runs it as an OptionalProcess (oniq/lanecenter/process.py): never reported as required, so its exit
@@ -219,6 +219,7 @@ class Session:
     self.on_stuck = on_stuck
     self.recorder = recorder
     self.on_message = on_message
+    self.allow_road = False
     self._out: Any = None
     self._runner: Any = None
     self._play: asyncio.Task | None = None
@@ -230,7 +231,7 @@ class Session:
     self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message)
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     from openpilot.selfdrive.hioniq.road import RoadHub
-    if isinstance(self.source, DiagnosticSource):
+    if self.allow_road and self.host and self.token and isinstance(self.source, DiagnosticSource):
       self.source.road_hub = self._out.road_hub = RoadHub()
     if self.host is None:
       self._play = asyncio.create_task(play_live(self.source, self._out))
@@ -289,6 +290,16 @@ class SharedBus:
     self._bus = None
 
 
+def road_video_allowed(params_dir: Path) -> bool:
+  try:
+    return (params_dir / "HioniqRoadVideo").read_bytes() == b"1"
+  except FileNotFoundError:
+    return False
+  except OSError as e:
+    cloudlog.warning(f"hioniq: cannot read video permission (errno {e.errno}), video disabled")
+    return False
+
+
 def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any = None,
                  on_message: Callable[[str], Any] | None = None) -> Callable[[str | None, int, str], Session]:
   shared = bus or SharedBus()
@@ -297,8 +308,11 @@ def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any =
     from openpilot.selfdrive.hioniq import stock
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     stock.install()  # the pinned reader's own CarParams lookup wants a fork cereal: every live session reads stock's
-    return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
-                   recorder=recorder, on_message=on_message)
+    session = Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
+                      recorder=recorder, on_message=on_message)
+    # Separate, one-drive consent from the device. A Wi-Fi reconnect must check again.
+    session.allow_road = bool(host and token) and road_video_allowed(params_dir)
+    return session
   return make
 
 
@@ -333,6 +347,10 @@ class Bridge:
     if self.stopped:
       self.status.flush(now)
       return
+    if isinstance(self.session, Session) and self.session.allow_road and not road_video_allowed(Path(self.params.get_param_path())):
+      # Revoke the active socket and its pending frames. Reuse the existing bus on the next bind.
+      await self._drop()
+      self._next_check = None
     if self._next_check is None or now >= self._next_check:
       self._next_check = now + self.check_s
       if self.guard.over(now, self.cpu_clock()):

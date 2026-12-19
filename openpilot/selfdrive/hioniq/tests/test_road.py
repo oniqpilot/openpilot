@@ -147,8 +147,8 @@ class TestRoadRecovery(unittest.IsolatedAsyncioTestCase):
     self.bus.road = RoadReader()
     self.bus.road.hub = self.hub
     self.bus.services = list(SAMPLES)
-    self.bus._latest = [Obj(receive=lambda non_blocking: b'scene')]
-    self.bus._can = object()
+    self.bus._latest = [Mock(receive=lambda non_blocking: b'scene')]
+    self.bus._can = Mock()
     self.bus.adapter = Mock(adapt=lambda events: events)
     self.scene = event('carState', 1)
     self.sock = Obj(receive=lambda non_blocking: None)

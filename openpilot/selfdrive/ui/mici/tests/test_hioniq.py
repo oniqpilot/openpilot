@@ -19,6 +19,7 @@ def test_qr_requires_specific_ipv4(addr):
 
 def test_qr_uses_legacy_app_format_and_escapes_token():
   url = hioniq.connect_url("192.168.1.24", "a/b?&+=test")
+  assert isinstance(url, str)
   parsed = urlparse(url)
   assert (parsed.scheme, parsed.netloc) == ("hioniq", "connect")
   assert parse_qs(parsed.query) == {"u": ["ws://192.168.1.24:8765/"], "t": ["a/b?&+=test"]}
@@ -33,7 +34,7 @@ def test_bridge_status_ignores_stale_serving_after_car_off():
 
 
 def test_disabled_bridge_does_not_generate_token_or_qr():
-  panel = SimpleNamespace(_next_refresh=0, _params=Mock(), _bridge=Mock(), _qr=Mock(), _status=Mock(),
+  panel = SimpleNamespace(_next_refresh=0, _params=Mock(), _bridge=Mock(), _video=Mock(), _qr=Mock(), _status=Mock(),
                           _address=Mock(), _token=Mock(), _reveal_token=True)
   panel._params.get_bool.return_value = False
   panel._params.get.return_value = {"state": "serving", "addr": "192.168.1.12"}
@@ -44,9 +45,10 @@ def test_disabled_bridge_does_not_generate_token_or_qr():
     instance.__dict__.update(panel.__dict__)
     instance._update_state()
   token.assert_not_called()
-  instance._qr.set_url.assert_called_once_with(None)
-  instance._token.set_value.assert_called_once_with("tap to show")
-  instance._token.set_enabled.assert_called_once_with(False)
+  panel._video.set_enabled.assert_called_once_with(False)
+  panel._qr.set_url.assert_called_once_with(None)
+  panel._token.set_value.assert_called_once_with("tap to show")
+  panel._token.set_enabled.assert_called_once_with(False)
 
 
 def test_hidden_screen_forgets_token_and_qr_texture():

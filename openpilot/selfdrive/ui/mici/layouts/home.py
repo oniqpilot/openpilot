@@ -226,7 +226,7 @@ class MiciHomeLayout(Widget):
     title_progress = self._wake_progress(*WAKE_TITLE[:2])
     title_y = text_pos.y + WAKE_TITLE[2] * (1.0 - title_progress) ** 3
     title_width = self.rect.width - self._alerts_pill.rect.width - 3 * HOME_PADDING
-    self._openpilot_label.set_max_width(title_width)
+    self._openpilot_label.set_max_width(int(title_width))
     # The bundled Korean fallback has only Regular glyphs. A one-pixel
     # square stroke gives this wordmark weight without changing other labels.
     offsets = ((0, 0), (1, 0), (0, 1), (1, 1)) if multilang.language == "ko" else ((0, 0),)
@@ -244,11 +244,11 @@ class MiciHomeLayout(Widget):
     progress = self._wake_progress(*WAKE_VERSION[:2])
     version_y = text_pos.y + self._openpilot_label.font_size + 14 + WAKE_VERSION[2] * (1.0 - progress) ** 3
     self._version_label.set_text(self._version_text)
-    self._version_label.set_max_width(self.rect.width - 2 * HOME_PADDING)
+    self._version_label.set_max_width(int(self.rect.width - 2 * HOME_PADDING))
     self._version_label.set_position(text_pos.x, version_y)
     self._version_label.render()
     ip_y = version_y + self._version_label.font_size + 12
-    self._ip_label.set_max_width(self.rect.width - HOME_PADDING - 130 - 12)
+    self._ip_label.set_max_width(int(self.rect.width - HOME_PADDING - 130 - 12))
     self._ip_label.set_position(text_pos.x, ip_y)
     self._ip_label.render()
     self._fade_in(rl.Rectangle(self.rect.x, version_y, self.rect.width, ip_y - version_y + 34), progress)
