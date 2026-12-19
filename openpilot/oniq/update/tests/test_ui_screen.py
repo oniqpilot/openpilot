@@ -390,6 +390,7 @@ def test_home_shortcuts(screen):
   from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
   from openpilot.system.ui.lib.application import MousePos
   ui = screen.ui_
+  ui.params.put_bool("HioniqFrame", True, block=True)  # the logo is a shortcut only with the bridge on
   page = ui.show(MiciHomeLayout())
   settings = SettingsLayout()
   hits, alerts = [], [0]
@@ -413,6 +414,84 @@ def test_home_shortcuts(screen):
   ui.tap(SimpleNamespace(rect=page._symbol_rect))
   ui.frames(20)
   assert isinstance(ui.app.get_active_widget(), HioniqLayoutMici)
+
+
+@pytest.mark.parametrize("case", ["bridge_on", "bridge_off", "no_wifi"])
+def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
+  """The device path: the main layout's home and the logo tap.
+
+  Bridge on: the Hioniq page with the whole QR in view (a grey placeholder there instead when there is no Wi-Fi).
+  Bridge off: the logo opens settings, as before the shortcut, and the Hioniq page (from settings) shows the
+  placeholder in the QR's place. What is on screen is checked in pixels, not only in widget state.
+  """
+  from openpilot.selfdrive.ui.mici.layouts import home, main, onboarding
+  from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
+  from openpilot.selfdrive.ui.ui_state import device
+  ui = screen.ui_
+  # main.py registers on global singletons: keep those registrations out of the other tests.
+  monkeypatch.setattr(device, "add_interactive_timeout_callback", lambda callback: None)
+  monkeypatch.setattr(ui.state, "add_on_body_changed_callbacks", lambda callback: None)
+  monkeypatch.setattr(onboarding.OnboardingWindow, "completed", property(lambda self: True))
+  addr = None if case == "no_wifi" else "192.168.0.42"
+  for module in (home, hioniq):
+    monkeypatch.setattr(module, "iface_ipv4", lambda iface: addr)
+  ui.params.put_bool("HioniqFrame", case != "bridge_off", block=True)
+
+  layout = main.MiciMainLayout()
+  try:
+    _tap_logo_and_check_qr(ui, layout, hioniq, case)
+  finally:
+    ui.reset()  # the next tests take `ui` without `screen`: drop main's nav ticks and stack here
+
+
+def _screen_crop(ui, rect):
+  """The frame drawn so far inside a layout rect, top row first (the software renderer's buffer is bottom-up).
+
+  The framebuffer is in physical pixels: SCALE (or the PC's auto scale) shrinks the 536x240 layout, so the rect is scaled.
+  """
+  import numpy as np
+  import raylib_nb as rl
+  scale = ui.app._scale
+  pixels = np.array(rl.cpu.screen())[::-1, :, :3].astype(int)
+  assert pixels.shape[:2] == (ui.app._scaled_height, ui.app._scaled_width)
+  x0, y0 = round(rect.x * scale), round(rect.y * scale)
+  x1, y1 = round((rect.x + rect.width) * scale), round((rect.y + rect.height) * scale)
+  return pixels[y0:y1, x0:x1], scale
+
+
+def _tap_logo_and_check_qr(ui, layout, hioniq, case):
+  from types import SimpleNamespace
+  ui.frames(30)
+  logo = layout._home_layout._symbol_rect
+  assert logo is not None
+  ui.tap(SimpleNamespace(rect=logo))
+  ui.frames(20)
+  if case == "bridge_off":
+    assert ui.app.get_active_widget() is layout._settings_layout
+    layout._settings_layout.show_hioniq()
+    ui.frames(20)
+  page = ui.app.get_active_widget()
+  assert isinstance(page, hioniq.HioniqLayoutMici)
+
+  items = [w for w in page._scroller.items if w.is_visible]
+  assert items[:2] == [page._qr, page._bridge]
+  qr = page._qr.rect
+  assert 0 <= qr.x and qr.x + qr.width <= ui.app.width  # whole QR on screen
+  tile, scale = _screen_crop(ui, qr)
+  if case == "bridge_on":
+    assert page._qr._texture is not None
+    assert (tile == 255).all(axis=2).any() and (tile == 0).all(axis=2).any()  # black modules on white
+    return
+
+  # No code: a grey tile says how to get one, and the bridge switch is the next item.
+  assert page._qr._texture is None
+  expected = "Turn on the Hioniq bridge to show the QR code" if case == "bridge_off" else "Connect to Wi-Fi to show the QR code"
+  assert page._qr._placeholder.text == hioniq.tr(expected)
+  corner, inset = round(12 * scale), round(16 * scale)  # layout px to framebuffer px
+  assert (tile[corner, corner] == 38).all() and (tile[-corner, -corner] == 38).all()  # the grey square, corner to corner
+  text = tile[inset:-inset, inset:-inset]
+  assert ((text > 150).all(axis=2)).sum() > 200 * scale ** 2  # light-grey lines of text drawn on it
+  assert not (tile == 255).all(axis=2).any()  # and no QR
 
 
 def test_the_real_vehicle_check_on_the_ui_submaster(ui, monkeypatch):
