@@ -23,7 +23,7 @@ from openpilot.oniq.update.policy import parked_auto_fetch
 from openpilot.oniq.update.vehicle import native_park_allowed
 from openpilot.oniq.update.staged_record import consume_approval
 
-PARK_REBOOT_INTERLOCK = 1
+PARK_REBOOT_INTERLOCK = 2
 SERVICES = ("deviceState", "pandaStates", "carState", "carControl", "selfdriveState")  # reuse the manager subscriptions, no second reader
 REBOOT_WITNESSES = ("pandad", "card", "controlsd", "selfdrived", "hardwared")  # keep both vehicle and disabled-control evidence live through final check
 CONFIRM_TIMEOUT_S = 2.0  # compatibility constant; the final check no longer retries after a veto

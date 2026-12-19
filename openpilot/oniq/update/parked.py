@@ -136,10 +136,11 @@ def accept_apply(params: Params, allowed: Callable[[], bool], finalized: str, ch
 
 def approve_apply_request(params: Params, request: object, allowed: Callable[[], bool], finalized: str,
                           check: Callable[[], dict | None]) -> tuple[str, str] | None:
-  """The manager's side of 재부팅해서 적용: a fresh request for the build that is staged now, the vehicle still allowed
-  before and after the approval is written. Consume the snapshot before returning its exact approved identity."""
+  """Approve one request snapshot, then verify it is consumed before returning its identity."""
   if request is None:
     return None
+  identity: tuple[str, str] | None = None
+  approval_written = False
   try:
     if not isinstance(request, dict) or not recent(request.get("time"), monotonic_ms()) or not allowed():
       return None
@@ -147,32 +148,42 @@ def approve_apply_request(params: Params, request: object, allowed: Callable[[],
     if record is None or (request.get("branch"), request.get("commit")) != (record["branch"], record["commit"]):
       return None
     branch, commit = record["branch"], record["commit"]
+    identity = branch, commit
     if not allowed():
       return None
     try:
       approve(finalized, branch, commit)
+      approval_written = True
     except OSError:
+      consume_approval(finalized, branch, commit)
       cloudlog.exception("oniq update: failed to record the update approval")
       return None
     current = read_record(finalized)
     if (not Path(finalized, MARKER).is_file() or current is None
-        or (current["branch"], current["commit"]) != (branch, commit) or not allowed()):
+        or (current["branch"], current["commit"]) != identity or not allowed()):
       consume_approval(finalized, branch, commit)
       return None
-    return branch, commit
+    return identity
+  except Exception:
+    if approval_written and identity is not None:
+      consume_approval(finalized, *identity)
+    raise
   finally:
-    # Consume before any reboot flag can be set, even if Params removal fails.
     try:
       params.remove(APPLY_KEY)
+      if params.get(APPLY_KEY) is not None:
+        raise OSError("update request remained after consumption")
     except Exception:
-      if "branch" in locals() and "commit" in locals():
-        consume_approval(finalized, branch, commit)
+      if identity is not None:
+        consume_approval(finalized, *identity)
       raise
 
 
 def set_reboot_request(params: Params, finalized: str, identity: tuple[str, str]) -> bool:
   try:
     params.put_bool("DoReboot", True, block=True)
+    if not params.get_bool("DoReboot"):
+      raise OSError("reboot request was not persisted")
   except Exception:
     cloudlog.exception("oniq update: cannot request the reboot, withdrawing the approval")
     consume_approval(finalized, *identity)

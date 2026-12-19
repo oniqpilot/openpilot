@@ -133,7 +133,7 @@ def test_park_loss_during_cleanup_is_latched_even_if_park_returns(tmp_path, monk
   assert not g.confirm_reboot(params, folder)
   assert len(calls) == 2  # do not wait for the subsequent Park sample
   assert not params.get_bool("DoReboot") and not Path(folder, APPROVAL).exists()
-  assert PARK_REBOOT_INTERLOCK == 1
+  assert PARK_REBOOT_INTERLOCK == 2
 
 
 def test_final_read_veto_does_not_wait_for_park(tmp_path, monkeypatch):
@@ -241,14 +241,14 @@ def test_apply_reads_one_exact_request_snapshot(tmp_path, monkeypatch, first):
   monkeypatch.setattr(params, "get", racing_get)
   g = UpdatedGate()
   assert not g.apply(ready(), params, folder)
-  assert calls == [APPLY_KEY]
+  assert calls == [APPLY_KEY] * (1 if first is None else 2)
   assert not params.get_bool("DoReboot")
   assert not Path(folder, APPROVAL).exists()
   assert g.applied is None
 
 
-def test_success_uses_validated_identity_even_when_later_get_would_differ(tmp_path, monkeypatch):
-  params, folder, head = staged(tmp_path, monkeypatch)
+def test_new_request_observed_on_readback_cannot_change_approved_identity(tmp_path, monkeypatch):
+  params, folder, _ = staged(tmp_path, monkeypatch)
   real_get = params.get
   calls = []
   def racing_get(key, *args, **kwargs):
@@ -259,11 +259,11 @@ def test_success_uses_validated_identity_even_when_later_get_would_differ(tmp_pa
     return real_get(key, *args, **kwargs)
   monkeypatch.setattr(params, "get", racing_get)
   g = UpdatedGate()
-  assert g.apply(ready(), params, folder)
-  assert g.applied == (ONIQ_CHANNEL, head)
-  assert calls == [APPLY_KEY]
-  g.withdraw_reboot(params, folder)
+  assert not g.apply(ready(), params, folder)
+  assert g.applied is None and not params.get_bool("DoReboot")
+  assert calls == [APPLY_KEY, APPLY_KEY]
   assert not Path(folder, APPROVAL).exists()
+
 
 
 def test_observer_start_failure_vetoes_reboot(tmp_path, monkeypatch):
@@ -346,4 +346,27 @@ def test_partial_reboot_flag_write_and_failed_removal_cannot_take_stock_path(tmp
   assert not g.apply(ready(), params, folder)
   assert params.get_bool("DoReboot")
   assert not g.confirm_reboot(params, folder)
+  assert not Path(folder, APPROVAL).exists()
+
+
+@pytest.mark.parametrize("failure", ["noop_remove", "noop_reboot", "allowed_raises", "record_raises"])
+def test_persistence_readback_and_post_approval_exceptions(tmp_path, monkeypatch, failure):
+  from openpilot.oniq.update import parked
+  params, folder, _ = staged(tmp_path, monkeypatch)
+  if failure == "noop_remove":
+    monkeypatch.setattr(params, "remove", lambda _: None)
+  if failure == "noop_reboot":
+    monkeypatch.setattr(params, "put_bool", lambda *a, **k: None)
+  if failure == "record_raises":
+    monkeypatch.setattr(parked, "read_record", lambda _: (_ for _ in ()).throw(OSError("unreadable record")))
+  sm, calls = ready(), []
+  if failure == "allowed_raises":
+    def update(_):
+      calls.append(1)
+      if len(calls) == 3:
+        raise OSError("state read failed after approve")
+    monkeypatch.setattr(sm, "update", update)
+  g = UpdatedGate()
+  assert not g.apply(sm, params, folder)
+  assert not params.get_bool("DoReboot")
   assert not Path(folder, APPROVAL).exists()
