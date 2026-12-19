@@ -399,7 +399,10 @@ class DiagnosticSource(LiveSource):
     self.diagnostics: Diagnostics
 
     def make_bus(addr):
-      self.diagnostics = Diagnostics(bus(addr), params_dir, display_path)
+      reader = bus(addr)
+      if hasattr(reader, "road"):
+        reader.road.hub = getattr(self, "road_hub", None)
+      self.diagnostics = Diagnostics(reader, params_dir, display_path)
       return self.diagnostics
 
     super().__init__(bus=make_bus, params_dir=params_dir)
@@ -422,6 +425,7 @@ class DiagnosticBroadcaster(Broadcaster):
 
   def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None):
     super().__init__(token)
+    self.road_hub = None
     self.v2 = Broadcaster(token)
     self.on_message = self.v2.on_message = on_message  # one handler for both wire versions (bookmark requests)
     self.recorder = recorder
@@ -464,4 +468,7 @@ class DiagnosticBroadcaster(Broadcaster):
     if version == 2:
       headers["Hioniq-Capabilities"] = CAPABILITIES
     clients = self.v2 if version == 2 else self
+    if version == 2 and self.road_hub is not None and request.header("Hioniq-Road") == "1":
+      headers["Hioniq-Capabilities"] += ", road.v1"
+      return Upgrade(lambda ws: self.road_hub.serve(ws, clients.serve_client), headers)
     return Upgrade(clients.serve_client, headers)
