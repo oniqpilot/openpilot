@@ -19,6 +19,10 @@ ENCODE = 'qNarrowRoadEncodeData'
 # calibrationd publishes 1.22 m until it has a height estimate; keep it as the fallback.
 DEFAULT_CAMERA_HEIGHT = 1.22
 CAMERA_HEIGHT_RANGE = (1.0, 1.6)
+# The live height alone still drew ground points ~6-11 % short on six Ioniq 9 mici drives (2026-12-19). Dividing the
+# projection height by this constant brought them to within 4 %. It is fitted, not measured: the cause (true height,
+# focal length or pitch) is still open, so drop it once a tape-measured height is in.
+PROJECTION_HEIGHT_SCALE = 0.895
 SAMPLES = ('carState', 'deviceMotion', 'extrinsicsCalibration', 'modelV2', 'radarState', 'deviceState', 'narrowRoadCameraState')
 
 
@@ -202,7 +206,7 @@ class Tracker:
     if len(cal.rpyCalib) != 3:
       raise ValueError("invalid calibration shape")
     roll, pitch, yaw_calib = cal.rpyCalib
-    matrix = k @ get_view_frame_from_road_frame(roll, pitch, yaw_calib, camera_height(cal))
+    matrix = k @ get_view_frame_from_road_frame(roll, pitch, yaw_calib, camera_height(cal) / PROJECTION_HEIGHT_SCALE)
     x, y, yaw = pose
     a, b, angle = self.poses[model.frameId]
     dx = (a-x)*math.cos(yaw) + (b-y)*math.sin(yaw)
