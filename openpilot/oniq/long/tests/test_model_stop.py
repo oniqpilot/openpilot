@@ -94,8 +94,8 @@ def open_loop(m, d0, v0, a_req, frames, lead_at=None, fcw_at=None):
 
 
 class TestCreate(OpenpilotTestCase):
-  def test_default_on(self):
-    self.assertEqual(Params().get_default_value(ms.PARAM), True)
+  def test_default_off(self):
+    self.assertIs(Params().get_default_value(ms.PARAM), False)
 
   def test_built_only_with_the_param_and_openpilot_long(self):
     Params().put_bool(ms.PARAM, True)
@@ -197,6 +197,37 @@ class TestShape(OpenpilotTestCase):
     self.assertEqual(shaped[2][1:], raw[2][1:])
     self.assertGreater(shaped[2][0], raw[2][0])
     self.assertLessEqual(shaped[2][0], raw[2][0] + ms.MAX_RELIEF)
+
+  def test_taper_continues_through_stop_request_then_unwinds(self):
+    m = SmoothModelStop()
+    # Establish a latched target, then replay the last PID frames from 0f segment 35.
+    open_loop(m, 2., 1., -0.45, 12)
+    last = -0.394
+    for v, request, stop in ((0.31, -0.492, False), (0.30, -0.451, False), (0.28, -0.413, True)):
+      sm = sm_of(model_msg(0.5, v), radar(), v)
+      raw = stock(request)
+      raw[0] = (1., LongitudinalPlanSource.lead0, stop)
+      shaped = m.apply(planner_stub(last), sm, raw, False)
+      self.assertEqual(shaped[:2], raw[:2])
+      self.assertEqual(shaped[2][1:], raw[2][1:])
+      self.assertGreater(shaped[2][0], request + 0.10)
+      self.assertLessEqual(abs(shaped[2][0] - last), ms.RELEASE_JERK * DT_MDL + 1e-9)
+      last = shaped[2][0]
+
+    sm['controlsState'].longControlState = LongCtrlState.stopping
+    for _ in range(5):
+      shaped = m.apply(planner_stub(last), sm, raw, False)
+      self.assertAlmostEqual(shaped[2][0], max(request, last - ms.APPLY_JERK * DT_MDL))
+      last = shaped[2][0]
+    self.assertEqual(shaped, raw)
+
+  def test_no_new_taper_below_stop_speed(self):
+    m = SmoothModelStop()
+    sm = sm_of(model_msg(1., 0.29), radar(), 0.29)
+    raw = stock(-0.45)
+    for _ in range(20):
+      self.assertIs(m.apply(planner_stub(-0.45), sm, raw, False), raw)
+    self.assertIsNone(m.target)
 
   def test_early_part_only_adds_a_lower_candidate(self):
     rng = np.random.default_rng(1)

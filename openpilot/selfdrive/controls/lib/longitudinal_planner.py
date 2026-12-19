@@ -44,7 +44,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
     self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
-    self.model_stop = SmoothModelStop.create(CP)  # oniq: None unless SmoothModelStop (default on) and openpilot longitudinal
+    self.model_stop = SmoothModelStop.create(CP)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a

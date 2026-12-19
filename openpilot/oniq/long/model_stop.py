@@ -129,11 +129,16 @@ class SmoothModelStop:
   def apply(self, planner, sm, candidates, reset_state: bool):
     """The planner's candidates with the e2e one replaced (at V_TAPER and below) or one more added. Call after the stock
     candidates are built and before min()."""
+    from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
     from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
     dt = planner.dt
     v = float(sm['carState'].vEgo)
     out = planner.output_a_target
-    if (reset_state or v <= V_STOP or not math.isfinite(v) or not math.isfinite(out)
+    # V_STOP is a model threshold. PID can still be driving at that speed. Carry an existing taper
+    # through the stop request until LongControl has taken over, but never start one here.
+    stopping = sm['controlsState'].longControlState == LongCtrlState.stopping
+    if (reset_state or v <= 0. or not math.isfinite(v) or not math.isfinite(out)
+        or ((v <= V_STOP or stopping) and self.phase != "taper")
         or not sm.all_checks(["carState", "modelV2", "radarState"])):
       self.reset()
       return candidates
@@ -195,6 +200,12 @@ class SmoothModelStop:
     if a_e2e < self.e2e_start - JUMP or (self.a is not None and a_e2e < self.a - JUMP):
       self._stand_down("e2e_more")
       return candidates
+    if stopping:
+      # LongControl now ramps from its last PID output. Ease the plan back to raw e2e.
+      want = min(want, out - APPLY_JERK * dt)
+      if want <= a_e2e:
+        self.reset()
+        return candidates
     self.a = max(a_e2e, min(want, out + RELEASE_JERK * dt, a_e2e + MAX_RELIEF))
     self.phase, self.reason = "taper", "taper"
     shaped = list(candidates)
