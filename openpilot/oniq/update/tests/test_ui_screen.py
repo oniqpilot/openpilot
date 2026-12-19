@@ -444,13 +444,19 @@ def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
     ui.reset()  # the next tests take `ui` without `screen`: drop main's nav ticks and stack here
 
 
-def _screen_rgb(ui):
-  """The frame drawn so far, top row first (the software renderer's buffer is bottom-up)."""
+def _screen_crop(ui, rect):
+  """The frame drawn so far inside a layout rect, top row first (the software renderer's buffer is bottom-up).
+
+  The framebuffer is in physical pixels: SCALE (or the PC's auto scale) shrinks the 536x240 layout, so the rect is scaled.
+  """
   import numpy as np
   import raylib_nb as rl
+  scale = ui.app._scale
   pixels = np.array(rl.cpu.screen())[::-1, :, :3].astype(int)
-  assert pixels.shape[:2] == (ui.app.height, ui.app.width)
-  return pixels
+  assert pixels.shape[:2] == (ui.app._scaled_height, ui.app._scaled_width)
+  x0, y0 = round(rect.x * scale), round(rect.y * scale)
+  x1, y1 = round((rect.x + rect.width) * scale), round((rect.y + rect.height) * scale)
+  return pixels[y0:y1, x0:x1], scale
 
 
 def _tap_logo_and_check_qr(ui, layout, hioniq, case):
@@ -471,7 +477,7 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, case):
   assert items[:2] == [page._qr, page._bridge]
   qr = page._qr.rect
   assert 0 <= qr.x and qr.x + qr.width <= ui.app.width  # whole QR on screen
-  tile = _screen_rgb(ui)[int(qr.y):int(qr.y + qr.height), int(qr.x):int(qr.x + qr.width)]
+  tile, scale = _screen_crop(ui, qr)
   if case == "bridge_on":
     assert page._qr._texture is not None
     assert (tile == 255).all(axis=2).any() and (tile == 0).all(axis=2).any()  # black modules on white
@@ -481,9 +487,10 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, case):
   assert page._qr._texture is None
   expected = "Turn on the Hioniq bridge to show the QR code" if case == "bridge_off" else "Connect to Wi-Fi to show the QR code"
   assert page._qr._placeholder.text == hioniq.tr(expected)
-  assert (tile[12, 12] == 38).all() and (tile[-12, -12] == 38).all()  # the grey square, corner to corner
-  text = tile[16:-16, 16:-16]
-  assert ((text > 150).all(axis=2)).sum() > 200  # light-grey lines of text drawn on it
+  corner, inset = round(12 * scale), round(16 * scale)  # layout px to framebuffer px
+  assert (tile[corner, corner] == 38).all() and (tile[-corner, -corner] == 38).all()  # the grey square, corner to corner
+  text = tile[inset:-inset, inset:-inset]
+  assert ((text > 150).all(axis=2)).sum() > 200 * scale ** 2  # light-grey lines of text drawn on it
   assert not (tile == 255).all(axis=2).any()  # and no QR
 
 
