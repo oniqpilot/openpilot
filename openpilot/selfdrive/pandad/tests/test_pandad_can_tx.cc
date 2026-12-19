@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+#include <linux/spi/spidev.h>
+
 #include "common/tests/native_test.h"
 #include "common/timing.h"
 #include "openpilot/cereal/messaging/messaging.h"
@@ -35,8 +37,9 @@ public:
   std::vector<uint8_t> stats_reply;  // what 0xc7 answers
   std::vector<Transfer> transfers;
   size_t max_transfers = 20000;      // a loop that never gives up is cut here, so the checks report it
-  double slow_control_ms = 0;        // a control request holds the bus (and the SPI lock) this long
-  std::atomic<bool> in_slow_control{false};
+  bool hold_control = false;         // a control request holds the bus (and the SPI lock) until release_control
+  std::atomic<bool> control_entered{false};
+  std::atomic<bool> release_control{false};
 
 protected:
   int spi_exchange(uint8_t endpoint, uint32_t, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double,
@@ -53,10 +56,12 @@ protected:
       t.request = reinterpret_cast<ControlPacket_t *>(tx_data)->request;
     }
     transfers.push_back(t);
-    if ((endpoint == 0) && (slow_control_ms > 0)) {
-      in_slow_control = true;
-      std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>(slow_control_ms * 1000)));
-      in_slow_control = false;
+    if ((endpoint == 0) && hold_control) {
+      control_entered = true;
+      const double give_up = millis_since_boot() + 2000;  // bounded: a broken test fails instead of hanging
+      while (!release_control && (millis_since_boot() < give_up)) {
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+      }
     }
     if (transfers.size() > max_transfers) {
       return 0;
@@ -153,28 +158,61 @@ static void deadline_before_every_transfer() {
 }
 
 // review op-r2 B1: the deadline is checked once the write holds the SPI lock. Another thread's control request holds
-// the lock for 30 ms; a CAN write that may wait 5 ms gets the lock past its deadline and is never sent
+// the lock until 20 ms after a CAN write with a 5 ms deadline started: the write gets the lock past its deadline (or,
+// if its thread ran late, starts past it) and is never sent. Every wait is bounded (review op-r3 B1)
 static void deadline_checked_after_the_spi_lock() {
   TestPanda p;
-  p.spi->slow_control_ms = 30;
+  p.spi->hold_control = true;
   (void)p.spi->take_can_tx_nack_stats();
   std::thread control([&] {
     uint8_t buf[64];
     (void)p.spi->control_read(0xc7, 0, 0, buf, sizeof(buf));
   });
-  while (!p.spi->in_slow_control) {
-    std::this_thread::yield();
+  const double give_up = millis_since_boot() + 2000;
+  while (!p.spi->control_entered && (millis_since_boot() < give_up)) {
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
   }
+  REQUIRE(p.spi->control_entered);
   uint8_t frame[6 + 8] = {};  // one 8-byte frame for bus 0
   frame[0] = (8 << 4) | (0 << 1);
   const double deadline = millis_since_boot() + 5.0;
-  const int ret = p.spi->bulk_write(3, frame, sizeof(frame), 0, deadline);
-  const double returned = millis_since_boot();
+  int ret = 0;
+  std::thread writer([&] { ret = p.spi->bulk_write(3, frame, sizeof(frame), 0, deadline); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  p.spi->release_control = true;
+  writer.join();
   control.join();
   CHECK(ret == SpiError::EXPIRED);
-  CHECK(returned > deadline);  // it did wait for the lock
   CHECK(p.can_writes().empty());
   CHECK(p.spi->take_can_tx_nack_stats().expired == 1);
+}
+
+// review op-r3 B4: the real spi_exchange, below it a transport whose panda isn't ready for the request. The first
+// request goes before send_by and its answer comes back past it: the request is not sent again
+class NotReadyTransport : public PandaSpiHandle {
+public:
+  std::vector<double> sent_at;
+protected:
+  int lltransfer(spi_ioc_transfer &t) override {
+    sent_at.push_back(millis_since_boot());
+    if (sent_at.size() == 1) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    reinterpret_cast<uint8_t *>(t.rx_buf)[0] = 0x00;  // not SPI_SLAVE_READY: the panda didn't take the request
+    return static_cast<int>(t.len);
+  }
+};
+
+static void exchange_never_resends_past_the_deadline() {
+  NotReadyTransport spi;
+  uint8_t frame[6 + 8] = {};
+  frame[0] = (8 << 4) | (0 << 1);
+  const double send_by = millis_since_boot() + 2.0;
+  const int ret = spi.bulk_write(3, frame, sizeof(frame), 50, send_by);
+  CHECK(ret == SpiError::EXPIRED);
+  REQUIRE(!spi.sent_at.empty());
+  CHECK(spi.sent_at.size() == 1);
+  CHECK(spi.sent_at[0] <= send_by);
 }
 
 // one write per bus, bus 0 first: a refused bus is given up within 5 ms and doesn't hold up the other
@@ -293,6 +331,7 @@ int main() {
   return run_native_test([] {
     deadline_before_every_transfer();
     deadline_checked_after_the_spi_lock();
+    exchange_never_resends_past_the_deadline();
     a_refused_bus_holds_up_only_itself();
     stale_message_never_written();
     stats_line_reports_host_and_panda();

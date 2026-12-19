@@ -54,6 +54,8 @@ protected:
   // virtual for that test transport only
   virtual int spi_exchange(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
                            double deadline, double send_by);
+  // one ioctl transfer on the bus. virtual for a test transport only, which answers below the real spi_exchange
+  virtual int lltransfer(struct spi_ioc_transfer &t);
 
 private:
   int spi_fd = -1;
@@ -77,7 +79,6 @@ private:
                          double nack_deadline=INFINITY);
   int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
                    double deadline, double send_by);
-  int lltransfer(struct spi_ioc_transfer &t);
 
   spi_header header;
   uint32_t xfer_count = 0;
