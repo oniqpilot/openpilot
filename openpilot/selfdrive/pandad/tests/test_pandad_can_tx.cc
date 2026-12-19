@@ -172,11 +172,12 @@ static void deadline_checked_after_the_spi_lock() {
   while (!p.spi->control_entered && (millis_since_boot() < give_up)) {
     std::this_thread::sleep_for(std::chrono::microseconds(100));
   }
-  if (!p.spi->control_entered) {
+  const bool entered = p.spi->control_entered;  // decided once: the flag may still be set late
+  if (!entered) {
     p.spi->release_control = true;  // let it through and join it, so the failure below is reported, not terminate()d
     control.join();
   }
-  REQUIRE(p.spi->control_entered);
+  REQUIRE(entered);
   uint8_t frame[6 + 8] = {};  // one 8-byte frame for bus 0
   frame[0] = (8 << 4) | (0 << 1);
   const double deadline = millis_since_boot() + 5.0;
@@ -185,7 +186,9 @@ static void deadline_checked_after_the_spi_lock() {
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   p.spi->release_control = true;
   writer.join();
-  control.join();
+  if (control.joinable()) {
+    control.join();
+  }
   CHECK(ret == SpiError::EXPIRED);
   CHECK(p.can_writes().empty());
   CHECK(p.spi->take_can_tx_nack_stats().expired == 1);
