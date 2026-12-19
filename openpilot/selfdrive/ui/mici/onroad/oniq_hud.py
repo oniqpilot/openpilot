@@ -5,16 +5,17 @@ Shows what cereal already carries, in the empty right side panel and on the came
   - lead car distance and closing speed (radarState.leadOne)
   - blind-spot warning bars (carState.leftBlindspot / rightBlindspot, Carrot BSD display)
   - device temperature, a small debug line (Carrot show_debug_ui)
-It reads no navi or long-plan message yet; those join when oniqNavi / oniqLongPlan exist.
+  - navigation, with a display-only sign reader when the optional navigation service is absent.
 """
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import raylib_nb as rl
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
+from openpilot.oniq.navi.hud_sign import HudSign, MAX_AGE_NS
 from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -81,6 +82,7 @@ class OniqHudExtras(Widget):
     self._font_display = gui_app.font(FontWeight.DISPLAY)
     self._navi_hud = OniqNaviHud()
     self._navi_sm = None
+    self._sign: HudSign | None = None
 
   @property
   def on(self) -> bool:
@@ -123,13 +125,33 @@ class OniqHudExtras(Widget):
       from openpilot.cereal import messaging
       self._navi_sm = messaging.SubMaster(["oniqNavi"])
     self._navi_sm.update(0)
-    return self._navi_sm["oniqNavi"] if self._navi_sm.alive["oniqNavi"] else None
+    sm = self._navi_sm
+    if sm.alive["oniqNavi"] and sm.valid["oniqNavi"] and 0 <= time.monotonic_ns() - sm.logMonoTime["oniqNavi"] <= MAX_AGE_NS:
+      return sm["oniqNavi"]
+    return None
 
   def render_navi(self, rect: rl.Rectangle) -> None:
     """Stock-navi items over the camera; call inside the camera scissor."""
     if not self.on or not ui_state.started:
+      self._sign = None
       return
-    self._navi_hud.render(rect, navi_view(self._navi()))
+    navi = self._navi()
+    view = navi_view(navi)
+    sm = ui_state.sm
+    if (navi is None and ui_state.is_metric and ui_state.received_since_started("carParams") and
+        sm.valid["carParams"] and sm["carParams"].carFingerprint == "HYUNDAI_IONIQ_9"):
+      # Keep the optional navid (and any consumers of its output) untouched.
+      try:
+        if self._sign is None:
+          self._sign = HudSign()
+        view = replace(view, limit_kph=self._sign.update())
+      except Exception:
+        self._sign = None
+    else:
+      self._sign = None
+      if not ui_state.is_metric:
+        view = replace(view, limit_kph=None)
+    self._navi_hud.render(rect, view)
 
   def render_edges(self, rect: rl.Rectangle) -> None:
     """Blind-spot bars on the camera edges; call inside the camera scissor."""

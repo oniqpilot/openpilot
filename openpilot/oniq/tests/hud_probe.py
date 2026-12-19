@@ -154,7 +154,7 @@ def _road() -> dict:
 
   out = {}
   view = AugmentedRoadView()
-  with onroad(car_state=bsd, radar_state=lead):
+  with onroad(car_state=bsd, radar_state=lead) as ui, mock.patch.object(ui, "is_metric", True):
     for name, value in (("off", False), ("on", True)):
       params.put_bool("OniqHudExtras", value, block=True)
       out[name] = _road_frame(view, navi)
@@ -163,7 +163,7 @@ def _road() -> dict:
     def finite_lead(radar):
       radar.leadOne.present, radar.leadOne.dRel, radar.leadOne.vRel = True, 30.0, -5.0
 
-  with onroad(car_state=bsd, radar_state=finite_lead):
+  with onroad(car_state=bsd, radar_state=finite_lead) as ui, mock.patch.object(ui, "is_metric", False):
     out["finite_lead"] = _road_frame(view, navi)
   return out
 
@@ -214,13 +214,13 @@ def _navi_live() -> dict:
   extras = OniqHudExtras()
   hud = OniqNaviHud()
   rect = rl.Rectangle(0, 0, WIDTH - 100, HEIGHT)
-  out = {"before_publish": extras._navi() is None}
+  out: dict = {"before_publish": extras._navi() is None}
   pm = messaging.PubMaster(["oniqNavi"])
   for name, fill in cases.items():
     result = None
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline and result is None:
-      msg = messaging.new_message("oniqNavi")
+      msg = messaging.new_message("oniqNavi", valid=True)
       msg.oniqNavi.enabled = True
       fill(msg.oniqNavi)
       pm.send("oniqNavi", msg)
