@@ -61,19 +61,19 @@
 #   Branch oniq/body-state, merged on top (7c3abaf1): the Ioniq 9 body decoder reads the headlamp byte 0x41A b5 bit by bit
 #   (low bit 0, high bit 2, AUTO bit 6), so the hand-switched low beam 0x01 and the off 0x00 seen 2026-12-13/17 no longer
 #   read unknown (81e91d36).
-#   Branch oniq/hide-hands-on (a2b7fda4, 437fa29f, 4f2c6a83, 84772ec9, 252b7ef4): the 0x161 copy also with stock longitudinal (LFA icon only, the camera's SCC display
+#   Branch oniq/hide-hands-on (a2b7fda4, 437fa29f, 4f2c6a83, 84772ec9, 252b7ef4, c121d0ef): the 0x161 copy also with stock longitudinal (LFA icon only, the camera's SCC display
 #   stays, and only while controls are allowed) and, while openpilot is engaged (steering or not: standstill, low speed) without its own DM alert, the camera's hands-off prompt (ALERTS_2 1/2, its double
 #   chime SOUNDS_4 2 beside no other alert, 0x1E0 pop-up 5/6) hidden; with openpilot longitudinal also its stalled SCC
 #   prompt (ALERTS_5 5). A copy for every camera frame while the stock cruise is on (every
 #   frame replaced while engaged), one more after it goes off. User rule change
 #   2026-12-19, engaged scope PM decision (hide-hands-on report).
-#   66 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
+#   67 commits on top of 66b40028. Absolute URL so a clone of any remote (device, mirror) fetches from the fork.
 # panda: oniqpilot/panda branch oniq/blinker-piggyback = commaai 2ac5253 + the SPAS2 held-frame send in fdcan.h
 #   (send right behind the stock frame into an empty TX FIFO, cancel at the next stock frame or a 5 ms TIM2 deadline,
 #   latch off until reboot if a copy is seen out late; 8 commits 1d4c394..1ee05f0, reviews r1-r6). Absolute URL for the
 #   same reason as opendbc. Parked-only use until a bench panda measures the cancel and deadline on silicon.
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	252b7ef43ad36d940f3b726606535e8a1e01dae9	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	c121d0ef26dbbe0e088dce9b1f3c08b3ce07f8c5	https://github.com/oniqpilot/opendbc.git
 panda	1ee05f0009cc10b8b15e96d98db6ac880a153e2f	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
