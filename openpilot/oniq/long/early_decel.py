@@ -13,17 +13,19 @@ Started early, a constant deceleration does not grow (the stock plan's late peak
 HANDOFF_CLOSING of closing speed is left to the stock planner, which ends a stop lightly (about -0.3 at 0.3 m/s), so the
 stop end that smooth stop shapes is unchanged. Bounded to [A_FLOOR, 0] (more than A_FLOOR is the stock planner's to
 ask for), moved down at most EASE_JERK while the plan still accelerates and APPLY_JERK when braking, released at the
-stock cruise jerk, from the last plan when it starts (no step).
+stock cruise jerk. It starts from this frame's lowest stock candidate or the goal, whichever is lighter (no step, and never
+a deeper request inherited from an earlier plan), and while stock is lower anyway it does not stay below the goal.
 
 Lower only: min() over the candidates, so on the frame it runs the plan is never above stock's and never a stop request.
 Across frames the lowered output feeds the planner's state, so the stock candidates can plan more later than they would
 have; a gap and a TTC that are never smaller were checked in closed loop (approach_sim.py, the report's approach section),
 not proven.
 
-Acts only on a lead the radar matched (radarState.leadOne.radar), seen for PERSIST s without a jump in distance, closing
-faster than HANDOFF_CLOSING, within MAX_DISTANCE and within ACT_TIME of the target gap; a vision-only lead is stock's
-alone (a far vision lead is where a phantom would come from). Param `EarlyLeadDecel` (BOOL, default 1), read once when
-plannerd starts, and only with openpilot longitudinal; off builds nothing.
+Acts only on a lead the radar matched (radarState.leadOne.radar), seen for PERSIST s of engaged frames without a jump
+in distance, closing faster than HANDOFF_CLOSING, within MAX_DISTANCE and within ACT_TIME of the target gap; a
+vision-only lead is stock's alone (a far vision lead is where a phantom would come from).
+Param `EarlyLeadDecel` (BOOL, default 1), read once when plannerd starts, and only with openpilot longitudinal; off
+builds nothing.
 """
 import math
 
@@ -90,15 +92,21 @@ class EarlyLeadDecel:
     from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS
     dt = planner.dt
     lead = sm['radarState'].leadOne
-    steady = self._radar_lead(lead, dt)
+    if reset_state:  # longitudinal off (e.g. gas override): persistence restarts once it is back on
+      self.seen, self.last_d = 0.0, math.nan
+      steady = False
+    else:
+      steady = self._radar_lead(lead, dt)
     goal = None
-    if not reset_state and steady:
+    if steady:
       goal = target(lead.dRel, lead.vLead, -lead.vRel, t_follow(sm['selfdriveState'].personality))
     lowest = min(a for a, _, _ in candidates)
     j_release = float(np.interp(sm['carState'].vEgo, J_CRUISE_BP, J_CRUISE_VALS))
     if goal is not None:
-      if not self.holding:
-        self.a = planner.output_a_target  # start from the last plan, accelerating or not: no step
+      if not self.holding or lowest <= self.a < goal:
+        # Never inherit an overridden plan. While stock brakes harder we can also unwind stale braking
+        # immediately without changing the winning candidate. The goal already includes A_FLOOR.
+        self.a = max(lowest, goal)
       apply_jerk = EASE_JERK if self.a > 0.0 else APPLY_JERK
       self.a = min(self.a + j_release * dt, max(goal, self.a - apply_jerk * dt))
       self.holding = True
