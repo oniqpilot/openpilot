@@ -40,6 +40,13 @@ class DrivingLayoutMici(NavScroller):
     lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
                                          description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                                                         "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
+    lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "LaneChangeLeverOnly",
+                                               description=tr("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
+                                                              "with no steering nudge.\nAbove 40 km/h. Steer the other way, release a held "  # noqa: ISC002
+                                                              "lever or tap the other side to cancel."))
+    lane_change_lamp_toggle = BigParamControl(tr("keep turn signal on"), "OniqLaneChangeLamp", toggle_callback=restart_needed_callback,
+                                              description=tr("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
+                                                             "Your own lever always wins. Applies from the next drive."))
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -53,6 +60,8 @@ class DrivingLayoutMici(NavScroller):
       hud_extras_toggle,
       smooth_stop_toggle,
       lane_center_toggle,
+      lever_lane_change_toggle,
+      lane_change_lamp_toggle,
       enable_openpilot,
     ])
 
@@ -63,6 +72,8 @@ class DrivingLayoutMici(NavScroller):
       ("OniqHudExtras", hud_extras_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),
+      ("LaneChangeLeverOnly", lever_lane_change_toggle),
+      ("OniqLaneChangeLamp", lane_change_lamp_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

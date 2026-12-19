@@ -65,8 +65,19 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
   return started and params.get_bool("LaneCenterShadow")
 
 def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display only
+  # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display and the opt-in turn lamp (OniqBlinkerNavi)
   return started and params.get_bool("OniqNavi")
+
+def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (OniqLaneChangeLamp, default on, or
+  # OniqBlinkerPiggyback 2); it only publishes requests, card's owner decides the lamp. Never raises.
+  if not started:
+    return False
+  try:
+    from openpilot.oniq.blinker.piggyback import MODE_DRIVE, read_mode
+    return read_mode(params) == MODE_DRIVE
+  except Exception:
+    return False
 
 HIONIQ_BODY_CARS = ("HYUNDAI_IONIQ_9",)  # oniq: the cars oniq/body decodes (opendbc ioniq9_body.IONIQ9_BODY_CARS)
 
@@ -145,7 +156,8 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
-  OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, display only, never required
+  OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
+  OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),

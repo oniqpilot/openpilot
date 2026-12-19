@@ -81,6 +81,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneCenterShadow", {PERSISTENT, BOOL, "0"}},  // oniq: run the lane-centre shadow estimator (lanecenterd); a log only, opt-in
     {"LaneCenterShadowState", {PERSISTENT, JSON}},  // oniq: the shadow estimator's learned state; removed or reset with a calibration reset
     {"LaneChangeLeverMinKph", {PERSISTENT, INT, "40"}},  // oniq: lever-only lane change needs at least this speed
+    {"LaneChangeLeverOnly", {PERSISTENT, BOOL, "1"}},  // oniq: 깜박이만으로 차선 변경 (no torque; user 2026-12-19, default on; NeedTorque < 0 still turns lane changes off)
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: 1 torque needed (stock, default), 0 lever only (opt-in), -1 off
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},
     {"LastGPSPosition", {PERSISTENT, BYTES}},
@@ -125,11 +126,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_UploadsIgnored", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_UpdateFailed", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_DriverMonitoringUncertain", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"OniqBlinkerPiggyback", {PERSISTENT, INT, "0"}},  // oniq: SPAS2 blinker piggyback, 0 off (default), 1 test requests only (2 removed in review r1: reads as off)
+    {"OniqBlinkerAvoid", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp while the planned path swerves in the lane (drive mode 2, default off)
+    {"OniqBlinkerLaneChange", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp during openpilot's lane change (drive mode 2, default off)
+    {"OniqBlinkerNavi", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp before the factory navi's next turn (drive mode 2, needs OniqNavi, default off)
+    {"OniqBlinkerPiggyback", {PERSISTENT, INT, "0"}},  // oniq: SPAS2 blinker piggyback, 0 off (default), 1 parked test requests, 2 driving (triggers below, lever yields)
     {"OniqBlinkerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, STRING}},  // oniq: one-shot "left <ms>" / "right <ms>" / "cancel"
+    {"OniqBlinkerTurn", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp when the model predicts a turn (drive mode 2, default off)
     {"OniqDriverReference", {PERSISTENT | DONT_LOG, BYTES}},  // parked display, local aggregate only
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLaneCenterBias", {PERSISTENT, BOOL, "1"}},  // oniq: hold the lane centre with a bounded curvature bias (oniq/lanecenter/bias.py); Ioniq 9 only, default on
+    {"OniqLaneChangeLamp", {PERSISTENT, BOOL, "1"}},  // oniq: 차선 변경 중 깜박이 유지: drive mode 2 with the laneChange source, whatever OniqBlinkerPiggyback says (user 2026-12-19, default on)
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)
     {"OniqAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // oniq update: updated's automatic download is in progress (the update screen does not keep it alive)

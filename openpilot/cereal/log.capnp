@@ -2662,8 +2662,8 @@ struct Event {
     oniqLongPlan @112 :Custom.OniqLongPlan;  # oniq: longitudinal plan pack (oniq/long) (was customReserved5)
     hioniqBody @113 :Custom.HioniqBody;  # oniq: car body signals for the hioniq app (oniq/body) (was customReserved6)
     hioniqFrame @114 :Custom.HioniqFrame;  # oniq: hioniq app frame (selfdrive/hioniq) (was customReserved7)
-    customReserved8 @115 :Custom.CustomReserved8;
-    customReserved9 @116 :Custom.CustomReserved9;
+    oniqBlinker @115 :Custom.OniqBlinker;  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd) (was customReserved8)
+    oniqLever @116 :Custom.OniqLever;  # oniq: driver cancellation (was customReserved9)
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;
     customReserved12 @138 :Custom.CustomReserved12;

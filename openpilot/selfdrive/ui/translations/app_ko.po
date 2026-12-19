@@ -1728,6 +1728,30 @@ msgstr "차선 가운데 보정"
 msgid "Slowly nudge the car toward the middle of the lane, up to about 20 cm.\nPauses in curves, while signalling or changing lanes, near a line and when you steer."
 msgstr "차가 차선 가운데로 가도록 천천히 바로잡습니다(최대 약 20 cm).\n굽은 길, 깜박이 · 차선 변경 중, 선에 가까울 때, 핸들을 잡으면 쉽니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "lane change by turn signal"
+msgstr "깜박이만으로 차선 변경"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Turn on the signal and openpilot changes lanes once that side is clear, with no steering nudge.\n"
+"Above 40 km/h. Steer the other way, release a held lever or tap the other side to cancel."
+msgstr ""
+"깜박이를 켜면 그쪽이 비었을 때 핸들을 밀지 않아도 openpilot이 차선을 바꿉니다.\n"
+"시속 40km 이상. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "keep turn signal on"
+msgstr "차선 변경 중 깜박이 유지"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Keeps the turn signal flashing until openpilot's lane change is done.\n"
+"Your own lever always wins. Applies from the next drive."
+msgstr ""
+"openpilot이 차선을 다 바꿀 때까지 깜박이를 켜 둡니다.\n"
+"직접 레버를 조작하면 늘 그쪽이 우선입니다. 다음 주행부터 적용됩니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"
