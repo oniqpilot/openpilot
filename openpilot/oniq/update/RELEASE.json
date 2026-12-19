@@ -3,11 +3,13 @@
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "순정 openpilot v1.0 위에 오닉파일럿 기능을 올린 빌드예요.",
-    "업데이트는 설정 → 장치 → 오닉파일럿에서 확인하고 받아요. 설치는 \"재부팅해서 적용\"을 누를 때만 해요."
+    "기기 업데이트 때 홈과 설정의 버전이 함께 바뀝니다.",
+    "주차 중 업데이트를 시작하기 전에 기어와 정지 상태를 다시 확인합니다.",
+    "주차 중 차량 상태를 알 수 없으면 업데이트를 중단합니다."
   ],
   "notes_en": [
-    "ONIQPILOT features on stock openpilot v1.0.",
-    "Check and download updates in Settings > Device > ONIQPILOT. A build installs only when you tap \"Reboot to apply\"."
+    "Home and Settings now show the same device release number after each update.",
+    "Parked updates recheck gear and standstill before restarting.",
+    "The update stops if the vehicle state cannot be verified."
   ]
 }
