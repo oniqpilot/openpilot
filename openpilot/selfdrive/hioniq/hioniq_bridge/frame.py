@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
-from .can import CCNC_ADDRESS, RADAR_SLOTS, CanSample, keep_latest
+from .can import CCNC_ADDRESS, LANE_ADDRESS, RADAR_SLOTS, CanSample, keep_latest, lane_codes
 from .ccnc import ccnc_reading, tag_classes
 from .nav import Nav, build_nav
 from .radar import (
@@ -186,6 +186,8 @@ class Openpilot:
     experimentalMode: bool | None = None
     streakDistanceM: int | None = None
     alertStatus: str | None = None  # normal, userPrompt, critical; only with text
+    # selfdriveState.personality (LongitudinalPersonality), read only: the app shows it and never sets it.
+    personality: str | None = None  # aggressive, standard, relaxed, moreRelaxed
 
     def to_wire(self) -> dict[str, object]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -433,16 +435,25 @@ def _track_cars(
     return cars
 
 
-def _lane_line_codes(car_state: Any, now_ns: int | None) -> tuple[int | None, int | None, int | None]:
+def _lane_line_codes(
+    car_state: Any, now_ns: int | None, lane_sample: CanSample | None = None,
+) -> tuple[int | None, int | None, int | None]:
     """carrotpilot's leftLaneLine / rightLaneLine and their age in ms, or Nones unless the camera reported them
     within LANE_LINE_MAX_AGE_NS of now_ns, the frame's log time.
 
-    laneLineInfoMonoTime is 0 for brands that never set the fields (capnp default 0 would read as "no line").
+    laneLineInfoMonoTime is 0 for brands that never set the fields (capnp default 0 would read as "no line"), and for
+    stock openpilot, which never decodes them: then the camera's own CAM_0x362 frame, `lane_sample`, is read instead.
     """
     info_ns = int(getattr(car_state, "laneLineInfoMonoTime", 0))
-    if now_ns is None or info_ns == 0 or not 0 <= now_ns - info_ns <= LANE_LINE_MAX_AGE_NS:
+    if info_ns:
+        left, right = int(car_state.leftLaneLine), int(car_state.rightLaneLine)
+    elif lane_sample is not None:
+        (left, right), info_ns = lane_codes(lane_sample.data), lane_sample.log_ns
+    else:
         return None, None, None
-    return int(car_state.leftLaneLine), int(car_state.rightLaneLine), (now_ns - info_ns) // 1_000_000
+    if now_ns is None or not 0 <= now_ns - info_ns <= LANE_LINE_MAX_AGE_NS:
+        return None, None, None
+    return left, right, (now_ns - info_ns) // 1_000_000
 
 
 def _flag(body: Any, name: str) -> bool | None:
@@ -485,7 +496,9 @@ def body_doors(car_state: Any) -> CarDoors | None:
     return doors if doors.to_wire() else None
 
 
-def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> CarStatus:
+def _car_status(
+    car_state: Any, car_params: Any, now_ns: int | None = None, lane_sample: CanSample | None = None,
+) -> CarStatus:
     gear = str(car_state.gearShifter)
     brand = str(car_params.brand) if car_params is not None else None
     reads_door_belt = brand is not None and brand not in BRANDS_WITHOUT_DOOR_SEATBELT
@@ -495,7 +508,7 @@ def _car_status(car_state: Any, car_params: Any, now_ns: int | None = None) -> C
     )
     set_speed = _finite(float(getattr(car_state, "vCruiseCluster", 0)))
     gauge = float(car_state.fuelGauge) if brand in BRANDS_WITH_FUEL_GAUGE else None
-    left_line, right_line, lane_age_ms = _lane_line_codes(car_state, now_ns)
+    left_line, right_line, lane_age_ms = _lane_line_codes(car_state, now_ns, lane_sample)
     return CarStatus(
         leftLaneLine=left_line,
         rightLaneLine=right_line,
@@ -562,6 +575,16 @@ def _overtake(model: Any) -> Overtake | None:
     )
 
 
+PERSONALITIES = frozenset({"aggressive", "standard", "relaxed", "moreRelaxed"})
+
+
+def _personality(selfdrive: Any) -> str | None:
+    """The driving personality openpilot is using; None from a cereal without it or for a value outside the known four."""
+    value = getattr(selfdrive, "personality", None)
+    name = str(value) if value is not None else None
+    return name if name in PERSONALITIES else None
+
+
 def _openpilot(selfdrive: Any) -> Openpilot | None:
     if selfdrive is None:
         return None
@@ -573,6 +596,7 @@ def _openpilot(selfdrive: Any) -> Openpilot | None:
         alertText1=text1 or None,
         alertText2=text2 or None,
         alertStatus=str(selfdrive.alertStatus) if has_text else None,
+        personality=_personality(selfdrive),
     )
 
 
@@ -606,7 +630,7 @@ def build_frame(
         path=_model_line(model.position),
         leads=leads,
         cars=tuple(tag_classes(lead_cars + track_cars, ccnc_reading(latest.can.get(CCNC_ADDRESS)), can_ns, _same_track)),
-        car=_car_status(latest.carState, latest.carParams, now_ns),
+        car=_car_status(latest.carState, latest.carParams, now_ns, latest.can.get(LANE_ADDRESS)),
         carDoors=body_doors(latest.carState),
         nav=build_nav(latest.carrotNavi, latest.navInstruction, _finite(latest.carState.speedLimit)),
         laneChange=_lane_change(model),
