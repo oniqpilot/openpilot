@@ -98,9 +98,11 @@
 #   unreleased 52-byte layout is refused, PM ruling); can_send_many checks the deadline before every retry, one chunk
 #   per bus per turn, no empty writes (5c91b826). PM-accepted known limit: an engaged 0xCB admitted in the ~10 ms
 #   before refusals start leaves late after a bus-0 stall.
+#   Round 8 (reviews panda r5 / openpilot r4): can_send_many retries a refused bus on its next turn while before the
+#   deadline, and waits only if the retry after the wait still starts before it, else raises at once (27b35d27).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 opendbc_repo	7c3abaf1fcbefe5c08e6606ed6a111820aea2383	https://github.com/oniqpilot/opendbc.git
-panda	5c91b8262dbf4192c1cb1e8fdb34358342ab01f8	https://github.com/oniqpilot/panda.git
+panda	27b35d273a930c0ba534c4bee986be186209e9e1	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
 tinygrad_repo	9ae5c0bd3d41b172e156ad3298b7be17d9321afe	https://github.com/tinygrad/tinygrad.git

@@ -172,6 +172,10 @@ static void deadline_checked_after_the_spi_lock() {
   while (!p.spi->control_entered && (millis_since_boot() < give_up)) {
     std::this_thread::sleep_for(std::chrono::microseconds(100));
   }
+  if (!p.spi->control_entered) {
+    p.spi->release_control = true;  // let it through and join it, so the failure below is reported, not terminate()d
+    control.join();
+  }
   REQUIRE(p.spi->control_entered);
   uint8_t frame[6 + 8] = {};  // one 8-byte frame for bus 0
   frame[0] = (8 << 4) | (0 << 1);
@@ -188,15 +192,19 @@ static void deadline_checked_after_the_spi_lock() {
 }
 
 // review op-r3 B4: the real spi_exchange, below it a transport whose panda isn't ready for the request. The first
-// request goes before send_by and its answer comes back past it: the request is not sent again
+// request goes before send_by and its answer comes back past it: the request is not sent again. send_by is 50 ms out
+// and the transport holds its first answer until 1 ms past it, so the test doesn't depend on scheduling; a write that
+// still starts past send_by (the thread held up 50 ms) is EXPIRED before any transfer, which is right too
+// (review op-r4 B1)
 class NotReadyTransport : public PandaSpiHandle {
 public:
   std::vector<double> sent_at;
+  double answer_after = 0;
 protected:
   int lltransfer(spi_ioc_transfer &t) override {
     sent_at.push_back(millis_since_boot());
-    if (sent_at.size() == 1) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    while ((sent_at.size() == 1) && (millis_since_boot() <= answer_after)) {
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
     reinterpret_cast<uint8_t *>(t.rx_buf)[0] = 0x00;  // not SPI_SLAVE_READY: the panda didn't take the request
     return static_cast<int>(t.len);
@@ -207,12 +215,14 @@ static void exchange_never_resends_past_the_deadline() {
   NotReadyTransport spi;
   uint8_t frame[6 + 8] = {};
   frame[0] = (8 << 4) | (0 << 1);
-  const double send_by = millis_since_boot() + 2.0;
-  const int ret = spi.bulk_write(3, frame, sizeof(frame), 50, send_by);
+  const double send_by = millis_since_boot() + 50.0;
+  spi.answer_after = send_by + 1.0;
+  const int ret = spi.bulk_write(3, frame, sizeof(frame), 500, send_by);
   CHECK(ret == SpiError::EXPIRED);
-  REQUIRE(!spi.sent_at.empty());
-  CHECK(spi.sent_at.size() == 1);
-  CHECK(spi.sent_at[0] <= send_by);
+  CHECK(spi.sent_at.size() <= 1);
+  for (double at : spi.sent_at) {
+    CHECK(at <= send_by);
+  }
 }
 
 // one write per bus, bus 0 first: a refused bus is given up within 5 ms and doesn't hold up the other
