@@ -1720,6 +1720,14 @@ msgstr "부드러운 정지"
 msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nApplies from the next drive. Not an emergency braking function."
 msgstr "openpilot 이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n다음 주행부터 적용됩니다. 비상 제동 기능이 아닙니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "lane centring"
+msgstr "차선 가운데 보정"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Slowly nudge the car toward the middle of the lane, up to about 20 cm.\nPauses in curves, while signalling or changing lanes, near a line and when you steer."
+msgstr "차가 차선 가운데로 가도록 천천히 바로잡습니다(최대 약 20 cm).\n굽은 길, 깜박이 · 차선 변경 중, 선에 가까울 때, 핸들을 잡으면 쉽니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

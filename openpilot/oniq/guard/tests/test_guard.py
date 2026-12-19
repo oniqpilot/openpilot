@@ -144,8 +144,8 @@ class TestPathsAndPins(unittest.TestCase):
 
   def test_stock_file_change_fails(self):
     allowed = guard.read_allowed()
-    self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/selfdrive/controls/controlsd.py"], allowed),
-                     ["openpilot/selfdrive/controls/controlsd.py"])
+    self.assertEqual(guard.path_problems(["openpilot/oniq/compat/x.py", "openpilot/selfdrive/controls/lib/latcontrol_angle.py"], allowed),
+                     ["openpilot/selfdrive/controls/lib/latcontrol_angle.py"])
 
   def test_single_file_entries_are_exact(self):
     allowed = guard.read_allowed()

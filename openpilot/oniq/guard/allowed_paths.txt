@@ -100,3 +100,7 @@ openpilot/selfdrive/ui/translations/app_ko.po   # smooth stop: the toggle's Kore
 openpilot/selfdrive/ui/mici/layouts/main.py   # hioniq bookmark button: one nav stack tick (selfdrive/hioniq/bookmark.py BookmarkTick) calls the swipe's own _on_bookmark_clicked for a bridge request; the UI stays the only userBookmark publisher (msgq has one per service)
 openpilot/selfdrive/ui/layouts/main.py   # hioniq bookmark button: the same tick for the comma 3X layout, calling its flag handler _on_bookmark_clicked
 openpilot/common/params_keys.h   # hioniq bookmark button: HioniqBookmarkRequest (JSON list of the bridge's accepted requests as monotonic ms; cleared on manager start and onroad)
+openpilot/selfdrive/controls/controlsd.py   # lane-centre bias: one hook (oniq/lanecenter/bias_hook.py) adds a bounded curvature (|1/m| <= 2.4e-4, before clip_curvature) to the model's; 0 unless OniqLaneCenterBias is set, the car is the Ioniq 9 and lateral control is active
+openpilot/common/params_keys.h   # lane-centre bias: OniqLaneCenterBias (BOOL, default 1; acts only on the Ioniq 9)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lane-centre bias: the OniqLaneCenterBias toggle (차선 가운데 보정) and its refresh entry
+openpilot/selfdrive/ui/translations/app_ko.po   # lane-centre bias: Korean for the 차선 가운데 보정 toggle and its description

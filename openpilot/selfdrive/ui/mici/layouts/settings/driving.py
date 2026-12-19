@@ -35,6 +35,9 @@ class DrivingLayoutMici(NavScroller):
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
                                                         "Applies from the next drive. Not an emergency braking function."))
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
+                                         description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
+                                                        "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -46,6 +49,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       smooth_stop_toggle,
+      lane_center_toggle,
       enable_openpilot,
     ])
 
@@ -55,6 +59,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("SmoothStop", smooth_stop_toggle),
+      ("OniqLaneCenterBias", lane_center_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
