@@ -77,9 +77,13 @@ class TestTarget(OpenpilotTestCase):
   def test_constant_decel_to_the_hand_over(self):
     follow = 1.45
     room = 100. - ed.STOP_DISTANCE - ed.HANDOFF_GAP
-    self.assertAlmostEqual(ed.target(100., 0., 12., follow), -(12. ** 2 - ed.HANDOFF_CLOSING ** 2) / (2 * room))
+    stopped = ed.target(100., 0., 12., follow)
+    assert stopped is not None
+    self.assertAlmostEqual(stopped, -(12. ** 2 - ed.HANDOFF_CLOSING ** 2) / (2 * room))
     room = 80. - (ed.STOP_DISTANCE + follow * 5.) - ed.HANDOFF_GAP
-    self.assertAlmostEqual(ed.target(80., 5., 8., follow), -(8. ** 2 - ed.HANDOFF_CLOSING ** 2) / (2 * room))
+    moving = ed.target(80., 5., 8., follow)
+    assert moving is not None
+    self.assertAlmostEqual(moving, -(8. ** 2 - ed.HANDOFF_CLOSING ** 2) / (2 * room))
 
   def test_does_not_act(self):
     self.assertIsNone(ed.target(100., 0., ed.HANDOFF_CLOSING, 1.45))  # closing slowly: stock finishes
@@ -150,7 +154,9 @@ class TestApply(OpenpilotTestCase):
     steps = np.diff(vals)
     self.assertTrue(np.all(steps >= -ed.EASE_JERK * DT_MDL - 1e-9))
     self.assertTrue(np.all(steps[np.array(vals[1:]) < 0] >= -max(ed.APPLY_JERK, ed.EASE_JERK) * DT_MDL - 1e-9))
-    self.assertAlmostEqual(vals[-1], ed.target(120. - 0., 0., 14., 1.45), delta=0.05)  # settled on the target
+    expected = ed.target(120., 0., 14., 1.45)
+    assert expected is not None
+    self.assertAlmostEqual(vals[-1], expected, delta=0.05)  # settled on the target
 
   def test_release_is_jerk_limited_and_drops_without_a_step(self):
     e = EarlyLeadDecel()
