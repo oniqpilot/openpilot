@@ -72,6 +72,20 @@ class TestClosedLoop(unittest.TestCase):
         assert abs(e - B.TARGET) < 0.02, (gain, v, e)
         assert abs(lc.bias) <= B.BIAS_MAX
 
+  def test_overshoot_is_small_at_low_speed(self):
+    for gain in (1.2e-3, 2.2e-3):
+      for head_gain in (0.064, 0.15):
+        lc = B.LaneCenterBias()
+        e, psi, q, peak = -0.12, 0.0, [0.0] * 6, -1.0
+        for _ in range(int(120 / B.DT)):
+          model = gain * (-0.12 - e) - head_gain * psi
+          q.append(model + lc.update(inp(e, v=8.5, model_curvature=model)))
+          k = q.pop(0)
+          psi += 8.5 * k * B.DT
+          e += 8.5 * psi * B.DT
+          peak = max(peak, e)
+        assert peak - B.TARGET < 0.06, (gain, head_gain, peak)
+
   def test_shift_is_bounded_when_the_model_pulls_hard(self):
     # a model 0.4 m off at the lower gain needs 4.8e-4: the bias stops at BIAS_MAX, a 0.20 m shift
     e, lc = drive(model_gain=1.2e-3, neutral=-0.40, seconds=120.0)
@@ -101,6 +115,23 @@ class TestBounds(unittest.TestCase):
     assert lc.bias == kept and lc.output == 0.0
     lc.update(inp(-0.12))
     assert 0.0 < lc.output <= B.OUTPUT_RATE * B.DT + 1e-12
+
+  def test_re_engage_waits_for_the_lines(self):
+    lc = B.LaneCenterBias()
+    for _ in range(200):
+      lc.update(inp(-0.12))
+    lc.update(inp(-0.12, lat_active=False))
+    for _ in range(20):  # engaged again, but no usable lines yet
+      lc.update(inp(-0.12, left_prob=0.2))
+    assert lc.output == 0.0 and lc.bias > 0.0
+
+  def test_edge_still_checked_while_the_lines_lapse(self):
+    lc = B.LaneCenterBias()
+    for _ in range(200):
+      lc.update(inp(-0.12))
+    for _ in range(40):
+      lc.update(inp(-0.12, left_prob=0.2, right_edge_y=1.3))
+    assert lc.output == 0.0
 
   def test_nan_inputs_never_learn(self):
     lc = B.LaneCenterBias()
@@ -233,6 +264,26 @@ class TestHook(unittest.TestCase):
     i = inputs(model_msg(-0.12), cs, True)
     assert abs(-(i.left_y + i.right_y) / 2 - (-0.12)) < 1e-9 and i.blinker and not i.lane_change
     assert i.lane_curvature == 0.0 and i.right_edge_y == 5.0
+
+  def test_stale_model_drops_the_output(self):
+    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"), FakeParams(True))
+    msg = {'modelV2': model_msg()}
+    cs = SimpleNamespace(vEgo=15.0, steeringPressed=False, leftBlinker=False, rightBlinker=False)
+
+    class SM:
+      updated = {'modelV2': True}
+      valid = {'modelV2': True}
+
+      def __getitem__(self, k):
+        return msg[k]
+    sm = SM()
+    for _ in range(400):
+      out = hook.update(sm, cs, True)
+    assert out > 0.0
+    sm.updated = {'modelV2': False}
+    for _ in range(30):
+      out = hook.update(sm, cs, True)
+    assert out == 0.0
 
   def test_other_car_setting_off_or_inactive_is_zero(self):
     assert self.run_hook("HYUNDAI_IONIQ_5", True) == 0.0

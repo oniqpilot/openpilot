@@ -5,6 +5,7 @@ import math
 from openpilot.oniq.lanecenter.bias import CARS, PARAM, Inputs, LaneCenterBias, lane_curvature
 
 PARAM_EVERY = 100  # controlsd frames (1 s) between reads of the setting
+STALE_FRAMES = 25  # controlsd frames (0.25 s, five model frames) without a valid modelV2 before the output drops
 OFF = 0            # LaneChangeState.off
 
 
@@ -40,6 +41,7 @@ class LaneCenterBiasHook:
     self.enabled = False
     self.bias = LaneCenterBias()
     self._frame = 0
+    self._stale = 0
 
   def update(self, sm, cs, lat_active: bool) -> float:
     if not self.car_ok:
@@ -54,5 +56,10 @@ class LaneCenterBiasHook:
       self.bias.pause()
       return 0.0
     if sm.updated['modelV2'] and sm.valid['modelV2']:
+      self._stale = 0
       self.bias.update(inputs(sm['modelV2'], cs, lat_active))
+    else:
+      self._stale += 1
+      if self._stale > STALE_FRAMES:  # no fresh valid model frame: apply nothing until one comes
+        self.bias.pause()
     return self.bias.output

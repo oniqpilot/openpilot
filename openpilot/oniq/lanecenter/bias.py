@@ -107,6 +107,8 @@ class LaneCenterBias:
     self.output = 0.0
     self.reason = "inactive"
     self._last_offset = math.nan
+    self._room = 0.0            # nothing measured since: the next engagement must see the lines before it pushes
+    self._since_lines = math.inf
 
   def update(self, i: Inputs) -> float:
     if not i.lat_active:
@@ -137,6 +139,10 @@ class LaneCenterBias:
       self._since_lines += DT
       if self._since_lines > HOLD_S:
         self._room = 0.0
+      elif self.bias != 0.0:  # a valid road edge still counts while the lines lapse
+        edge = i.right_edge_y if self.bias > 0 else -i.left_edge_y
+        if math.isfinite(edge):
+          self._room = min(self._room, _ramp(edge, *EDGE_ROOM))
       learn_room = 0.0
 
     if i.steering_pressed:
