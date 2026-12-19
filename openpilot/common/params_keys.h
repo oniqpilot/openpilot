@@ -62,7 +62,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: hioniq bridge state for a screen (12.16 key)
     {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},  // oniq: the app's token (12.16 key: a paired phone keeps working)
     {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},  // oniq: hioniq bridge stopped for this drive (12.16 key)
-    {"HioniqFrame", {PERSISTENT, BOOL, "0"}},  // oniq: run the hioniq app bridge (selfdrive/hioniq/bridged.py), default off
+    {"HioniqFrame", {PERSISTENT, BOOL, "1"}},  // oniq: run the hioniq app bridge (selfdrive/hioniq/bridged.py), default on
     {"HioniqFrameLog", {PERSISTENT, BOOL, "0"}},  // oniq: the bridge also writes what it sends beside the segment logs (12.16 key; default off here, 12.16 had on)
     {"InitialCruiseSpeedKph", {PERSISTENT, INT, "40"}},
     {"InstallDate", {PERSISTENT, TIME}},

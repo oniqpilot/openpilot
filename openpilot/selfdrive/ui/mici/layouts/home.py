@@ -162,7 +162,7 @@ class MiciHomeLayout(Widget):
     self._symbol = gui_app.texture("ionpilot/symbol.png", 170, 170)
     self._symbol_source = rl.Rectangle(25, 44, 120, 82)
     title = brand_name("ko" if multilang.language == "ko" else "en")
-    self._openpilot_label = UnifiedLabel(title, font_size=55, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
+    self._openpilot_label = UnifiedLabel(title, font_size=72, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)
     self._version_label = UnifiedLabel("", font_size=30, font_weight=FontWeight.ROMAN, scroll=True)
     self._ip_label = UnifiedLabel("", font_size=26, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
     self._next_ip_refresh = 0.0
@@ -196,9 +196,7 @@ class MiciHomeLayout(Widget):
 
   def _target_at(self, mouse_pos: MousePos):
     point = rl.Vector2(mouse_pos.x, mouse_pos.y)
-    # With the Hioniq bridge off the logo is decoration again, as before the shortcut: a tap on it opens settings.
-    if (self._symbol_rect is not None and rl.check_collision_point_rec(point, self._symbol_rect)
-        and ui_state.params.get_bool("HioniqFrame")):
+    if self._symbol_rect is not None and rl.check_collision_point_rec(point, self._symbol_rect):
       return self._on_hioniq
     if self._alert_count_callback and self._alert_count_callback() > 0 and rl.check_collision_point_rec(point, self._alerts_pill.rect):
       return self._on_alerts_click
@@ -229,8 +227,13 @@ class MiciHomeLayout(Widget):
     title_y = text_pos.y + WAKE_TITLE[2] * (1.0 - title_progress) ** 3
     title_width = self.rect.width - self._alerts_pill.rect.width - 3 * HOME_PADDING
     self._openpilot_label.set_max_width(title_width)
+    # The bundled Korean fallback has only Regular glyphs. A one-pixel
+    # square stroke gives this wordmark weight without changing other labels.
+    offsets = ((0, 0), (1, 0), (0, 1), (1, 1)) if multilang.language == "ko" else ((0, 0),)
+    for dx, dy in offsets:
+      self._openpilot_label.set_position(text_pos.x + dx, title_y + dy)
+      self._openpilot_label.render()
     self._openpilot_label.set_position(text_pos.x, title_y)
-    self._openpilot_label.render()
     self._fade_in(rl.Rectangle(self.rect.x, title_y, self.rect.width, self._openpilot_label.font_size + 16), title_progress)
 
     now = rl.get_time()
