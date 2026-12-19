@@ -35,6 +35,11 @@ class DrivingLayoutMici(NavScroller):
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
                                                         "Applies from the next drive. Not an emergency braking function."))
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    early_decel_toggle = BigParamControl(tr("early slowdown for the car ahead"), "EarlyLeadDecel",
+                                         description=tr("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
+                                                        "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
+                                                        "Applies from the next drive. Never brakes less than openpilot would."))
+    early_decel_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -46,6 +51,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       smooth_stop_toggle,
+      early_decel_toggle,
       enable_openpilot,
     ])
 
@@ -55,6 +61,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("SmoothStop", smooth_stop_toggle),
+      ("EarlyLeadDecel", early_decel_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
