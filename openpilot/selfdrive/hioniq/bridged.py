@@ -5,7 +5,9 @@ Display-only and read-only. It composes the vendored hioniq_bridge package (neve
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
 own CPU. Its only writes are the Hioniq* params and the frame log (frame_log.py: what the app was sent, beside the
-segment's logs; HioniqFrameLog). While wlan0 has no address it still reads the bus for the frame log, with no listening
+segment's logs; HioniqFrameLog). The one thing it takes from a client is the car screen's bookmark button: an
+authenticated client's exact request becomes HioniqBookmarkRequest, rate-limited, and the UI sends the userBookmark
+(bookmark.py says why the bridge does not publish it). While wlan0 has no address it still reads the bus for the frame log, with no listening
 socket.
 
 oniq (stock v1.0 core), what changed from 12.16 (release b5f3039c):
@@ -38,6 +40,7 @@ from typing import Any, Protocol
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.hioniq.bookmark import BookmarkRequests
 
 PORT = 8765
 IFACE = "wlan0"
@@ -208,11 +211,13 @@ class Session:
   stoppable from outside and with the client count in reach."""
 
   def __init__(self, host: str | None, port: int, token: str, source: Source, on_stuck: Callable[[], None] | None = None,
-               recorder: Any = None) -> None:
-    """host None: no listening socket, the frames only go to the recorder (no Wi-Fi address)."""
+               recorder: Any = None, on_message: Callable[[str], Any] | None = None) -> None:
+    """host None: no listening socket, the frames only go to the recorder (no Wi-Fi address). on_message: every
+    client's text frames (bookmark.BookmarkRequests), or None to drop them."""
     self.host, self.port, self.token, self.source = host, port, token, source
     self.on_stuck = on_stuck
     self.recorder = recorder
+    self.on_message = on_message
     self._out: Any = None
     self._runner: Any = None
     self._play: asyncio.Task | None = None
@@ -221,7 +226,7 @@ class Session:
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
     from openpilot.selfdrive.hioniq.ws import WsServer, play_live
 
-    self._out = DiagnosticBroadcaster(self.token, self.recorder)
+    self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message)
     if self.host is None:
       self._play = asyncio.create_task(play_live(self.source, self._out))
       return
@@ -279,7 +284,8 @@ class SharedBus:
     self._bus = None
 
 
-def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any = None) -> Callable[[str | None, int, str], Session]:
+def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any = None,
+                 on_message: Callable[[str], Any] | None = None) -> Callable[[str | None, int, str], Session]:
   shared = bus or SharedBus()
 
   def make(host: str | None, port: int, token: str) -> Session:
@@ -287,7 +293,7 @@ def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any =
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     stock.install()  # the pinned reader's own CarParams lookup wants a fork cereal: every live session reads stock's
     return Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
-                   recorder=recorder)
+                   recorder=recorder, on_message=on_message)
   return make
 
 
@@ -306,7 +312,9 @@ class Bridge:
     self.port = port
     self.clock = clock
     self.cpu_clock = cpu_clock if recorder is None else (lambda: cpu_clock() - recorder.cpu_s)
-    self.make_session = session or live_session(Path(params.get_param_path()), SharedBus(on_open=lambda: count_start(params)), recorder)
+    self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
+    self.make_session = session or live_session(Path(params.get_param_path()), SharedBus(on_open=lambda: count_start(params)), recorder,
+                                                self.bookmarks)
     self.guard = guard or CpuGuard()
     self.check_s = check_s
     self.status = StatusWriter(params, port, clock())

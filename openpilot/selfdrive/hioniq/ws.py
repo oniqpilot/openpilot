@@ -4,11 +4,13 @@ imported on the car. This module carries the parts of it the bridge used, with t
 
   GET /?token=<token>  then an RFC 6455 upgrade; frames go out as text, one JSON frame each.
 
-Display-only and read-only, as server.py was. What a client may do, and nothing more:
+Display-only, as server.py was. What a client may do, and nothing more:
   - connect with the right token (constant-time compare). A wrong or missing token gets 401 before any upgrade; the
     token is never logged (no access log, the request line is not logged);
   - answer pings and send pings (both are answered or dropped), close;
-  - send anything else: it is read and dropped unparsed. Nothing a client sends reaches openpilot.
+  - send one unfragmented text frame to the broadcaster's `on_message` (the bridge passes the bookmark request on, and
+    only exactly its text: bookmark.py); anything else, fragmented text and binary included, is read and dropped
+    unparsed. Nothing else a client sends reaches openpilot.
 Limits a LAN peer cannot push past: the request head is at most MAX_HEAD bytes and must arrive within HEAD_TIMEOUT_S;
 a client frame larger than MAX_FRAME closes the connection; unmasked client frames close it (RFC 6455 5.1); at most
 MAX_CLIENTS connections are served at once, the rest get 503; past MAX_CLIENTS + MAX_PENDING open sockets (served or
@@ -40,7 +42,7 @@ log = logging.getLogger("hioniq_bridge")
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_HEAD = 8192
 HEAD_TIMEOUT_S = 5.0
-MAX_FRAME = 4096  # clients send nothing the bridge reads; pings and close frames are tiny
+MAX_FRAME = 4096  # the one text a client may send (a bookmark request), pings and close frames are tiny
 MAX_CLIENTS = 8
 MAX_PENDING = 8  # sockets past the served ones that may sit in their HEAD_TIMEOUT_S, unauthenticated
 HEARTBEAT_S = 10.0
@@ -141,7 +143,8 @@ def http_response(status: int, reason: str, text: str = "", headers: dict[str, s
 
 
 class WebSocket:
-  """One upgraded client. send_str is the only way out; run() reads (and drops) what the client sends."""
+  """One upgraded client. send_str is the only way out; run() reads what the client sends, passes single text frames to
+  its `on_text` and drops the rest."""
 
   def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str,
                heartbeat_s: float | None = None, write_timeout_s: float | None = None) -> None:
@@ -209,6 +212,16 @@ class WebSocket:
     except (OSError, ConnectionError, TimeoutError):
       self.writer.transport.abort()  # a peer that stopped reading: do not wait for it
 
+  def _deliver(self, on_text: Callable[[str], Any], payload: bytes) -> None:
+    try:
+      text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+      return
+    try:
+      on_text(text)
+    except Exception:
+      log.exception("client %s: message handler failed", self.remote)
+
   async def _heartbeat(self) -> None:
     while not self.closed:
       await asyncio.sleep(self.heartbeat_s)
@@ -222,15 +235,18 @@ class WebSocket:
         await self.close(1001)
         return
 
-  async def run(self) -> None:
-    """Until the client closes, errs or misses the heartbeat. Text and binary frames are dropped unread."""
+  async def run(self, on_text: Callable[[str], Any] | None = None) -> None:
+    """Until the client closes, errs or misses the heartbeat. A text frame that is whole (fin, not a continuation) and
+    valid UTF-8 goes to `on_text`, which must not block; its errors never end the connection. The rest is dropped."""
     heartbeat = asyncio.create_task(self._heartbeat())
     ended = False  # the client ended (close, EOF, error): finish the socket by the close deadline
     try:
       try:
         while not self.closed:
-          _, opcode, payload = await read_frame(self.reader)
-          if opcode == OP_PING:
+          fin, opcode, payload = await read_frame(self.reader)
+          if opcode == OP_TEXT and fin and on_text is not None:
+            self._deliver(on_text, payload)
+          elif opcode == OP_PING:
             await self._write(encode_frame(OP_PONG, payload))
           elif opcode == OP_PONG:
             self._last_pong = time.monotonic()
@@ -356,6 +372,7 @@ class Broadcaster:
     self._slots: dict[object, asyncio.Queue] = {}
     self._senders: dict[object, asyncio.Task[None]] = {}
     self.on_sent: Callable[[Any, str], None] | None = None  # sees each payload after its send completed (frame log tap)
+    self.on_message: Callable[[str], Any] | None = None  # a client's text frames (bookmark.BookmarkRequests); None drops them
 
   @property
   def count(self) -> int:
@@ -424,7 +441,7 @@ class Broadcaster:
     self.add(ws)
     log.info("client connected %s (%d total)", ws.remote, self.count)
     try:
-      await ws.run()
+      await ws.run(self.on_message)
     finally:
       self.remove(ws)
       log.info("client left %s (%d total)", ws.remote, self.count)

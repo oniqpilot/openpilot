@@ -1,0 +1,241 @@
+"""The Hioniq car screen's bookmark button (bookmark.py): the app's request over the authenticated WebSocket, the bridge's
+rate limit and Param, the UI tick that sends the standard userBookmark, and the whole path on stock msgq and Params."""
+import asyncio
+import struct
+import time
+import unittest
+
+from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.selfdrive.hioniq import bookmark, ws
+from openpilot.selfdrive.hioniq.bookmark import KEY, MESSAGE, BookmarkRequests, BookmarkTick
+from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
+from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import connect, free_port
+from openpilot.selfdrive.hioniq.tests.test_ws import TOKEN, Server, client_frame, read_server_frame, run
+
+
+class FakeParams:
+  def __init__(self, value=None, fail=False):
+    self.values = {} if value is None else {KEY: value}
+    self.puts = []
+    self.fail = fail
+
+  def put(self, key, value, block=False):
+    if self.fail:
+      raise OSError("disk")
+    self.puts.append((key, value, block))
+    self.values[key] = value
+
+  def get(self, key):
+    return self.values.get(key)
+
+
+class TestBookmarkRequests(unittest.TestCase):
+  def test_only_the_exact_request_counts(self):
+    params = FakeParams()
+    requests = BookmarkRequests(params, clock_ms=lambda: 1000)
+    for text in ("", "bookmark", '{"type": "bookmark"}', '{"type":"bookmark"} ', '{"type":"bookmarks"}', MESSAGE.upper()):
+      self.assertFalse(requests(text), text)
+    self.assertEqual(params.puts, [])
+    self.assertTrue(requests(MESSAGE))
+    self.assertEqual(params.puts, [(KEY, 1000, False)], "asynchronous put: the event loop never waits on the disk")
+
+  def test_one_per_two_seconds_across_every_client(self):
+    now = [10_000]
+    params = FakeParams()
+    requests = BookmarkRequests(params, clock_ms=lambda: now[0])
+    self.assertTrue(requests(MESSAGE))
+    now[0] += 1999
+    self.assertFalse(requests(MESSAGE))
+    now[0] += 1
+    self.assertTrue(requests(MESSAGE))
+    self.assertEqual([v for _, v, _ in params.puts], [10_000, 12_000])
+    self.assertEqual(requests.accepted, 2)
+
+  def test_a_failing_write_never_raises_into_the_connection(self):
+    self.assertFalse(BookmarkRequests(FakeParams(fail=True), clock_ms=lambda: 1)(MESSAGE))
+
+  def test_capability_is_advertised(self):
+    self.assertIn(bookmark.CAPABILITY, [c.strip() for c in CAPABILITIES.split(",")])
+
+
+class TestBookmarkTick(unittest.TestCase):
+  def setUp(self):
+    self.now = 50_000
+    self.started = True
+    self.sent = 0
+
+  def tick(self, params, **kw):
+    def send():
+      self.sent += 1
+    return BookmarkTick(send, lambda: self.started, params=params, clock_ms=lambda: self.now, **kw)
+
+  def advance(self, ms=250):
+    self.now += ms
+
+  def test_a_new_fresh_request_is_sent_once(self):
+    params = FakeParams()
+    tick = self.tick(params)
+    tick()
+    params.values[KEY] = self.now - 100
+    self.advance()
+    tick()
+    self.advance()
+    tick()
+    self.assertEqual(self.sent, 1)
+
+  def test_the_value_seen_at_start_is_never_replayed(self):
+    tick = self.tick(FakeParams(value=self.now - 10))  # a UI restart right after a request
+    for _ in range(4):
+      tick()
+      self.advance()
+    self.assertEqual(self.sent, 0)
+
+  def test_stale_offroad_and_future_requests_are_dropped(self):
+    params = FakeParams()
+    tick = self.tick(params)
+    params.values[KEY] = self.now - bookmark.FRESH_MS - 1
+    tick()
+    self.advance()
+    self.started = False
+    params.values[KEY] = self.now
+    tick()
+    self.advance()
+    self.started = True
+    params.values[KEY] = self.now + 10_000  # not a monotonic time of this boot
+    tick()
+    self.assertEqual(self.sent, 0)
+
+  def test_polls_at_most_every_poll_interval(self):
+    reads = []
+
+    class CountingParams(FakeParams):
+      def get(self, key):
+        reads.append(key)
+        return super().get(key)
+
+    tick = self.tick(CountingParams())
+    reads.clear()
+    for _ in range(10):
+      tick()
+      self.advance(20)
+    self.assertEqual(len(reads), 1, "10 frames inside 250 ms read the Param once")
+
+  def test_never_raises_into_the_ui(self):
+    def boom():
+      raise RuntimeError("pm")
+    params = FakeParams()
+    tick = BookmarkTick(boom, lambda: True, params=params, clock_ms=lambda: self.now)
+    params.values[KEY] = self.now
+    tick()  # logged, not raised
+
+
+class TestWebSocketText(unittest.TestCase):
+  """ws.py passes a whole text frame from an authenticated client to on_message; nothing else."""
+
+  def test_only_whole_text_frames_reach_the_handler(self):
+    got: list[str] = []
+
+    async def go():
+      out = DiagnosticBroadcaster(TOKEN, on_message=got.append)
+      async with Server(out) as s:
+        for headers in ((), ("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2")):  # v1 and v2 clients
+          status, _, reader, writer = await s.connect(headers=headers)
+          self.assertEqual(status, 101)
+          writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode())
+                       + client_frame(ws.OP_TEXT, b'{"type":', fin=False) + client_frame(ws.OP_CONT, b'"bookmark"}')
+                       + client_frame(ws.OP_BINARY, MESSAGE.encode())
+                       + client_frame(ws.OP_TEXT, b"\xff\xfe")
+                       + client_frame(ws.OP_PING, b"p"))
+          await writer.drain()
+          self.assertEqual(await read_server_frame(reader), (ws.OP_PONG, b"p"))
+          writer.write(client_frame(ws.OP_CLOSE, struct.pack("!H", 1000)))
+          await writer.drain()
+          self.assertEqual((await read_server_frame(reader))[0], ws.OP_CLOSE)
+    run(go())
+    self.assertEqual(got, [MESSAGE, MESSAGE], "one per client: fragmented, binary and invalid UTF-8 are dropped")
+
+  def test_a_failing_handler_keeps_the_connection(self):
+    def boom(text):
+      raise RuntimeError(text)
+
+    async def go():
+      async with Server(DiagnosticBroadcaster(TOKEN, on_message=boom)) as s:
+        _, _, reader, writer = await s.connect()
+        writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode()) + client_frame(ws.OP_PING, b"still here"))
+        await writer.drain()
+        self.assertEqual(await read_server_frame(reader), (ws.OP_PONG, b"still here"))
+        writer.close()
+    run(go())
+
+  def test_without_a_handler_text_is_dropped_as_before(self):
+    async def go():
+      async with Server(ws.Broadcaster(TOKEN)) as s:
+        _, _, reader, writer = await s.connect()
+        writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode()) + client_frame(ws.OP_PING, b"p"))
+        await writer.drain()
+        self.assertEqual(await read_server_frame(reader), (ws.OP_PONG, b"p"))
+        writer.close()
+    run(go())
+
+
+class TestEndToEnd(unittest.TestCase):
+  """The phone's request through the real daemon, stock Params and msgq, to the userBookmark selfdrived reads."""
+
+  def test_app_request_becomes_one_user_bookmark(self):
+    self.enterContext(OpenpilotPrefix())
+    from openpilot.cereal import messaging
+    from openpilot.selfdrive.hioniq.bridged import Bridge
+
+    params = Params()
+    port = free_port()
+    bridge = Bridge(params, "bookmark-e2e", lookup=lambda iface: "127.0.0.1", port=port, check_s=0.3)
+    ui_pm = messaging.PubMaster(["bookmarkButton", "userBookmark"])  # the UI's own publisher, as layouts/main.py holds it
+
+    def on_bookmark():  # layouts/main.py _on_bookmark_clicked
+      for service in ("bookmarkButton", "userBookmark"):
+        ui_pm.send(service, messaging.new_message(service, valid=True))
+
+    tick = BookmarkTick(on_bookmark, lambda: True, params=params, poll_s=0.0)
+    sm = messaging.SubMaster(["userBookmark"])
+    bookmarks = []
+
+    def collect(seconds):
+      deadline = time.monotonic() + seconds
+      while time.monotonic() < deadline:
+        tick()
+        sm.update(20)
+        if sm.updated["userBookmark"]:
+          bookmarks.append(sm.logMonoTime["userBookmark"])
+
+    async def scenario():
+      bridge.begin()
+      while bridge.session is None:
+        await bridge.step()
+        await asyncio.sleep(0.05)
+      client = await asyncio.to_thread(connect, f"ws://127.0.0.1:{port}/?token=bookmark-e2e")
+      self.assertIn("bookmark.v1", client.getheaders()["hioniq-capabilities"])
+      wrong = await asyncio.to_thread(lambda: _refused(port))
+      self.assertTrue(wrong, "a wrong token never gets a socket to send on")
+      client.send(MESSAGE)
+      client.send(MESSAGE)  # inside the bridge's 2 s
+      await asyncio.to_thread(collect, 1.5)
+      client.close()
+      await bridge.session.stop()
+
+    collect(0.2)  # the subscriber's first update syncs to the queue
+    asyncio.run(scenario())
+    self.assertEqual(len(bookmarks), 1)
+    self.assertEqual(bridge.bookmarks.accepted, 1)
+
+
+def _refused(port: int) -> bool:
+  try:
+    connect(f"ws://127.0.0.1:{port}/?token=wrong")
+  except Exception as e:  # websocket-client raises WebSocketBadStatusException on 401
+    return "401" in str(e)
+  return False
+
+
+if __name__ == "__main__":
+  unittest.main()

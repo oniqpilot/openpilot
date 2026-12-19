@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade,
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
 INTENT_TTL_MS = 1000
-CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1"
+CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1, bookmark.v1"  # bookmark.v1: bookmark.CAPABILITY
 SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan")
 
 # carrot XState values (selfdrive/carrot/carrot_functions.py). Copied, not imported: the planner module pulls in the
@@ -419,9 +420,10 @@ class DiagnosticBroadcaster(Broadcaster):
   """Use the existing latest-frame queue independently for each wire version. Every frame also goes to the recorder
   (frame_log.FrameRecorder), whether or not a client is connected; its offer never blocks or raises."""
 
-  def __init__(self, token: str, recorder: Any = None):
+  def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None):
     super().__init__(token)
     self.v2 = Broadcaster(token)
+    self.on_message = self.v2.on_message = on_message  # one handler for both wire versions (bookmark requests)
     self.recorder = recorder
     self.v2.on_sent = getattr(recorder, "sent", None)  # the log keeps the payload of the first v2 send that completed
 
