@@ -109,12 +109,51 @@ class TestHudFallback(OpenpilotTestCase):
     from openpilot.selfdrive.ui.mici.onroad import oniq_hud
 
     sm = MagicMock()
-    hud = MagicMock(_navi_sm=sm)
+    hud = MagicMock()
     sm.alive = {"oniqNavi": True}
     sm.__getitem__.return_value = navi()
     now = 5_000_000_000
-    with patch.object(oniq_hud.time, "monotonic_ns", return_value=now):
+    with patch.object(oniq_hud.time, "monotonic_ns", return_value=now), patch.object(oniq_hud, "_navi_master", return_value=sm):
       for valid, age in ((False, 0), (True, -1), (True, 1_000_000_001), (True, 0)):
         sm.valid = {"oniqNavi": valid}
         sm.logMonoTime = {"oniqNavi": now - age}
         self.assertEqual(oniq_hud.OniqHudExtras._navi(hud) is not None, valid and age == 0)
+
+  def test_one_can_subscription_across_service_toggles_offroad_and_new_widgets(self):
+    from unittest.mock import Mock, patch
+    from openpilot.oniq.navi import hud_sign
+    from openpilot.selfdrive.ui.mici.onroad import oniq_hud
+
+    hud_sign._can_socket.cache_clear()
+    self.addCleanup(hud_sign._can_socket.cache_clear)
+    with patch.object(oniq_hud, "ui_state") as ui, patch.object(hud_sign.messaging, "sub_sock") as subscribe:
+      ui.sm.__getitem__.return_value = NS(carFingerprint="HYUNDAI_IONIQ_9")
+      ui.sm.valid = {"carParams": True}
+      ui.started = ui.is_metric = True
+      ui.received_since_started.return_value = True
+      subscribe.return_value.receive.return_value = None
+      for i in range(40):
+        ui.started_time = float(i)
+        hud = Mock(on=True, _navi=Mock(return_value=None), _sign=None)
+        for on, started, service in ((True, True, None), (True, True, navi()), (True, True, None),
+                                     (False, True, None), (True, True, None), (True, False, None), (True, True, None)):
+          hud.on, ui.started, hud._navi.return_value = on, started, service
+          oniq_hud.OniqHudExtras.render_navi(hud, Mock())
+      subscribe.assert_called_once_with("can", timeout=0)
+
+  def test_service_subscriber_survives_failures_and_widget_rebuilds(self):
+    from unittest.mock import Mock, patch
+    from openpilot.selfdrive.ui.mici.onroad import oniq_hud
+
+    for fails in (True, False):
+      oniq_hud._navi_master.cache_clear()
+      self.addCleanup(oniq_hud._navi_master.cache_clear)
+      with patch.object(oniq_hud.messaging, "SubMaster") as subscribe, patch.object(oniq_hud.cloudlog, "exception"), \
+           patch.object(oniq_hud, "report_read_failure"):
+        if fails:
+          subscribe.side_effect = oniq_hud.messaging.IpcError("setup")
+        else:
+          subscribe.return_value.update.side_effect = oniq_hud.messaging.IpcError("read")
+        for _ in range(40):
+          self.assertIsNone(oniq_hud.OniqHudExtras._navi(Mock()))
+        subscribe.assert_called_once_with(["oniqNavi"])

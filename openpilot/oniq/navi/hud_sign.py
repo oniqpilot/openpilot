@@ -1,30 +1,70 @@
 """Read-only Ioniq 9 HUD fallback when the optional navigation publisher is absent."""
 import time
+from functools import cache
+
+import capnp
 
 from openpilot.cereal import messaging
+from openpilot.common.swaglog import cloudlog
 
 # pandad timestamps CAN with nanos_since_boot (common/timing.h).
 CAN_CLOCK = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
 MAX_AGE_NS = 1_000_000_000  # same as receiver.SIGN_TIMEOUT_NS
 
+# At 100 Hz CAN and 20 Hz UI a draw normally sees five events. Bound both
+# the serialized input and frame iteration, even for a malformed list.
+MAX_EVENTS = 12
+MAX_BYTES = 16_384
+MAX_FRAMES = 256
+
+
+@cache
+def _can_socket():
+  # UI thread only. msgq_close_queue does not return a reader slot. Cache
+  # even failed setup, and let msgq reconnect the same socket after eviction.
+  try:
+    return messaging.sub_sock("can", timeout=0)
+  except (messaging.IpcError, OSError):
+    cloudlog.exception("HUD sign: CAN setup failed, disabled until UI restart")
+    return None
+
+
+@cache
+def report_read_failure(service: str) -> None:
+  cloudlog.exception(f"HUD: {service} read failed; keeping the existing subscriber")
+
 
 class HudSign:
-  def __init__(self):
-    self.sock = messaging.sub_sock("can", timeout=0)
+  """Per-activation decoded state. The underlying socket lives for the UI process."""
+
+  def __init__(self, started_time: float = 0.0):
+    self.started_time = started_time
+    self.since = time.clock_gettime_ns(CAN_CLOCK)
     self.samples: dict[int, tuple[int, int]] = {}
 
   def update(self) -> int | None:
-    # Bound work on the render thread even if the UI has fallen behind.
-    for _ in range(24):
-      event = messaging.recv_one_or_none(self.sock)
-      if event is None:
-        break
-      if 0 <= time.clock_gettime_ns(CAN_CLOCK) - event.logMonoTime <= MAX_AGE_NS:
-        self.feed(event)
-    else:
-      self.samples.clear()
+    sock = _can_socket()
+    if sock is None:
       return None
-    return self.limit(time.clock_gettime_ns(CAN_CLOCK))
+    try:
+      for _ in range(MAX_EVENTS):
+        raw = sock.receive(non_blocking=True)
+        if raw is None:
+          return self.limit(time.clock_gettime_ns(CAN_CLOCK))
+        if len(raw) > MAX_BYTES:
+          break
+        event = messaging.log_from_bytes(raw)
+        if event.which() != "can" or len(event.can) > MAX_FRAMES:
+          break
+        if event.logMonoTime >= self.since and 0 <= time.clock_gettime_ns(CAN_CLOCK) - event.logMonoTime <= MAX_AGE_NS:
+          self.feed(event)
+    except (messaging.IpcError, capnp.KjException, OSError, ValueError):
+      report_read_failure("can")
+    # Backlog, invalid input or receive failure. Reject queued samples from
+    # before recovery, including samples still within the normal expiry time.
+    self.samples.clear()
+    self.since = time.clock_gettime_ns(CAN_CLOCK)
+    return None
 
   def feed(self, event) -> None:
     if not event.valid:
