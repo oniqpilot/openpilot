@@ -71,6 +71,9 @@ class NaviOutput:
   turn: tuple[int, float] | None = None  # (1 left / 2 right, m), navi_turn.py's own return value
   cluster_kph: int | None = None
   status_kph: int | None = None
+  section_kph: int = 0
+  control_stamp: int = 0
+  control_camera: Spot | None = None
   camera: Spot | None = None
   bump: Spot | None = None
   school_zone: Spot | None = None
@@ -110,6 +113,8 @@ class NaviReceiver:
     self.proshort_timestamp = 0
     self.profile_timestamp = 0
     self.curves: list[dict] = []
+    self.section_kph = 0
+    self.confirmed_camera = None
     self.events: list[dict] = []
 
   def feed(self, strings: list) -> None:
@@ -252,6 +257,16 @@ class NaviReceiver:
       out.hda_limit_kph = limit if limit < 255 else 0  # 12.16 :2717-2721 (metric car)
       out.map_source = int(hda["MapSource"])
       out.tunnel = int(hda["TunnelExist"]) != 0
+    # Legacy Hyundai POSITION reports an average only inside a section.
+    # Hold across a blank HDA limit, never across missing POSITION or its end sentinel.
+    out.control_stamp = _fresh_stamp(self.cp, "NEW_MSG_4B4", 8, 1_000_000_000)
+    avg = int(self.cp.vl["NEW_MSG_4B4"]["POS_RANGE_AVG_SPEED"])
+    # Both 510 (seen in Dec 19 logs) and 511 are implausible as km/h.
+    if not out.control_stamp or not 0 < avg <= 200 or not hda_fresh:
+      self.section_kph = 0
+    elif out.hda_limit_kph:
+      self.section_kph = out.hda_limit_kph if 30 < out.hda_limit_kph <= 130 else 0
+    out.section_kph = self.section_kph
     segment_age = self.cp._last_update_nanos - self.segment_timestamp
     out.segment_valid = self.segment_timestamp > 0 and 0 <= segment_age <= d.VEHICLE_NAVI_CURVE_SEGMENT_TIMEOUT_NS
     out.segment_state = self.curve_route_state
@@ -259,6 +274,23 @@ class NaviReceiver:
     out.cluster_kph = self._sign(self.cp, "CLUSTER_SPEED_LIMIT", 32, "SPEED_LIMIT_1")
     out.status_kph = self._sign(self.cp_status, "CANFD_NAVI_STATUS_380", 24, "SPEED_LIMIT")
     out.camera, out.bump, out.school_zone = self._spot("camera"), self._spot("bump"), self._spot("school_zone")
+
+    # With no destination (state 0), require the matching HDA warning.
+    # It can clear just before passage. Keep only that same queued event.
+    confirmed = self.confirmed_camera
+    self.confirmed_camera = None
+    if out.segment_valid and hda_fresh and out.control_stamp:
+      for event in self.events:
+        distance = event["target"] - self.total_distance
+        if event["type"] != "camera" or distance <= 0:
+          continue
+        guided = out.segment_state == 1 and event["path_index"] == out.path_index
+        warning = out.segment_state == 0 and (event["speed"] == out.hda_limit_kph or
+                                             (event is confirmed and not out.hda_limit_kph and distance <= 100))
+        if guided or warning:
+          self.confirmed_camera = event
+          out.control_camera = Spot(distance, int(event["speed"]), int(event["kind"]), guided)
+          break
 
     self.curves = [c for c in self.curves if c["target"] >= self.total_distance]  # 12.16 :1488
     curve = next((c for c in self.curves if c["speed"] < 250.0), None)

@@ -91,6 +91,7 @@ class OniqHudExtras(Widget):
     self._params = Params()
     self._enabled_until = 0.0
     self._on = False
+    self._show_navi = False
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_display = gui_app.font(FontWeight.DISPLAY)
@@ -103,6 +104,7 @@ class OniqHudExtras(Widget):
     if now >= self._enabled_until:
       self._enabled_until = now + PARAM_REFRESH_S
       self._on = self._params.get_bool(PARAM)
+      self._show_navi = self._params.get_bool("OniqNavi")
     return self._on
 
   def _text_center(self, font: rl.Font, text: str, size: int, cx: float, y: float, color: rl.Color) -> None:
@@ -151,7 +153,7 @@ class OniqHudExtras(Widget):
     if not self.on or not ui_state.started:
       self._sign = None
       return
-    navi = self._navi()
+    navi = self._navi() if self._show_navi else None
     view = navi_view(navi)
     sm = ui_state.sm
     if (navi is None and ui_state.is_metric and ui_state.received_since_started("carParams") and

@@ -42,6 +42,14 @@ def korean() -> dict:
 
 
 class TestKoreanCatalog(unittest.TestCase):
+  def test_speed_camera_setting_has_korean(self):
+    ko = korean()
+    self.assertEqual(ko["speed camera slowdown"].msgstr, "과속카메라 감속")
+    description = ("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
+                   "Keep watching the road and control speed when needed.")
+    self.assertIn("순정 내비게이션", ko[description].msgstr)
+    self.assertIn("직접 속도를 조절", ko[description].msgstr)
+
   def test_every_mici_string_has_korean(self):
     ko = korean()
     missing = []

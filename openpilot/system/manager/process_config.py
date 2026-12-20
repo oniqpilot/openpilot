@@ -65,8 +65,9 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
   return started and params.get_bool("LaneCenterShadow")
 
 def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: the stock navi receiver is opt-in (Params OniqNavi); it publishes oniqNavi for display and the opt-in turn lamp (OniqBlinkerNavi)
-  return started and params.get_bool("OniqNavi")
+  return started and (params.get_bool("OniqNavi") or
+                      (getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9" and CP.openpilotLongitudinalControl and
+                       params.get_bool("SpeedCameraSlowdown")))
 
 def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (OniqLaneChangeLamp, default on, or

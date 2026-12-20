@@ -104,6 +104,24 @@ class TestSigns(unittest.TestCase):
 
 
 class TestSpots(unittest.TestCase):
+  def test_control_camera_needs_guidance_or_matching_warning(self):
+    c = Clock()
+    out = c.tick((segment(0, PATH), position(), hda(limit=60), profile(camera_value(50), 80, PATH)))
+    self.assertIsNone(out.control_camera)
+    self.assertEqual(c.tick((hda(limit=50),)).control_camera.kph, 50)
+    self.assertIsNotNone(c.tick((hda(limit=0),)).control_camera)
+    self.assertIsNone(c.tick((segment(1, PATH + 1), hda(limit=50))).control_camera)
+    self.assertTrue(c.tick((segment(1, PATH),)).control_camera.on_path)
+
+  def test_section_requires_live_average(self):
+    c = Clock()
+    self.assertEqual(c.tick((hda(limit=80), position(avg=60))).section_kph, 80)
+    self.assertEqual(c.tick((hda(limit=0), position(avg=60))).section_kph, 80)
+    self.assertEqual(c.tick((position(avg=510),)).section_kph, 0)
+    self.assertEqual(c.tick((hda(limit=80), position(avg=511))).section_kph, 0)
+    self.assertEqual(c.tick((hda(limit=80), position(avg=60))).section_kph, 80)
+    self.assertEqual(c.run(1.1, 0.2, (hda(limit=80),)).section_kph, 0)
+
   def test_camera_counts_down_and_drops_once_passed(self):
     c = Clock()
     guided(c)

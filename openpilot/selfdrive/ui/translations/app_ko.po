@@ -2843,3 +2843,11 @@ msgstr "직접 운전에서 측정한 값 보기"
 #: openpilot/oniq/driver_style/ui.py
 msgid "Lane position not measured"
 msgstr "차로 안의 위치 측정 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "speed camera slowdown"
+msgstr "과속카메라 감속"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\nKeep watching the road and control speed when needed."
+msgstr "openpilot이 가감속할 때 순정 내비게이션이 알려 주는 과속카메라에 맞춰 부드럽게 감속합니다.\n도로를 계속 살피고 필요하면 직접 속도를 조절하세요."

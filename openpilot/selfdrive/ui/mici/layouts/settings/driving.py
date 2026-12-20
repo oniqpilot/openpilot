@@ -37,6 +37,10 @@ class DrivingLayoutMici(NavScroller):
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
                                                         "Applies from the next drive. Not an emergency braking function."))
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    speed_camera_toggle = BigParamControl(tr("speed camera slowdown"), "SpeedCameraSlowdown",
+                                          description=tr("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
+                                                         "Keep watching the road and control speed when needed."))
+    speed_camera_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
                                          description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                                                         "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
@@ -70,6 +74,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       smooth_stop_toggle,
+      speed_camera_toggle,
       lane_center_toggle,
       lever_lane_change_toggle,
       lane_change_lamp_toggle,
@@ -84,6 +89,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("SmoothStop", smooth_stop_toggle),
+      ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),
       ("LaneChangeLeverOnly", lever_lane_change_toggle),
       ("OniqLaneChangeLamp", lane_change_lamp_toggle),
