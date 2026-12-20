@@ -1,17 +1,15 @@
 {
-  "version": "1.0.8",
+  "version": "1.0.9",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "제한속도 허용 범위를 -30~+30 km/h에서 1 km/h 단위로 조절할 수 있습니다.",
-    "하이오닉 앱에서 제한속도 따르기와 허용 범위를 설정할 수 있습니다. 다음 주행부터 적용됩니다.",
-    "과속카메라와 구간단속 감속은 단속 속도를 따릅니다.",
-    "정상 조향 보조 중 계기판 핸들 경고음을 수정했습니다. 충돌 경고음은 유지합니다."
+    "사각지대 차량 때문에 차선 변경을 기다린 뒤에는 방향지시등만으로 출발하지 않습니다.",
+    "순정 내비가 150 m 이내에서 같은 방향 회전을 안내하면 깜박이만으로 하는 차선 변경을 억제합니다.",
+    "순정 카메라가 변경 방향 차선을 청색으로 감지하면 깜박이 차선 변경을 억제합니다."
   ],
   "notes_en": [
-    "Adjust the road speed allowance from -30 to +30 km/h in 1 km/h steps.",
-    "Set road-limit following and allowance in Hioniq. Changes apply from the next drive.",
-    "Speed camera and section slowdown use the enforcement speed.",
-    "Clear the residual cluster hands-on chime when both prompts are suppressed. Collision chimes remain enabled."
+    "After a blind-spot wait, the turn signal alone cannot start a lane change.",
+    "A fresh same-side stock navigation turn within 150 m inhibits a lever-only lane change.",
+    "A fresh blue boundary reported by the stock camera inhibits the requested lever lane change."
   ]
 }

@@ -139,8 +139,7 @@ class TestReplay(OpenpilotTestCase):
     period = 4
     bsd = 20  # one blind-spot sample together with the lamp
     ours, _, _ = run(_route(frames=400, lamp_from=bsd, period=period, bsd_frames=(bsd,)), name="qlog")
-    assert ours, "no start"
-    assert abs(ours[0][0] - 2.2) <= DT_MDL, ours[0][0]
+    assert ours == []  # a BSM wait needs deliberate driver torque after clearance
 
   def test_qlog_and_rlog_start_alike(self):
     t_r = run(_route(frames=120, lamp_from=20))[0][0][0]
@@ -158,7 +157,7 @@ class TestReplayInputs(OpenpilotTestCase):
     # 5 Hz model; lamp at the 1.00 s sample, a left blind-spot hit logged at 1.02 s, next sample at 1.20 s
     pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 5.0, 0.2)] + [(1.02, True, True, False)]
     starts = self.starts(pts)
-    assert starts and starts[0] >= 2.2, starts
+    assert starts == []  # BSM observed between frames still inhibits automatic release
 
   def test_gap_keeps_the_blind_spot_hold(self):
     # a blind-spot hit at 0.00 s, nothing logged until 1.10 s, then a clear lane, lamp from 1.30 s, model at 5 Hz
@@ -210,12 +209,11 @@ class TestBlindspotWaitAudit(OpenpilotTestCase):
       audit(path, hold=True, ignore_lever=True)
       return trace.getvalue().splitlines()[1:]
 
-  def test_clear_then_mid_change_bsm(self):
+  def test_clear_then_later_bsm_keeps_25_kph_wait_manual(self):
     points = [(t, t >= 1.0, 1.0 <= t < 2.0 or t >= 3.2, True) for t in grid(0.0, 4.0, DT_MDL)]
     trace = self.audit(points, kph=25)
-    assert len(trace) == 2, trace
-    assert trace[0] == "3.000 start left 25.0 km/h", trace
-    assert trace[1].startswith("3.200 veto left") and "bsd=1/0" in trace[1], trace
+    assert trace == []
+
 
   def test_clear_after_timeout_is_inert(self):
     points = [(t, t >= 1.0, 1.0 <= t < 11.5, True) for t in grid(0.0, 14.0, DT_MDL)]

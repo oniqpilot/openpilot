@@ -12,6 +12,12 @@ class LeverVeto:
     updated = False
     for ns, frames in can_list:
       for addr, dat, src in frames:
+        if addr == 0x362 and src == 1 and len(dat) == 32 and ns > self.state.paintSampleNs:
+          left, right = dat[6] & 0xF, dat[6] >> 4
+          self.state.leftPaintColor = left if left in (1, 2, 3) else 0
+          self.state.rightPaintColor = right if right in (1, 2, 3) else 0
+          self.state.paintSampleNs = ns
+          updated = True
         if addr != LEVER_ADDR or src != 0 or ns <= self.state.sampleNs:
           continue
         lever = parse_lever(dat)
