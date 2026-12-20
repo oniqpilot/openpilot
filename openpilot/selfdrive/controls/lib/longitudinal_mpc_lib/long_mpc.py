@@ -216,6 +216,7 @@ def gen_long_ocp():
 
 class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
+    self.closer_stop = False
     self.dt = dt
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
@@ -226,6 +227,8 @@ class LongitudinalMpc:
 
     self.x_sol = np.zeros((N+1, X_DIM))
     self.u_sol = np.zeros((N, 1))
+    self.stop_offset = 0.0
+    self.last_stop_range = 0.0
     self.v_solution = np.zeros(N+1)
     self.a_solution = np.zeros(N+1)
     self.j_solution = np.zeros(N)
@@ -345,7 +348,26 @@ class LongitudinalMpc:
     x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
     self.source = MPC_SOURCES[np.argmin(x_obstacles[0])]
 
+    self.params[:,5] = LEAD_DANGER_FACTOR
     self.yref[:,:] = 0.0
+    lead = radarstate.leadOne
+    if not self.closer_stop or not lead.present or abs(lead.dRel - self.last_stop_range) > 5.0:
+      self.stop_offset = 0.0
+    self.last_stop_range = lead.dRel if self.closer_stop and lead.present else 0.0
+    if self.closer_stop and lead.present and lead.radar and abs(lead.vLead) < 1.0:
+      # Start only with room to plan a gentle stop. Never initiate a closer stop in a queue at rest.
+      if lead.dRel > 15.0 and self.x0[1] > 2.0:
+        self.stop_offset = min(1.5, self.stop_offset + self.dt)
+    else:
+      self.stop_offset = 0.0
+
+    if self.stop_offset:
+      reduction = np.minimum(lead_0_obstacle + self.stop_offset, lead_1_obstacle) - np.min(x_obstacles, axis=1)
+      # Use last cycle's speed trajectory to normalize the cost and slack constraint.
+      speed = np.maximum(self.v_solution, 0.0)
+      self.yref[:, 0] = -reduction / (10.0 + speed)
+      # Retain at least 0.75 * 5 m of soft distance constraint at rest.
+      self.params[:,5] *= 1.0 - np.minimum(reduction, 1.0) / get_safe_obstacle_distance(speed, t_follow)
     for i in range(N):
       self.solver.set(i, "yref", self.yref[i])
     self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
@@ -355,7 +377,6 @@ class LongitudinalMpc:
     self.params[:,2] = np.min(x_obstacles, axis=1)
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
-    self.params[:,5] = LEAD_DANGER_FACTOR
 
     self.run()
     if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and

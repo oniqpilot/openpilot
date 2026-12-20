@@ -52,6 +52,10 @@ class DrivingLayoutMici(NavScroller):
                                                         "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
                                                         "Applies from the next drive. Never brakes less than openpilot would."))
     early_decel_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    closer_stop_toggle = BigParamControl(tr("shorter stop gap behind a car"), "CloserLeadStop",
+                                         description=tr("Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. "  # noqa: ISC002
+                                                        "Actual distance may vary. Applies from the next drive."))
+    closer_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     model_stop_toggle = BigParamControl(tr("smooth stop with no car ahead"), "SmoothModelStop",
                                         description=tr("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
                                                        "(e.g. first at a red light), adjust braking near the stop. "  # noqa: ISC002
@@ -74,6 +78,7 @@ class DrivingLayoutMici(NavScroller):
       lever_lane_change_toggle,
       lane_change_lamp_toggle,
       early_decel_toggle,
+      closer_stop_toggle,
       model_stop_toggle,
       enable_openpilot,
     ])
@@ -88,6 +93,7 @@ class DrivingLayoutMici(NavScroller):
       ("LaneChangeLeverOnly", lever_lane_change_toggle),
       ("OniqLaneChangeLamp", lane_change_lamp_toggle),
       ("EarlyLeadDecel", early_decel_toggle),
+      ("CloserLeadStop", closer_stop_toggle),
       ("SmoothModelStop", model_stop_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )

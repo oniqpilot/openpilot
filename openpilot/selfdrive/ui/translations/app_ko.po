@@ -2843,3 +2843,11 @@ msgstr "직접 운전에서 측정한 값 보기"
 #: openpilot/oniq/driver_style/ui.py
 msgid "Lane position not measured"
 msgstr "차로 안의 위치 측정 없음"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "shorter stop gap behind a car"
+msgstr "앞차 정차 간격 줄이기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. Actual distance may vary. Applies from the next drive."
+msgstr "레이더로 감지한 앞차가 멈출 때 목표 간격을 최대 1.5m 줄입니다. 실제 간격은 달라질 수 있습니다. 다음 주행부터 적용됩니다."

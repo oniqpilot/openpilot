@@ -16,6 +16,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.long.pack import LongPack  # oniq
+from openpilot.oniq.long.stop_params import stop_feature_enabled
 from openpilot.oniq.long.early_decel import EarlyLeadDecel  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 
@@ -38,6 +39,7 @@ class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
+    self.closer_stop = CP.openpilotLongitudinalControl and stop_feature_enabled("CloserLeadStop")
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
@@ -86,6 +88,7 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
+    self.mpc.closer_stop = self.closer_stop and prev_accel_constraint
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
