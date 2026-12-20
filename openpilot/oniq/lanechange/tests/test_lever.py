@@ -313,14 +313,24 @@ class TestBlindspot(OpenpilotTestCase):
     assert d.step(8, carstate=cs(left=True)) == STARTING
 
   def test_first_desire_after_wait_requires_live_request(self):
-    for cancelled in (cs(), cs(left=True, v=39 / 3.6), cs(left=True, lbsd=True)):
-      d = Drive()
+    cases = ((40, cs()), (40, cs(left=True, v=39 / 3.6)), (40, cs(left=True, lbsd=True)),
+             (30, cs(left=True, v=31 / 3.6)))  # a low lever setting cannot bypass the stock speed floor
+    for minimum, cancelled in cases:
+      d = Drive(lever_min_kph=minimum)
       d.warm()
       assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
       assert d.step(21, carstate=cs(left=True)) == STARTING
       d.dh.before_inference(cs(left=True), None, 3_950_000_000)  # an inference frame is skipped
       d.dh.before_inference(cancelled, None, 4_000_000_000)
       assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
+
+  def test_wait_deadline_expires_before_first_inference(self):
+    d = Drive()
+    d.warm()
+    assert d.step(178, carstate=cs(left=True, lbsd=True)) == PRE
+    assert d.step(21, carstate=cs(left=True)) == STARTING
+    d.dh.before_inference(cs(left=True), None, 11_000_000_000)
+    assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
 
   def test_blinker_handover_starts_after_the_first_inference(self):
     d = Drive()

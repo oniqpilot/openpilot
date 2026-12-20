@@ -41,7 +41,7 @@ from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.blinker.drive import LEVER_FRESH_NS
-from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
+from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN, DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 PARAM = "LaneChangeNeedTorque"
@@ -241,7 +241,11 @@ class LeverDesireHelper(DesireHelper):
 
   def _bsm_request_valid(self, cs, lateral_active: bool, carstate_valid: bool) -> bool:
     target_lamp = cs.leftBlinker if self.lane_change_direction == LaneChangeDirection.left else cs.rightBlinker
-    return carstate_valid and lateral_active and target_lamp and cs.vEgo * 3.6 >= self.lever_min_kph
+    min_speed = max(LANE_CHANGE_SPEED_MIN, self.lever_min_kph / 3.6)
+    return carstate_valid and lateral_active and target_lamp and cs.vEgo >= min_speed
+
+  def _bsm_wait_expired(self, since_ns: int, now_ns: int) -> bool:
+    return not 0 <= now_ns - since_ns < self.bsm_wait_sec * 1_000_000_000
 
   def before_inference(self, cs, lever, now_ns: int, *, lateral_active=True, carstate_valid=True) -> None:
     """Veto before modeld samples the previous frame's desire, including its first rising edge.
@@ -254,7 +258,9 @@ class LeverDesireHelper(DesireHelper):
       veto = self._opposed(cs)
       if self._bsm_start_pending:
         # The model has yet to consume this start. Cancel if consent expired between frames.
-        veto |= not self._bsm_request_valid(cs, lateral_active, carstate_valid)
+        since_ns = self._bsm_wait_since_ns
+        veto |= (since_ns is None or self._bsm_wait_expired(since_ns, now_ns)
+                 or not self._bsm_request_valid(cs, lateral_active, carstate_valid))
       if lever is not None:
         cancel_ns = lever.cancelLeftNs if self.lane_change_direction == LaneChangeDirection.left else lever.cancelRightNs
         veto |= not 0 < lever.sampleNs <= now_ns <= lever.sampleNs + LEVER_FRESH_NS
@@ -272,7 +278,9 @@ class LeverDesireHelper(DesireHelper):
   def update(self, carstate, lateral_active, lane_change_prob, model=None, *, now_ns: int | None = None,
              carstate_valid=True, allow_torque_start=True):
     # modeld calls update only after inference produces output. A skipped frame must keep the first-pulse veto.
-    self._bsm_start_pending = False
+    if self._bsm_start_pending:
+      self._bsm_start_pending = False
+      self._bsm_wait_since_ns = None
     if now_ns is None:
       now_ns = self._frame * round(DT_MDL * 1e9)  # deterministic clock for offline callers
     previous_update_ns = self._previous_update_ns
@@ -302,7 +310,7 @@ class LeverDesireHelper(DesireHelper):
     waiting = wait_since_ns is not None
     if wait_since_ns is not None and (
       opposed or not self._bsm_request_valid(carstate, lateral_active, carstate_valid)
-      or not 0 <= now_ns - wait_since_ns < self.bsm_wait_sec * 1_000_000_000
+      or self._bsm_wait_expired(wait_since_ns, now_ns)
     ):
       # A dark sample satisfies the fresh-edge requirement for a subsequent request.
       self._cancel()
@@ -363,7 +371,6 @@ class LeverDesireHelper(DesireHelper):
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
           self._bsm_start_pending = waiting
-          self._bsm_wait_since_ns = None
           self._bsm_clear_since_ns = None
 
     self._set_desire()
