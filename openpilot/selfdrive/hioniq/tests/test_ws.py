@@ -106,17 +106,72 @@ class TestHandshake(unittest.TestCase):
   def test_discovery_proves_identity_without_a_token_or_stream(self):
     async def go():
       nonce = "ab" * 32
-      expected = hmac.new(TOKEN.encode(), ("hioniq-discovery-v1:" + nonce + ":127.0.0.1").encode(), hashlib.sha256).hexdigest()
       async with Server(DiagnosticBroadcaster(TOKEN)) as s:
         status, headers, reader, writer = await s.connect(raw_head=(
           f"GET /?hioniq_discovery={nonce} HTTP/1.1\r\nHost: 192.168.1.99\r\n\r\n").encode())
         self.assertEqual(status, 200)
+        challenge = headers["hioniq-discovery-challenge"]
+        expected = hmac.new(TOKEN.encode(), ("hioniq-discovery-v1:" + nonce + ":127.0.0.1:" + challenge).encode(),
+                            hashlib.sha256).hexdigest()
         self.assertEqual(headers["content-length"], "64")
         self.assertEqual((await reader.read()).decode(), expected)
         self.assertEqual(s.out.count, 0)
         self.assertEqual(s.out.v2.count, 0)
         writer.close()
     run(go())
+
+  def test_discovery_authorization_negotiates_v2_once_and_expires(self):
+    async def go():
+      async with Server(DiagnosticBroadcaster(TOKEN)) as s:
+        async def discover():
+          _, headers, reader, writer = await s.connect(query="?hioniq_discovery=" + "a" * 64)
+          await reader.read()
+          writer.close()
+          return headers["hioniq-discovery-challenge"]
+
+        def authorization(nonce):
+          proof = hmac.new(TOKEN.encode(), ("hioniq-connect-v1:" + nonce + ":127.0.0.1").encode(), hashlib.sha256).hexdigest()
+          return ("Hioniq-Discovery-Authorization: " + nonce + ":" + proof,
+                  "Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2")
+
+        challenge = await discover()
+        status, headers, _, writer = await s.connect(query="", headers=authorization(challenge))
+        self.assertEqual((status, headers["hioniq-protocol"]), (101, "2"))
+        writer.close()
+        status, _, _, writer = await s.connect(query="", headers=authorization(challenge))
+        self.assertEqual(status, 401)
+        writer.close()
+
+        challenge = await discover()
+        s.out._challenges = dict.fromkeys(s.out._challenges, 0)
+        status, _, _, writer = await s.connect(query="", headers=authorization(challenge))
+        self.assertEqual(status, 401)
+        writer.close()
+
+        challenge = await discover()
+        wrong = ("Hioniq-Discovery-Authorization: " + challenge + ":" + "0" * 64,)
+        status, _, _, writer = await s.connect(query="", headers=wrong)
+        self.assertEqual(status, 401)
+        writer.close()
+        status, _, _, writer = await s.connect(query="", headers=authorization(challenge))
+        self.assertEqual(status, 401)
+        writer.close()
+    run(go())
+
+  def test_discovery_challenges_are_bounded_and_bound_to_peer_and_local(self):
+    out = ws.Broadcaster(TOKEN)
+    request = ws.Request("/", {"hioniq_discovery": "a" * 64}, {}, "192.168.1.2", "192.168.1.3")
+    answer = out.handle(request)
+    nonce = answer.headers["Hioniq-Discovery-Challenge"]
+    proof = hmac.new(TOKEN.encode(), ("hioniq-connect-v1:" + nonce + ":192.168.1.3").encode(), hashlib.sha256).hexdigest()
+    headers = {"hioniq-discovery-authorization": [nonce + ":" + proof]}
+    self.assertFalse(out.authorized(ws.Request("/", {}, headers, "192.168.1.4", request.local)))
+    self.assertFalse(out.authorized(ws.Request("/", {}, headers, request.remote, "192.168.1.5")))
+    self.assertTrue(out.authorized(ws.Request("/", {}, headers, request.remote, request.local)))
+    for _ in range(128):
+      self.assertEqual(out.handle(request).status, 200)
+    self.assertEqual(out.handle(request).status, 503)
+    self.assertEqual(len(out._challenges), 128)
 
   def test_discovery_rejects_bad_nonces_paths_and_missing_token(self):
     async def go():

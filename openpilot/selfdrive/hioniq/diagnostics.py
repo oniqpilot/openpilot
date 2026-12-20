@@ -19,7 +19,7 @@ from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
 from openpilot.selfdrive.hioniq.road import RoadHub
 from openpilot.selfdrive.hioniq.stock import StockBus
-from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade, token_ok
+from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade
 
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
@@ -466,9 +466,9 @@ class DiagnosticBroadcaster(Broadcaster):
     token, then one decimal Min and Max each, v2 when the range allows it."""
     minimum = request.headers.get("hioniq-protocol-min", [])
     maximum = request.headers.get("hioniq-protocol-max", [])
-    if not minimum and not maximum:
+    if "hioniq_discovery" in request.query or (not minimum and not maximum):
       return super().handle(request)
-    if not token_ok(self.token, request.query.get("token")):
+    if not self.authorized(request):
       return Reject(401, "Unauthorized", "token required\n")
     if not all(len(values) == 1 and values[0].isascii() and values[0].isdecimal() and len(values[0]) <= 9
                for values in (minimum, maximum)):

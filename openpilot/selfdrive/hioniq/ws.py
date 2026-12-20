@@ -32,6 +32,7 @@ import logging
 import math
 import random
 import re
+import secrets
 import struct
 import time
 from collections.abc import Awaitable, Callable
@@ -296,6 +297,7 @@ class Reject:
   status: int
   reason: str
   text: str
+  headers: dict[str, str] = field(default_factory=dict)
 
 
 Handler = Callable[[Request], "Upgrade | Reject"]
@@ -359,7 +361,7 @@ class WsServer:
     request.local = str(local[0]) if isinstance(local, tuple) and local else ""
     answer = self.handler(request)
     if isinstance(answer, Reject):
-      writer.write(http_response(answer.status, answer.reason, answer.text))
+      writer.write(http_response(answer.status, answer.reason, answer.text, answer.headers))
       await writer.drain()
       return
     key = request.header("sec-websocket-key")
@@ -384,6 +386,7 @@ class Broadcaster:
 
   def __init__(self, token: str | None = None) -> None:
     self.token = token
+    self._challenges: dict[tuple[str, str, str], float] = {}
     self._slots: dict[object, asyncio.Queue] = {}
     self._senders: dict[object, asyncio.Task[None]] = {}
     self.on_sent: Callable[[Any, str], None] | None = None  # sees each payload after its send completed (frame log tap)
@@ -462,15 +465,37 @@ class Broadcaster:
       self.remove(ws)
       log.info("client left %s (%d total)", ws.remote, self.count)
 
+  def authorized(self, request: Request) -> bool:
+    if self.token is None or token_ok(self.token, request.query.get("token")):
+      return True
+    authorization = request.header("Hioniq-Discovery-Authorization") or ""
+    nonce, _, proof = authorization.partition(":")
+    if not re.fullmatch(r"[0-9a-f]{64}", nonce) or not re.fullmatch(r"[0-9a-f]{64}", proof):
+      return False
+    expires = self._challenges.pop((request.remote, request.local, nonce), 0.0)
+    if expires <= time.monotonic():
+      return False
+    expected = hmac.new(self.token.encode("utf-8"), ("hioniq-connect-v1:" + nonce + ":" + request.local).encode("ascii"),
+                        hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, proof)
+
   def handle(self, request: Request) -> Upgrade | Reject:
     """server.py's Broadcaster.handle: a token, then the upgrade."""
     if "hioniq_discovery" in request.query:
       nonce = request.query["hioniq_discovery"]
       if request.path != "/" or not re.fullmatch(r"[0-9a-f]{64}", nonce) or not self.token or not request.local:
         return Reject(400, "Bad Request", "invalid discovery request\n")
-      proof = hmac.new(self.token.encode("utf-8"), ("hioniq-discovery-v1:" + nonce + ":" + request.local).encode("ascii"), hashlib.sha256).hexdigest()
-      return Reject(200, "OK", proof)
-    if self.token is not None and not token_ok(self.token, request.query.get("token")):
+      now = time.monotonic()
+      self._challenges = {key: expiry for key, expiry in self._challenges.items() if expiry > now}
+      if len(self._challenges) >= 128:
+        return Reject(503, "Service Unavailable", "discovery busy\n")
+      challenge = secrets.token_hex(32)
+      proof = hmac.new(self.token.encode("utf-8"),
+                       ("hioniq-discovery-v1:" + nonce + ":" + request.local + ":" + challenge).encode("ascii"),
+                       hashlib.sha256).hexdigest()
+      self._challenges[(request.remote, request.local, challenge)] = now + 5.0
+      return Reject(200, "OK", proof, {"Hioniq-Discovery-Challenge": challenge})
+    if not self.authorized(request):
       log.warning("rejected client %s: %s token", request.remote, "wrong" if request.query.get("token") else "no")
       return Reject(401, "Unauthorized", "token required\n")
     return Upgrade(self.serve_client)
