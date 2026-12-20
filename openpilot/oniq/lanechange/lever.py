@@ -213,6 +213,12 @@ class LeverDesireHelper(DesireHelper):
       elif self.lane_change_direction == LaneChangeDirection.right:
         self.desire = log.Desire.laneChangeRight
 
+  @property
+  def model_lane_change_state(self):
+    # blinkerd can hand the lamp to card as soon as modelV2 advertises Starting.
+    # Let the model consume the first desire before allowing card to mask the driver lamp.
+    return LaneChangeState.preLaneChange if self._bsm_start_pending else self.lane_change_state
+
   def _off(self) -> None:
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
@@ -344,10 +350,7 @@ class LeverDesireHelper(DesireHelper):
       side = self.left if left else self.right
       blindspot = carstate.leftBlindspot if left else carstate.rightBlindspot
       if blindspot:
-        if not self._bsm_request_valid(carstate, lateral_active, carstate_valid):
-          self._cancel()
-          return
-        if not waiting:
+        if not waiting and self._bsm_request_valid(carstate, lateral_active, carstate_valid):
           self._bsm_wait_since_ns = now_ns
         self._bsm_clear_since_ns = None
       elif prev_state == LaneChangeState.preLaneChange:

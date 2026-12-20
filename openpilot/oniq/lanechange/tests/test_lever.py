@@ -231,7 +231,7 @@ class TestModeldWiring(OpenpilotTestCase):
     lines = [ast.unparse(s) for s in block.body]
     fill = next(i for i, x in enumerate(lines) if x.startswith("fill_model_msg(modelv2_send"))
     call = next(i for i, x in enumerate(lines) if x.startswith("DH.update("))
-    publish = next(i for i, x in enumerate(lines) if x.startswith("modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state"))
+    publish = next(i for i, x in enumerate(lines) if x.startswith("modelv2_send.modelV2.meta.laneChangeState = DH.model_lane_change_state"))
     assert fill < call < publish
 
 
@@ -298,6 +298,13 @@ class TestBlindspot(OpenpilotTestCase):
     assert d.step(carstate=cs(left=True, lbsd=True, v=39 / 3.6)) == OFF
     assert d.step(80, carstate=cs(left=True)) == OFF
 
+  def test_occupied_below_lever_minimum_keeps_stock_torque_fallback(self):
+    d = Drive()
+    d.warm()
+    v = 35 / 3.6
+    assert d.step(60, carstate=cs(left=True, lbsd=True, v=v)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0, v=v)) == STARTING
+
   def test_wait_needs_current_room_even_with_torque(self):
     d = Drive()
     d.warm()
@@ -314,6 +321,21 @@ class TestBlindspot(OpenpilotTestCase):
       d.dh.before_inference(cs(left=True), None, 3_950_000_000)  # an inference frame is skipped
       d.dh.before_inference(cancelled, None, 4_000_000_000)
       assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
+
+  def test_blinker_handover_starts_after_the_first_inference(self):
+    d = Drive()
+    d.warm()
+    assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
+    assert d.step(21, carstate=cs(left=True)) == STARTING
+    assert d.dh.model_lane_change_state == PRE  # blinkerd still leaves the lamp with the driver
+    d.dh.before_inference(cs(left=True), None, 3_950_000_000)
+    assert d.dh.model_lane_change_state == PRE  # skipped inference still cannot grant ownership
+    d.dh.before_inference(cs(left=True), None, 4_000_000_000)
+    assert d.dh.desire == log.Desire.laneChangeLeft
+    assert d.step(carstate=cs(left=True), prob=1.0) == STARTING  # model output after consuming the first desire
+    assert d.dh.model_lane_change_state == STARTING
+    d.dh.before_inference(cs(), None, 4_050_000_000)  # card masks the lamp after handover
+    assert d.dh.desire == log.Desire.laneChangeLeft
 
   def test_carstate_invalid_cancels_wait(self):
     d = Drive()
