@@ -84,6 +84,9 @@ class LongPack:
   @classmethod
   def create(cls, CP, dt: float, params=None, publish: bool = True, navi=None) -> 'LongPack | None':
     pack = flags.read(CP, params)
+    if pack and getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9":
+      # SpeedCameraSlowdown owns camera control, including the off switch.
+      pack = flags.Pack(pack.bits & ~flags.NAVI_CAMERA, pack.mode)
     return None if pack is None or not pack.bits & flags.PLANNER else cls(pack, dt, publish, navi)
 
   def _live_navi(self, sm):

@@ -22,6 +22,8 @@ def fill(msg, out: NaviOutput, ts: int, error: str = "") -> None:
   msg.ts = ts
   msg.odometer = float(out.odometer)
   msg.error = error
+  msg.sectionKph = out.section_kph
+  msg.controlStamp = out.control_stamp
 
   if out.hda_valid:
     msg.hda.valid = True
@@ -47,6 +49,7 @@ def fill(msg, out: NaviOutput, ts: int, error: str = "") -> None:
       sign.kph = kph
 
   _spot(msg.camera, out.camera)
+  _spot(msg.controlCamera, out.control_camera)
   _spot(msg.bump, out.bump)
   _spot(msg.schoolZone, out.school_zone)
 

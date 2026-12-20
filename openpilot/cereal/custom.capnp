@@ -90,6 +90,11 @@ struct OniqNavi @0x80ae746ee2596b11 {
   schoolZone @12 :Spot;       # nearest school zone start ahead (0x4BE value 9)
   curve @13 :Curve;           # nearest curve ahead (0x4BA PROSHORT profile 1)
 
+  sectionKph @14 :UInt8;      # 0 outside an active average-speed section
+  controlStamp @15 :UInt64;   # newest valid POSITION receipt in monotonic ns
+
+  controlCamera @16 :Spot;    # guided path or corroborated unguided warning
+
   struct Hda {
     valid @0 :Bool;           # a 0x4A3 frame in the last 2 s
     linkClass @1 :UInt8;      # road class: 0 and 5 ordinary roads, 1 freeway, 2 IC/JC ramp

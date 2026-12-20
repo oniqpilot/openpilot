@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.long.pack import LongPack  # oniq
 from openpilot.oniq.long.stop_params import stop_feature_enabled
 from openpilot.oniq.long.early_decel import EarlyLeadDecel  # oniq
+from openpilot.oniq.long.speed_camera import SpeedCameraSlowdown  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -46,6 +47,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
     self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
+    self.camera = SpeedCameraSlowdown.create(CP)  # oniq
     self.model_stop = SmoothModelStop.create(CP)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -131,6 +133,11 @@ class LongitudinalPlanner:
       candidates = self.early_decel.apply(self, sm, candidates, reset_state)
     if self.model_stop is not None:  # oniq: even, tapered braking for a model-planned stop with no lead (openpilot/oniq/long/model_stop.py)
       candidates = self.model_stop.apply(self, sm, candidates, reset_state)
+
+    if self.camera is not None:  # oniq: never relax another candidate or request a stop
+      cap = self.camera.update(sm, v_ego, a_prev, self.dt, reset_state)
+      if cap is not None:
+        candidates.append((cap, LongitudinalPlanSource.cruise, False))
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
