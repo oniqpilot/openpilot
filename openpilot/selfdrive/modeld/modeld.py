@@ -387,7 +387,9 @@ def main(demo=False):
 
     sm.update(0)
     lever = sm["oniqLever"] if CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
-    DH.before_inference(sm["carState"], lever, lever_now_ns())
+    now_ns = lever_now_ns()
+    carstate_valid = sm.all_alive(["carState"]) and sm.all_valid(["carState"])
+    DH.before_inference(sm["carState"], lever, now_ns, lateral_active=sm["carControl"].latActive, carstate_valid=carstate_valid)
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
@@ -470,7 +472,8 @@ def main(demo=False):
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
-      DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, modelv2_send.modelV2)
+      DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, modelv2_send.modelV2,
+                now_ns=now_ns, carstate_valid=carstate_valid)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 

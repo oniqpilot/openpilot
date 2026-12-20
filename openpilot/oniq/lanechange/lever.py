@@ -11,6 +11,7 @@ Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts t
     (1 s and 2 s), a confident outer line bounds it as well as the road edge, and it fails closed: every one of the
     last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
     the lane closed). A malformed model frame is no room, never an exception;
+  - keep an armed request in preLaneChange while its target blind spot clears, with a bounded wait and a one-second clear interval;
   - in lever mode, abort on a target blind spot or opposite lamp. Ioniq 9 also checks the physical lever before
     inference, independently of lamp masking. Clearing desire cannot undo a pulse already consumed by the model;
   - driver torque against the change cancels it, and the lamp is ignored until it goes off (`desire_helper.py:869-893`);
@@ -46,15 +47,19 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 PARAM = "LaneChangeNeedTorque"
 PARAM_LEVER_ONLY = "LaneChangeLeverOnly"
 PARAM_MIN_KPH = "LaneChangeLeverMinKph"
+PARAM_BSM_TIMEOUT = "LaneChangeBsmWaitSec"
 DEFAULT_NEED_TORQUE = 1
 DEFAULT_MIN_KPH = 40
+DEFAULT_BSM_WAIT_SEC = 10
+MAX_BSM_WAIT_SEC = 30
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
 
 MIN_ROOM = 2.5        # m, 12.16 side_state.py:111 (min_lane_width)
 ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 s (lane_math.py)
 LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
 SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
-BSD_HOLD_SEC = 2.0     # desire_helper.py:417-420
+BSD_HOLD_SEC = 2.0     # legacy hold for a request made after the blind spot cleared
+BSM_CLEAR_NS = 1_000_000_000  # continuous clear time for a request that is visibly waiting
 N_T = len(ModelConstants.T_IDXS)
 
 
@@ -116,11 +121,6 @@ class Side:
     self.room_frames = 0
     self.available_geom = False
 
-  @property
-  def free(self) -> bool:
-    return self.available_geom and self.bsd_hold == 0
-
-
 class LeverDesireHelper(DesireHelper):
   """Stock DesireHelper plus the 12.16 lever-only start. `need_torque` / `lever_min_kph` fix the settings (tests,
   replay); None reads the params every 5 s."""
@@ -139,6 +139,11 @@ class LeverDesireHelper(DesireHelper):
     self._prev_lateral_active = False
     self._blocked_until_ns = 0
     self._last_check_ns = 0
+    self._previous_update_ns: int | None = None
+    self.bsm_wait_sec = DEFAULT_BSM_WAIT_SEC
+    self._bsm_wait_since_ns: int | None = None
+    self._bsm_clear_since_ns: int | None = None
+    self._bsm_start_pending = False
 
     self._refresh_settings()
 
@@ -160,6 +165,8 @@ class LeverDesireHelper(DesireHelper):
         if type(mode) is not int or mode > 1:
           raise ValueError("expected negative (disabled), 0 or 1")
         if mode < 0:
+          if self._bsm_wait_since_ns is not None:
+            self._cancel()
           self.need_torque = mode
           return
         key = PARAM_LEVER_ONLY
@@ -178,11 +185,20 @@ class LeverDesireHelper(DesireHelper):
         if type(minimum) is not int or minimum <= 0:
           raise ValueError("expected positive integer km/h")
         self.lever_min_kph = minimum
+      key = PARAM_BSM_TIMEOUT
+      timeout = params.get(key)
+      if type(timeout) is not int or not 1 <= timeout <= MAX_BSM_WAIT_SEC:
+        raise ValueError(f"expected integer seconds from 1 to {MAX_BSM_WAIT_SEC}")
+      self.bsm_wait_sec = timeout
+      if mode != 0 and self._bsm_wait_since_ns is not None:
+        self._cancel()
       self.need_torque = mode
     except (OSError, UnknownKeyName, KeyError, ValueError, TypeError, OverflowError, RuntimeError) as exc:
       # Keep a known disable. A failed refresh must not leave a lever start
       # armed or switch an active lever change into stock mode without vetoes.
-      if self.need_torque == 0 and self.lane_change_state == LaneChangeState.laneChangeStarting:
+      if self._bsm_wait_since_ns is not None or (
+        self.need_torque == 0 and self.lane_change_state == LaneChangeState.laneChangeStarting
+      ):
         self._cancel()
       self.lever_armed = False
       if self.need_torque >= 0:
@@ -201,6 +217,9 @@ class LeverDesireHelper(DesireHelper):
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
+    self._bsm_wait_since_ns = None
+    self._bsm_clear_since_ns = None
+    self._bsm_start_pending = False
 
   def _cancel(self) -> None:
     self._off()
@@ -214,7 +233,11 @@ class LeverDesireHelper(DesireHelper):
     blind = cs.leftBlindspot if left else cs.rightBlindspot
     return opposite_lamp or (self.lane_change_state == LaneChangeState.laneChangeStarting and blind)
 
-  def before_inference(self, cs, lever, now_ns: int) -> None:
+  def _bsm_request_valid(self, cs, lateral_active: bool, carstate_valid: bool) -> bool:
+    target_lamp = cs.leftBlinker if self.lane_change_direction == LaneChangeDirection.left else cs.rightBlinker
+    return carstate_valid and lateral_active and target_lamp and cs.vEgo * 3.6 >= self.lever_min_kph
+
+  def before_inference(self, cs, lever, now_ns: int, *, lateral_active=True, carstate_valid=True) -> None:
     """Veto before modeld samples the previous frame's desire, including its first rising edge.
     A short quiet interval covers a delayed opposite lamp edge when the original side is already masked."""
     last_check = self._last_check_ns
@@ -223,6 +246,9 @@ class LeverDesireHelper(DesireHelper):
       return
     if self.lane_change_state != LaneChangeState.off:
       veto = self._opposed(cs)
+      if self._bsm_start_pending:
+        # The model has yet to consume this start. Cancel if consent expired between frames.
+        veto |= not self._bsm_request_valid(cs, lateral_active, carstate_valid)
       if lever is not None:
         cancel_ns = lever.cancelLeftNs if self.lane_change_direction == LaneChangeDirection.left else lever.cancelRightNs
         veto |= not 0 < lever.sampleNs <= now_ns <= lever.sampleNs + LEVER_FRESH_NS
@@ -237,7 +263,16 @@ class LeverDesireHelper(DesireHelper):
     else:
       self._blocked_until_ns = 0
 
-  def update(self, carstate, lateral_active, lane_change_prob, model=None):
+  def update(self, carstate, lateral_active, lane_change_prob, model=None, *, now_ns: int | None = None,
+             carstate_valid=True, allow_torque_start=True):
+    # modeld calls update only after inference produces output. A skipped frame must keep the first-pulse veto.
+    self._bsm_start_pending = False
+    if now_ns is None:
+      now_ns = self._frame * round(DT_MDL * 1e9)  # deterministic clock for offline callers
+    previous_update_ns = self._previous_update_ns
+    self._previous_update_ns = now_ns
+    if previous_update_ns is not None and not 0 < now_ns - previous_update_ns <= 150_000_000:
+      self._bsm_clear_since_ns = None
     if self._frame % PARAM_READ_FRAMES == 0:
       self._refresh_settings()
     self._frame += 1
@@ -257,7 +292,21 @@ class LeverDesireHelper(DesireHelper):
     prev_lateral_active = self._prev_lateral_active
     self._prev_lateral_active = lateral_active
     opposed = self.need_torque == 0 and prev_state != LaneChangeState.off and self._opposed(carstate)
-    super().update(carstate, lateral_active, lane_change_prob)
+    wait_since_ns = self._bsm_wait_since_ns
+    waiting = wait_since_ns is not None
+    if wait_since_ns is not None and (
+      opposed or not self._bsm_request_valid(carstate, lateral_active, carstate_valid)
+      or not 0 <= now_ns - wait_since_ns < self.bsm_wait_sec * 1_000_000_000
+    ):
+      # A dark sample satisfies the fresh-edge requirement for a subsequent request.
+      self._cancel()
+      self.prev_one_blinker = carstate.leftBlinker or carstate.rightBlinker
+      return
+
+    wait_candidate = self.need_torque == 0 and prev_state == LaneChangeState.preLaneChange and self.lever_armed
+    # A waiting request must use the same clear and geometry gates even with driver torque.
+    super().update(carstate, lateral_active, lane_change_prob,
+                   allow_torque_start=allow_torque_start and not (wait_candidate and waiting))
     if opposed:
       self._cancel()
       return
@@ -291,11 +340,27 @@ class LeverDesireHelper(DesireHelper):
       # 12.16: torque against the change cancels it; the lamp is ignored until it goes off (stock needs a new edge).
       self._off()
       self.lever_armed = False
-    elif state == LaneChangeState.preLaneChange and prev_state == LaneChangeState.preLaneChange and self.lever_armed:
+    elif state == LaneChangeState.preLaneChange and self.lever_armed:
       side = self.left if left else self.right
       blindspot = carstate.leftBlindspot if left else carstate.rightBlindspot
-      if side.free and not blindspot and carstate.vEgo * 3.6 >= self.lever_min_kph:
-        self.lane_change_state = LaneChangeState.laneChangeStarting
-        self.lane_change_timer = 0.0
+      if blindspot:
+        if not self._bsm_request_valid(carstate, lateral_active, carstate_valid):
+          self._cancel()
+          return
+        if not waiting:
+          self._bsm_wait_since_ns = now_ns
+        self._bsm_clear_since_ns = None
+      elif prev_state == LaneChangeState.preLaneChange:
+        if waiting and self._bsm_clear_since_ns is None:
+          self._bsm_clear_since_ns = now_ns
+        clear = side.bsd_hold == 0
+        if self._bsm_clear_since_ns is not None:
+          clear = now_ns - self._bsm_clear_since_ns >= BSM_CLEAR_NS
+        if clear and side.available_geom and self._bsm_request_valid(carstate, lateral_active, carstate_valid):
+          self.lane_change_state = LaneChangeState.laneChangeStarting
+          self.lane_change_timer = 0.0
+          self._bsm_start_pending = waiting
+          self._bsm_wait_since_ns = None
+          self._bsm_clear_since_ns = None
 
     self._set_desire()

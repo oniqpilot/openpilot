@@ -16,7 +16,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
 V = 20.0  # m/s, above the stock 20 mph minimum
@@ -268,13 +268,60 @@ class TestLeverMinSpeed(OpenpilotTestCase):
 
 
 class TestBlindspot(OpenpilotTestCase):
-  def test_blindspot_blocks_and_holds_2s(self):
+  def test_held_request_waits_one_second_after_last_hit(self):
     d = Drive()
     d.warm()
-    assert d.step(20, carstate=cs(left=True, lbsd=True)) == PRE
-    hold = int(BSD_HOLD_SEC / DT_MDL)
-    assert d.step(hold - 1, carstate=cs(left=True)) == PRE
+    occupied = cs(left=True, lbsd=True)
+    clear = cs(left=True, pressed=True, torque=1.0)
+    assert d.step(20, carstate=occupied) == PRE
+    assert d.dh.desire == log.Desire.none and d.dh.lever_armed
+    assert d.step(15, carstate=clear) == PRE  # torque cannot bypass the clear interval
+    assert d.step(carstate=occupied) == PRE
+    clear = cs(left=True)
+    assert d.step(20, carstate=clear) == PRE
+    assert d.step(carstate=clear) == STARTING
+
+  def test_timeout_requires_a_fresh_lamp_edge(self):
+    d = Drive()
+    d.warm()
+    occupied = cs(left=True, lbsd=True)
+    assert d.step(200, carstate=occupied) == PRE
+    assert d.step(carstate=occupied) == OFF
+    assert d.step(80, carstate=cs(left=True, pressed=True, torque=1.0)) == OFF
+    assert d.step() == OFF
     assert d.step(2, carstate=cs(left=True)) == STARTING
+
+  def test_wait_cancels_below_lever_minimum(self):
+    d = Drive()
+    d.warm()
+    assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
+    assert d.step(carstate=cs(left=True, lbsd=True, v=39 / 3.6)) == OFF
+    assert d.step(80, carstate=cs(left=True)) == OFF
+
+  def test_wait_needs_current_room_even_with_torque(self):
+    d = Drive()
+    d.warm()
+    assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
+    assert d.step(30, carstate=cs(left=True, pressed=True, torque=1.0), m=model(**NO_LEFT_LANE)) == PRE
+    assert d.step(8, carstate=cs(left=True)) == STARTING
+
+  def test_first_desire_after_wait_requires_live_request(self):
+    for cancelled in (cs(), cs(left=True, v=39 / 3.6), cs(left=True, lbsd=True)):
+      d = Drive()
+      d.warm()
+      assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
+      assert d.step(21, carstate=cs(left=True)) == STARTING
+      d.dh.before_inference(cs(left=True), None, 3_950_000_000)  # an inference frame is skipped
+      d.dh.before_inference(cancelled, None, 4_000_000_000)
+      assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
+
+  def test_carstate_invalid_cancels_wait(self):
+    d = Drive()
+    d.warm()
+    occupied = cs(left=True, lbsd=True)
+    assert d.step(carstate=occupied) == PRE
+    d.dh.update(occupied, True, 0.0, model(), carstate_valid=False)
+    assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
 
   def test_other_side_blindspot_does_not_block(self):
     d = Drive()
@@ -414,7 +461,7 @@ class TestSetting(OpenpilotTestCase):
   def manager_defaults():
     """the manager stores every key's default on the first boot (manager_init): the car runs with these values"""
     params = Params()
-    for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH):
+    for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_BSM_TIMEOUT):
       params.put(key, params.get_default_value(key), block=True)
 
   def test_defaults_are_lever_only_and_40kph(self):
@@ -425,6 +472,16 @@ class TestSetting(OpenpilotTestCase):
     self.manager_defaults()
     d = LeverDesireHelper()
     assert d.need_torque == 0 and d.lever_min_kph == 40
+
+  def test_wait_timeout_param(self):
+    self.manager_defaults()
+    params = Params()
+    assert params.get(PARAM_BSM_TIMEOUT, return_default=True) == 10
+    params.put(PARAM_BSM_TIMEOUT, 3, block=True)
+    d = LeverDesireHelper(params=params)
+    assert d.bsm_wait_sec == 3 and d.need_torque == 0
+    params.put(PARAM_BSM_TIMEOUT, 31, block=True)
+    assert LeverDesireHelper(params=params).need_torque == 1
 
   def test_default_install_starts_without_torque(self):
     self.manager_defaults()
@@ -474,7 +531,7 @@ class TestSetting(OpenpilotTestCase):
     params = Params()
     get = params.get
     m = model()
-    for key in (PARAM_LEVER_ONLY, PARAM, PARAM_MIN_KPH):
+    for key in (PARAM_LEVER_ONLY, PARAM, PARAM_MIN_KPH, PARAM_BSM_TIMEOUT):
       def fail(k, *args, failed=key, **kwargs):
         if k == failed:
           raise OSError("injected read error")
@@ -504,7 +561,7 @@ class TestSetting(OpenpilotTestCase):
   def test_invalid_or_missing_settings(self):
     params = Params()
     for key, raw in ((PARAM, b"bad"), (PARAM, b"2"), (PARAM_LEVER_ONLY, b"true"),
-                     (PARAM_MIN_KPH, b"NaN"), (PARAM_MIN_KPH, b"0"), (PARAM_MIN_KPH, b"-1")):
+                     (PARAM_MIN_KPH, b"NaN"), (PARAM_MIN_KPH, b"0"), (PARAM_MIN_KPH, b"-1"), (PARAM_BSM_TIMEOUT, b"bad")):
       self.manager_defaults()
       if key == PARAM_LEVER_ONLY:
         params.put(PARAM, 0, block=True)
@@ -512,7 +569,7 @@ class TestSetting(OpenpilotTestCase):
       with patch("openpilot.common.swaglog.cloudlog.warning") as warning:
         assert LeverDesireHelper(params=params).need_torque == 1, key
         assert key in str(warning.call_args)
-    for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH):
+    for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_BSM_TIMEOUT):
       self.manager_defaults()
       params.remove(key)
       assert LeverDesireHelper(params=params).need_torque == 1, key

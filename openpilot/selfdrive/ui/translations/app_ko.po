@@ -228,7 +228,7 @@ msgstr "취소 버튼 눌림"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Car Detected in Blindspot"
-msgstr "사각지대에 차량 있음"
+msgstr "사각지대 차량 대기"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Car Not Ready"
@@ -240,7 +240,7 @@ msgstr "인식되지 않은 차량"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Car in Blindspot"
-msgstr "사각지대에 차량"
+msgstr "사각지대 차량 대기"
 
 #: openpilot/oniq/ko/offroad_alert_texts.py
 msgid "Car not recognized. openpilot was unable to identify your car. It's either unsupported or its ECUs are not recognized. Please submit a pull request to add the firmware versions to the proper vehicle. Need help? Join discord.comma.ai."

@@ -83,6 +83,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LanguageSetting", {PERSISTENT, STRING, "en"}},
     {"LaneCenterShadow", {PERSISTENT, BOOL, "0"}},  // oniq: run the lane-centre shadow estimator (lanecenterd); a log only, opt-in
     {"LaneCenterShadowState", {PERSISTENT, JSON}},  // oniq: the shadow estimator's learned state; removed or reset with a calibration reset
+    {"LaneChangeBsmWaitSec", {PERSISTENT, INT, "10"}},     // oniq: time limit for a blocked lever request
     {"LaneChangeLeverMinKph", {PERSISTENT, INT, "40"}},  // oniq: lever-only lane change needs at least this speed
     {"LaneChangeLeverOnly", {PERSISTENT, BOOL, "1"}},  // oniq: 깜박이만으로 차선 변경 (no torque; user 2026-12-19, default on; NeedTorque < 0 still turns lane changes off)
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: 1 torque needed (stock, default), 0 lever only (opt-in), -1 off

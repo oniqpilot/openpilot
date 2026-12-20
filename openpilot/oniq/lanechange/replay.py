@@ -120,6 +120,7 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
     return (seg, cs.vEgo * 3.6, cs.steeringPressed, cs.leftBlindspot, cs.rightBlindspot, cs.steeringAngleDeg)
 
   def step(t, model_fresh=True):
+    assert model is not None
     _, seg, m, prob = model
     fresh = inputs.carstate(t)
     if fresh is None or not model_fresh:
@@ -130,7 +131,7 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
       return
     cs, lat = fresh
     before = dh.lane_change_state
-    dh.update(cs, lat, prob, m)
+    dh.update(cs, lat, prob, m, now_ns=round(t * 1e9))
     pre['ours'] += before == OFF and dh.lane_change_state == PRE
     if before == PRE and dh.lane_change_state == STARTING:
       ours.append((t, *row(seg, cs), side(dh.lane_change_direction)))

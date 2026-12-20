@@ -31,14 +31,14 @@ def audit(path, hold=False, ignore_lever=False):
       d = m.meta.desireState
       prob = 1.0 if hold else d[log.Desire.laneChangeLeft] + d[log.Desire.laneChangeRight]
       prev, direction = dh.lane_change_state, side(dh.lane_change_direction)
-      dh.before_inference(cs, None if ignore_lever else veto.state, ns)
+      dh.before_inference(cs, None if ignore_lever else veto.state, ns, lateral_active=lat)
       if prev != OFF and dh.lane_change_state == OFF:
         assert dh.desire == log.Desire.none
         cancel = veto.state.cancelLeftNs if direction == 'left' else veto.state.cancelRightNs
         print(f'{t:.3f} veto {direction} from={prev} lamps={int(cs.leftBlinker)}/{int(cs.rightBlinker)}',
               f'bsd={int(cs.leftBlindspot)}/{int(cs.rightBlindspot)} age_ms={(ns - veto.state.sampleNs)/1e6:.1f}',
               f'lever_delta_ms={(ns - cancel)/1e6:.1f}')
-      dh.update(cs, lat, prob, m)
+      dh.update(cs, lat, prob, m, now_ns=ns)
       if dh.lane_change_state == STARTING and prev != STARTING:
         print(f'{t:.3f} start {side(dh.lane_change_direction)} {cs.vEgo * 3.6:.1f} km/h')
 
