@@ -151,7 +151,7 @@ class Car:
       config = self.CP.safetyConfigs[-1]
       config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
       if config.safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get("OniqClusterCars", return_default=True):
-        config.safetyParam |= HyundaiSafetyFlags.CANFD_CLUSTER_CARS
+        config.safetyParam |= int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams
