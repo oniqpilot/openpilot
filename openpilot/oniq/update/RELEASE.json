@@ -5,11 +5,13 @@
   "notes_ko": [
     "제한속도 허용 범위를 -30~+30 km/h에서 1 km/h 단위로 조절할 수 있습니다.",
     "하이오닉 앱에서 제한속도 따르기와 허용 범위를 설정할 수 있습니다. 다음 주행부터 적용됩니다.",
-    "과속카메라와 구간단속 감속은 단속 속도를 따릅니다."
+    "과속카메라와 구간단속 감속은 단속 속도를 따릅니다.",
+    "정상 조향 보조 중 계기판 핸들 경고음을 수정했습니다. 충돌 경고음은 유지합니다."
   ],
   "notes_en": [
     "Adjust the road speed allowance from -30 to +30 km/h in 1 km/h steps.",
     "Set road-limit following and allowance in Hioniq. Changes apply from the next drive.",
-    "Speed camera and section slowdown use the enforcement speed."
+    "Speed camera and section slowdown use the enforcement speed.",
+    "Clear the residual cluster hands-on chime when both prompts are suppressed. Collision chimes remain enabled."
   ]
 }
