@@ -41,6 +41,7 @@ class TestStopParams(OpenpilotTestCase):
           self.assertIn(key, str(warn.call_args))
 
   def test_planner_skips_only_the_invalid_feature_until_restart(self):
+    Params().put_bool("CloserLeadStop", True, block=True)
     params = Params()
     for key, _ in FEATURES:
       params.put_bool(key, True, block=True)
@@ -63,3 +64,33 @@ class TestStopParams(OpenpilotTestCase):
           warn.assert_called_once()
           self.assertIn(key, str(warn.call_args))
           self.assertIn('read failed', str(warn.call_args))
+
+  def test_closer_stop_setting(self):
+    params = Params()
+    self.assertEqual(params.get_default_value("CloserLeadStop"), True)
+    for enabled in (True, False):
+      params.put_bool("CloserLeadStop", enabled, block=True)
+      self.assertEqual(LongitudinalPlanner(LONG).closer_stop, enabled)
+      self.assertFalse(LongitudinalPlanner(STOCK).closer_stop)
+
+  def test_closer_stop_requires_distant_stopped_radar_and_resets(self):
+    from openpilot.oniq.long.tests.test_early_decel import lead, sm_of
+    mpc = LongitudinalPlanner(LONG).mpc
+    mpc.closer_stop = True
+
+    def step(first):
+      mpc.set_cur_state(6., 0.)
+      mpc.update(None, sm_of(first)['radarState'])
+      return mpc.stop_offset
+
+    for first in (lead(d=10.), lead(radar=False), lead(v_lead=4.), lead(status=False)):
+      self.assertEqual(step(first), 0.)
+    for _ in range(40):
+      step(lead(d=30.))
+    self.assertEqual(mpc.stop_offset, 1.5)
+    self.assertEqual(mpc.params[0, 2], 30.)
+    self.assertEqual(step(lead(d=8.)), 0.)
+    self.assertTrue((mpc.yref == 0).all())
+    self.assertGreater(step(lead()), 0.)
+    mpc.closer_stop = False
+    self.assertEqual(step(lead()), 0.)

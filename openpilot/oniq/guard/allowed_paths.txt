@@ -99,3 +99,4 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # smooth stop: the 「
 openpilot/selfdrive/ui/translations/app_ko.po   # smooth stop: the toggle's Korean label and description
 openpilot/common/params_keys.h   # early lead decel: EarlyLeadDecel (BOOL, default 1 = on, user request 2026-12-19), read by the longitudinal planner
 openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, default 0 = off), read by the longitudinal planner
+openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py   # CloserLeadStop radar stop buffer
