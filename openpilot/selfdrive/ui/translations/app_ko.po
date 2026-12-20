@@ -2859,3 +2859,15 @@ msgstr "과속카메라 감속"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\nKeep watching the road and control speed when needed."
 msgstr "openpilot이 가감속할 때 순정 내비게이션이 알려 주는 과속카메라에 맞춰 부드럽게 감속합니다.\n도로를 계속 살피고 필요하면 직접 속도를 조절하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "follow road speed limit"
+msgstr "제한속도 따르기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "road speed allowance"
+msgstr "제한속도 허용 범위"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Cap cruise at the posted limit plus the selected allowance, up to your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
+msgstr "도로 제한속도에 허용 범위를 더한 값과 크루즈 설정 속도 중 낮은 값을 따릅니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."

@@ -167,6 +167,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SmoothStop", {PERSISTENT, BOOL, "1"}},  // oniq: smooth stop with openpilot long on Hyundai CAN FD (12.13 name; default on, user decision 2026-12-13)
     {"SnoozeUpdate", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"SpeedCameraSlowdown", {PERSISTENT, BOOL, "1"}},
+    {"FollowRoadSpeedLimit", {PERSISTENT, BOOL, "1"}},
+    {"SpeedLimitOffsetKph", {PERSISTENT, INT, "0"}},
     {"SshEnabled", {PERSISTENT, BOOL}},
     {"UbloxAvailable", {PERSISTENT, BOOL}},
     {"UpdateAvailable", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},

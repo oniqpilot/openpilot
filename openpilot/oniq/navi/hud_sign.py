@@ -1,4 +1,4 @@
-"""Read-only Ioniq 9 HUD fallback when the optional navigation publisher is absent."""
+"""Read-only Ioniq 9 posted road sign from stock CAN."""
 import time
 from functools import cache
 
@@ -20,12 +20,12 @@ MAX_FRAMES = 256
 
 @cache
 def _can_socket():
-  # UI thread only. msgq_close_queue does not return a reader slot. Cache
+  # One reader per process. msgq_close_queue does not return a reader slot. Cache
   # even failed setup, and let msgq reconnect the same socket after eviction.
   try:
     return messaging.sub_sock("can", timeout=0)
   except (messaging.IpcError, OSError):
-    cloudlog.exception("HUD sign: CAN setup failed, disabled until UI restart")
+    cloudlog.exception("Stock road sign: CAN setup failed, disabled until process restart")
     return None
 
 
