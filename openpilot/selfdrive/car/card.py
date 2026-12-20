@@ -18,6 +18,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
+from opendbc.car.hyundai.values import CAR as HyundaiCar, HyundaiSafetyFlags
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
@@ -146,6 +147,11 @@ class Car:
     # oniq: smooth stop (opendbc hyundai smooth_stop.py), read once per drive; off sends exactly what stock sends
     if controller_available and hasattr(self.CI.CC, "smooth_stop"):
       self.CI.CC.smooth_stop.enabled = self.params.get_bool("SmoothStop")
+    if controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9:
+      config = self.CP.safetyConfigs[-1]
+      config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
+      if config.safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get("OniqClusterCars", return_default=True):
+        config.safetyParam |= HyundaiSafetyFlags.CANFD_CLUSTER_CARS
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams

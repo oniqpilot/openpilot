@@ -1,3 +1,4 @@
+from opendbc.car.hyundai.values import CAR as HyundaiCar
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
@@ -33,6 +34,10 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    cluster_cars_toggle = BigParamControl(tr("cluster car icons"), "OniqClusterCars",
+                                          description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
+                                                         " Applies from the next drive."))
+    cluster_cars_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
                                          description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
@@ -89,6 +94,7 @@ class DrivingLayoutMici(NavScroller):
       always_on_dm_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      cluster_cars_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
       self._offset_down,
@@ -108,6 +114,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("OniqClusterCars", cluster_cars_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),

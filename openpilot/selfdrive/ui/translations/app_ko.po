@@ -2871,3 +2871,12 @@ msgstr "제한속도 허용 범위"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Use - or + to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
 msgstr "-와 +로 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
+
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "cluster car icons"
+msgstr "계기판 차 모양"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Show vehicles ahead and beside you as car icons on the instrument cluster. Applies from the next drive."
+msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
