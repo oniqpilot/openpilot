@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.long.pack import LongPack  # oniq
 from openpilot.oniq.long.stop_params import stop_feature_enabled
 from openpilot.oniq.long.early_decel import EarlyLeadDecel  # oniq
+from openpilot.oniq.long.road_speed_limit import RoadSpeedLimit  # oniq
 from openpilot.oniq.long.speed_camera import SpeedCameraSlowdown  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 
@@ -47,6 +48,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
     self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
+    self.road_speed_limit = RoadSpeedLimit.create(CP)  # oniq
     self.camera = SpeedCameraSlowdown.create(CP)  # oniq
     self.model_stop = SmoothModelStop.create(CP)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
 
@@ -63,6 +65,10 @@ class LongitudinalPlanner:
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
+    if self.road_speed_limit is not None:
+      capped_kph = self.road_speed_limit.cap(v_cruise_kph)
+      if sm['carState'].vCruise != V_CRUISE_UNSET:
+        v_cruise_kph = capped_kph
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:

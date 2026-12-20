@@ -1,8 +1,9 @@
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
+from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
 
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -37,6 +38,16 @@ class DrivingLayoutMici(NavScroller):
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
                                                         "Applies from the next drive. Not an emergency braking function."))
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    self._road_limit_toggle = BigParamControl(tr("follow road speed limit"), FOLLOW_PARAM,
+                                             toggle_callback=self._set_road_limit_enabled,
+                                             description=tr("Cap cruise at the posted limit plus the selected allowance, up to your set speed.\n"  # noqa: ISC002
+                                                            "Applies from the next drive. Camera slowdown has its own setting."))
+    self._offset_down = BigButton("−")
+    self._offset_up = BigButton(tr("road speed allowance") + " +")
+    for widget in (self._road_limit_toggle, self._offset_down, self._offset_up):
+      widget.set_visible(lambda: ui_state.CP is not None and supports_road_speed_limit(ui_state.CP))
+    self._offset_down.set_click_callback(lambda: self._change_road_offset(-1))
+    self._offset_up.set_click_callback(lambda: self._change_road_offset(1))
     speed_camera_toggle = BigParamControl(tr("speed camera slowdown"), "SpeedCameraSlowdown",
                                           description=tr("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                                                          "Keep watching the road and control speed when needed."))
@@ -78,6 +89,9 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       smooth_stop_toggle,
+      self._road_limit_toggle,
+      self._offset_down,
+      self._offset_up,
       speed_camera_toggle,
       lane_center_toggle,
       lever_lane_change_toggle,
@@ -126,10 +140,25 @@ class DrivingLayoutMici(NavScroller):
     super().show_event()
     self._update_toggles()
 
+  def _set_road_limit_enabled(self, enabled: bool):
+    self._offset_down.set_enabled(enabled)
+    self._offset_up.set_enabled(enabled)
+
+  def _change_road_offset(self, step: int):
+    params = ui_state.params
+    if params.get(FOLLOW_PARAM, return_default=True):
+      offset = max(0, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
+      params.put(OFFSET_PARAM, offset, block=True)
+      self._offset_up.set_value(f"+{offset} km/h")
+
   def _update_toggles(self):
     ui_state.update_params()
     self._initial_cruise_speed.refresh()
     self._manual_reference.refresh()
+    follow = ui_state.params.get(FOLLOW_PARAM, return_default=True)
+    self._road_limit_toggle.set_checked(follow)
+    self._set_road_limit_enabled(follow)
+    self._offset_up.set_value(f"+{read_offset_kph(ui_state.params)} km/h")
 
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)
