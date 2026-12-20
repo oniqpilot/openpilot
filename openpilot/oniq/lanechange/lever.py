@@ -12,6 +12,7 @@ Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts t
     last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
     the lane closed). A malformed model frame is no room, never an exception;
   - keep an armed request in preLaneChange while its target blind spot clears, with a bounded wait and a one-second clear interval;
+    release also requires deliberate target-side driver torque above the stock 20 mph floor because BSM supplies no range;
   - in lever mode, abort on a target blind spot or opposite lamp. Ioniq 9 also checks the physical lever before
     inference, independently of lamp masking. Clearing desire cannot undo a pulse already consumed by the model;
   - driver torque against the change cancels it, and the lamp is ignored until it goes off (`desire_helper.py:869-893`);
@@ -60,6 +61,20 @@ SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0
 BSD_HOLD_SEC = 2.0     # legacy hold for a request made after the blind spot cleared
 BSM_CLEAR_NS = 1_000_000_000  # continuous clear time for a request that is visibly waiting
 N_T = len(ModelConstants.T_IDXS)
+
+
+def navigation_turn_intent(cs, navi, now_ns: int, direction=None) -> bool:
+  """A fresh guided same-side turn within 150 m reserves the blinker for the turn."""
+  if navi is None:
+    return False
+  turn = navi.nextTurn
+  return bool(navi.enabled and not navi.error and navi.guidance.valid and navi.guidance.state == 1
+              and 0 < navi.ts <= now_ns <= navi.ts + 1_000_000_000
+              and turn.valid and np.isfinite(turn.distance) and -10 <= turn.distance <= 150
+              and (((direction == LaneChangeDirection.left or (direction is None and cs.leftBlinker and not cs.rightBlinker))
+                   and str(turn.direction) == "left")
+                  or ((direction == LaneChangeDirection.right or (direction is None and cs.rightBlinker and not cs.leftBlinker))
+                      and str(turn.direction) == "right")))
 
 
 def trajectories(model) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -143,6 +158,11 @@ class LeverDesireHelper(DesireHelper):
     self._bsm_wait_since_ns: int | None = None
     self._bsm_clear_since_ns: int | None = None
     self._bsm_start_pending = False
+    self._torque_started = False
+    self._blue_left = self._blue_right = False
+    self._bsm_torque_ready = False
+    self._start_consumed = False
+    self._start_veto_latched = False
 
     self._refresh_settings()
 
@@ -204,6 +224,18 @@ class LeverDesireHelper(DesireHelper):
         self.need_torque = DEFAULT_NEED_TORQUE
       cloudlog.warning(f"Lane change setting {key} unavailable or invalid ({exc!r}), need_torque={self.need_torque}")
 
+  def _torque_confirmed(self, cs) -> bool:
+    return bool(cs.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
+                and np.isfinite(cs.vEgo) and np.isfinite(cs.steeringTorque)
+                and cs.vEgo >= LANE_CHANGE_SPEED_MIN
+                and ((cs.leftBlinker and cs.steeringTorque > 0)
+                     or (cs.rightBlinker and cs.steeringTorque < 0)))
+
+  def _turn_veto(self, cs, navi, now_ns) -> bool:
+    direction = self.lane_change_direction if self.lane_change_state == LaneChangeState.laneChangeStarting else None
+    return (navigation_turn_intent(cs, navi, now_ns, direction) and not self._torque_confirmed(cs)
+            and not (self._torque_started and self.lane_change_state == LaneChangeState.laneChangeStarting))
+
   def _set_desire(self) -> None:
     self.desire = log.Desire.none
     if self.lane_change_state == LaneChangeState.laneChangeStarting:
@@ -219,6 +251,7 @@ class LeverDesireHelper(DesireHelper):
     return LaneChangeState.preLaneChange if self._bsm_start_pending else self.lane_change_state
 
   def _off(self) -> None:
+    self._start_consumed = False
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
@@ -251,12 +284,22 @@ class LeverDesireHelper(DesireHelper):
   def _bsm_wait_expired(self, since_ns: int, now_ns: int) -> bool:
     return not 0 <= now_ns - since_ns < self.bsm_wait_sec * 1_000_000_000
 
-  def before_inference(self, cs, lever, now_ns: int, *, lateral_active=True, carstate_valid=True) -> None:
+  def before_inference(self, cs, lever, now_ns: int, *, lateral_active=True, carstate_valid=True, navi=None) -> None:
     """Veto before modeld samples the previous frame's desire, including its first rising edge.
     A short quiet interval covers a delayed opposite lamp edge when the original side is already masked."""
+    paint_ns = getattr(lever, "paintSampleNs", 0) if lever is not None else 0
+    fresh_paint = 0 < paint_ns <= now_ns <= paint_ns + 500_000_000
+    self._blue_left = fresh_paint and lever.leftPaintColor == 3
+    self._blue_right = fresh_paint and lever.rightPaintColor == 3
     last_check = self._last_check_ns
     self._last_check_ns = now_ns
     if self.need_torque != 0:
+      return
+    if (self.lane_change_state == LaneChangeState.laneChangeStarting and not self._start_consumed
+        and ((self.lane_change_direction == LaneChangeDirection.left and self._blue_left)
+             or (self.lane_change_direction == LaneChangeDirection.right and self._blue_right)
+             or self._turn_veto(cs, navi, now_ns))):
+      self._cancel()
       return
     if self.lane_change_state != LaneChangeState.off:
       veto = self._opposed(cs)
@@ -280,13 +323,16 @@ class LeverDesireHelper(DesireHelper):
       self._blocked_until_ns = 0
 
   def update(self, carstate, lateral_active, lane_change_prob, model=None, *, now_ns: int | None = None,
-             carstate_valid=True, allow_torque_start=True):
+             carstate_valid=True, allow_torque_start=True, navi=None):
+    if self.lane_change_state == LaneChangeState.laneChangeStarting:
+      self._start_consumed = True
     # modeld calls update only after inference produces output. A skipped frame must keep the first-pulse veto.
     if self._bsm_start_pending:
       self._bsm_start_pending = False
       self._bsm_wait_since_ns = None
     if now_ns is None:
       now_ns = self._frame * round(DT_MDL * 1e9)  # deterministic clock for offline callers
+    was_steering_pressed = self.prev_steering_pressed
     previous_update_ns = self._previous_update_ns
     self._previous_update_ns = now_ns
     if previous_update_ns is not None and not 0 < now_ns - previous_update_ns <= 150_000_000:
@@ -294,6 +340,14 @@ class LeverDesireHelper(DesireHelper):
     if self._frame % PARAM_READ_FRAMES == 0:
       self._refresh_settings()
     self._frame += 1
+
+    if not (carstate.leftBlinker or carstate.rightBlinker):
+      self._start_veto_latched = False
+    blue_veto = self.need_torque == 0 and ((carstate.leftBlinker and self._blue_left)
+                                          or (carstate.rightBlinker and self._blue_right))
+    if self.lane_change_state != LaneChangeState.laneChangeStarting:
+      self._start_veto_latched |= bool(blue_veto or navigation_turn_intent(carstate, navi, now_ns))
+    start_veto = self.need_torque == 0 and (self._start_veto_latched or blue_veto or self._turn_veto(carstate, navi, now_ns))
 
     geometry = trajectories(model) if model is not None else None
     if geometry is not None:
@@ -328,7 +382,10 @@ class LeverDesireHelper(DesireHelper):
     pre_min_speed = min(LANE_CHANGE_SPEED_MIN, self._lever_min_speed) if lever_request else LANE_CHANGE_SPEED_MIN
     # Waiting requests and low-speed lever requests still need clear target-side room.
     super()._update(carstate, lateral_active, lane_change_prob, pre_min_speed,
-                   allow_torque_start=allow_torque_start and not waiting and carstate.vEgo >= LANE_CHANGE_SPEED_MIN)
+                   allow_torque_start=allow_torque_start and not blue_veto and not waiting and carstate.vEgo >= LANE_CHANGE_SPEED_MIN)
+    if prev_state != LaneChangeState.laneChangeStarting and self.lane_change_state == LaneChangeState.laneChangeStarting:
+      self._torque_started = True
+      self._start_consumed = False
     if opposed:
       self._cancel()
       return
@@ -369,13 +426,29 @@ class LeverDesireHelper(DesireHelper):
         if not waiting and self._bsm_request_valid(carstate, lateral_active, carstate_valid):
           self._bsm_wait_since_ns = now_ns
         self._bsm_clear_since_ns = None
+        self._bsm_torque_ready = False
       elif prev_state == LaneChangeState.preLaneChange:
         if waiting and self._bsm_clear_since_ns is None:
           self._bsm_clear_since_ns = now_ns
         clear = side.bsd_hold == 0
         if self._bsm_clear_since_ns is not None:
           clear = now_ns - self._bsm_clear_since_ns >= BSM_CLEAR_NS
-        if clear and side.available_geom and self._bsm_request_valid(carstate, lateral_active, carstate_valid):
+        # BSM clearing supplies no target-lane range. A waiting request needs
+        # deliberate stock-speed torque confirmation before crossing behind traffic.
+        if not clear or not np.isfinite(carstate.vEgo) or carstate.vEgo < LANE_CHANGE_SPEED_MIN:
+          self._bsm_torque_ready = False
+        elif not carstate.steeringPressed:
+          self._bsm_torque_ready = True
+        torque_confirmed = (allow_torque_start and self._bsm_torque_ready and not was_steering_pressed and self.steering_pressed
+                            and np.isfinite(carstate.steeringTorque) and carstate.vEgo >= LANE_CHANGE_SPEED_MIN
+                            and ((carstate.steeringTorque > 0) if left else (carstate.steeringTorque < 0)))
+        if carstate.steeringPressed:
+          self._bsm_torque_ready = False
+        manual_wait_start = waiting and torque_confirmed and not blue_veto
+        if ((not start_veto or manual_wait_start) and clear and side.available_geom and (not waiting or torque_confirmed)
+            and self._bsm_request_valid(carstate, lateral_active, carstate_valid)):
+          self._torque_started = waiting
+          self._start_consumed = False
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
           self._bsm_start_pending = waiting

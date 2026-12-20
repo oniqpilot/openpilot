@@ -111,3 +111,25 @@ class TestVeto(OpenpilotTestCase):
     assert self.d.step(carstate=cs(rbsd=True), prob=0.9) == OFF
     assert self.d.dh.desire == log.Desire.none
     assert self.d.step(carstate=cs(right=True), prob=0.9) == OFF
+
+  def test_blue_paint_transport_and_expiry(self):
+    raw = bytearray(32)
+    raw[6] = 0x13
+    for src, length in ((0, 32), (2, 32), (1, 31)):
+      assert not self.veto.observe([(1000 * MS, [(0x362, bytes(raw[:length]), src)])])
+    assert self.veto.observe([(1000 * MS, [(0x362, bytes(raw), 1)])])
+    assert self.veto.state.leftPaintColor == 3
+    assert self.veto.state.rightPaintColor == 1
+    self.d.step(2, carstate=cs(left=True))
+    assert self.d.dh.lane_change_state == STARTING
+    self.frame(1500, cs(left=True))
+    assert self.d.dh.desire == log.Desire.none
+    self.frame(1501, cs())
+    assert not self.d.dh._blue_left
+
+  def test_type_nibble_never_promotes_color(self):
+    raw = bytearray(32)
+    raw[5], raw[6] = 0xFF, 0x12
+    assert self.veto.observe([(1000 * MS, [(0x362, bytes(raw), 1)])])
+    assert self.veto.state.leftPaintColor == 2
+    assert self.veto.state.rightPaintColor == 1

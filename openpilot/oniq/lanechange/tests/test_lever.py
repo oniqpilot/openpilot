@@ -284,18 +284,11 @@ class TestLeverMinSpeed(OpenpilotTestCase):
 
 class TestBlindspot(OpenpilotTestCase):
   def test_wait_at_25_kph(self):
-    for release_kph in (25, 19):
-      d = Drive(lever_min_kph=20)
-      d.warm()
-      occupied = cs(left=True, lbsd=True, v=25 / 3.6)
-      clear = cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)
-      assert d.step(25, carstate=occupied) == PRE
-      assert d.step(20, carstate=clear) == PRE
-      assert d.dh.desire == log.Desire.none
-      assert d.step(carstate=clear) == STARTING
-      assert d.dh.model_lane_change_state == PRE
-      d.dh.before_inference(cs(left=True, v=release_kph / 3.6), None, 3_300_000_000)
-      assert d.dh.desire == (log.Desire.laneChangeLeft if release_kph == 25 else log.Desire.none)
+    d = Drive(lever_min_kph=20)
+    d.warm()
+    assert d.step(25, carstate=cs(left=True, lbsd=True, v=25 / 3.6)) == PRE
+    assert d.step(40, carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == PRE
+    assert d.dh.desire == log.Desire.none
 
   def test_held_request_waits_one_second_after_last_hit(self):
     d = Drive()
@@ -308,7 +301,8 @@ class TestBlindspot(OpenpilotTestCase):
     assert d.step(carstate=occupied) == PRE
     clear = cs(left=True)
     assert d.step(20, carstate=clear) == PRE
-    assert d.step(carstate=clear) == STARTING
+    assert d.step(carstate=clear) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
 
   def test_timeout_requires_a_fresh_lamp_edge(self):
     d = Drive()
@@ -339,7 +333,8 @@ class TestBlindspot(OpenpilotTestCase):
     d.warm()
     assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
     assert d.step(30, carstate=cs(left=True, pressed=True, torque=1.0), m=model(**NO_LEFT_LANE)) == PRE
-    assert d.step(8, carstate=cs(left=True)) == STARTING
+    assert d.step(8, carstate=cs(left=True)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
 
   def test_first_desire_after_wait_requires_live_request(self):
     cases = ((40, cs()), (40, cs(left=True, v=39 / 3.6)), (40, cs(left=True, lbsd=True)),
@@ -348,7 +343,8 @@ class TestBlindspot(OpenpilotTestCase):
       d = Drive(lever_min_kph=minimum)
       d.warm()
       assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
-      assert d.step(21, carstate=cs(left=True)) == STARTING
+      assert d.step(21, carstate=cs(left=True)) == PRE
+      assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
       d.dh.before_inference(cs(left=True), None, 3_950_000_000)  # an inference frame is skipped
       d.dh.before_inference(cancelled, None, 4_000_000_000)
       assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
@@ -357,7 +353,8 @@ class TestBlindspot(OpenpilotTestCase):
     d = Drive()
     d.warm()
     assert d.step(178, carstate=cs(left=True, lbsd=True)) == PRE
-    assert d.step(21, carstate=cs(left=True)) == STARTING
+    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
     d.dh.before_inference(cs(left=True), None, 11_000_000_000)
     assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
 
@@ -365,7 +362,8 @@ class TestBlindspot(OpenpilotTestCase):
     d = Drive()
     d.warm()
     assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
-    assert d.step(21, carstate=cs(left=True)) == STARTING
+    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
     assert d.dh.model_lane_change_state == PRE  # blinkerd still leaves the lamp with the driver
     d.dh.before_inference(cs(left=True), None, 3_950_000_000)
     assert d.dh.model_lane_change_state == PRE  # skipped inference still cannot grant ownership
@@ -771,3 +769,162 @@ class TestCapnpInputs(OpenpilotTestCase):
     d.update(c, True, 0.0, m)
     d.update(c, True, 0.0, m)
     assert d.lane_change_state == STARTING
+
+
+class TestNavigationTurnIntent(OpenpilotTestCase):
+  def test_turn_cancels_before_inference_and_requires_new_lamp_edge(self):
+    d = Drive()
+    d.warm()
+    d.step(2, carstate=cs(left=True))
+    assert d.dh.desire == log.Desire.laneChangeLeft
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=150.0))
+    d.dh.before_inference(cs(left=True), None, 1_000_000_000, navi=navi)
+    assert d.dh.desire == log.Desire.none
+    assert d.step(2, carstate=cs(left=True)) == OFF
+    d.step(carstate=cs())
+    assert d.step(2, carstate=cs(left=True)) == STARTING
+
+  def test_turn_gate_requires_fresh_matching_guided_cue(self):
+    from openpilot.oniq.lanechange.lever import navigation_turn_intent
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=150.0))
+    assert navigation_turn_intent(cs(left=True), navi, 2_000_000_000)
+    assert not navigation_turn_intent(cs(right=True), navi, 2_000_000_000)
+    assert not navigation_turn_intent(cs(left=True), navi, 2_000_000_001)
+    navi.nextTurn.distance = float("nan")
+    assert not navigation_turn_intent(cs(left=True), navi, 1_000_000_000)
+
+  def test_deliberate_torque_keeps_stock_turn_confirmation(self):
+    d = Drive()
+    d.warm()
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    d.step(carstate=cs(left=True))
+    d.dh.update(cs(left=True, pressed=True, torque=1.0), True, 1.0, model(), now_ns=1_050_000_000, navi=navi)
+    assert d.dh.lane_change_state == STARTING
+    d.dh.before_inference(cs(left=True), None, 1_100_000_000, navi=navi)
+    assert d.dh.desire == log.Desire.laneChangeLeft
+
+  def test_persistent_turn_veto_keeps_settings_and_clock_advancing(self):
+    d = Drive()
+    d.warm()
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    frame = d.dh._frame
+    for ns in range(1_000_000_000, 1_600_000_000, 50_000_000):
+      d.dh.update(cs(left=True), True, 0.0, model(), now_ns=ns, navi=navi)
+    assert d.dh._frame == frame + 12
+    assert d.dh._previous_update_ns == 1_550_000_000
+    d.dh.update(cs(), True, 0.0, model(), now_ns=1_600_000_000)
+    assert d.dh._previous_update_ns == 1_600_000_000
+
+  def test_wait_requires_released_then_finite_permitted_torque(self):
+    d = Drive()
+    d.warm()
+    assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
+    held = cs(left=True, pressed=True, torque=1.0)
+    assert d.step(30, carstate=held) == PRE
+    d.step(carstate=cs(left=True))
+    for torque, allowed in ((float("inf"), True), (1.0, False)):
+      d.dh.update(cs(left=True, pressed=True, torque=torque), True, 0.0, model(), allow_torque_start=allowed)
+      assert d.dh.lane_change_state == PRE
+      d.step(carstate=cs(left=True))
+    assert d.step(carstate=held) == STARTING
+
+  def test_torque_after_turn_inhibited_lamp_can_confirm(self):
+    d = Drive()
+    d.warm()
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    d.dh.update(cs(left=True), True, 0.0, model(), now_ns=1_000_000_000, navi=navi)
+    assert d.dh.lane_change_state == PRE
+    d.dh.update(cs(left=True, pressed=True, torque=1.0), True, 0.0, model(), now_ns=1_050_000_000, navi=navi)
+    assert d.dh.lane_change_state == STARTING
+
+  def test_new_turn_and_blue_preserve_consumed_maneuver(self):
+    d = Drive()
+    d.warm()
+    d.step(3, carstate=cs(left=True), prob=1.0)
+    assert d.dh._start_consumed
+    navi = SimpleNamespace(enabled=True, error="", ts=1_200_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
+                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1)
+    d.dh.before_inference(cs(left=True), lever, 1_200_000_000, navi=navi)
+    assert d.dh.desire == log.Desire.laneChangeLeft
+    d.dh.update(cs(left=True), True, 1.0, model(), now_ns=1_200_000_000, navi=navi)
+    assert d.dh.lane_change_state == STARTING
+
+  def test_expired_turn_cue_requires_new_lamp_edge_for_automatic_start(self):
+    d = Drive()
+    d.warm()
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    d.dh.update(cs(left=True), True, 0.0, model(), now_ns=1_000_000_000, navi=navi)
+    d.dh.update(cs(left=True), True, 0.0, model(), now_ns=1_050_000_000)
+    assert d.dh.lane_change_state == PRE
+    d.dh.update(cs(left=True, pressed=True, torque=1.0), True, 0.0, model(), now_ns=1_100_000_000)
+    assert d.dh.lane_change_state == STARTING
+
+  def test_masked_lamp_still_vetoes_first_turn_and_blue_pulse(self):
+    for blue in (False, True):
+      d = Drive()
+      d.warm()
+      d.step(2, carstate=cs(left=True))
+      navi = SimpleNamespace(enabled=True, error="", ts=1_200_000_000,
+                             guidance=SimpleNamespace(valid=True, state=1),
+                             nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+      lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
+                              paintSampleNs=1_200_000_000, leftPaintColor=3 if blue else 1, rightPaintColor=1)
+      d.dh.before_inference(cs(), lever, 1_200_000_000, navi=None if blue else navi)
+      assert d.dh.desire == log.Desire.none
+
+  def test_preengagement_held_torque_does_not_lift_turn_veto(self):
+    d = Drive()
+    held = cs(left=True, pressed=True, torque=1.0)
+    d.step(carstate=held, lat=False)
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    for ns in range(1_000_000_000, 1_500_000_000, 50_000_000):
+      d.dh.update(held, True, 0.0, model(), now_ns=ns, navi=navi)
+      assert d.dh.lane_change_state != STARTING
+
+  def test_blue_keeps_stock_torque_mode(self):
+    d = Drive(need_torque=1)
+    d.warm()
+    lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
+                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1)
+    d.dh.before_inference(cs(left=True), lever, 1_200_000_000)
+    assert d.step(carstate=cs(left=True)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
+
+  def test_bsm_torque_below_stock_floor_needs_new_press_above_floor(self):
+    d = Drive(lever_min_kph=20)
+    d.warm()
+    d.step(10, carstate=cs(left=True, lbsd=True, v=25 / 3.6))
+    assert d.step(25, carstate=cs(left=True, v=25 / 3.6)) == PRE
+    assert d.step(carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == PRE
+    assert d.step(carstate=cs(left=True)) == PRE
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
+
+  def test_turn_latch_preserves_deliberate_bsm_manual_confirmation(self):
+    d = Drive()
+    d.warm()
+    navi = SimpleNamespace(enabled=True, error="", ts=1_000_000_000,
+                           guidance=SimpleNamespace(valid=True, state=1),
+                           nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
+    d.dh.update(cs(left=True, lbsd=True), True, 0.0, model(), now_ns=1_000_000_000, navi=navi)
+    d.step(10, carstate=cs(left=True, lbsd=True))
+    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.dh._start_veto_latched
+    assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING

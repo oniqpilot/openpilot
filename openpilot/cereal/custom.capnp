@@ -248,6 +248,9 @@ struct OniqLever @0xa1680744031fdb2d {
   sampleNs @0 :UInt64;
   cancelLeftNs @1 :UInt64;
   cancelRightNs @2 :UInt64;
+  paintSampleNs @3 :UInt64;
+  leftPaintColor @4 :UInt8;  # 0 unknown, 1 white, 2 yellow, 3 blue
+  rightPaintColor @5 :UInt8;
 }
 
 struct CustomReserved10 @0xcb9fd56c7057593a {

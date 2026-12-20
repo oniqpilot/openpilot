@@ -1,15 +1,15 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.9",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "직접 운전 기록이 있으면 주차 중 주행 설정에서 내 운전 기준을 볼 수 있습니다.",
-    "운전 기준은 표시용이며 주행 설정은 바뀌지 않습니다.",
-    "주차 중 업데이트 직전에 기어와 정지 상태를 다시 확인합니다."
+    "사각지대 차량 때문에 차선 변경을 기다린 뒤에는 방향지시등만으로 출발하지 않습니다.",
+    "순정 내비가 150 m 이내에서 같은 방향 회전을 안내하면 깜박이만으로 하는 차선 변경을 억제합니다.",
+    "순정 카메라가 변경 방향 차선을 청색으로 감지하면 깜박이 차선 변경을 억제합니다."
   ],
   "notes_en": [
-    "View a private summary of reviewed driving in Driving settings while parked.",
-    "The summary is for comparison only. It does not change driving settings.",
-    "Parked updates verify gear and standstill again before restarting."
+    "After a blind-spot wait, the turn signal alone cannot start a lane change.",
+    "A fresh same-side stock navigation turn within 150 m inhibits a lever-only lane change.",
+    "A fresh blue boundary reported by the stock camera inhibits the requested lever lane change."
   ]
 }
