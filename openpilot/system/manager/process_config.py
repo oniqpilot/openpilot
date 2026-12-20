@@ -93,9 +93,9 @@ def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, LAN on wlan0 with a token. It reads the bus
-  # and takes one request from the app, the bookmark button, which it hands to the UI (selfdrive/hioniq/bookmark.py).
+  # and accepts authenticated bookmark and video-consent requests. Offroad, the app can change video consent.
   # Its own gate (bridged.may_run: tripped latch, launch budget) is imported only once it is on. Never raises.
-  if not (started and params.get_bool("HioniqFrame")):
+  if not params.get_bool("HioniqFrame"):
     return False
   try:
     from openpilot.selfdrive.hioniq.bridged import may_run

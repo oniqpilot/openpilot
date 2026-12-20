@@ -97,7 +97,7 @@ class HioniqLayoutMici(NavScroller):
     self._bridge = BigParamControl(tr("Hioniq bridge"), "HioniqFrame", self._bridge_changed,
                                   description=tr("Connect the Hioniq app on the same Wi-Fi network."))
     self._video = BigParamControl(tr("Video · unencrypted"), "HioniqRoadVideo",
-                                  description=tr("Share the full front view with a paired phone for one drive. Use trusted Wi-Fi only."))
+                                  description=tr("Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."))
     self._status = BigButton(tr("connection status"), "", scroll=True)
     self._address = BigButton(tr("address"), "", scroll=True)
     self._token = BigButton(tr("token"), tr("tap to show"), scroll=True)
@@ -105,9 +105,7 @@ class HioniqLayoutMici(NavScroller):
     # The QR comes first: the home logo opens this page to pair a phone.
     self._scroller.add_widgets([self._qr, self._bridge, self._status, self._address, self._token, self._video])
 
-  def _bridge_changed(self, enabled: bool):
-    if not enabled:
-      self._params.put_bool("HioniqRoadVideo", False, block=True)
+  def _bridge_changed(self, _enabled: bool):
     self._next_refresh = 0.0
 
   def _toggle_token(self):

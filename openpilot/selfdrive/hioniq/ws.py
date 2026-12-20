@@ -216,13 +216,15 @@ class WebSocket:
     except (OSError, ConnectionError, TimeoutError):
       self.writer.transport.abort()  # a peer that stopped reading: do not wait for it
 
-  def _deliver(self, on_text: Callable[[str], Any], payload: bytes) -> str | None:
+  async def _deliver(self, on_text: Callable[[str], Any], payload: bytes) -> str | None:
     try:
       text = payload.decode("utf-8")
     except UnicodeDecodeError:
       return None
     try:
       reply = on_text(text)
+      if isinstance(reply, Awaitable):
+        reply = await reply
     except Exception:
       log.exception("client %s: message handler failed", self.remote)
       return None
@@ -243,7 +245,7 @@ class WebSocket:
 
   async def run(self, on_text: Callable[[str], Any] | None = None) -> None:
     """Until the client closes, errs or misses the heartbeat. A text frame that is whole (fin, not a continuation) and
-    valid UTF-8 goes to `on_text`, which must not block; a str it returns is sent back to this client as one text frame.
+    valid UTF-8 goes to `on_text`, which must not block; a str it returns or resolves to is sent back to this client.
     Its errors never end the connection. The rest is dropped."""
     heartbeat = asyncio.create_task(self._heartbeat())
     ended = False  # the client ended (close, EOF, error): finish the socket by the close deadline
@@ -252,7 +254,7 @@ class WebSocket:
         while not self.closed:
           fin, opcode, payload = await read_frame(self.reader)
           if opcode == OP_TEXT and fin and on_text is not None:
-            reply = self._deliver(on_text, payload)
+            reply = await self._deliver(on_text, payload)
             if reply is not None:
               await self._write(encode_frame(OP_TEXT, reply.encode()))
           elif opcode == OP_PING:

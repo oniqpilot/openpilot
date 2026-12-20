@@ -2733,8 +2733,8 @@ msgid "Video · unencrypted"
 msgstr "전방 영상 · 암호화 안 됨"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "Share the full front view with a paired phone for one drive. Use trusted Wi-Fi only."
-msgstr "이번 주행에만 연결한 폰으로 전방 영상 전체를 보냅니다. 믿을 수 있는 와이파이에서만 사용하세요."
+msgid "Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."
+msgstr "끄기 전까지 연결한 폰으로 전방 영상 전체를 보냅니다. 믿을 수 있는 와이파이에서만 사용하세요."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Hioniq bridge"

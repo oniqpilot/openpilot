@@ -24,7 +24,7 @@ from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade,
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
 INTENT_TTL_MS = 1000
-CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1, bookmark.v1"  # bookmark.v1: bookmark.CAPABILITY
+CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1, bookmark.v1, roadVideoSetting.v1"  # bookmark.v1: bookmark.CAPABILITY
 SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan")
 
 # carrot XState values (selfdrive/carrot/carrot_functions.py). Copied, not imported: the planner module pulls in the

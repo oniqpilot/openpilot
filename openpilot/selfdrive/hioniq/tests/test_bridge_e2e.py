@@ -167,7 +167,7 @@ class TestFrameLog(unittest.TestCase):
     port = free_port()
     bus = bridged.SharedBus(lambda addr: FreshBus())
     bridge = Bridge(Params(), "tok", lookup=lambda iface: "127.0.0.1", port=port, recorder=recorder,
-                    session=bridged.live_session(d / "params", bus, recorder), check_s=0.3)
+                    session=bridged.live_session(d / "params", bus, lambda: recorder), check_s=0.3)
     sent: list[dict] = []
 
     async def scenario():
@@ -214,7 +214,7 @@ class TestBridge(unittest.TestCase):
     self.assertIsNone(bridge.session)
     self.assertFalse(bridge.make_session("127.0.0.1", 8765, token).allow_road)
 
-  def test_video_permission_is_separate_and_expires_after_a_drive(self):
+  def test_video_permission_is_separate_and_persists_after_a_drive(self):
     from openpilot.common.params import ParamKeyFlag
     params = self.params
     params.put_bool("HioniqFrame", True, block=True)
@@ -227,11 +227,74 @@ class TestBridge(unittest.TestCase):
     self.assertTrue(session().allow_road)
     self.assertFalse(bridge.make_session(None, 8765, "test").allow_road)
     params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
-    self.assertFalse(session().allow_road)
+    self.assertTrue(session().allow_road)
     self.assertTrue(params.get_bool("HioniqFrame"))
-    params.put_bool("HioniqRoadVideo", True, block=True)
     params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
-    self.assertFalse(session().allow_road)
+    self.assertTrue(session().allow_road)
+
+  def test_authenticated_app_video_setting_and_session_rebuild_on_same_wifi(self):
+    params = self.params
+    token = ensure_token(params)
+    params.put_bool("HioniqFrame", True, block=True)
+    params.put_bool("IsOffroad", True, block=True)
+    port = free_port()
+    url = f"ws://127.0.0.1:{port}/"
+    bridge = Bridge(params, token, lookup=lambda _: "127.0.0.1", port=port)
+    # A fake bus keeps this test independent of messaging and camera producers.
+    bridge.make_session = bridged.live_session(bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
+                                               on_message=bridge.on_message, offroad=bridge.is_offroad)
+
+    def request(message):
+      ws = connect(f"{url}?token={token}")
+      try:
+        self.assertIn("roadVideoSetting.v1", ws.getheaders()["hioniq-capabilities"])
+        ws.send(json.dumps(message))
+        while True:
+          reply = json.loads(ws.recv())
+          if reply.get("type") == "roadVideoAck":
+            return reply
+      finally:
+        ws.close()
+
+    async def set_video(value, **extra):
+      return await asyncio.to_thread(request, {"type": "setRoadVideo", "value": value, **extra})
+
+    async def scenario():
+      await bridge.step()
+      try:
+        first = bridge.session
+        self.assertIsNone(first.source)
+        self.assertEqual(await asyncio.to_thread(status_of, f"{url}?token=invalid"), 401)
+        self.assertEqual((await set_video(True))["ok"], False)
+        self.assertEqual((await set_video(1, key="HioniqFrame"))["ok"], False)
+        self.assertEqual(await set_video(1), {"type": "roadVideoAck", "ok": True, "value": 1})
+        await bridge.step()
+        self.assertIsNot(bridge.session, first)
+        self.assertIsNotNone(bridge.session._out.road_hub)
+
+        params.put_bool("IsOffroad", False, block=True)
+        await bridge.step()
+        active = bridge.session
+        self.assertEqual(await set_video(0), {"type": "roadVideoAck", "ok": True, "value": 0})
+        await bridge.step()
+        self.assertIsNot(bridge.session, active)
+        self.assertIsNone(bridge.session._out.road_hub)
+        self.assertEqual(await set_video(1), {"type": "roadVideoAck", "ok": False, "value": 0})
+        self.assertTrue(params.get_bool("HioniqFrame"))
+
+        params.put_bool("IsOffroad", True, block=True)
+        await bridge.step()
+        params.put_bool("HioniqRoadVideo", True, block=True)  # comma screen
+        await bridge.step()
+        self.assertIsNotNone(bridge.session._out.road_hub)
+        params.put_bool("HioniqRoadVideo", False, block=True)
+        await bridge.step()
+        self.assertIsNone(bridge.session._out.road_hub)
+      finally:
+        if bridge.session is not None:
+          await bridge.session.stop()
+
+    asyncio.run(scenario())
 
   def test_a_rotation_turns_the_old_token_away_and_serves_the_new_one_without_a_new_launch(self):
     params = self.params

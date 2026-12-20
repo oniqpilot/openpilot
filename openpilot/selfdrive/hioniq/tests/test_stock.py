@@ -200,7 +200,7 @@ class TestGate(unittest.TestCase):
     self.assertFalse(proc.should_run(True, self.params, None))
     self.params.put_bool("HioniqFrame", True, block=True)
     self.assertTrue(proc.should_run(True, self.params, None))
-    self.assertFalse(proc.should_run(False, self.params, None))
+    self.assertTrue(proc.should_run(False, self.params, None))
     self.params.put_bool("HioniqBridgeTripped", True, block=True)
     self.assertFalse(proc.should_run(True, self.params, None))
 

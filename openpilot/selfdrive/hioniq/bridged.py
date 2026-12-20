@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import ipaddress
+import json
 import os
 import platform
 import secrets
@@ -211,15 +212,16 @@ class Session:
   """The vendored server on one address: Broadcaster + aiohttp site + the live reader, as serve() builds them, but
   stoppable from outside and with the client count in reach."""
 
-  def __init__(self, host: str | None, port: int, token: str, source: Source, on_stuck: Callable[[], None] | None = None,
+  def __init__(self, host: str | None, port: int, token: str, source: Source | None, on_stuck: Callable[[], None] | None = None,
                recorder: Any = None, on_message: Callable[[str], Any] | None = None) -> None:
     """host None: no listening socket, the frames only go to the recorder (no Wi-Fi address). on_message: every
-    client's text frames (bookmark.BookmarkRequests), or None to drop them."""
+    client's authenticated requests, or None to drop them."""
     self.host, self.port, self.token, self.source = host, port, token, source
     self.on_stuck = on_stuck
     self.recorder = recorder
     self.on_message = on_message
     self.allow_road = False
+    self.offroad = False
     self._out: Any = None
     self._runner: Any = None
     self._play: asyncio.Task | None = None
@@ -235,16 +237,15 @@ class Session:
       self.source.active = lambda: self.clients > 0 or self.recorder is not None
     if self.allow_road and self.host and self.token and isinstance(self.source, DiagnosticSource):
       self.source.road_hub = self._out.road_hub = RoadHub()
-    if self.host is None:
+    if self.host is not None:
+      self._runner = WsServer(self._out.handle)  # no access log: the request line carries the token
+      try:
+        await self._runner.start(self.host, self.port)
+      except BaseException:
+        await self._runner.cleanup()
+        raise
+    if self.source is not None:
       self._play = asyncio.create_task(play_live(self.source, self._out))
-      return
-    self._runner = WsServer(self._out.handle)  # no access log: the request line carries the token
-    try:
-      await self._runner.start(self.host, self.port)
-    except BaseException:
-      await self._runner.cleanup()
-      raise
-    self._play = asyncio.create_task(play_live(self.source, self._out))
 
   @property
   def clients(self) -> int:
@@ -256,7 +257,8 @@ class Session:
     return self._play is not None and self._play.done()
 
   async def stop(self) -> None:
-    self.source.stop()  # the reader thread sees it within one 50 ms tick
+    if self.source is not None:
+      self.source.stop()  # the reader thread sees it within one 50 ms tick
     if self._play is not None:
       done, _ = await asyncio.wait({self._play}, timeout=1.0)
       if not done and self.on_stuck is not None:
@@ -302,18 +304,23 @@ def road_video_allowed(params_dir: Path) -> bool:
     return False
 
 
-def live_session(params_dir: Path, bus: SharedBus | None = None, recorder: Any = None,
-                 on_message: Callable[[str], Any] | None = None) -> Callable[[str | None, int, str], Session]:
+def live_session(params_dir: Path, bus: SharedBus | None = None, get_recorder: Callable[[], Any] = lambda: None,
+                 on_message: Callable[[str], Any] | None = None,
+                 offroad: Callable[[], bool] = lambda: False) -> Callable[[str | None, int, str], Session]:
   shared = bus or SharedBus()
 
   def make(host: str | None, port: int, token: str) -> Session:
     from openpilot.selfdrive.hioniq import stock
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     stock.install()  # the pinned reader's own CarParams lookup wants a fork cereal: every live session reads stock's
-    session = Session(host, port, token, DiagnosticSource(params_dir=params_dir, bus=shared), on_stuck=shared.discard,
-                      recorder=recorder, on_message=on_message)
-    # Separate, one-drive consent from the device. A Wi-Fi reconnect must check again.
-    session.allow_road = bool(host and token) and road_video_allowed(params_dir)
+    parked = offroad()
+    allow_road = bool(host and token) and road_video_allowed(params_dir)
+    # Offroad the socket accepts settings requests, and reads scenes only when video is enabled.
+    source = DiagnosticSource(params_dir=params_dir, bus=shared) if not parked or allow_road else None
+    session = Session(host, port, token, source, on_stuck=shared.discard,
+                      recorder=None if parked else get_recorder(), on_message=on_message)
+    session.allow_road = allow_road
+    session.offroad = parked
     return session
   return make
 
@@ -322,7 +329,7 @@ class Bridge:
   def __init__(self, params: Any, token: str, lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE,
                port: int = PORT, clock: Callable[[], float] = time.monotonic, cpu_clock: Callable[[], float] = time.process_time,
                session: Callable[[str | None, int, str], Any] | None = None, guard: CpuGuard | None = None, check_s: float = CHECK_S,
-               recorder: Any = None) -> None:
+               recorder: Any = None, recorder_factory: Callable[[Path], Any] | None = None) -> None:
     """recorder: the frame log (frame_log.FrameRecorder) or None. With one, a session runs without Wi-Fi too (host None),
     and its writer thread's CPU is not counted by the guard (it has a limit of its own)."""
     self.params = params
@@ -332,10 +339,15 @@ class Bridge:
     self.iface = iface
     self.port = port
     self.clock = clock
-    self.cpu_clock = cpu_clock if recorder is None else (lambda: cpu_clock() - recorder.cpu_s)
+    self.cpu_clock = cpu_clock
+    self.recorder_factory = recorder_factory
+    self._recorder_cpu = 0.0
+    self._was_offroad = True
+    self._video_setting_lock = asyncio.Lock()
     self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
-    self.make_session = session or live_session(Path(params.get_param_path()), SharedBus(on_open=lambda: count_start(params)), recorder,
-                                                self.bookmarks)
+    self.params_dir = Path(params.get_param_path())
+    self.make_session = session or live_session(self.params_dir, SharedBus(on_open=lambda: count_start(params)), lambda: self.recorder,
+                                                self.on_message, self.is_offroad)
     self.guard = guard or CpuGuard()
     self.check_s = check_s
     self.status = StatusWriter(params, port, clock())
@@ -343,19 +355,63 @@ class Bridge:
     self.stopped = False  # tripped or failed: waits for the manager to stop it
     self._next_check: float | None = None
 
+  def is_offroad(self) -> bool:
+    return self.params.get("IsOffroad") is True
+
+  async def on_message(self, text: str) -> str | None:
+    if not self.token:
+      return None
+    try:
+      request = json.loads(text)
+    except (ValueError, RecursionError):
+      return None
+    if not isinstance(request, dict) or request.get("type") != "setRoadVideo":
+      return None if self.is_offroad() else self.bookmarks(text)
+
+    value = request.get("value") if request.keys() == {"type", "value"} else None
+    async with self._video_setting_lock:
+      return await asyncio.to_thread(self._set_road_video, value)
+
+  def _set_road_video(self, value: Any) -> str:
+    ok = False
+    current = int(road_video_allowed(self.params_dir))
+    try:
+      if (type(value) is int and value in (0, 1) and self.params.get_bool("HioniqFrame")
+          and (value <= current or self.is_offroad())):
+        if value != current:
+          self.params.put_bool("HioniqRoadVideo", bool(value), block=True)
+          current = int(road_video_allowed(self.params_dir))
+        ok = value == current
+    except (OSError, RuntimeError):
+      cloudlog.exception("hioniq bridge: video consent could not be written")
+    return json.dumps({"type": "roadVideoAck", "ok": ok, "value": current})
+
   async def step(self) -> None:
     """One tick: every check_s follow wlan0 and sample CPU; every tick refresh the client count and the status."""
     now = self.clock()
     if self.stopped:
       self.status.flush(now)
       return
-    if isinstance(self.session, Session) and self.session.allow_road and not road_video_allowed(Path(self.params.get_param_path())):
-      # Revoke the active socket and its pending frames. Reuse the existing bus on the next bind.
-      await self._drop()
-      self._next_check = None
+    offroad = self.is_offroad()
+    if isinstance(self.session, Session):
+      allow_road = bool(self.session.host and self.token) and road_video_allowed(self.params_dir)
+      permission_changed = self.session.allow_road != allow_road and not self._video_setting_lock.locked()
+      if permission_changed or self.session.offroad != offroad:
+        # Apply changes on the same Wi-Fi address and reuse existing subscriptions.
+        await self._drop()
+        self._next_check = None
+    if self.recorder_factory is not None and self._was_offroad != offroad:
+      self._was_offroad = offroad
+      if not offroad:
+        self.recorder = self.recorder_factory(self.params_dir)
+      elif self.recorder is not None:
+        await asyncio.to_thread(self.recorder.close, RECORDER_CLOSE_S)
+        self._recorder_cpu += self.recorder.cpu_s
+        self.recorder = None
     if self._next_check is None or now >= self._next_check:
       self._next_check = now + self.check_s
-      if self.guard.over(now, self.cpu_clock()):
+      recording_cpu = self.recorder.cpu_s if self.recorder is not None else 0.0
+      if self.guard.over(now, self.cpu_clock() - self._recorder_cpu - recording_cpu):
         await self._trip(now)
         return
       await self._follow_token()
@@ -389,7 +445,7 @@ class Bridge:
       await self._drop()
     if addr is None:
       self.status.set(now, state="no_wifi", addr="")
-      if self.recorder is not None and self.session is None:
+      if self.recorder is not None and self.session is None and not self.is_offroad():
         session = self.make_session(None, self.port, self.token)
         await session.start()  # binds nothing, so it cannot fail like a listening one
         self.session = session
@@ -461,16 +517,14 @@ def main(lookup: Callable[[str], str | None] = iface_ipv4, iface: str = IFACE, p
   os.nice(10)
   failed = False
   bridge: Bridge | None = None
-  recorder: Any = None
-  _exit_on_signal(params, lambda: failed or (bridge is not None and bridge.stopped), lambda: recorder)
+  _exit_on_signal(params, lambda: failed or (bridge is not None and bridge.stopped), lambda: bridge.recorder if bridge else None)
   try:
     from openpilot.selfdrive.hioniq import diagnostics, stock, ws  # noqa: F401  fail here, inside the guard, not at the first bind
     stock.install()
     token = ensure_token(params)
     from openpilot.selfdrive.hioniq.frame_log import make_recorder
-    recorder = make_recorder(Path(params.get_param_path()))  # None when off or unavailable; never raises
     bridge = Bridge(params, token, lookup=lookup, iface=iface, port=port, guard=CpuGuard(cpu_limit, cpu_window_s, cpu_grace_s), check_s=check_s,
-                    recorder=recorder)
+                    recorder_factory=make_recorder)
   except Exception:
     cloudlog.exception("hioniq bridge could not start; stopped until the next drive")
     failed = True
