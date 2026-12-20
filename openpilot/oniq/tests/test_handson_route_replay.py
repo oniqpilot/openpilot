@@ -1,0 +1,66 @@
+"""Replay the 2026-12-20 cluster warning through host and Panda safety code."""
+import unittest
+
+from opendbc.car.hyundai.hyundaicanfd import CanBus, create_ccnc_copy, hkg_can_fd_checksum
+from opendbc.safety.tests import test_hyundai_canfd_angle as angle
+from opendbc.safety.tests.libsafety import libsafety_py
+
+# Route 0000001b--f694f17e79, segment 10, monotonic 677.712846889.
+# Camera frame and rejected host copy share counter 0x54.
+CAMERA = bytes.fromhex('436754c0000000006d0ff2c82301004080000000300040421337030402000000')
+RECORDED_COPY = bytes.fromhex('974454c0000000006d0ff2c82301004000000000000060421341030402000000')
+
+
+def checksum(data):
+  data = bytearray(data)
+  data[:2] = hkg_can_fd_checksum(0x161, None, data).to_bytes(2, 'little')
+  return bytes(data)
+
+
+def field(data, start, mask):
+  return (int.from_bytes(data, 'little') >> start) & mask
+
+
+class TestHandsOnRouteReplay(unittest.TestCase):
+  def setUp(self):
+    # Reuse the normal angle/longitudinal fixture to initialize the complete
+    # safety hooks with live camera MAIN and engaged controls.
+    self.fixture = angle.TestHyundaiCanfdAngleSteeringLong('test_cluster_copy')
+    self.fixture.setUp()
+    self.addCleanup(self.fixture.tearDown)
+    self.fixture._engage()
+
+  def copy(self, camera):
+    return create_ccnc_copy(CanBus(None, fingerprint={0: {}, 1: {}, 2: {}}), camera, engaged=True, main_on=True,
+                            set_speed=65, lat_active=True, hide_hands_off=True).dat
+
+  def tx(self, data):
+    return self.fixture._tx(libsafety_py.make_CANPacket(0x161, 0, data))
+
+  def test_recorded_copy_is_valid_and_accepted(self):
+    self.assertEqual(checksum(CAMERA), CAMERA)
+    self.assertEqual(checksum(RECORDED_COPY), RECORDED_COPY)
+    self.assertEqual(self.copy(CAMERA), RECORDED_COPY)
+    angle.deliver_cluster(self.fixture.safety, CAMERA)
+    self.assertTrue(self.tx(RECORDED_COPY))
+
+  def test_collision_warning_keeps_its_chime(self):
+    camera = bytearray(CAMERA)
+    camera[3] |= 1  # FCA warning at DBC bit 24, alongside the red hands-on prompt.
+    camera = checksum(camera)
+    copy = self.copy(camera)
+    self.assertEqual(field(copy, 24, 7), 1)
+    self.assertEqual(field(copy, 134, 31), 0)
+    self.assertEqual(field(copy, 164, 15), 3)
+    angle.deliver_cluster(self.fixture.safety, camera)
+
+    muted = bytearray(copy)
+    muted[20] &= 0x0F
+    self.assertFalse(self.tx(checksum(muted)))
+    self.assertTrue(self.tx(copy))
+
+  def test_invalid_checksum_is_rejected(self):
+    angle.deliver_cluster(self.fixture.safety, CAMERA)
+    corrupt = bytearray(RECORDED_COPY)
+    corrupt[0] ^= 1
+    self.assertFalse(self.tx(bytes(corrupt)))
