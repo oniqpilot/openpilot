@@ -398,6 +398,7 @@ class DiagnosticFrame(SceneFrame):
 class DiagnosticSource(LiveSource):
   def __init__(self, *, bus, params_dir, display_path: Path = DISPLAY_PATH):
     self.diagnostics: Diagnostics
+    self.active: Callable[[], bool] = lambda: True
     self.road_hub: RoadHub | None = None
 
     def make_bus(addr):
@@ -410,7 +411,19 @@ class DiagnosticSource(LiveSource):
     super().__init__(bus=make_bus, params_dir=params_dir)
 
   def ticks(self):
-    for frame, tick_ns in super().ticks():
+    frames = super().ticks()
+    while not self._stop.is_set():
+      # Keep the listening socket available, but build scenes only for a consumer. Once subscribed, drain raw
+      # packets during idle periods so CAN/video queues cannot accumulate and replay stale traffic on reconnect.
+      while not self.active():
+        if hasattr(self, "diagnostics"):
+          self.diagnostics.bus.discard_pending()
+        if self._stop.wait(0.05):
+          return
+      try:
+        frame, tick_ns = next(frames)
+      except StopIteration:
+        return
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),

@@ -20,6 +20,14 @@ from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
 from openpilot.selfdrive.hioniq.stock import StockAdapter
 
 
+class TestCpuGuard(unittest.TestCase):
+  def test_default_one_core_limit(self):
+    for cpu_seconds, expected in ((18.0, False), (18.01, True)):
+      with self.subTest(cpu_seconds=cpu_seconds):
+        guard = bridged.CpuGuard(grace_s=0)
+        self.assertFalse(guard.over(0, 0))
+        self.assertEqual(guard.over(30, cpu_seconds), expected)
+
 
 def free_port() -> int:
   for port in random.sample(range(8851, 9000), 149):

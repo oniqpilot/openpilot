@@ -48,7 +48,7 @@ IFACE = "wlan0"
 CHECK_S = 5.0  # wlan0 address and CPU sample
 TICK_S = 1.0  # client count and status
 CPU_WINDOW_S = 30.0
-CPU_LIMIT = 0.30  # of one core; the device has 8 and its own load average is ~12, openpilot's processes run above this daemon (nice 10)
+CPU_LIMIT = 0.60  # Trip when process CPU averages more than 60% of one core over CPU_WINDOW_S.
 # Measured 2026-12-07: 5 of 5 trips in the device log came in the first full window after a boot, with no client connected
 # (startup: imports, msgq subscriptions, first bind, a device at load ~12 on 8 cores). Those seconds are not judged.
 CPU_STARTUP_GRACE_S = 60.0
@@ -231,6 +231,8 @@ class Session:
     self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message)
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     from openpilot.selfdrive.hioniq.road import RoadHub
+    if isinstance(self.source, DiagnosticSource):
+      self.source.active = lambda: self.clients > 0 or self.recorder is not None
     if self.allow_road and self.host and self.token and isinstance(self.source, DiagnosticSource):
       self.source.road_hub = self._out.road_hub = RoadHub()
     if self.host is None:

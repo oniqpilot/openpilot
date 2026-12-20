@@ -266,6 +266,12 @@ class StockBus:
     from openpilot.selfdrive.hioniq.road import RoadReader
     self.road = RoadReader()
 
+  def discard_pending(self) -> None:
+    """Drain existing subscriptions without parsing or adapting events while the scene has no consumers."""
+    for sock in (*self._latest, self._can, *self.road.sockets.values()):
+      self._messaging.drain_sock_raw(sock)
+    self.road.discard()
+
   def receive(self) -> list[Any]:
     from_bytes = self._messaging.log_from_bytes
     events = [from_bytes(raw) for sock in self._latest if (raw := sock.receive(non_blocking=True)) is not None]
