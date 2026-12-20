@@ -82,10 +82,12 @@ class TestHandsOnRouteReplay(unittest.TestCase):
           if collision_bit is not None or not hold:
             forged = bytearray(copy)
             forged[20] &= 15
+            angle.deliver_cluster(self.fixture.safety, source)
             self.assertFalse(self.tx(checksum(forged)))
           if hold and collision_bit is None:
             retained_hold = bytearray(copy)
             retained_hold[19] = (retained_hold[19] & 0xE0) | 5
+            angle.deliver_cluster(self.fixture.safety, source)
             self.assertFalse(self.tx(checksum(retained_hold)))
 
   def test_invalid_checksum_is_rejected(self):
