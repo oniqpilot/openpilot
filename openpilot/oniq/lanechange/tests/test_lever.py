@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 import numpy as np
 
+from opendbc.car.structs import CarState
+
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
@@ -261,13 +263,40 @@ class TestLeverMinSpeed(OpenpilotTestCase):
     d.step(int(1.0 / DT_MDL), carstate=cs(v=v))
     assert d.step(2, carstate=cs(left=True, v=v)) == STARTING
 
-  def test_stock_minimum_still_applies_below_it(self):
-    d = Drive(lever_min_kph=0)
-    d.step(int(1.0 / DT_MDL), carstate=cs(v=25 / 3.6))
-    assert d.step(10, carstate=cs(left=True, v=25 / 3.6)) == OFF  # 20 mph floor is stock's
+  def test_19_kph_refused_even_with_lower_setting_or_torque(self):
+    for minimum in (20, 10):
+      d = Drive(lever_min_kph=minimum)
+      d.warm()
+      assert d.step(10, carstate=cs(left=True, v=19 / 3.6, pressed=True, torque=1.0)) == OFF
+
+  def test_torque_only_keeps_stock_minimum(self):
+    d = Drive(need_torque=1, lever_min_kph=20)
+    d.warm()
+    assert d.step(10, carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == OFF
+
+  def test_below_stock_minimum_torque_cannot_bypass_room(self):
+    d = Drive(lever_min_kph=20)
+    narrow = model(**NO_LEFT_LANE)
+    d.warm(m=narrow)
+    assert d.step(10, carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0), m=narrow) == PRE
+    assert d.dh.desire == log.Desire.none
 
 
 class TestBlindspot(OpenpilotTestCase):
+  def test_wait_at_25_kph(self):
+    for release_kph in (25, 19):
+      d = Drive(lever_min_kph=20)
+      d.warm()
+      occupied = cs(left=True, lbsd=True, v=25 / 3.6)
+      clear = cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)
+      assert d.step(25, carstate=occupied) == PRE
+      assert d.step(20, carstate=clear) == PRE
+      assert d.dh.desire == log.Desire.none
+      assert d.step(carstate=clear) == STARTING
+      assert d.dh.model_lane_change_state == PRE
+      d.dh.before_inference(cs(left=True, v=release_kph / 3.6), None, 3_300_000_000)
+      assert d.dh.desire == (log.Desire.laneChangeLeft if release_kph == 25 else log.Desire.none)
+
   def test_held_request_waits_one_second_after_last_hit(self):
     d = Drive()
     d.warm()
@@ -314,7 +343,7 @@ class TestBlindspot(OpenpilotTestCase):
 
   def test_first_desire_after_wait_requires_live_request(self):
     cases = ((40, cs()), (40, cs(left=True, v=39 / 3.6)), (40, cs(left=True, lbsd=True)),
-             (30, cs(left=True, v=31 / 3.6)))  # a low lever setting cannot bypass the stock speed floor
+             (30, cs(left=True, v=29 / 3.6)))
     for minimum, cancelled in cases:
       d = Drive(lever_min_kph=minimum)
       d.warm()
@@ -496,14 +525,22 @@ class TestSetting(OpenpilotTestCase):
     for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_BSM_TIMEOUT):
       params.put(key, params.get_default_value(key), block=True)
 
-  def test_defaults_are_lever_only_and_40kph(self):
+  def test_defaults_start_at_20_kph(self):
     # user decision 2026-12-19: the lever starts the change without torque, by default (a new key, LaneChangeLeverOnly)
     assert Params().get(PARAM, return_default=True) == 1
     assert Params().get(PARAM_LEVER_ONLY, return_default=True) is True
-    assert Params().get(PARAM_MIN_KPH, return_default=True) == 40
+    assert Params().get(PARAM_MIN_KPH, return_default=True) == 20
     self.manager_defaults()
     d = LeverDesireHelper()
-    assert d.need_torque == 0 and d.lever_min_kph == 40
+    assert d.need_torque == 0 and d.lever_min_kph == 20
+    m = model()
+    for _ in range(20):
+      d.update(cs(), True, 0.0, m)
+    carstate = CarState(vEgo=20 / 3.6, leftBlinker=True)
+    d.update(carstate, True, 0.0, m)
+    assert d.lane_change_state == PRE
+    d.update(carstate, True, 0.0, m)
+    assert d.desire == log.Desire.laneChangeLeft
 
   def test_wait_timeout_param(self):
     self.manager_defaults()
@@ -664,7 +701,7 @@ class TestSetting(OpenpilotTestCase):
     params.put(PARAM_MIN_KPH, 60, block=True)
     for _ in range(PARAM_READ_FRAMES - 1):
       d.update(cs(), True, 0.0, m)
-    assert d.need_torque == 1 and d.lever_min_kph == 40  # not yet: the next read is at frame PARAM_READ_FRAMES
+    assert d.need_torque == 1 and d.lever_min_kph == 20  # not yet: the next read is at frame PARAM_READ_FRAMES
     d.update(cs(), True, 0.0, m)
     assert d.need_torque == 0 and d.lever_min_kph == 60
     params.put(PARAM, 1, block=True)

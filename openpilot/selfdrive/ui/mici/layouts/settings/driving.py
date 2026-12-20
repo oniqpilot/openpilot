@@ -46,8 +46,8 @@ class DrivingLayoutMici(NavScroller):
                                                         "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
     lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "LaneChangeLeverOnly",
                                                description=tr("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
-                                                              "with no steering nudge.\nAbove 40 km/h. Steer the other way, release a held "  # noqa: ISC002
-                                                              "lever or tap the other side to cancel."))
+                                                              "with no steering nudge.\nMinimum speed is 20 km/h by default. Steer the other way, "  # noqa: ISC002
+                                                              "release a held lever or tap the other side to cancel."))
     lane_change_lamp_toggle = BigParamControl(tr("keep turn signal on"), "OniqLaneChangeLamp", toggle_callback=restart_needed_callback,
                                               description=tr("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
                                                              "Your own lever always wins. Applies from the next drive."))

@@ -58,7 +58,7 @@ def _route(schema=None, version="1.0", frames=60, lamp_from=30, period=1, logged
   return b"".join(e.to_bytes() for e in out)
 
 
-def _timeline(points) -> bytes:
+def _timeline(points, *, kph=72) -> bytes:
   """A stock log from (t_s, lamp, bsd, model[, latActive]) points: carState + carControl at t (left lamp, left blind
   spot, latActive default True), and a modelV2 of a free left lane when `model`."""
   schema = logs.stock_schema()
@@ -68,7 +68,7 @@ def _timeline(points) -> bytes:
   for t, lamp, bsd, with_model, *lat in sorted(points, key=lambda p: p[0]):
     mono = int(round(t * 1e9)) + 2
     e, cs = _event(schema, mono, "carState")
-    cs.vEgo = 20.0
+    cs.vEgo = kph / 3.6
     cs.leftBlinker = lamp
     cs.leftBlindspot = bsd
     out.append(e)
@@ -203,18 +203,18 @@ class TestReplayInputs(OpenpilotTestCase):
 
 
 class TestBlindspotWaitAudit(OpenpilotTestCase):
-  def audit(self, points):
+  def audit(self, points, *, kph=72):
     with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as trace:
       path = Path(tmp) / "rlog"
-      path.write_bytes(_timeline(points))
+      path.write_bytes(_timeline(points, kph=kph))
       audit(path, hold=True, ignore_lever=True)
       return trace.getvalue().splitlines()[1:]
 
   def test_clear_then_mid_change_bsm(self):
     points = [(t, t >= 1.0, 1.0 <= t < 2.0 or t >= 3.2, True) for t in grid(0.0, 4.0, DT_MDL)]
-    trace = self.audit(points)
+    trace = self.audit(points, kph=25)
     assert len(trace) == 2, trace
-    assert trace[0].startswith("3.000 start left"), trace
+    assert trace[0] == "3.000 start left 25.0 km/h", trace
     assert trace[1].startswith("3.200 veto left") and "bsd=1/0" in trace[1], trace
 
   def test_clear_after_timeout_is_inert(self):

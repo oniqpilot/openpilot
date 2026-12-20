@@ -28,9 +28,8 @@ Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start
     build stored in LaneChangeNeedTorque cannot keep the old torque rule on.
   `LaneChangeNeedTorque` (12.16 name and values): with LaneChangeLeverOnly off, 1 stock (torque needed), 0 lever only;
     < 0 no lane change at all (12.16: the driver blinker does nothing), whatever LaneChangeLeverOnly says.
-  `LaneChangeLeverMinKph` (default 40): the lever-only start needs at least this speed; below it the stock torque start
-    still works. A stand-in for 12.16's turn classifier: in replay of the fork drives, 2 lever-only starts at 33-35 km/h
-    were signals for turns.
+  `LaneChangeLeverMinKph` (default and floor 20 km/h): this speed gates lever starts and blind-spot waits.
+    Torque confirmation keeps the stock 20 mph floor.
 """
 from pathlib import Path
 
@@ -49,7 +48,7 @@ PARAM_LEVER_ONLY = "LaneChangeLeverOnly"
 PARAM_MIN_KPH = "LaneChangeLeverMinKph"
 PARAM_BSM_TIMEOUT = "LaneChangeBsmWaitSec"
 DEFAULT_NEED_TORQUE = 1
-DEFAULT_MIN_KPH = 40
+DEFAULT_MIN_KPH = 20
 DEFAULT_BSM_WAIT_SEC = 10
 MAX_BSM_WAIT_SEC = 30
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
@@ -239,10 +238,15 @@ class LeverDesireHelper(DesireHelper):
     blind = cs.leftBlindspot if left else cs.rightBlindspot
     return opposite_lamp or (self.lane_change_state == LaneChangeState.laneChangeStarting and blind)
 
+  @property
+  def _lever_min_speed(self) -> float:
+    speed = max(DEFAULT_MIN_KPH, self.lever_min_kph) / 3.6
+    # CarState.vEgo is Float32, which rounds exactly 20 km/h down.
+    return min(speed, float(np.float32(speed)))
+
   def _bsm_request_valid(self, cs, lateral_active: bool, carstate_valid: bool) -> bool:
     target_lamp = cs.leftBlinker if self.lane_change_direction == LaneChangeDirection.left else cs.rightBlinker
-    min_speed = max(LANE_CHANGE_SPEED_MIN, self.lever_min_kph / 3.6)
-    return carstate_valid and lateral_active and target_lamp and cs.vEgo >= min_speed
+    return carstate_valid and lateral_active and target_lamp and cs.vEgo >= self._lever_min_speed
 
   def _bsm_wait_expired(self, since_ns: int, now_ns: int) -> bool:
     return not 0 <= now_ns - since_ns < self.bsm_wait_sec * 1_000_000_000
@@ -317,10 +321,14 @@ class LeverDesireHelper(DesireHelper):
       self.prev_one_blinker = carstate.leftBlinker or carstate.rightBlinker
       return
 
-    wait_candidate = self.need_torque == 0 and prev_state == LaneChangeState.preLaneChange and self.lever_armed
-    # A waiting request must use the same clear and geometry gates even with driver torque.
-    super().update(carstate, lateral_active, lane_change_prob,
-                   allow_torque_start=allow_torque_start and not (wait_candidate and waiting))
+    lever_request = self.need_torque == 0 and (
+      (prev_state == LaneChangeState.off and prev_lateral_active)
+      or (prev_state == LaneChangeState.preLaneChange and self.lever_armed)
+    )
+    pre_min_speed = min(LANE_CHANGE_SPEED_MIN, self._lever_min_speed) if lever_request else LANE_CHANGE_SPEED_MIN
+    # Waiting requests and low-speed lever requests still need clear target-side room.
+    super()._update(carstate, lateral_active, lane_change_prob, pre_min_speed,
+                   allow_torque_start=allow_torque_start and not waiting and carstate.vEgo >= LANE_CHANGE_SPEED_MIN)
     if opposed:
       self._cancel()
       return

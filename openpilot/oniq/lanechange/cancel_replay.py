@@ -4,12 +4,12 @@ import argparse
 
 from openpilot.cereal import log
 from openpilot.oniq.lanechange.cancel import LeverVeto
-from openpilot.oniq.lanechange.lever import LeverDesireHelper
+from openpilot.oniq.lanechange.lever import DEFAULT_MIN_KPH, LeverDesireHelper
 from openpilot.oniq.lanechange.replay import OFF, STARTING, events, segment_files, side
 
 
 def audit(path, hold=False, ignore_lever=False):
-  dh = LeverDesireHelper(need_torque=0, lever_min_kph=40)
+  dh = LeverDesireHelper(need_torque=0, lever_min_kph=DEFAULT_MIN_KPH)
   veto = LeverVeto()
   cs = lat = start = None
   print(path.parent.name)

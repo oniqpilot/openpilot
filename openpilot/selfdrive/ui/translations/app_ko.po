@@ -1735,10 +1735,10 @@ msgstr "깜박이만으로 차선 변경"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Turn on the signal and openpilot changes lanes once that side is clear, with no steering nudge.\n"
-"Above 40 km/h. Steer the other way, release a held lever or tap the other side to cancel."
+"Minimum speed is 20 km/h by default. Steer the other way, release a held lever or tap the other side to cancel."
 msgstr ""
 "깜박이를 켜면 그쪽이 비었을 때 핸들을 밀지 않아도 openpilot이 차선을 바꿉니다.\n"
-"시속 40km 이상. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
+"최저 속도 기본값은 20 km/h입니다. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "keep turn signal on"
