@@ -2,10 +2,12 @@
 the log to the same side, and the helper's timers follow log time when the model is sampled sparsely (qlog)."""
 import io
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.oniq.lanechange.cancel_replay import audit
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.oniq.compat import logs
 from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC
@@ -56,7 +58,7 @@ def _route(schema=None, version="1.0", frames=60, lamp_from=30, period=1, logged
   return b"".join(e.to_bytes() for e in out)
 
 
-def _timeline(points) -> bytes:
+def _timeline(points, *, kph=72) -> bytes:
   """A stock log from (t_s, lamp, bsd, model[, latActive]) points: carState + carControl at t (left lamp, left blind
   spot, latActive default True), and a modelV2 of a free left lane when `model`."""
   schema = logs.stock_schema()
@@ -66,7 +68,7 @@ def _timeline(points) -> bytes:
   for t, lamp, bsd, with_model, *lat in sorted(points, key=lambda p: p[0]):
     mono = int(round(t * 1e9)) + 2
     e, cs = _event(schema, mono, "carState")
-    cs.vEgo = 20.0
+    cs.vEgo = kph / 3.6
     cs.leftBlinker = lamp
     cs.leftBlindspot = bsd
     out.append(e)
@@ -132,14 +134,13 @@ class TestReplay(OpenpilotTestCase):
     assert len(ours) == 1 and len(logged) == 1 and ours[0][-1] == logged[0][-1] == "left"
     assert abs(ours[0][0] - logged[0][0]) <= 0.5
 
-  def test_qlog_timers_follow_log_time(self):
-    """Review r1: at 5 Hz the blind-spot hold still lasts BSD_HOLD_SEC of route time, not 4x that."""
+  def test_qlog_wait_debounce_follows_log_time(self):
+    """The first clear sample is at 1.2 s. At 5 Hz the replay fills the intervening model ticks."""
     period = 4
     bsd = 20  # one blind-spot sample together with the lamp
     ours, _, _ = run(_route(frames=400, lamp_from=bsd, period=period, bsd_frames=(bsd,)), name="qlog")
     assert ours, "no start"
-    t_bsd = bsd * DT_MDL
-    assert t_bsd + BSD_HOLD_SEC <= ours[0][0] <= t_bsd + BSD_HOLD_SEC + 2 * period * DT_MDL, ours[0][0]
+    assert abs(ours[0][0] - 2.2) <= DT_MDL, ours[0][0]
 
   def test_qlog_and_rlog_start_alike(self):
     t_r = run(_route(frames=120, lamp_from=20))[0][0][0]
@@ -157,7 +158,7 @@ class TestReplayInputs(OpenpilotTestCase):
     # 5 Hz model; lamp at the 1.00 s sample, a left blind-spot hit logged at 1.02 s, next sample at 1.20 s
     pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 5.0, 0.2)] + [(1.02, True, True, False)]
     starts = self.starts(pts)
-    assert starts and starts[0] >= 1.02 + BSD_HOLD_SEC, starts
+    assert starts and starts[0] >= 2.2, starts
 
   def test_gap_keeps_the_blind_spot_hold(self):
     # a blind-spot hit at 0.00 s, nothing logged until 1.10 s, then a clear lane, lamp from 1.30 s, model at 5 Hz
@@ -199,3 +200,27 @@ class TestReplayInputs(OpenpilotTestCase):
     assert self.starts(pts) == []
     pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 2.0, 0.2)]  # the same with latActive kept: it starts
     assert self.starts(pts)[0] < 1.2
+
+
+class TestBlindspotWaitAudit(OpenpilotTestCase):
+  def audit(self, points, *, kph=72):
+    with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as trace:
+      path = Path(tmp) / "rlog"
+      path.write_bytes(_timeline(points, kph=kph))
+      audit(path, hold=True, ignore_lever=True)
+      return trace.getvalue().splitlines()[1:]
+
+  def test_clear_then_mid_change_bsm(self):
+    points = [(t, t >= 1.0, 1.0 <= t < 2.0 or t >= 3.2, True) for t in grid(0.0, 4.0, DT_MDL)]
+    trace = self.audit(points, kph=25)
+    assert len(trace) == 2, trace
+    assert trace[0] == "3.000 start left 25.0 km/h", trace
+    assert trace[1].startswith("3.200 veto left") and "bsd=1/0" in trace[1], trace
+
+  def test_clear_after_timeout_is_inert(self):
+    points = [(t, t >= 1.0, 1.0 <= t < 11.5, True) for t in grid(0.0, 14.0, DT_MDL)]
+    assert self.audit(points) == []
+
+  def test_clear_after_lamp_release_is_inert(self):
+    points = [(t, 1.0 <= t < 2.0, 1.0 <= t < 2.5, True) for t in grid(0.0, 4.0, DT_MDL)]
+    assert self.audit(points) == []

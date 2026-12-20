@@ -17,7 +17,7 @@ from pathlib import Path
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.oniq.compat.logs import decompress, detect, read_log, schema
-from openpilot.oniq.lanechange.lever import LeverDesireHelper
+from openpilot.oniq.lanechange.lever import DEFAULT_MIN_KPH, LeverDesireHelper
 
 STARTING = log.LaneChangeState.laneChangeStarting
 PRE = log.LaneChangeState.preLaneChange
@@ -92,7 +92,7 @@ class Inputs:
     return cs[1], lat[1]
 
 
-def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
+def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = DEFAULT_MIN_KPH):
   """The helper runs on a DT_MDL clock in log time whatever the log's sampling, so its timers (BSD hold, room sustain,
   timeout) follow route time. Each logged modelV2 is a step at its own time. The steps between two samples (every
   DT_MDL; one within DT_MDL / 2 of the next sample is that sample's) run when the next sample arrives, so the log is
@@ -120,6 +120,7 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
     return (seg, cs.vEgo * 3.6, cs.steeringPressed, cs.leftBlindspot, cs.rightBlindspot, cs.steeringAngleDeg)
 
   def step(t, model_fresh=True):
+    assert model is not None
     _, seg, m, prob = model
     fresh = inputs.carstate(t)
     if fresh is None or not model_fresh:
@@ -130,7 +131,7 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = 40):
       return
     cs, lat = fresh
     before = dh.lane_change_state
-    dh.update(cs, lat, prob, m)
+    dh.update(cs, lat, prob, m, now_ns=round(t * 1e9))
     pre['ours'] += before == OFF and dh.lane_change_state == PRE
     if before == PRE and dh.lane_change_state == STARTING:
       ours.append((t, *row(seg, cs), side(dh.lane_change_direction)))
@@ -191,7 +192,7 @@ def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("paths", nargs="+")
   ap.add_argument("--need-torque", type=int, default=0, help="0 lever only (what this tool is for), 1 stock")
-  ap.add_argument("--lever-min-kph", type=float, default=40)
+  ap.add_argument("--lever-min-kph", type=float, default=DEFAULT_MIN_KPH)
   args = ap.parse_args()
   report(*replay(segment_files(args.paths), args.need_torque, args.lever_min_kph))
 

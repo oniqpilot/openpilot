@@ -139,23 +139,22 @@ class AlertRenderer(Widget):
 
     self._last_icon_side = icon_side
 
-    # create text rect based on icon presence
-    text_x = self._rect.x + ALERT_MARGIN
-    text_width = self._rect.width - 2 * ALERT_MARGIN
-    if icon_side == 'left':
-      text_x = self._rect.x + self._txt_turn_signal_right.width
-      text_width = self._rect.width - ALERT_MARGIN - self._txt_turn_signal_right.width
-    elif icon_side == 'right':
-      text_x = self._rect.x + ALERT_MARGIN
-      text_width = self._rect.width - ALERT_MARGIN - self._txt_turn_signal_right.width
+    # Reserve the actual icon width: the blind-spot icon is wider than the turn-signal arrow.
+    icon_layout = IconLayout(txt_icon, icon_side, icon_margin_x, icon_margin_y) if txt_icon is not None and icon_side is not None else None
+    left_inset = right_inset = ALERT_MARGIN
+    if icon_layout is not None:
+      icon_inset = icon_layout.margin_x + icon_layout.texture.width
+      if icon_layout.side == IconSide.left:
+        left_inset = icon_inset
+      else:
+        right_inset = icon_inset
 
     text_rect = rl.Rectangle(
-      text_x,
+      self._rect.x + left_inset,
       self._alert_y_filter.x,
-      text_width,
+      self._rect.width - left_inset - right_inset,
       self._rect.height,
     )
-    icon_layout = IconLayout(txt_icon, icon_side, icon_margin_x, icon_margin_y) if txt_icon is not None and icon_side is not None else None
     return AlertLayout(text_rect, icon_layout)
 
   def _render(self, rect: rl.Rectangle) -> bool:
