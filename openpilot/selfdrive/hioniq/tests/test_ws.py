@@ -2,6 +2,8 @@
 import asyncio
 import base64
 import json
+import hashlib
+import hmac
 import os
 import socket
 import struct
@@ -101,6 +103,35 @@ class TestHandshake(unittest.TestCase):
   def test_accept_key_is_rfc6455(self):
     self.assertEqual(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")  # RFC 6455 1.3
 
+  def test_discovery_proves_identity_without_a_token_or_stream(self):
+    async def go():
+      nonce = "ab" * 32
+      expected = hmac.new(TOKEN.encode(), ("hioniq-discovery-v1:" + nonce + ":127.0.0.1").encode(), hashlib.sha256).hexdigest()
+      async with Server(DiagnosticBroadcaster(TOKEN)) as s:
+        status, headers, reader, writer = await s.connect(raw_head=(
+          f"GET /?hioniq_discovery={nonce} HTTP/1.1\r\nHost: 192.168.1.99\r\n\r\n").encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["content-length"], "64")
+        self.assertEqual((await reader.read()).decode(), expected)
+        self.assertEqual(s.out.count, 0)
+        self.assertEqual(s.out.v2.count, 0)
+        writer.close()
+    run(go())
+
+  def test_discovery_rejects_bad_nonces_paths_and_missing_token(self):
+    async def go():
+      for token in (TOKEN, None, ""):
+        async with Server(ws.Broadcaster(token)) as s:
+          for path, nonce in (("/", ""), ("/", "a" * 63), ("/", "A" * 64), ("/", "z" * 64),
+                              ("/other", "a" * 64), ("/", "a" * 64)):
+            if token and path == "/" and nonce == "a" * 64:
+              continue
+            status, _, _, writer = await s.connect(raw_head=(
+              f"GET {path}?hioniq_discovery={nonce} HTTP/1.1\r\nHost: x\r\n\r\n").encode())
+            self.assertEqual(status, 400)
+            writer.close()
+    run(go())
+
   def test_a_wrong_or_missing_token_gets_401_before_any_upgrade(self):
     async def go():
       async with Server(ws.Broadcaster(TOKEN)) as s:
@@ -152,6 +183,9 @@ class TestHandshake(unittest.TestCase):
         open_ = [await s.connect() for _ in range(2)]
         status, *_ = await s.connect()
         self.assertEqual(status, 503)
+        status, *_, discovery_writer = await s.connect("?hioniq_discovery=" + "a" * 64)
+        self.assertEqual(status, 503)
+        discovery_writer.close()
         for *_, w in open_:
           w.close()
     run(go())

@@ -31,6 +31,7 @@ import hmac
 import logging
 import math
 import random
+import re
 import struct
 import time
 from collections.abc import Awaitable, Callable
@@ -108,6 +109,7 @@ class Request:
   query: dict[str, str]
   headers: dict[str, list[str]]  # lower-case name -> every value
   remote: str
+  local: str = ""
 
   def header(self, name: str) -> str | None:
     values = self.headers.get(name.lower(), [])
@@ -353,6 +355,8 @@ class WsServer:
     if self.clients >= self.max_clients:
       writer.write(http_response(503, "Service Unavailable", "too many clients\n"))
       return
+    local = writer.get_extra_info("sockname")
+    request.local = str(local[0]) if isinstance(local, tuple) and local else ""
     answer = self.handler(request)
     if isinstance(answer, Reject):
       writer.write(http_response(answer.status, answer.reason, answer.text))
@@ -460,6 +464,12 @@ class Broadcaster:
 
   def handle(self, request: Request) -> Upgrade | Reject:
     """server.py's Broadcaster.handle: a token, then the upgrade."""
+    if "hioniq_discovery" in request.query:
+      nonce = request.query["hioniq_discovery"]
+      if request.path != "/" or not re.fullmatch(r"[0-9a-f]{64}", nonce) or not self.token or not request.local:
+        return Reject(400, "Bad Request", "invalid discovery request\n")
+      proof = hmac.new(self.token.encode("utf-8"), ("hioniq-discovery-v1:" + nonce + ":" + request.local).encode("ascii"), hashlib.sha256).hexdigest()
+      return Reject(200, "OK", proof)
     if self.token is not None and not token_ok(self.token, request.query.get("token")):
       log.warning("rejected client %s: %s token", request.remote, "wrong" if request.query.get("token") else "no")
       return Reject(401, "Unauthorized", "token required\n")
