@@ -5,9 +5,8 @@ Display-only; it reads openpilot and never publishes (the bookmark request goes 
 vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
-own CPU. Its only writes are the Hioniq* params and the frame log (frame_log.py: what the app was sent, beside the
-segment's logs; HioniqFrameLog). The one thing it takes from a client is the car screen's bookmark button: an
-authenticated client's exact request becomes HioniqBookmarkRequest, rate-limited, and the UI sends the userBookmark
+own CPU. It writes Hioniq* params and frame logs, and saves the two validated road speed settings from authenticated
+clients. An authenticated client's exact bookmark request becomes HioniqBookmarkRequest, rate-limited, and the UI sends the userBookmark
 (bookmark.py says why the bridge does not publish it). While wlan0 has no address it still reads the bus for the frame log, with no listening
 socket.
 
@@ -42,6 +41,7 @@ from typing import Any, Protocol
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph
 from openpilot.selfdrive.hioniq.bookmark import BookmarkRequests
 
 PORT = 8765
@@ -344,6 +344,7 @@ class Bridge:
     self._recorder_cpu = 0.0
     self._was_offroad = True
     self._video_setting_lock = asyncio.Lock()
+    self._speed_limit_setting_lock = asyncio.Lock()
     self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
     self.params_dir = Path(params.get_param_path())
     self.make_session = session or live_session(self.params_dir, SharedBus(on_open=lambda: count_start(params)), lambda: self.recorder,
@@ -365,12 +366,37 @@ class Bridge:
       request = json.loads(text)
     except (ValueError, RecursionError):
       return None
-    if not isinstance(request, dict) or request.get("type") != "setRoadVideo":
+    kind = request.get("type") if isinstance(request, dict) else None
+    if kind in ("getSpeedLimit", "setSpeedLimit"):
+      async with self._speed_limit_setting_lock:
+        return await asyncio.to_thread(self._speed_limit_reply, kind, request)
+    if kind != "setRoadVideo":
       return None if self.is_offroad() else self.bookmarks(text)
 
     value = request.get("value") if request.keys() == {"type", "value"} else None
     async with self._video_setting_lock:
       return await asyncio.to_thread(self._set_road_video, value)
+
+  def _speed_limit_reply(self, kind: str, request: dict) -> str:
+    ok = kind == "getSpeedLimit" and request.keys() == {"type"}
+    follow = request.get("follow")
+    offset = request.get("offsetKph")
+    if (kind == "setSpeedLimit" and request.keys() == {"type", "follow", "offsetKph"}
+        and type(follow) is bool and type(offset) is int and MIN_OFFSET_KPH <= offset <= MAX_OFFSET_KPH
+        and self.params.get_bool("HioniqFrame")):
+      try:
+        if offset != read_offset_kph(self.params):
+          self.params.put("SpeedLimitOffsetKph", offset, block=True)
+        if follow != self.params.get(FOLLOW_PARAM, return_default=True):
+          self.params.put_bool("FollowRoadSpeedLimit", follow, block=True)
+        ok = True
+      except (OSError, RuntimeError):
+        cloudlog.exception("hioniq bridge: speed limit settings could not be written")
+    stored_follow = self.params.get(FOLLOW_PARAM, return_default=True)
+    stored_offset = read_offset_kph(self.params)
+    if kind == "setSpeedLimit":
+      ok = ok and follow == stored_follow and offset == stored_offset
+    return json.dumps({"type": "speedLimitAck", "ok": ok, "follow": stored_follow, "offsetKph": stored_offset})
 
   def _set_road_video(self, value: Any) -> str:
     ok = False

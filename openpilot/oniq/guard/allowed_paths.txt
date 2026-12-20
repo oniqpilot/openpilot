@@ -119,3 +119,4 @@ openpilot/selfdrive/modeld/modeld.py   # driver veto: check lever and target bli
 openpilot/common/params_keys.h   # early lead decel: EarlyLeadDecel (BOOL, default 1 = on, user request 2026-12-19), read by the longitudinal planner
 openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, default 0 = off), read by the longitudinal planner
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py   # CloserLeadStop radar stop buffer
+openpilot/system/ui/lib/application.py   # include the mathematical minus in the base and fallback glyph sets

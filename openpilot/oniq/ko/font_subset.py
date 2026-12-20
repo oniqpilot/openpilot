@@ -28,6 +28,7 @@ RANGES = (
   (0x2010, 0x2027),  # dashes, quotes, bullet, ellipsis
   (0x2030, 0x203B),  # per mille, primes, reference mark
   (0x2190, 0x2199),  # arrows
+  (0x2212, 0x2212),  # mathematical minus for signed speed offsets
   (0x3000, 0x303F),  # CJK symbols: 「」『』〈〉 and ideographic punctuation
   (0x3131, 0x318E),  # Hangul compatibility jamo
   (0xAC00, 0xD7A3),  # every Hangul syllable

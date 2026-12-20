@@ -1,10 +1,10 @@
-"""The bridge only reads openpilot: no publishing, no CAN, and Params writes only to its own Hioniq* keys.
+"""The bridge cannot publish or send CAN. Params writes are restricted to explicit settings and Hioniq* keys.
 
 The guard walks the code that ships (bridged.py, ws.py, stock.py, the vendored hioniq_bridge/, ...; not these tests) and flags:
 - PubMaster, PubSocket, pub_sock: anything that can publish on msgq;
 - sendcan, as a name or inside a string;
 - a Params write (put*, remove, clear_all) whose key is not a string literal starting with "Hioniq",
-  or one of the few literal keys a non-bridge file in this package owns (OTHER_KEYS);
+  or one of the explicit exceptions for that source file (OTHER_KEYS);
 - a Params object the guard cannot follow: Params() bound to a name without "params" in it, or passed along.
 A Params write is a write method called on Params(...) or on a name or attribute containing "params".
 """
@@ -16,8 +16,8 @@ HERE = Path(__file__).resolve().parents[1]
 PUBLISHERS = {"PubMaster", "PubSocket", "pub_sock"}
 WRITES = {"put", "put_bool", "put_int", "put_float", "put_nonblocking", "put_bool_nonblocking", "remove", "clear_all"}
 OWN_PREFIX = "Hioniq"
-# Files here that are not the bridge, and the only other keys each may write (12.16 had the updater's; not ported).
-OTHER_KEYS: dict[str, frozenset[str]] = {}
+# The authenticated speed limit command can persist only these two non-Hioniq params.
+OTHER_KEYS = {"bridged.py": frozenset({"FollowRoadSpeedLimit", "SpeedLimitOffsetKph"})}
 
 
 def _is_params_call(node: ast.AST) -> bool:

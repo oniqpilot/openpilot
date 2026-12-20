@@ -29,3 +29,12 @@ bytes cannot be recalled. The stream waits for a fresh keyframe, and the next va
 The hioniq_bridge logger reports at most one road reset warning per reader per 60 seconds with a fixed
 reason category and suppressed count. It does not include image data, metadata, credentials, exception
 text or tracebacks. Each client has a 128 KiB/s budget and a queue of at most 12 packets or 256 KiB.
+
+## Road speed limit settings
+
+An authenticated WebSocket advertising `speedLimitSetting.v1` supports
+`{"type":"getSpeedLimit"}` and `{"type":"setSpeedLimit","follow":true,"offsetKph":-5}`.
+The offset must be an integer from -30 to +30. The bridge replies with the stored values,
+for example `{"type":"speedLimitAck","ok":true,"follow":true,"offsetKph":-5}`.
+Rejected writes return `ok:false` and the stored values. Settings can be saved offroad
+or onroad and the planner reads them at the start of the next drive.

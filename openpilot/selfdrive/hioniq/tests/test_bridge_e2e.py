@@ -244,14 +244,16 @@ class TestBridge(unittest.TestCase):
     bridge.make_session = bridged.live_session(bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
                                                on_message=bridge.on_message, offroad=bridge.is_offroad)
 
-    def request(message):
+    def request(message, ack_type="roadVideoAck"):
       ws = connect(f"{url}?token={token}")
       try:
-        self.assertIn("roadVideoSetting.v1", ws.getheaders()["hioniq-capabilities"])
+        capabilities = ws.getheaders()["hioniq-capabilities"]
+        self.assertIn("roadVideoSetting.v1", capabilities)
+        self.assertIn("speedLimitSetting.v1", capabilities)
         ws.send(json.dumps(message))
         while True:
           reply = json.loads(ws.recv())
-          if reply.get("type") == "roadVideoAck":
+          if reply.get("type") == ack_type:
             return reply
       finally:
         ws.close()
@@ -259,12 +261,22 @@ class TestBridge(unittest.TestCase):
     async def set_video(value, **extra):
       return await asyncio.to_thread(request, {"type": "setRoadVideo", "value": value, **extra})
 
+    async def speed_limit(kind, **fields):
+      return await asyncio.to_thread(request, {"type": kind, **fields}, "speedLimitAck")
+
     async def scenario():
       await bridge.step()
       try:
         first = bridge.session
         self.assertIsNone(first.source)
         self.assertEqual(await asyncio.to_thread(status_of, f"{url}?token=invalid"), 401)
+        self.assertEqual(await speed_limit("getSpeedLimit"),
+                         {"type": "speedLimitAck", "ok": True, "follow": True, "offsetKph": 0})
+        self.assertEqual(await speed_limit("setSpeedLimit", follow=False, offsetKph=-30),
+                         {"type": "speedLimitAck", "ok": True, "follow": False, "offsetKph": -30})
+        for follow, offset in ((True, -31), (True, 31), (1, 0), (True, 0.0), (True, True)):
+          self.assertEqual(await speed_limit("setSpeedLimit", follow=follow, offsetKph=offset),
+                           {"type": "speedLimitAck", "ok": False, "follow": False, "offsetKph": -30})
         self.assertEqual((await set_video(True))["ok"], False)
         self.assertEqual((await set_video(1, key="HioniqFrame"))["ok"], False)
         self.assertEqual(await set_video(1), {"type": "roadVideoAck", "ok": True, "value": 1})
@@ -275,6 +287,10 @@ class TestBridge(unittest.TestCase):
         params.put_bool("IsOffroad", False, block=True)
         await bridge.step()
         active = bridge.session
+        self.assertEqual(await speed_limit("setSpeedLimit", follow=True, offsetKph=30),
+                         {"type": "speedLimitAck", "ok": True, "follow": True, "offsetKph": 30})
+        self.assertEqual(await speed_limit("getSpeedLimit"),
+                         {"type": "speedLimitAck", "ok": True, "follow": True, "offsetKph": 30})
         self.assertEqual(await set_video(0), {"type": "roadVideoAck", "ok": True, "value": 0})
         await bridge.step()
         self.assertIsNot(bridge.session, active)

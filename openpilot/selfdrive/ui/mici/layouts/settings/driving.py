@@ -1,6 +1,6 @@
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
-from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
+from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
@@ -40,7 +40,8 @@ class DrivingLayoutMici(NavScroller):
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     self._road_limit_toggle = BigParamControl(tr("follow road speed limit"), FOLLOW_PARAM,
                                              toggle_callback=self._set_road_limit_enabled,
-                                             description=tr("Cap cruise at the posted limit plus the selected allowance, up to your set speed.\n"  # noqa: ISC002
+                                             description=tr("Use - or + to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
+                                                            "Cruise stays at or below your set speed.\n"  # noqa: ISC002
                                                             "Applies from the next drive. Camera slowdown has its own setting."))
     self._offset_down = BigButton("−")
     self._offset_up = BigButton(tr("road speed allowance") + " +")
@@ -147,9 +148,12 @@ class DrivingLayoutMici(NavScroller):
   def _change_road_offset(self, step: int):
     params = ui_state.params
     if params.get(FOLLOW_PARAM, return_default=True):
-      offset = max(0, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
+      offset = max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
       params.put(OFFSET_PARAM, offset, block=True)
-      self._offset_up.set_value(f"+{offset} km/h")
+      self._show_road_offset(offset)
+
+  def _show_road_offset(self, offset: int):
+    self._offset_up.set_value(f"{offset:+d} km/h".replace("-", "−") if offset else "0")
 
   def _update_toggles(self):
     ui_state.update_params()
@@ -158,7 +162,7 @@ class DrivingLayoutMici(NavScroller):
     follow = ui_state.params.get(FOLLOW_PARAM, return_default=True)
     self._road_limit_toggle.set_checked(follow)
     self._set_road_limit_enabled(follow)
-    self._offset_up.set_value(f"+{read_offset_kph(ui_state.params)} km/h")
+    self._show_road_offset(read_offset_kph(ui_state.params))
 
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)

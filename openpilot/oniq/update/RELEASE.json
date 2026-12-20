@@ -1,15 +1,15 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.8",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "직접 운전 기록이 있으면 주차 중 주행 설정에서 내 운전 기준을 볼 수 있습니다.",
-    "운전 기준은 표시용이며 주행 설정은 바뀌지 않습니다.",
-    "주차 중 업데이트 직전에 기어와 정지 상태를 다시 확인합니다."
+    "제한속도 허용 범위를 -30~+30 km/h에서 1 km/h 단위로 조절할 수 있습니다.",
+    "하이오닉 앱에서 제한속도 따르기와 허용 범위를 설정할 수 있습니다. 다음 주행부터 적용됩니다.",
+    "과속카메라와 구간단속 감속은 단속 속도를 따릅니다."
   ],
   "notes_en": [
-    "View a private summary of reviewed driving in Driving settings while parked.",
-    "The summary is for comparison only. It does not change driving settings.",
-    "Parked updates verify gear and standstill again before restarting."
+    "Adjust the road speed allowance from -30 to +30 km/h in 1 km/h steps.",
+    "Set road-limit following and allowance in Hioniq. Changes apply from the next drive.",
+    "Speed camera and section slowdown use the enforcement speed."
   ]
 }

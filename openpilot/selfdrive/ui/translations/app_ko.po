@@ -2869,5 +2869,5 @@ msgid "road speed allowance"
 msgstr "제한속도 허용 범위"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Cap cruise at the posted limit plus the selected allowance, up to your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
-msgstr "도로 제한속도에 허용 범위를 더한 값과 크루즈 설정 속도 중 낮은 값을 따릅니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
+msgid "Use - or + to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
+msgstr "-와 +로 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
