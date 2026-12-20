@@ -30,7 +30,7 @@ FRAME_VERSION = 1
 TRACK_MAX_LATERAL_M = 12.0
 TRACK_MAX_RANGE_M = 150.0
 TRACK_MIN_RANGE_M = -40.0  # corner radars see cars behind ego
-TRACK_MIN_ABS_SPEED_MPS = 5.0  # slower radar returns are roadside clutter, not cars
+TRACK_MIN_ABS_SPEED_MPS = 5.0  # require motion before accepting possible roadside clutter
 SAME_TRACK_DX_M = 2.5
 SAME_TRACK_DY_M = 0.65
 SAME_TRACK_DV_MPS = 1.5
@@ -90,6 +90,7 @@ class Car:
     frontSlot: int | None = None
     frontLife: int | None = None
     frontSample: int | None = None  # log time of the copied CAN frame, in microseconds
+    movingHistory: bool | None = None  # slow return with continuous prior forward motion
 
     def to_wire(self) -> dict[str, object]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -267,6 +268,37 @@ SERVICES = ("carState", "modelV2", "radarState", "liveTracks", "carParams", "nav
 
 
 @dataclass
+class TrackMotion:
+    """Only carry motion evidence across consecutive, spatially continuous radar samples."""
+    sample: int | None = field(default=None, init=False)
+    dt: float = field(default=0, init=False)
+    previous: dict[tuple[str, int], tuple[float, float, float, int]] = field(default_factory=dict, init=False)
+    tracks: dict[tuple[str, int], tuple[float, float, float, int]] = field(default_factory=dict)
+
+    def begin(self, sample: int) -> None:
+        if self.sample != sample:
+            self.previous = self.tracks
+            self.dt = 0 if self.sample is None else (sample - self.sample) / 1e6
+            self.sample = sample
+            self.tracks = {}
+
+    def observe(self, source: str, track_id: int, d: float, y: float, v: float, speed: float) -> bool:
+        key = source, track_id
+        count = 0
+        old = self.previous.get(key)
+        if old and 0 < self.dt <= 0.2:
+            x0, y0, v0, n = old
+            if abs(d - x0 - v0 * self.dt) < 1 and abs(y - y0) < 0.65 and abs(v - v0) < 1.5:
+                count = n
+        if speed >= TRACK_MIN_ABS_SPEED_MPS:
+            count = min(3, count + 1)
+        elif count < 3 or speed < -1:
+            count = 0
+        self.tracks[key] = d, y, v, count
+        return count == 3
+
+
+@dataclass
 class LatestMessages:
     """Most recent message per service, as capnp readers."""
     carState: Any = None
@@ -284,6 +316,8 @@ class LatestMessages:
     _last_radar_life: dict[int, int] = field(default_factory=dict, repr=False, compare=False)
     # front_copies of the last message: one object that live's filtered views (dataclasses.replace) share
     _copies: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    motion: TrackMotion = field(default_factory=TrackMotion, repr=False, compare=False)
 
     def ready(self) -> bool:
         return self.carState is not None and self.modelV2 is not None
@@ -402,21 +436,27 @@ def _front_slot(point: Any) -> int | None:
 
 def _track_cars(
     live_tracks: Any, v_ego: float, a_ego: float, sample: int | None = None, copies: Mapping[int, SlotFrame] | None = None,
-    observed_slots: Collection[int] = (),
+    observed_slots: Collection[int] = (), motion: TrackMotion | None = None,
 ) -> list[Car]:
     """liveTracks points as cars; those in [copies] (LatestMessages.front_copies) marked as their slot's copies, with the
     life and sample they copy. On the known group-2 layout, points for [observed_slots] are copies even without a match."""
     cars: list[Car] = []
+    if motion is not None and sample is not None:
+        motion.begin(sample)
     for p in live_tracks.points:
         d, y, v = float(p.dRel), float(p.yRel), float(p.vRel)
         if not (math.isfinite(d) and math.isfinite(y) and math.isfinite(v)):
             continue
         if not (TRACK_MIN_RANGE_M <= d <= TRACK_MAX_RANGE_M and d != 0.0 and abs(y) <= TRACK_MAX_LATERAL_M):
             continue
-        if abs(v_ego + v) < TRACK_MIN_ABS_SPEED_MPS:
-            continue
         track_id = int(p.trackId)
         source = _track_source(p)
+        confirmed = motion is not None and sample is not None and track_id >= 0 and motion.observe(
+            source, track_id, d, y, v, v_ego + v,
+        )
+        slow = abs(v_ego + v) < TRACK_MIN_ABS_SPEED_MPS
+        if slow and (not confirmed or abs(y) > 5.0):
+            continue
         # Retain observations from other sources, including the lead's own live return.
         # The Android selector uses both to confirm a handover without restarting the marker.
         if any(c.source == source and _same_track(c, track_id, d, y, v) for c in cars):
@@ -428,7 +468,7 @@ def _track_cars(
         if copied is None and slot not in observed_slots:
             slot = None
         cars.append(Car(
-            track_id, source, _r(d), _r(y), _r(v), accel, sample=sample, frontSlot=slot,
+            track_id, source, _r(d), _r(y), _r(v), accel, sample=sample, frontSlot=slot, movingHistory=True if slow else None,
             frontLife=None if copied is None else copied.life,
             frontSample=None if copied is None else copied.sample.log_ns // 1000,
         ))
@@ -618,7 +658,7 @@ def build_frame(
     copies = None if layout is False else latest.front_copies()
     track_cars = [] if latest.liveTracks is None else _track_cars(
         latest.liveTracks, v_ego, _finite(latest.carState.aEgo), sample, copies,
-        observed_slots=latest.radar_history if layout is True else (),
+        observed_slots=latest.radar_history if layout is True else (), motion=latest.motion,
     )
     can_ns = now_ns if tick_ns is None else tick_ns
     return SceneFrame(
