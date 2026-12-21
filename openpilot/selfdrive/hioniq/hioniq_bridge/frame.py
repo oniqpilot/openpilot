@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
-from .can import CCNC_ADDRESS, LANE_ADDRESS, RADAR_SLOTS, CanSample, keep_latest, lane_codes
+from .can import CCNC_ADDRESS, LANE_ADDRESS, MAX_AGE_NS, RADAR_SLOTS, CanSample, keep_latest, lane_codes
 from .ccnc import ccnc_reading, tag_classes
 from .nav import Nav, build_nav
 from .radar import (
@@ -538,6 +538,7 @@ def body_doors(car_state: Any) -> CarDoors | None:
 
 def _car_status(
     car_state: Any, car_params: Any, now_ns: int | None = None, lane_sample: CanSample | None = None,
+    *, allow_ioniq_bsm_fallback: bool = False,
 ) -> CarStatus:
     gear = str(car_state.gearShifter)
     brand = str(car_params.brand) if car_params is not None else None
@@ -546,6 +547,13 @@ def _car_status(
     reads_blindspot = (
         brand is not None and brand not in BRANDS_WITHOUT_BLINDSPOT and bool(getattr(car_params, "enableBsm", False))
     )
+    # Dec 20 IONIQ 9 logs report active warnings even with enableBsm unset.
+    # An active carState flag is sufficient to display presence on that side.
+    reported_bsm = (
+        allow_ioniq_bsm_fallback and brand == "hyundai" and str(getattr(car_params, "carFingerprint", "")) == "HYUNDAI_IONIQ_9"
+    )
+    left_bsm = bool(getattr(car_state, "leftBlindspot", False))
+    right_bsm = bool(getattr(car_state, "rightBlindspot", False))
     set_speed = _finite(float(getattr(car_state, "vCruiseCluster", 0)))
     gauge = float(car_state.fuelGauge) if brand in BRANDS_WITH_FUEL_GAUGE else None
     left_line, right_line, lane_age_ms = _lane_line_codes(car_state, now_ns, lane_sample)
@@ -561,8 +569,8 @@ def _car_status(
         leftBlinker=bool(car_state.leftBlinker) if reads_blinkers else None,
         rightBlinker=bool(car_state.rightBlinker) if reads_blinkers else None,
         reverseLights=None if gear == "unknown" else gear == "reverse",
-        leftBlindspot=bool(car_state.leftBlindspot) if reads_blindspot else None,
-        rightBlindspot=bool(car_state.rightBlindspot) if reads_blindspot else None,
+        leftBlindspot=left_bsm if reads_blindspot or (reported_bsm and left_bsm) else None,
+        rightBlindspot=right_bsm if reads_blindspot or (reported_bsm and right_bsm) else None,
         # The driver's door only (the app's P scene swings the driver door on it); the other doors go in carDoors.
         doorOpen=bool(car_state.doorOpen) if reads_door_belt else None,
         seatbeltUnlatched=bool(car_state.seatbeltUnlatched) if reads_door_belt else None,
@@ -670,7 +678,12 @@ def build_frame(
         path=_model_line(model.position),
         leads=leads,
         cars=tuple(tag_classes(lead_cars + track_cars, ccnc_reading(latest.can.get(CCNC_ADDRESS)), can_ns, _same_track)),
-        car=_car_status(latest.carState, latest.carParams, now_ns, latest.can.get(LANE_ADDRESS)),
+        car=_car_status(
+            latest.carState, latest.carParams, now_ns, latest.can.get(LANE_ADDRESS),
+            allow_ioniq_bsm_fallback=(
+                car_state_valid and car_state_age_ms is not None and 0 <= car_state_age_ms <= MAX_AGE_NS // 1_000_000
+            ),
+        ),
         carDoors=body_doors(latest.carState),
         nav=build_nav(latest.carrotNavi, latest.navInstruction, _finite(latest.carState.speedLimit)),
         laneChange=_lane_change(model),

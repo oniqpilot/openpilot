@@ -3,9 +3,9 @@
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "하이오닉에서 주행 성향을 여유·보통·적극으로 변경할 수 있습니다."
+    "아이오닉 9 사각지대 감지 신호를 하이오닉 화면에 전달합니다."
   ],
   "notes_en": [
-    "Hioniq can change driving personality between relaxed, standard, and aggressive."
+    "Send IONIQ 9 blind-spot presence to the Hioniq display."
   ]
 }
