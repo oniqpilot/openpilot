@@ -64,6 +64,9 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
   # oniq: the lane-centre shadow estimator is opt-in (Params LaneCenterShadow); it only logs
   return started and params.get_bool("LaneCenterShadow")
 
+def lane_change_yield_shadow(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and CP.carFingerprint == "HYUNDAI_IONIQ_9"
+
 def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and (params.get_bool("OniqNavi") or
                       (getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9" and CP.openpilotLongitudinalControl and
@@ -156,6 +159,7 @@ procs = [
   PythonProcess("qcomgpsd", "openpilot.system.qcomgpsd.qcomgpsd", qcomgps, enabled=COMMA_HARDWARE),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
+  OptionalProcess("lanechangeyieldd", "openpilot.oniq.lanechange.yield_shadow", lane_change_yield_shadow),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
