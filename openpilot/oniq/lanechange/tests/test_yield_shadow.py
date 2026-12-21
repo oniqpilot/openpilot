@@ -71,3 +71,25 @@ def test_clear_after_occupied_is_same_request():
   update, = step(shadow, now=2, bsm=False)
   assert update["phase"] == "update" and start["request_ns"] == update["request_ns"]
   assert not update["would_yield"]
+
+
+def test_cancel_on_first_observed_lamp_frame():
+  shadow = YieldShadow()
+  row, = step(shadow, now=20, cancel=19)
+  assert row["reason"] == "lever_cancel" and not row["would_yield"]
+  assert not step(shadow, now=21, cancel=19)
+
+
+def test_prior_cancel_does_not_block_a_new_request():
+  row, = step(YieldShadow(), now=1_000_000_000, cancel=1)
+  assert row["would_yield"]
+
+
+def test_late_rear_range_updates_occupied_judgment():
+  shadow = YieldShadow()
+  row, = step(shadow)
+  assert row["would_yield"] and not row["rear_range_present"]
+  row, = step(shadow, now=2, rear=NS(left=NS(d=-4.), right=None))
+  assert row["phase"] == "update"
+  assert row["would_yield"] and row["rear_range_present"] and row["rear_zone_d_rel_m"] == -4.
+  assert not step(shadow, now=3, rear=NS(left=NS(d=-5.), right=None))
