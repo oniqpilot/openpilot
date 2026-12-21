@@ -387,12 +387,13 @@ class Bridge:
     if (kind == "setPersonality" and request.keys() == {"type", "value"}
         and type(value) is int and value in (0, 1, 2) and self.params.get_bool("HioniqFrame")):
       try:
-        if value != self.params.get("LongitudinalPersonality", return_default=True):
-          self.params.put("LongitudinalPersonality", value, block=True)
+        self.params.put("LongitudinalPersonality", value, block=True)
         ok = True
       except (OSError, RuntimeError):
         cloudlog.exception("hioniq bridge: personality could not be written")
-    stored = self.params.get("LongitudinalPersonality", return_default=True)
+    stored = self.params.get("LongitudinalPersonality")
+    if stored is None and not Path(self.params.get_param_path("LongitudinalPersonality")).exists():
+      stored = self.params.get_default_value("LongitudinalPersonality")
     if type(stored) is not int or stored not in (0, 1, 2):
       stored = None
       ok = False

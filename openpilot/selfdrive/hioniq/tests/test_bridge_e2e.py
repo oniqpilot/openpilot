@@ -281,6 +281,15 @@ class TestBridge(unittest.TestCase):
         for follow, offset in ((True, -31), (True, 31), (1, 0), (True, 0.0), (True, True)):
           self.assertEqual(await speed_limit("setSpeedLimit", follow=follow, offsetKph=offset),
                            {"type": "speedLimitAck", "ok": False, "follow": False, "offsetKph": -30})
+        params.remove("LongitudinalPersonality")
+        self.assertEqual(await personality("getPersonality"),
+                         {"type": "personalityAck", "ok": True, "stored": 1})
+        await asyncio.to_thread(Path(params.get_param_path("LongitudinalPersonality")).write_text, "broken")
+        self.assertEqual(await personality("getPersonality"),
+                         {"type": "personalityAck", "ok": False, "stored": None})
+        self.assertEqual(await personality("setPersonality", value=1),
+                         {"type": "personalityAck", "ok": True, "stored": 1})
+        self.assertEqual(await asyncio.to_thread(Path(params.get_param_path("LongitudinalPersonality")).read_text), "1")
         params.put("LongitudinalPersonality", 1, block=True)
         self.assertEqual(await personality("getPersonality"),
                          {"type": "personalityAck", "ok": True, "stored": 1})
