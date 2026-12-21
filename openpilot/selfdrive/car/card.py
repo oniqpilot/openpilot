@@ -152,6 +152,17 @@ class Car:
       config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
       if config.safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get("OniqClusterCars", return_default=True):
         config.safetyParam |= int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
+    # The opt-in is sampled with CarParams once per drive, alongside the Panda safety mode.
+    # Ignore the optional lamp and cluster display bits when checking the installed IONIQ 9 camera-SCC config.
+    if self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9:
+      for config in self.CP.safetyConfigs:
+        if config.safetyModel != structs.CarParams.SafetyModel.hyundaiCanfd:
+          continue
+        corner_radar_flag = int(HyundaiSafetyFlags.CANFD_CORNER_RADAR)
+        config.safetyParam &= ~corner_radar_flag
+        if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
+            and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
+          config.safetyParam |= corner_radar_flag
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams

@@ -137,6 +137,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqBlinkerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, STRING}},  // oniq: one-shot "left <ms>" / "right <ms>" / "cancel"
     {"OniqBlinkerTurn", {PERSISTENT, BOOL, "0"}},  // oniq: turn lamp when the model predicts a turn (drive mode 2, default off)
     {"OniqDriverReference", {PERSISTENT | DONT_LOG, BYTES}},  // parked display, local aggregate only
+    {"OniqCornerRadarActivate", {PERSISTENT, BOOL, "0"}},
     {"OniqClusterCars", {PERSISTENT, BOOL, "1"}},
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLaneCenterBias", {PERSISTENT, BOOL, "1"}},  // oniq: hold the lane centre with a bounded curvature bias (oniq/lanecenter/bias.py); Ioniq 9 only, default on

@@ -38,6 +38,12 @@ class DrivingLayoutMici(NavScroller):
                                           description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                                                          " Applies from the next drive."))
     cluster_cars_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    corner_radar_toggle = BigParamControl(tr("corner radar activation"), "OniqCornerRadarActivate",
+                                          toggle_callback=restart_needed_callback,
+                                          description=tr("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
+                                                         "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."))
+    corner_radar_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    corner_radar_toggle.set_enabled(lambda: not ui_state.started)
     smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
                                          description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
@@ -95,6 +101,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       cluster_cars_toggle,
+      corner_radar_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
       self._offset_down,
@@ -115,6 +122,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
+      ("OniqCornerRadarActivate", corner_radar_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),

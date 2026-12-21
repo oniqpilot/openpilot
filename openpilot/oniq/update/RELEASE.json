@@ -1,11 +1,13 @@
 {
-  "version": "1.0.12",
+  "version": "1.0.13",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "아이오닉 9 사각지대 감지 신호를 하이오닉 화면에 전달합니다."
+    "아이오닉 9 계기판의 차간거리 칸을 주행 성향에 맞춥니다.",
+    "주행 설정에 코너 레이더 활성화 시험 옵션을 추가합니다. 기본값은 꺼짐입니다."
   ],
   "notes_en": [
-    "Send IONIQ 9 blind-spot presence to the Hioniq display."
+    "Match IONIQ 9 cluster gap bars to driving personality.",
+    "Add an optional corner radar display request in driving settings. Off by default."
   ]
 }

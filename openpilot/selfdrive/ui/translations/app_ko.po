@@ -2880,3 +2880,11 @@ msgstr "계기판 차 모양"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show vehicles ahead and beside you as car icons on the instrument cluster. Applies from the next drive."
 msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "corner radar activation"
+msgstr "코너 레이더 활성화"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Request stock corner radar display data. Applies from the next drive. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
+msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 다음 주행부터 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
