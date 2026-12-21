@@ -5,7 +5,7 @@ Display-only; it reads openpilot and never publishes (the bookmark request goes 
 vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
-own CPU. It writes Hioniq* params and frame logs, and saves the two validated road speed settings from authenticated
+own CPU. It writes Hioniq* params and frame logs, and saves validated road speed and driving personality settings from authenticated
 clients. An authenticated client's exact bookmark request becomes HioniqBookmarkRequest, rate-limited, and the UI sends the userBookmark
 (bookmark.py says why the bridge does not publish it). While wlan0 has no address it still reads the bus for the frame log, with no listening
 socket.
@@ -345,6 +345,7 @@ class Bridge:
     self._was_offroad = True
     self._video_setting_lock = asyncio.Lock()
     self._speed_limit_setting_lock = asyncio.Lock()
+    self._personality_setting_lock = asyncio.Lock()
     self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
     self.params_dir = Path(params.get_param_path())
     self.make_session = session or live_session(self.params_dir, SharedBus(on_open=lambda: count_start(params)), lambda: self.recorder,
@@ -367,6 +368,9 @@ class Bridge:
     except (ValueError, RecursionError):
       return None
     kind = request.get("type") if isinstance(request, dict) else None
+    if kind in ("getPersonality", "setPersonality"):
+      async with self._personality_setting_lock:
+        return await asyncio.to_thread(self._personality_reply, kind, request)
     if kind in ("getSpeedLimit", "setSpeedLimit"):
       async with self._speed_limit_setting_lock:
         return await asyncio.to_thread(self._speed_limit_reply, kind, request)
@@ -376,6 +380,25 @@ class Bridge:
     value = request.get("value") if request.keys() == {"type", "value"} else None
     async with self._video_setting_lock:
       return await asyncio.to_thread(self._set_road_video, value)
+
+  def _personality_reply(self, kind: str, request: dict) -> str:
+    ok = kind == "getPersonality" and request.keys() == {"type"}
+    value = request.get("value")
+    if (kind == "setPersonality" and request.keys() == {"type", "value"}
+        and type(value) is int and value in (0, 1, 2) and self.params.get_bool("HioniqFrame")):
+      try:
+        if value != self.params.get("LongitudinalPersonality", return_default=True):
+          self.params.put("LongitudinalPersonality", value, block=True)
+        ok = True
+      except (OSError, RuntimeError):
+        cloudlog.exception("hioniq bridge: personality could not be written")
+    stored = self.params.get("LongitudinalPersonality", return_default=True)
+    if type(stored) is not int or stored not in (0, 1, 2):
+      stored = None
+      ok = False
+    if kind == "setPersonality":
+      ok = ok and value == stored
+    return json.dumps({"type": "personalityAck", "ok": ok, "stored": stored})
 
   def _speed_limit_reply(self, kind: str, request: dict) -> str:
     ok = kind == "getSpeedLimit" and request.keys() == {"type"}

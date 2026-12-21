@@ -250,6 +250,7 @@ class TestBridge(unittest.TestCase):
         capabilities = ws.getheaders()["hioniq-capabilities"]
         self.assertIn("roadVideoSetting.v1", capabilities)
         self.assertIn("speedLimitSetting.v1", capabilities)
+        self.assertIn("personalitySetting.v1", capabilities)
         ws.send(json.dumps(message))
         while True:
           reply = json.loads(ws.recv())
@@ -264,6 +265,9 @@ class TestBridge(unittest.TestCase):
     async def speed_limit(kind, **fields):
       return await asyncio.to_thread(request, {"type": kind, **fields}, "speedLimitAck")
 
+    async def personality(kind, **fields):
+      return await asyncio.to_thread(request, {"type": kind, **fields}, "personalityAck")
+
     async def scenario():
       await bridge.step()
       try:
@@ -277,6 +281,14 @@ class TestBridge(unittest.TestCase):
         for follow, offset in ((True, -31), (True, 31), (1, 0), (True, 0.0), (True, True)):
           self.assertEqual(await speed_limit("setSpeedLimit", follow=follow, offsetKph=offset),
                            {"type": "speedLimitAck", "ok": False, "follow": False, "offsetKph": -30})
+        params.put("LongitudinalPersonality", 1, block=True)
+        self.assertEqual(await personality("getPersonality"),
+                         {"type": "personalityAck", "ok": True, "stored": 1})
+        for value in (True, False, 1.0, "1", None, -1, 3):
+          self.assertEqual(await personality("setPersonality", value=value),
+                           {"type": "personalityAck", "ok": False, "stored": 1})
+        self.assertFalse((await personality("setPersonality", value=0, extra=True))["ok"])
+        self.assertFalse((await personality("getPersonality", value=0))["ok"])
         self.assertEqual((await set_video(True))["ok"], False)
         self.assertEqual((await set_video(1, key="HioniqFrame"))["ok"], False)
         self.assertEqual(await set_video(1), {"type": "roadVideoAck", "ok": True, "value": 1})
@@ -287,6 +299,16 @@ class TestBridge(unittest.TestCase):
         params.put_bool("IsOffroad", False, block=True)
         await bridge.step()
         active = bridge.session
+        for value in (0, 2, 1):
+          self.assertEqual(await personality("setPersonality", value=value),
+                           {"type": "personalityAck", "ok": True, "stored": value})
+          self.assertEqual(params.get("LongitudinalPersonality"), value)
+        params.put("LongitudinalPersonality", 2, block=True)  # steering wheel or comma settings
+        self.assertEqual((await personality("getPersonality"))["stored"], 2)
+        params.put_bool("HioniqFrame", False, block=True)
+        self.assertFalse((await personality("setPersonality", value=0))["ok"])
+        self.assertEqual(params.get("LongitudinalPersonality"), 2)
+        params.put_bool("HioniqFrame", True, block=True)
         self.assertEqual(await speed_limit("setSpeedLimit", follow=True, offsetKph=30),
                          {"type": "speedLimitAck", "ok": True, "follow": True, "offsetKph": 30})
         self.assertEqual(await speed_limit("getSpeedLimit"),

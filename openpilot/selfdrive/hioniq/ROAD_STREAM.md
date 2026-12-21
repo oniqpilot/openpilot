@@ -38,3 +38,15 @@ The offset must be an integer from -30 to +30. The bridge replies with the store
 for example `{"type":"speedLimitAck","ok":true,"follow":true,"offsetKph":-5}`.
 Rejected writes return `ok:false` and the stored values. Settings can be saved offroad
 or onroad and the planner reads them at the start of the next drive.
+
+## Driving personality setting
+
+An authenticated WebSocket advertising `personalitySetting.v1` supports
+`{"type":"getPersonality"}` and `{"type":"setPersonality","value":2}`.
+Replies contain `{"type":"personalityAck","ok":true,"stored":2}`.
+Values are integers 0 (aggressive), 1 (standard), and 2 (relaxed).
+Unknown fields and other value types are rejected. Writes require HioniqFrame
+and are allowed onroad, using the same LongitudinalPersonality param as the wheel
+button. The reply reads the stored param after writing. Clients can poll the getter
+to follow changes from the wheel or comma settings. Invalid stored values yield
+`ok:false,stored:null`. The scene personality remains live selfdrive telemetry.
