@@ -9,6 +9,7 @@ BUMP_MAX_AGE_NS = 1_000_000_000
 class BumpDisplay:
   distance: float
   slowing: bool = False
+  source: str = "map"
 
 
 def navi_bump(navi) -> BumpDisplay | None:

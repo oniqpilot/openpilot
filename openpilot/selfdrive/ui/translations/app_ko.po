@@ -2884,3 +2884,6 @@ msgstr "운전자 감시 경고"
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. Turning this off also disables driver-monitoring slowdown and disengagement."
 msgstr "켜면 openpilot 작동 여부와 관계없이 주의 분산과 무반응을 경고합니다. 끄면 운전자 감시 경고와 이에 따른 감속 및 해제가 모두 꺼집니다."
+
+msgid "map"
+msgstr "지도"

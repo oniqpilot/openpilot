@@ -92,13 +92,15 @@ class TestSpeedBump(unittest.TestCase):
 
         frame = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
                                 speed_bump=diag.speed_bump(stamp), protocol=2)
-        expected = {"distance": distance, "state": "recognized"} if recognized else None
+        expected = {"distance": distance, "state": "recognized", "source": "map"} if recognized else None
         self.assertEqual(json.loads(frame.to_json(stamp)).get("speedBump"), expected)
         self.assertNotIn("speedBump", json.loads(frame.to_json(stamp + BUMP_MAX_AGE_NS + 1)))
         self.assertNotIn("speedBump", json.loads(replace(frame, protocol=1).to_json(stamp)))
         if recognized:
           slowing = replace(frame, speed_bump=(stamp, BumpDisplay(distance, slowing=True)))
           self.assertEqual(json.loads(slowing.to_json(stamp))["speedBump"]["state"], "slowing")
+          camera = replace(frame, speed_bump=(stamp, BumpDisplay(distance, source="camera")))
+          self.assertEqual(json.loads(camera.to_json(stamp))["speedBump"]["source"], "camera")
 
 
 class LiveCalibrationBus:

@@ -410,7 +410,8 @@ class DiagnosticFrame(SceneFrame):
     if self.speed_bump is not None:
       stamp, bump = self.speed_bump
       if 0 <= now - stamp <= BUMP_MAX_AGE_NS:
-        body["speedBump"] = {"distance": bump.distance, "state": "slowing" if bump.slowing else "recognized"}
+        body["speedBump"] = {"distance": bump.distance, "state": "slowing" if bump.slowing else "recognized",
+                             "source": bump.source}
     if self.voice_relay:
       body["voiceRelay"] = self.voice_relay
       body["voiceRelayPulse"] = self.voice_relay_pulse
