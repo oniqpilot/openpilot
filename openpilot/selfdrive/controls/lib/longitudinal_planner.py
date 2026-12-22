@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
+import math
+
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
+from openpilot.cereal import log
+from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -10,7 +14,10 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
+  LongitudinalMpc, LongitudinalPlanSource, QUEUE_LEAD_CONFIRM_NS, QUEUE_LEAD_SPEED, QUEUE_RADAR_MAX_AGE_NS,
+  QUEUE_SPEED, QUEUE_STOP_DISTANCE, STOP_DISTANCE, queue_stop_guard,
+)
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -42,6 +49,11 @@ class LongitudinalPlanner:
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
     self.closer_stop = CP.openpilotLongitudinalControl and stop_feature_enabled("CloserLeadStop")
+    self.queue_stop = self.closer_stop and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
+    self.queue_track = -1
+    self.queue_since = 0
+    self.queue_radar_time = 0
+    self.queue_brake = 0.0
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
@@ -60,6 +72,25 @@ class LongitudinalPlanner:
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
+
+  def update_queue_lead(self, sm, enabled):
+    if not enabled:
+      self.queue_track = -1
+      return False
+
+    lead = sm['radarState'].leadOne
+    now, radar_time = sm.logMonoTime['modelV2'], sm.logMonoTime['radarState']
+    if (not sm.valid['radarState'] or not lead.present or not lead.radar or lead.radarTrackId < 0
+        or not 0 <= now - radar_time <= QUEUE_RADAR_MAX_AGE_NS
+        or not all(map(math.isfinite, (lead.dRel, lead.vLead, lead.aLeadK, lead.vRel)))
+        or lead.dRel <= 0):
+      self.queue_track = -1
+      return False
+    if (self.queue_track != lead.radarTrackId
+        or not 0 <= radar_time - self.queue_radar_time <= QUEUE_RADAR_MAX_AGE_NS):
+      self.queue_track, self.queue_since = lead.radarTrackId, radar_time
+    self.queue_radar_time = radar_time
+    return radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS
 
   def update(self, sm):
     v_ego = sm['carState'].vEgo
@@ -97,6 +128,17 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     self.mpc.closer_stop = self.closer_stop and prev_accel_constraint
+    cs = sm['carState']
+    queue_enabled = (self.queue_stop and not reset_state and not cs.gasPressed and not cs.brakePressed
+                     and not sm['controlsState'].forceDecel and personality == log.LongitudinalPersonality.aggressive)
+    queue_lead = self.update_queue_lead(sm, queue_enabled) if self.queue_stop else False
+    lead = sm['radarState'].leadOne
+    self.mpc.queue_stop_offset = 0.0
+    if queue_lead and (not sm['carState'].standstill or lead.vRel > QUEUE_LEAD_SPEED):
+      ego_weight = np.interp(v_ego, [1.5, QUEUE_SPEED], [1.0, 0.0])
+      lead_weight = np.interp(abs(lead.vLead), [QUEUE_LEAD_SPEED, 1.5], [1.0, 0.0])
+      room_weight = np.interp(lead.dRel, [QUEUE_STOP_DISTANCE - 0.5, QUEUE_STOP_DISTANCE], [0.0, 1.0])
+      self.mpc.queue_stop_offset = (STOP_DISTANCE - QUEUE_STOP_DISTANCE) * ego_weight * lead_weight * room_weight
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
@@ -147,6 +189,18 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    if queue_enabled:
+      guard_target = output_a_target
+      if queue_lead and self.mpc.solution_status == 0 and not self.fcw:
+        guard_target = queue_stop_guard(output_a_target, v_ego, lead, self.CP.longitudinalActuatorDelay)
+      # Limit the extra brake's build-up and release. More braking from any
+      # existing candidate always takes effect immediately.
+      self.queue_brake = float(np.clip(guard_target - output_a_target,
+                                       self.queue_brake - self.dt, self.queue_brake + self.dt))
+      output_a_target += self.queue_brake
+      self.output_should_stop |= self.queue_brake < 0.0 and should_stop(v_ego, output_a_target)
+    else:
+      self.queue_brake = 0.0
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0

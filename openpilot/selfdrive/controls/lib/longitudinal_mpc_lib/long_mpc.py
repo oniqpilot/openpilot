@@ -54,6 +54,12 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
+QUEUE_STOP_DISTANCE = 3.0
+QUEUE_SPEED = 3.0  # m/s, CarrotPilot StopGoLongAssist low-speed bound
+QUEUE_LEAD_SPEED = 0.3
+QUEUE_LEAD_CONFIRM_NS = 250_000_000
+QUEUE_RADAR_MAX_AGE_NS = 150_000_000
+QUEUE_BRAKE_LIMIT = -1.5  # m/s², CarrotPilot stop guard
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -86,6 +92,16 @@ def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
 
 def get_safe_obstacle_distance(v_ego, t_follow):
   return (v_ego**2) / (2 * COMFORT_BRAKE) + t_follow * v_ego + STOP_DISTANCE
+
+def queue_stop_guard(a_target, v_ego, lead, delay):
+  """CarrotPilot's lower-only stop guard, with closing speed for a creeping lead."""
+  closing = v_ego - max(0.0, lead.vLead + min(0.0, lead.aLeadK) * delay)
+  if not 0.1 < v_ego < QUEUE_SPEED or closing <= 0.1:
+    return a_target
+  # Reserve room for motion before the new brake request reaches the wheels.
+  room = max(lead.dRel - QUEUE_STOP_DISTANCE - closing * delay, 0.2)
+  return min(a_target, max(QUEUE_BRAKE_LIMIT, -(closing ** 2) / (2.0 * room)))
+
 
 def gen_long_model():
   model = AcadosModel()
@@ -217,6 +233,7 @@ def gen_long_ocp():
 class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.closer_stop = False
+    self.queue_stop_offset = 0.0
     self.dt = dt
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
@@ -361,13 +378,15 @@ class LongitudinalMpc:
     else:
       self.stop_offset = 0.0
 
-    if self.stop_offset:
-      reduction = np.minimum(lead_0_obstacle + self.stop_offset, lead_1_obstacle) - np.min(x_obstacles, axis=1)
+    offset = max(self.stop_offset, self.queue_stop_offset)
+    if offset:
+      reduction = np.minimum(lead_0_obstacle + offset, lead_1_obstacle) - np.min(x_obstacles, axis=1)
       # Use last cycle's speed trajectory to normalize the cost and slack constraint.
       speed = np.maximum(self.v_solution, 0.0)
       self.yref[:, 0] = -reduction / (10.0 + speed)
-      # Retain at least 0.75 * 5 m of soft distance constraint at rest.
-      self.params[:,5] *= 1.0 - np.minimum(reduction, 1.0) / get_safe_obstacle_distance(speed, t_follow)
+      # Keep a 3 m soft danger margin at rest for the queue target.
+      danger_reduction = max(1.0, self.queue_stop_offset * (2.0 / 3.0))
+      self.params[:,5] *= 1.0 - np.minimum(reduction, danger_reduction) / get_safe_obstacle_distance(speed, t_follow)
     for i in range(N):
       self.solver.set(i, "yref", self.yref[i])
     self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
