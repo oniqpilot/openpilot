@@ -1,11 +1,11 @@
 {
-  "version": "1.0.14",
+  "version": "1.0.15",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "차선 변경 요청 시 옆 차량 뒤로 들어가기 위한 감속 판단을 주행 로그에만 기록합니다."
+    "정차 직전 감속이 정체될 때 제동 요청을 완만하게 전환합니다."
   ],
   "notes_en": [
-    "Log hypothetical slowing behind adjacent traffic when requesting a lane change."
+    "Ramp the braking request when SmoothStop falls back after a stall."
   ]
 }

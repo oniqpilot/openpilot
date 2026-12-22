@@ -112,7 +112,7 @@
 #   Round 8 (reviews panda r5 / openpilot r4): can_send_many retries a refused bus on its next turn while before the
 #   deadline, and waits only if the retry after the wait still starts before it, else raises at once (27b35d27).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
-opendbc_repo	50f525cf41d2a63ce3bc31a0096b388c2201a816	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	dd11b4936ac4774c1cbedfb48bd1658d8fd9bede	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
