@@ -145,7 +145,7 @@ class LongitudinalPlanner:
     self.queue_previous_lead = (lead.dRel, lead.vLead, lead.vRel)
     return radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS
 
-  def queue_hold(self, confirmed, lead, v_ego, stopping):
+  def queue_hold(self, confirmed, lead, v_ego, extend_stop):
     # After release, require a closing approach before adding braking for this lead again.
     if confirmed and self.queue_released_range is not None:
       self.queue_released_range = max(self.queue_released_range, lead.dRel)
@@ -162,7 +162,7 @@ class LongitudinalPlanner:
         self.queue_hold_range = None
         self.queue_released_range = lead.dRel
     elif (self.queue_released_range is None and lead.dRel <= QUEUE_CREEP_RANGE
-          and stationary_queue_lead(lead) and (stopping or v_ego < 0.1)):
+          and extend_stop and v_ego > 0.0 and lead.vRel < 0.0 and stationary_queue_lead(lead)):
       self.queue_hold_range = lead.dRel
     return self.queue_hold_range is not None
 
@@ -265,7 +265,9 @@ class LongitudinalPlanner:
     # The acceleration guard is an output cap only. Feeding it back into the MPC or cruise
     # state can make later requests weaker than the unmodified planner.
     confirmed = queue_enabled and queue_lead and self.mpc.solution_status == 0 and not self.fcw
-    if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, sm['controlsState'].longControlState == LongCtrlState.stopping):
+    # Extend an existing stop when the base plan clears while ego is still closing.
+    extend_stop = not self.output_should_stop and sm['controlsState'].longControlState == LongCtrlState.stopping
+    if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, extend_stop):
       self.output_should_stop = True
     if queue_enabled and not self.output_should_stop:
       guard_target = self.output_a_target

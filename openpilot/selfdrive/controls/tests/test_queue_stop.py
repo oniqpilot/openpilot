@@ -107,7 +107,7 @@ def test_queue_hold_does_not_restart_on_speed_rebound_or_range_noise():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.queue_hold_range = None
   planner.queue_released_range = None
-  lead = SimpleNamespace(dRel=4.15, vLead=0.06, vRel=0.0)
+  lead = SimpleNamespace(dRel=4.15, vLead=0.06, vRel=-0.18)
   assert not planner.queue_hold(True, lead, 0.72, False)
   assert planner.queue_hold(True, lead, 0.24, True)
   lead.dRel = 3.8
@@ -124,10 +124,14 @@ def test_queue_hold_requires_confirmed_radar_and_resets_on_override():
   planner.queue_hold_range = None
   planner.queue_released_range = None
   lead = SimpleNamespace(dRel=3.5, vLead=0.0, vRel=0.0)
-  assert not planner.queue_hold(False, lead, 0.0, False)
-  assert planner.queue_hold(True, lead, 0.0, False)
-  assert not planner.queue_hold(False, lead, 0.0, True)
+  assert not planner.queue_hold(True, lead, 0.0, False)
+  assert not planner.queue_hold(True, lead, 0.0, True)
+  assert not planner.queue_hold(True, lead, 0.8, True)
+  lead.vRel = -0.8
+  assert not planner.queue_hold(False, lead, 0.8, True)
   assert not planner.queue_hold(True, lead, 0.8, False)
+  assert planner.queue_hold(True, lead, 0.8, True)
+  assert not planner.queue_hold(False, lead, 0.8, True)
   assert planner.queue_hold(True, lead, 0.8, True)
   assert not planner.queue_hold(True, lead, 1.1, True)
 
@@ -137,8 +141,8 @@ def test_queue_hold_releases_slow_and_fast_departures_until_new_approach():
     planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
     planner.queue_hold_range = None
     planner.queue_released_range = None
-    lead = SimpleNamespace(dRel=3.0, vLead=0.0, vRel=0.0)
-    assert planner.queue_hold(True, lead, 0.0, False)
+    lead = SimpleNamespace(dRel=3.0, vLead=0.0, vRel=-0.2)
+    assert planner.queue_hold(True, lead, 0.2, True)
 
     lead.vLead = lead.vRel = speed
     lead.dRel = 3.25
