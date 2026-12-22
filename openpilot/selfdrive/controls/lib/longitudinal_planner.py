@@ -37,6 +37,9 @@ QUEUE_MAX_RANGE = 4.5
 QUEUE_SAME_MODEL_LAG_NS = 20_000_000
 QUEUE_CREEP_RANGE = 4.3
 QUEUE_CREEP_SPEED = 1.0  # m/s
+QUEUE_OPENING = 0.25  # m
+QUEUE_TRACK_RANGE_TOLERANCE = 0.20  # m from the extrapolated range
+QUEUE_TRACK_SPEED_TOLERANCE = 0.35  # m/s
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
 QUEUE_RADAR_MAX_AGE_NS = 150_000_000
 QUEUE_BRAKE_LIMIT = -1.8  # m/s²
@@ -87,7 +90,9 @@ class LongitudinalPlanner:
     self.queue_since = 0
     self.queue_radar_time = 0
     self.queue_brake = 0.0
+    self.queue_previous_lead = (0.0, 0.0, 0.0)
     self.queue_hold_range = None
+    self.queue_released_range = None
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
@@ -110,6 +115,7 @@ class LongitudinalPlanner:
   def update_queue_lead(self, sm, enabled):
     if not enabled:
       self.queue_track = -1
+      self.queue_released_range = None
       return False
 
     lead = sm['radarState'].leadOne
@@ -121,23 +127,42 @@ class LongitudinalPlanner:
         or not all(map(math.isfinite, (lead.dRel, lead.vLead, lead.aLeadK, lead.vRel)))
         or lead.dRel <= 0):
       self.queue_track = -1
+      self.queue_released_range = None
       return False
-    if (self.queue_track != lead.radarTrackId
-        or not 0 <= radar_time - self.queue_radar_time <= QUEUE_RADAR_MAX_AGE_NS):
-      self.queue_track, self.queue_since = lead.radarTrackId, radar_time
+    elapsed = radar_time - self.queue_radar_time
+    same_lead = self.queue_track == lead.radarTrackId
+    if not same_lead and self.queue_track >= 0:
+      prev_range, prev_speed, prev_relative_speed = self.queue_previous_lead
+      predicted_range = prev_range + prev_relative_speed * elapsed * 1e-9
+      same_lead = (max(prev_range, lead.dRel) <= QUEUE_MAX_RANGE
+                   and abs(lead.dRel - predicted_range) <= QUEUE_TRACK_RANGE_TOLERANCE
+                   and abs(lead.vLead - prev_speed) <= QUEUE_TRACK_SPEED_TOLERANCE)
+    if not same_lead or not 0 <= elapsed <= QUEUE_RADAR_MAX_AGE_NS:
+      self.queue_since = radar_time
+      self.queue_released_range = None
+    self.queue_track = lead.radarTrackId
     self.queue_radar_time = radar_time
+    self.queue_previous_lead = (lead.dRel, lead.vLead, lead.vRel)
     return radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS
 
   def queue_hold(self, confirmed, lead, v_ego, stopping):
+    # After release, require a closing approach before adding braking for this lead again.
+    if confirmed and self.queue_released_range is not None:
+      self.queue_released_range = max(self.queue_released_range, lead.dRel)
+      if v_ego > 0.1 and lead.vRel < -0.1 and lead.dRel <= self.queue_released_range - QUEUE_OPENING:
+        self.queue_released_range = None
+
     # Never start a stop ramp at speed. Keep an existing ramp through a creep
     # rebound until the same radar target opens a gap beyond range jitter.
     if not confirmed or not 0.0 <= v_ego <= QUEUE_CREEP_SPEED:
       self.queue_hold_range = None
     elif self.queue_hold_range is not None:
       self.queue_hold_range = min(self.queue_hold_range, lead.dRel)
-      if lead.dRel - self.queue_hold_range >= 0.25:
+      if lead.dRel >= self.queue_hold_range + QUEUE_OPENING:
         self.queue_hold_range = None
-    elif lead.dRel <= QUEUE_CREEP_RANGE and stationary_queue_lead(lead) and (stopping or v_ego < 0.1):
+        self.queue_released_range = lead.dRel
+    elif (self.queue_released_range is None and lead.dRel <= QUEUE_CREEP_RANGE
+          and stationary_queue_lead(lead) and (stopping or v_ego < 0.1)):
       self.queue_hold_range = lead.dRel
     return self.queue_hold_range is not None
 
@@ -242,7 +267,7 @@ class LongitudinalPlanner:
     confirmed = queue_enabled and queue_lead and self.mpc.solution_status == 0 and not self.fcw
     if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, sm['controlsState'].longControlState == LongCtrlState.stopping):
       self.output_should_stop = True
-    if queue_enabled and not self.output_should_stop:
+    if queue_enabled and not self.output_should_stop and self.queue_released_range is None:
       guard_target = self.output_a_target
       if confirmed:
         guard_target = queue_stop_guard(self.output_a_target, v_ego, lead, action_t)

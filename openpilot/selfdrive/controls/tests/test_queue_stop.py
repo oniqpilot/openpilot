@@ -20,6 +20,7 @@ def test_queue_stop_guard_respects_stronger_braking_and_opening_gap():
 def test_queue_lead_requires_fresh_frames_from_the_same_track():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.queue_track = -1
+  planner.queue_radar_time = 0
   lead = SimpleNamespace(present=True, radar=True, radarTrackId=7, dRel=5.0, vLead=0.5, aLeadK=0.0, vRel=0.5)
 
   class Snapshot(dict):
@@ -57,6 +58,43 @@ def test_queue_lead_requires_fresh_frames_from_the_same_track():
   assert not frame(1620, 1620, enabled=False)
 
 
+def test_queue_lead_continuity_across_track_changes():
+  planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
+  planner.queue_track = -1
+  planner.queue_radar_time = 0
+  planner.queue_hold_range = None
+
+  class Snapshot(dict):
+    valid = {'radarState': True}
+    logMonoTime = {}
+
+  lead = SimpleNamespace(present=True, radar=True, radarTrackId=7580, dRel=2.8, vLead=0.0, aLeadK=0.0, vRel=-0.1)
+  sm = Snapshot(radarState=SimpleNamespace(leadOne=lead, mdMonoTime=0))
+
+  def frame(ms):
+    sm.logMonoTime.update(modelV2=ms * 1_000_000, radarState=ms * 1_000_000)
+    return planner.update_queue_lead(sm, True)
+
+  assert not frame(1000)
+  assert not frame(1100)
+  assert frame(1250)
+  assert planner.queue_hold(True, lead, 0.1, True)
+  lead.radarTrackId, lead.dRel, lead.vLead = 7949, 2.67, 0.27
+  assert planner.queue_hold(frame(1300), lead, 0.1, True)
+  lead.radarTrackId, lead.dRel, lead.vLead = 7580, 2.72, 0.0
+  assert planner.queue_hold(frame(1350), lead, 0.1, True)
+
+  lead.radarTrackId, lead.dRel = 45, 2.4
+  assert not planner.queue_hold(frame(1400), lead, 0.1, True)
+  lead.radarTrackId, lead.vLead = 46, 0.75
+  assert not frame(1450)
+  assert planner.queue_since == 1_450_000_000
+
+  lead.present = False
+  assert not frame(1500)
+  assert planner.queue_track == -1
+
+
 def test_published_acceleration_caps_without_changing_planner_feedback():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.output_a_target = -0.25
@@ -68,6 +106,7 @@ def test_published_acceleration_caps_without_changing_planner_feedback():
 def test_queue_hold_does_not_restart_on_speed_rebound_or_range_noise():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.queue_hold_range = None
+  planner.queue_released_range = None
   lead = SimpleNamespace(dRel=4.15, vLead=0.06, vRel=0.0)
   assert not planner.queue_hold(True, lead, 0.72, False)
   assert planner.queue_hold(True, lead, 0.24, True)
@@ -83,6 +122,7 @@ def test_queue_hold_does_not_restart_on_speed_rebound_or_range_noise():
 def test_queue_hold_requires_confirmed_radar_and_resets_on_override():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.queue_hold_range = None
+  planner.queue_released_range = None
   lead = SimpleNamespace(dRel=3.5, vLead=0.0, vRel=0.0)
   assert not planner.queue_hold(False, lead, 0.0, False)
   assert planner.queue_hold(True, lead, 0.0, False)
@@ -90,6 +130,31 @@ def test_queue_hold_requires_confirmed_radar_and_resets_on_override():
   assert not planner.queue_hold(True, lead, 0.8, False)
   assert planner.queue_hold(True, lead, 0.8, True)
   assert not planner.queue_hold(True, lead, 1.1, True)
+
+
+def test_queue_hold_releases_slow_and_fast_departures_until_new_approach():
+  for speed in (0.1, 1.0):
+    planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
+    planner.queue_hold_range = None
+    planner.queue_released_range = None
+    lead = SimpleNamespace(dRel=3.0, vLead=0.0, vRel=0.0)
+    assert planner.queue_hold(True, lead, 0.0, False)
+
+    lead.vLead = lead.vRel = speed
+    lead.dRel = 3.25
+    assert not planner.queue_hold(True, lead, 0.0, True)
+    for frame in range(1, 11):
+      lead.dRel = 3.25 + frame * speed * 0.05
+      assert not planner.queue_hold(True, lead, 0.0, False)
+
+    lead.vLead = 0.0
+    lead.vRel = -0.05
+    assert not planner.queue_hold(True, lead, 0.05, False)
+    lead.dRel -= 0.20  # range jitter or a minor rebound
+    assert not planner.queue_hold(True, lead, 0.05, False)
+    lead.vRel = -0.25
+    lead.dRel -= 0.06
+    assert planner.queue_hold(True, lead, 0.25, True)
 
 
 def test_queue_guard_preserves_a_quarter_metre_of_range_margin():
