@@ -2891,3 +2891,19 @@ msgstr "지도"
 #: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
 msgid "camera detection"
 msgstr "카메라"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "traffic light observation"
+msgstr "신호등 관측"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies from the next drive."
+msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "observed"
+msgstr "관측"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "red light"
+msgstr "적색"

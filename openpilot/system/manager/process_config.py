@@ -4,12 +4,57 @@ import platform
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 from openpilot.oniq.lanecenter.process import OptionalProcess  # oniq
 from openpilot.oniq.update.gate import manager_gate  # oniq: device update stack
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
+
+
+class SignalShadowProcess(PythonProcess):
+  """Optional observer with one start attempt per drive and no required-process alert."""
+  def __init__(self):
+    super().__init__("signal6d", "openpilot.oniq.signal6.observer", self._should_run)
+    self._attempted = False
+    self._reported = False
+
+  def _should_run(self, started: bool, params: Params, CP: car.CarParams) -> bool:
+    if not started:
+      self._attempted = False
+      self._reported = False
+      return False
+    return params.get_bool("OniqSignalShadow")
+
+  def start(self) -> None:
+    if self._attempted:
+      if self.proc is not None and self.proc.exitcode not in (None, 0) and not self._reported:
+        cloudlog.warning(f"signal6d exited with {self.proc.exitcode}; disabled until the next drive")
+        self._reported = True
+      return
+    self._attempted = True
+    try:
+      super().start()
+    except Exception:
+      cloudlog.exception("signal6d start failed; disabled until the next drive")
+      self._reported = True
+      self.proc = None
+
+  def stop(self, retry: bool = True, block: bool = True, sig=None):
+    try:
+      return super().stop(retry, block, sig)
+    except Exception:
+      if not self._reported:
+        cloudlog.exception("signal6d stop failed")
+        self._reported = True
+      return None
+
+  def get_process_state_msg(self):
+    state = super().get_process_state_msg()
+    state.shouldBeRunning = False
+    return state
+
 
 def driverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
@@ -160,6 +205,7 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanechangeyieldd", "openpilot.oniq.lanechange.yield_shadow", lane_change_yield_shadow),
+  SignalShadowProcess(),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required

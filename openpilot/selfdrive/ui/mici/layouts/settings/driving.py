@@ -82,6 +82,10 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    signal_shadow_toggle = BigParamControl(tr("traffic light observation"), "OniqSignalShadow",
+                                           description=tr("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
+                                                          "Does not control braking. Applies from the next drive."))
+    signal_shadow_toggle.set_enabled(lambda: not ui_state.started)
     cluster_cars_toggle = BigParamControl(tr("cluster car icons"), "OniqClusterCars",
                                           description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                                                          " Applies from the next drive."))
@@ -147,6 +151,7 @@ class DrivingLayoutMici(NavScroller):
       dm_alerts_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      signal_shadow_toggle,
       cluster_cars_toggle,
       corner_radar_toggle,
       smooth_stop_toggle,
@@ -167,6 +172,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", dm_alerts_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("OniqSignalShadow", signal_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
       ("SmoothStop", smooth_stop_toggle),
