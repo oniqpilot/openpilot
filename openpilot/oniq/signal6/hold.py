@@ -25,7 +25,7 @@ class Hold:
       return base
     dt = now - self.previous
     self.previous = now
-    red = fresh and aspect in ('red', 'red_left')
+    red = fresh and aspect == 'red'
     if not stopping:
       self.blocked = False
     if self.cap is None:

@@ -21,7 +21,7 @@ class TestHold(TestCase):
   def test_hold(self):
     for flag in [{'gas': True}, {'stopped': True}, {'aspect': 'green'}, {'direction': None}]:
       self.h = Hold()
-      self.step(1., -2., 'red_left')
+      self.step(1., -2.)
       self.assertEqual(self.step(1.2, -3.), -3.)
       self.assertEqual(self.step(1.4), -2.)
       self.assertTrue(self.h.confirmed)
@@ -60,3 +60,8 @@ class TestHold(TestCase):
     self.step(.4)
     self.assertFalse(self.h.confirmed)
     self.assertTrue(self.h.releasing)
+
+  def test_excluded_states(self):
+    for state in ('yellow', 'amber', 'red_left', 'green_left', 'unknown'):
+      self.step(1., -2., state)
+      self.assertIsNone(self.h.cap)
