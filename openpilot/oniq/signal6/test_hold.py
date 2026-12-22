@@ -47,3 +47,16 @@ class TestHold(TestCase):
     self.assertEqual(self.step(.55, aspect='green', capture=.45), -2.)
     self.assertEqual(self.step(.6, aspect='green', capture=.1), -2.)
     self.assertEqual(self.step(.65, aspect='green'), -1.)
+
+  def test_two_observations_at_low_rate(self):
+    self.step(0., -2., slow=True)
+    self.assertEqual(self.step(.4, slow=True), -2.)
+    self.assertTrue(self.h.confirmed)
+    self.assertEqual(self.step(.5, connected=False), -1.)
+    self.assertIsNone(self.h.cap)
+
+  def test_two_observations_at_high_rate(self):
+    self.step(0., -2.)
+    self.step(.4)
+    self.assertFalse(self.h.confirmed)
+    self.assertTrue(self.h.releasing)
