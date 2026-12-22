@@ -378,6 +378,7 @@ class DiagnosticFrame(SceneFrame):
   camera_calibration: CameraCalibration | None = None
   intent: Intent | None = None
   voice_relay: str = ""
+  voice_relay_pulse: bool = False
   protocol: int = 1
   # For the frame log only, never on the wire: the reader's tick (monotonic ns) and Diagnostics.inputs at that tick.
   tick_ns: int | None = field(default=None, compare=False)
@@ -397,6 +398,7 @@ class DiagnosticFrame(SceneFrame):
         body[key] = value
     if self.voice_relay:
       body["voiceRelay"] = self.voice_relay
+      body["voiceRelayPulse"] = self.voice_relay_pulse
     return json.dumps(body, allow_nan=False, separators=(",", ":"))
 
 
@@ -430,13 +432,14 @@ class DiagnosticSource(LiveSource):
         frame, tick_ns = next(frames)
       except StopIteration:
         return
-      voice_relay, _ = self.voice_indicator.status()
+      voice_relay, pulse = self.voice_indicator.status()
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
         intent=self.diagnostics.intent(tick_ns),
         voice_relay=voice_relay,
+        voice_relay_pulse=pulse > 0,
         tick_ns=tick_ns,
         inputs=self.diagnostics.inputs(tick_ns),
       ), tick_ns

@@ -2,7 +2,7 @@ import time
 from pathlib import Path
 
 STATUS_PATH = Path("/dev/shm/oniq-voice-relay")
-POLL_NS = 250_000_000
+POLL_NS = 100_000_000
 STALE_NS = 6_000_000_000
 PULSE_NS = 1_500_000_000
 
@@ -21,7 +21,7 @@ class VoiceIndicator:
       try:
         with self._path.open("rb") as file:
           state, heartbeat, sent = file.read(64).split()
-        self._state = {b"L": "listening", b"P": "paused"}[state]
+        self._state = {b"L": "listening", b"W": "awake", b"P": "paused"}[state]
         self._heartbeat, self._sent = int(heartbeat), int(sent)
       except (OSError, ValueError, KeyError):
         self._state = ""

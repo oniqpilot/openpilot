@@ -343,7 +343,9 @@ class AugmentedRoadView(CameraView):
     state, pulse = self._voice_indicator.status()
     if not state:
       return
-    color = rl.Color(84, 236, 147, 255) if state == "listening" else rl.Color(255, 184, 73, 255)
+    color = {"listening": rl.Color(160, 166, 171, 255),
+             "awake": rl.Color(84, 236, 147, 255),
+             "paused": rl.Color(255, 184, 73, 255)}[state]
     x, y = int(center.x), int(center.y)
     rl.draw_circle(x, y, 23, rl.Color(16, 21, 24, 220))
     if pulse:

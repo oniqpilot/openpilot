@@ -122,9 +122,16 @@ class TestLiveSource(unittest.TestCase):
     finally:
       source.stop()
       ticks.close()
+    self.assertNotIn("voiceRelayPulse", json.loads(frame.to_json()))
     self.assertNotIn("voiceRelay", json.loads(frame.to_json()))
     self.assertEqual(json.loads(replace(frame, protocol=2).to_json())["voiceRelay"], "paused")
-    self.assertNotIn("voiceRelay", json.loads(replace(frame, protocol=2, voice_relay="").to_json()))
+    self.assertFalse(json.loads(replace(frame, protocol=2).to_json())["voiceRelayPulse"])
+    awake = json.loads(replace(frame, protocol=2, voice_relay="awake", voice_relay_pulse=True).to_json())
+    self.assertEqual(awake["voiceRelay"], "awake")
+    self.assertTrue(awake["voiceRelayPulse"])
+    hidden = json.loads(replace(frame, protocol=2, voice_relay="", voice_relay_pulse=True).to_json())
+    self.assertNotIn("voiceRelay", hidden)
+    self.assertNotIn("voiceRelayPulse", hidden)
 
 
 if __name__ == "__main__":
