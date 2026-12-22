@@ -143,7 +143,7 @@ class MiciHomeLayout(Widget):
     self._chestnut_icon = IconWidget("icons_mici/chestnut_green.png", (54, 40))
     self._chestnut_loading_icon = IconWidget("icons_mici/chestnut.png", (68, 40))
     self._chestnut_failed_icon = IconWidget("icons_mici/chestnut_orange.png", (68, 40))
-    self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
+    self._mic_icon = IconWidget("icons/microphone.png", (46, 46))
     self._body_icon = IconWidget("icons_mici/body.png", (54, 37))
 
     self._alerts_pill = AlertsPill()
