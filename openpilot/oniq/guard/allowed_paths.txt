@@ -42,6 +42,7 @@ openpilot/system/manager/process_config.py   # lane-centre shadow estimator: lan
 openpilot/oniq/navi/   # reserved for the stock navi receiver tab (feature/oniq-navi)
 openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-long-pack)
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: one hook, LongPack (oniq/long/pack.py) adds a lower-only cap candidate and an accel ceiling; None unless OniqLongPack is set and openpilot longitudinal. Early lead decel: a second hook, EarlyLeadDecel (oniq/long/early_decel.py), a lower-only early light-braking candidate for a radar lead; None unless EarlyLeadDecel (default 1) and openpilot longitudinal. Smooth model stop: a third hook, SmoothModelStop (oniq/long/model_stop.py), shapes the e2e candidate of a model-planned stop with no lead; None unless SmoothModelStop (default 0) and openpilot longitudinal
+openpilot/selfdrive/controls/tests/test_queue_stop.py   # close-gap braking regression test
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
