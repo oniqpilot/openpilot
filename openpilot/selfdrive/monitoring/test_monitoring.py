@@ -1,10 +1,11 @@
 from math import radians
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_DMON
-from openpilot.selfdrive.monitoring.policy import AlwaysOnSleepFilter, DriverMonitoring, DRIVER_MONITOR_SETTINGS
+from openpilot.selfdrive.monitoring.dmonitoringd import monitoring_packet
+from openpilot.selfdrive.monitoring.policy import AlertLevel, AlwaysOnSleepFilter, DriverMonitoring, DRIVER_MONITOR_SETTINGS
 
 EventName = log.OnroadEvent.EventName
 dm_settings = DRIVER_MONITOR_SETTINGS()
@@ -371,3 +372,32 @@ class TestMonitoring(OpenpilotTestCase):
     with patch.object(AlwaysOnSleepFilter, 'update'):
       normal_levels, _ = self._run_seq([sleep] * 380 + [msg_ATTENTIVE] * 40, always_false, [True] * 419 + [False], always_false)
     assert levels == normal_levels
+
+  def test_monitoring_toggle_masks_escalation_and_keeps_heartbeat(self):
+    dm = DriverMonitoring(always_on=True)
+    dm.alert_level = AlertLevel.three
+    dm.cnt_since_alert_3 = dm.no_response_timeout
+    dm.awareness = 0.
+    dm.lockout_active = True
+    dm.dcam_uncertain_cnt = dm.settings._DCAM_UNCERTAIN_ALERT_COUNT
+    dm.always_on_sleep_filter.warning = True
+    sm = Mock()
+    sm.updated = {'driverStateV2': False}
+    sm.all_checks.return_value = False
+
+    off = monitoring_packet(dm, sm, enabled=False)
+    state = off.driverMonitoringState
+    assert off.valid
+    assert state.alertLevel == AlertLevel.none
+    assert not state.lockout and not state.alwaysOnLockout and not state.lockoutUntilRestart
+    assert not state.noResponseForceDecel
+    assert not state.visionPolicyState.alwaysOnSleep.warning
+    assert state.visionPolicyState.uncertainOffroadAlertPercent == 0
+
+    on = monitoring_packet(dm, sm, enabled=True)
+    state = on.driverMonitoringState
+    assert not on.valid
+    assert state.alertLevel == AlertLevel.three
+    assert state.lockout and state.alwaysOnLockout and state.noResponseForceDecel
+    assert state.visionPolicyState.alwaysOnSleep.warning
+    assert state.visionPolicyState.uncertainOffroadAlertPercent == 100

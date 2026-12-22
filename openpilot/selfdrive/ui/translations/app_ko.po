@@ -104,10 +104,6 @@ msgstr "셀룰러 데이터 로밍을 허용합니다."
 msgid "Always keep hands on wheel and eyes on road"
 msgstr "항상 핸들을 잡고 도로를 주시하세요"
 
-#: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Always-On Driver Monitoring"
-msgstr "운전자 모니터링 항상 켜짐"
-
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Are you sure you want to power off?"
 msgstr "정말 전원을 끄시겠습니까?"
@@ -524,10 +520,6 @@ msgid "Enable Tethering"
 msgstr "테더링 사용"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Enable driver monitoring even when openpilot is not engaged."
-msgstr "openpilot이 작동 중이 아닐 때도 운전자 모니터링을 사용합니다."
-
-#: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Enable openpilot"
 msgstr "openpilot 사용"
 
@@ -801,10 +793,6 @@ msgstr "이 속도에서는 모델이 불확실함"
 #: openpilot/selfdrive/ui/mici/onroad/oniq_hud.py
 msgid "Mon"
 msgstr "월"
-
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Monitor the driver even when openpilot is not engaged."
-msgstr "openpilot이 작동하지 않을 때도 운전자를 감시합니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/firehose.py
 msgid "More data means bigger models, which means better driving."
@@ -1533,10 +1521,6 @@ msgstr "데이터 업로드 허용"
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "alpha longitudinal"
 msgstr "알파 가감속 제어"
-
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "always-on driver monitor"
-msgstr "운전자 상시 감시"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "apn settings"
@@ -2888,3 +2872,11 @@ msgstr "코너 레이더 활성화"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Request stock corner radar display data. Applies from the next drive. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
 msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 다음 주행부터 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Driver Monitoring Alerts"
+msgstr "운전자 감시 경고"
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. Turning this off also disables driver-monitoring slowdown and disengagement."
+msgstr "켜면 openpilot 작동 여부와 관계없이 주의 분산과 무반응을 경고합니다. 끄면 운전자 감시 경고와 이에 따른 감속 및 해제가 모두 꺼집니다."

@@ -25,7 +25,10 @@ DESCRIPTIONS = {
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
   ),
-  "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
+  "AlwaysOnDM": tr_noop(
+    "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
+    "Turning this off also disables driver-monitoring slowdown and disengagement."
+  ),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
   "RecordAudio": tr_noop("Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."),
@@ -58,7 +61,7 @@ class TogglesLayout(Widget):
         False,
       ),
       "AlwaysOnDM": (
-        lambda: tr("Always-On Driver Monitoring"),
+        lambda: tr("Driver Monitoring Alerts"),
         DESCRIPTIONS["AlwaysOnDM"],
         "monitoring.png",
         False,

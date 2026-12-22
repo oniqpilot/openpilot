@@ -29,8 +29,9 @@ class DrivingLayoutMici(NavScroller):
     ldw_toggle = BigParamControl(tr("lane departure warnings"), "IsLdwEnabled",
                                  description=tr("Warn when you drift across a detected lane line.\n"  # noqa: ISC002
                                                 "Only above 31 mph (50 km/h), with no turn signal."))
-    always_on_dm_toggle = BigParamControl(tr("always-on driver monitor"), "AlwaysOnDM",
-                                          description=tr("Monitor the driver even when openpilot is not engaged."))
+    dm_alerts_toggle = BigParamControl(tr("Driver Monitoring Alerts"), "AlwaysOnDM",
+                                       description=tr("Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
+                                                      "Turning this off also disables driver-monitoring slowdown and disengagement."))
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
@@ -97,7 +98,7 @@ class DrivingLayoutMici(NavScroller):
       self._personality_toggle,
       self._initial_cruise_speed,
       self._manual_reference,
-      always_on_dm_toggle,
+      dm_alerts_toggle,
       ldw_toggle,
       hud_extras_toggle,
       cluster_cars_toggle,
@@ -119,7 +120,7 @@ class DrivingLayoutMici(NavScroller):
     # Toggle lists
     self._refresh_toggles = (
       ("IsLdwEnabled", ldw_toggle),
-      ("AlwaysOnDM", always_on_dm_toggle),
+      ("AlwaysOnDM", dm_alerts_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
@@ -135,7 +136,7 @@ class DrivingLayoutMici(NavScroller):
     )
 
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
-    always_on_dm_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))
+    dm_alerts_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))
 
     if ui_state.params.get_bool("ShowDebugInfo"):
       gui_app.set_show_touches(True)

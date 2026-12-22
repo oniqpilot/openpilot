@@ -447,23 +447,24 @@ class DriverMonitoring:
           self.sleep_alert_1_cnt_cooldown = int(self.settings._SLEEP_ALERT_1_CNT_COOLDOWN / DT_DMON)
           self.lockout_active |= self.sleep_alert_1_cnt >= self.settings._EXCESSIVE_SLEEP_ALERT_LOCKOUT_COUNT
 
-  def get_state_packet(self, valid=True):
+  def get_state_packet(self, valid=True, alerts_enabled=True):
     # build driverMonitoringState packet
     dat = messaging.new_message('driverMonitoringState', valid=valid)
     dm = dat.driverMonitoringState
 
-    dm.lockout = self.lockout_active
-    dm.lockoutCount = self.lockout_count
-    dm.lockoutUntilRestart = self.sleep_alert_1_cnt >= self.settings._EXCESSIVE_SLEEP_ALERT_LOCKOUT_COUNT
-    if self.lockout_active and not dm.lockoutUntilRestart:
-      dm.lockoutMinutesRemaining = max(1, round((self.lockout_duration - self.lockout_time_elapsed) * DT_DMON / 60.))
-    dm.alert3Count = self.alert_3_cnt
-    dm.sleepAlert1Count = self.sleep_alert_1_cnt
-    dm.noResponseCount = self.no_response_cnt
-    dm.noResponseForceDecel = self.alert_level == AlertLevel.three and self.cnt_since_alert_3 >= self.no_response_timeout
-    dm.alwaysOn = self.always_on
-    dm.alwaysOnLockout = self.always_on and self.awareness <= self.threshold_alert_2
-    dm.alertLevel = self.alert_level
+    if alerts_enabled:
+      dm.lockout = self.lockout_active
+      dm.lockoutCount = self.lockout_count
+      dm.lockoutUntilRestart = self.sleep_alert_1_cnt >= self.settings._EXCESSIVE_SLEEP_ALERT_LOCKOUT_COUNT
+      if self.lockout_active and not dm.lockoutUntilRestart:
+        dm.lockoutMinutesRemaining = max(1, round((self.lockout_duration - self.lockout_time_elapsed) * DT_DMON / 60.))
+      dm.alert3Count = self.alert_3_cnt
+      dm.sleepAlert1Count = self.sleep_alert_1_cnt
+      dm.noResponseCount = self.no_response_cnt
+      dm.noResponseForceDecel = self.alert_level == AlertLevel.three and self.cnt_since_alert_3 >= self.no_response_timeout
+      dm.alwaysOn = self.always_on
+      dm.alwaysOnLockout = self.always_on and self.awareness <= self.threshold_alert_2
+      dm.alertLevel = self.alert_level
     dm.activePolicy = self.active_policy
     dm.isRHD = self.wheel_on_right
     dm.rhdCalibration.calibratedPercent = to_percent(self.wheelpos_offsetter.filtered_stat.n / self.settings._WHEELPOS_FILTER_MIN_COUNT)
@@ -486,8 +487,9 @@ class DriverMonitoring:
     dm.visionPolicyState.pose.yawCalib.offset = self.pose.yaw_offsetter.filtered_stat.M
     dm.visionPolicyState.pose.uncertainty = self.model_std_max
     dm.visionPolicyState.wheeltouchFallbackPercent = to_percent(self.hi_stds / self.settings._HI_STD_FALLBACK_TIME)
-    dm.visionPolicyState.uncertainOffroadAlertPercent = to_percent(self.dcam_uncertain_cnt / self.settings._DCAM_UNCERTAIN_ALERT_COUNT)
-    dm.visionPolicyState.alwaysOnSleep.warning = self.always_on_sleep_filter.warning
+    if alerts_enabled:
+      dm.visionPolicyState.uncertainOffroadAlertPercent = to_percent(self.dcam_uncertain_cnt / self.settings._DCAM_UNCERTAIN_ALERT_COUNT)
+      dm.visionPolicyState.alwaysOnSleep.warning = self.always_on_sleep_filter.warning
     dm.visionPolicyState.alwaysOnSleep.validCount = self.always_on_sleep_filter.frames
     dm.visionPolicyState.alwaysOnSleep.cooldownCount = self.always_on_sleep_filter.warning_cooldown
 
@@ -496,7 +498,7 @@ class DriverMonitoring:
     dm.wheeltouchPolicyState.driverInteracting = self.driver_interacting
     return dat
 
-  def run_step(self, sm, demo=False):
+  def run_step(self, sm, demo=False, alerts_enabled=True):
     if demo:
       car_speed = 30
       enabled = True
@@ -532,10 +534,10 @@ class DriverMonitoring:
       steering_angle_deg=steering_angle_deg,
     )
 
-    # Update distraction events
-    self._update_events(
-      driver_engaged=driver_engaged,
-      op_engaged=enabled,
-      lowspeed=lowspeed,
-      wrong_gear=wrong_gear,
-    )
+    if alerts_enabled:
+      self._update_events(
+        driver_engaged=driver_engaged,
+        op_engaged=enabled,
+        lowspeed=lowspeed,
+        wrong_gear=wrong_gear,
+      )

@@ -120,3 +120,9 @@ openpilot/common/params_keys.h   # early lead decel: EarlyLeadDecel (BOOL, defau
 openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, default 0 = off), read by the longitudinal planner
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py   # CloserLeadStop radar stop buffer
 openpilot/system/ui/lib/application.py   # include the mathematical minus in the base and fallback glyph sets
+
+# Reuse the installed driver monitoring alert setting.
+openpilot/selfdrive/monitoring/dmonitoringd.py
+openpilot/selfdrive/monitoring/policy.py
+openpilot/selfdrive/ui/layouts/settings/toggles.py
+openpilot/selfdrive/monitoring/test_monitoring.py
