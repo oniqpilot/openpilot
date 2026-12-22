@@ -1,15 +1,19 @@
 from types import SimpleNamespace
 
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import queue_stop_guard
-from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner, queue_stop_guard
 
 
 def test_queue_stop_guard_respects_stronger_braking_and_opening_gap():
-  lead = SimpleNamespace(dRel=3.5, vLead=0.0, aLeadK=0.0)
-  assert queue_stop_guard(0.2, 1.0, lead, 0.5) == -1.5
+  lead = SimpleNamespace(dRel=3.5, vLead=0.0, aLeadK=0.0, vRel=-1.0)
+  assert queue_stop_guard(0.2, 1.0, lead, 0.5) == -1.8
   assert queue_stop_guard(-2.5, 1.0, lead, 0.5) == -2.5
-  assert queue_stop_guard(0.2, 3.0, lead, 0.5) == 0.2
+  assert queue_stop_guard(0.2, 5.0, lead, 0.5) == 0.2
   lead.vLead = 1.5
+  lead.vRel = 0.5
+  assert queue_stop_guard(0.2, 1.0, lead, 0.5) == 0.2
+  lead.dRel = 20.0
+  lead.vLead = 0.0
+  lead.vRel = -1.0
   assert queue_stop_guard(0.2, 1.0, lead, 0.5) == 0.2
 
 
@@ -41,3 +45,11 @@ def test_queue_lead_requires_fresh_frames_from_the_same_track():
   assert not frame(1570, 1570, enabled=False)
   assert planner.queue_track == -1
   assert not frame(1620, 1620, enabled=False)
+
+
+def test_published_acceleration_caps_without_changing_planner_feedback():
+  planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
+  planner.output_a_target = -0.25
+  planner.queue_brake = -0.5
+  assert planner.published_a_target == -0.75
+  assert planner.output_a_target == -0.25

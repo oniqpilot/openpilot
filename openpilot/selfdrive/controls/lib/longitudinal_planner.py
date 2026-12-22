@@ -14,10 +14,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
-  LongitudinalMpc, LongitudinalPlanSource, QUEUE_LEAD_CONFIRM_NS, QUEUE_LEAD_SPEED, QUEUE_RADAR_MAX_AGE_NS,
-  QUEUE_SPEED, QUEUE_STOP_DISTANCE, STOP_DISTANCE, queue_stop_guard,
-)
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -34,6 +31,35 @@ J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+QUEUE_STOP_DISTANCE = 3.0
+QUEUE_SPEED = 5.0  # m/s, narrow low-speed queue scope
+QUEUE_MAX_RANGE = 12.0
+QUEUE_LEAD_CONFIRM_NS = 250_000_000
+QUEUE_RADAR_MAX_AGE_NS = 150_000_000
+QUEUE_BRAKE_LIMIT = -1.8  # m/s²
+QUEUE_BRAKE_APPLY_JERK = 1.5  # m/s³
+QUEUE_BRAKE_RELEASE_JERK = 1.0
+QUEUE_HEADWAY = 0.65  # seconds of room above the stopped gap
+QUEUE_HEADWAY_RESPONSE = 1.5  # seconds to reduce the speed to fit that room
+
+
+def queue_stop_guard(a_target, v_ego, lead, delay):
+  """Add braking for short headway and adapt CarrotPilot's stop guard to a moving lead."""
+  if not 0.1 < v_ego < QUEUE_SPEED or lead.dRel > QUEUE_MAX_RANGE:
+    return a_target
+  spare_gap = lead.dRel - QUEUE_STOP_DISTANCE
+  target_speed = max(0.0, spare_gap) / QUEUE_HEADWAY
+  headway_brake = 0.0
+  if v_ego > target_speed and lead.vRel <= 0.3:
+    headway_brake = (target_speed - v_ego) / QUEUE_HEADWAY_RESPONSE
+
+  predicted_lead_speed = max(0.0, lead.vLead + min(0.0, lead.aLeadK) * delay)
+  closing = max(0.0, v_ego - predicted_lead_speed)
+  stop_room = max(spare_gap - closing * delay, 0.2)
+  stop_brake = -closing ** 2 / (2.0 * stop_room)
+
+  brake = min(headway_brake, stop_brake)
+  return min(a_target, max(QUEUE_BRAKE_LIMIT, brake)) if brake < 0.0 else a_target
 
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
@@ -133,12 +159,6 @@ class LongitudinalPlanner:
                      and not sm['controlsState'].forceDecel and personality == log.LongitudinalPersonality.aggressive)
     queue_lead = self.update_queue_lead(sm, queue_enabled) if self.queue_stop else False
     lead = sm['radarState'].leadOne
-    self.mpc.queue_stop_offset = 0.0
-    if queue_lead and (not sm['carState'].standstill or lead.vRel > QUEUE_LEAD_SPEED):
-      ego_weight = np.interp(v_ego, [1.5, QUEUE_SPEED], [1.0, 0.0])
-      lead_weight = np.interp(abs(lead.vLead), [QUEUE_LEAD_SPEED, 1.5], [1.0, 0.0])
-      room_weight = np.interp(lead.dRel, [QUEUE_STOP_DISTANCE - 0.5, QUEUE_STOP_DISTANCE], [0.0, 1.0])
-      self.mpc.queue_stop_offset = (STOP_DISTANCE - QUEUE_STOP_DISTANCE) * ego_weight * lead_weight * room_weight
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
@@ -189,21 +209,25 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
-    if queue_enabled:
-      guard_target = output_a_target
-      if queue_lead and self.mpc.solution_status == 0 and not self.fcw:
-        guard_target = queue_stop_guard(output_a_target, v_ego, lead, self.CP.longitudinalActuatorDelay)
-      # Limit the extra brake's build-up and release. More braking from any
-      # existing candidate always takes effect immediately.
-      self.queue_brake = float(np.clip(guard_target - output_a_target,
-                                       self.queue_brake - self.dt, self.queue_brake + self.dt))
-      output_a_target += self.queue_brake
-      self.output_should_stop |= self.queue_brake < 0.0 and should_stop(v_ego, output_a_target)
-    else:
-      self.queue_brake = 0.0
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+
+    # The guard is an output cap only. Feeding it back into the MPC or cruise
+    # state can make later requests weaker than the unmodified planner.
+    if queue_enabled and not self.output_should_stop:
+      guard_target = self.output_a_target
+      if queue_lead and self.mpc.solution_status == 0 and not self.fcw:
+        guard_target = queue_stop_guard(self.output_a_target, v_ego, lead, action_t)
+      self.queue_brake = float(np.clip(guard_target - self.output_a_target,
+                                       self.queue_brake - QUEUE_BRAKE_APPLY_JERK * self.dt,
+                                       self.queue_brake + QUEUE_BRAKE_RELEASE_JERK * self.dt))
+    else:
+      self.queue_brake = 0.0
+
+  @property
+  def published_a_target(self):
+    return max(ACCEL_MIN, self.output_a_target + self.queue_brake)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
@@ -223,7 +247,7 @@ class LongitudinalPlanner:
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
 
-    longitudinalPlan.aTarget = float(self.output_a_target)
+    longitudinalPlan.aTarget = float(self.published_a_target)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
 
