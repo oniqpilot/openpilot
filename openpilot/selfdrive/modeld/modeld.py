@@ -40,6 +40,7 @@ from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.oniq.blinker.drive import now_ns as lever_now_ns
 from openpilot.oniq.lanechange.lever import LeverDesireHelper
+from openpilot.oniq.lanechange.occupancy import fresh_radar
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
@@ -320,7 +321,7 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "oniqLever", "oniqNavi"])
+                  "carControl", "controlsState", "lateralDelay", "oniqLever", "oniqNavi", "radarTracks"])
 
   publish_state = PublishState()
   params = Params()
@@ -389,8 +390,10 @@ def main(demo=False):
     lever = sm["oniqLever"] if CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
     now_ns = lever_now_ns()
     carstate_valid = sm.all_alive(["carState"]) and sm.all_valid(["carState"])
+    radar = fresh_radar(sm["radarTracks"], sm.seen["radarTracks"] and sm.valid["radarTracks"],
+                        time.monotonic_ns() - sm.logMonoTime["radarTracks"])
     DH.before_inference(sm["carState"], lever, now_ns, lateral_active=sm["carControl"].latActive,
-                        carstate_valid=carstate_valid, navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None)
+                        carstate_valid=carstate_valid, navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar)
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
@@ -475,7 +478,7 @@ def main(demo=False):
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, modelv2_send.modelV2,
                 now_ns=now_ns, carstate_valid=carstate_valid,
-                navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None)
+                navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar)
       modelv2_send.modelV2.meta.laneChangeState = DH.model_lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
