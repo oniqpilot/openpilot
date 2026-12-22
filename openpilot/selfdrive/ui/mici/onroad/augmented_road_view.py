@@ -11,7 +11,6 @@ from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.oniq_hud import OniqHudExtras
-from openpilot.selfdrive.ui.mici.onroad.oniq_signal import OniqSignalIndicator
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
@@ -184,7 +183,7 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
     self._oniq_hud = OniqHudExtras()
-    self._oniq_signal = OniqSignalIndicator()
+    self._oniq_signal = None
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._voice_indicator = VoiceIndicator()
@@ -298,7 +297,7 @@ class AugmentedRoadView(CameraView):
     self._render_left_panel(show_navigation)
     if not show_navigation:
       self._oniq_hud.render(rl.Rectangle(self.rect.x + self.rect.width - SIDE_PANEL_WIDTH, self.rect.y, SIDE_PANEL_WIDTH, self.rect.height))
-      self._oniq_signal.render(rl.Rectangle(self.rect.x + self.rect.width - SIDE_PANEL_WIDTH, self.rect.y, SIDE_PANEL_WIDTH, self.rect.height))
+      self._render_signal_indicator(rl.Rectangle(self.rect.x + self.rect.width - SIDE_PANEL_WIDTH, self.rect.y, SIDE_PANEL_WIDTH, self.rect.height))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -306,6 +305,14 @@ class AugmentedRoadView(CameraView):
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
 
     self._bookmark_icon.render(self.rect)
+
+  def _render_signal_indicator(self, rect: rl.Rectangle) -> None:
+    if not ui_state.started or not self._oniq_hud.signal_shadow_on:
+      return
+    if self._oniq_signal is None:
+      from openpilot.selfdrive.ui.mici.onroad.oniq_signal import OniqSignalIndicator
+      self._oniq_signal = OniqSignalIndicator()
+    self._oniq_signal.render(rect)
 
   def _render_offroad_text(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)

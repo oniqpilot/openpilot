@@ -97,6 +97,7 @@ class OniqHudExtras(Widget):
     self._enabled_until = 0.0
     self._on = False
     self._show_navi = False
+    self._signal_shadow_on = False
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_display = gui_app.font(FontWeight.DISPLAY)
@@ -112,7 +113,13 @@ class OniqHudExtras(Widget):
       self._enabled_until = now + PARAM_REFRESH_S
       self._on = self._params.get_bool(PARAM)
       self._show_navi = self._params.get_bool("OniqNavi")
+      self._signal_shadow_on = self._params.get_bool("OniqSignalShadow")
     return self._on
+
+  @property
+  def signal_shadow_on(self) -> bool:
+    _ = self.on  # Refresh the shared parameter cache independently of OniqHudExtras.
+    return self._signal_shadow_on
 
   def _text_center(self, font: rl.Font, text: str, size: int, cx: float, y: float, color: rl.Color) -> None:
     w = measure_text_cached(font, text, size)
