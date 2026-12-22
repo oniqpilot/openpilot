@@ -19,8 +19,9 @@ from openpilot.cereal import messaging
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.navi.bump_display import navi_bump
 from openpilot.oniq.navi.hud_sign import HudSign, MAX_AGE_NS, report_read_failure
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -162,11 +163,18 @@ class OniqHudExtras(Widget):
 
   def render_navi(self, rect: rl.Rectangle) -> None:
     """Stock-navi items over the camera; call inside the camera scissor."""
-    if not self.on or not ui_state.started:
+    if not ui_state.started:
       self._sign = None
       return
-    navi = self._navi() if self._show_navi else None
-    view = navi_view(navi)
+    published = self._navi()
+    bump = navi_bump(published)
+    if not self.on:
+      self._sign = None
+      if bump is not None:
+        self._navi_hud.render(rect, NaviView(bump=bump))
+      return
+    navi = published if self._show_navi else None
+    view = replace(navi_view(navi), bump=bump)
     sm = ui_state.sm
     if (navi is None and ui_state.is_metric and ui_state.received_since_started("carParams") and
         sm.valid["carParams"] and sm["carParams"].carFingerprint == "HYUNDAI_IONIQ_9"):

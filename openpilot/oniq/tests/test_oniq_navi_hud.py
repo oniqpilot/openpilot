@@ -2,7 +2,7 @@
 from types import SimpleNamespace as NS
 
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_BUMP, SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view
 
 
 def spot(valid=False, distance=0.0, kph=0, onPath=True):
@@ -51,12 +51,14 @@ class TestNaviView(OpenpilotTestCase):
 
   def test_spot_nearest_wins_and_past_is_dropped(self):
     v = navi_view(navi(camera=spot(True, 400.0, 80), schoolZone=spot(True, 250.0, 30), bump=spot(True, 120.0)))
-    self.assertEqual(v.spot, (SPOT_BUMP, 120.0, 0))
+    self.assertEqual(v.spot, (SPOT_SCHOOL, 250.0, 30))
+    assert v.bump is not None
+    self.assertEqual(v.bump.distance, 120.0)
     v = navi_view(navi(camera=spot(True, 400.0, 80), schoolZone=spot(True, 250.0, 30)))
     self.assertEqual(v.spot, (SPOT_SCHOOL, 250.0, 30))
     self.assertEqual(navi_view(navi(camera=spot(True, 90.0, 60))).spot, (SPOT_CAMERA, 90.0, 60))
     self.assertIsNone(navi_view(navi(camera=spot(True, -12.0, 60))).spot)
-    self.assertIsNone(navi_view(navi(bump=spot(True, 600.0))).spot)  # bump only inside 300 m
+    self.assertIsNone(navi_view(navi(bump=spot(True, 600.0))).bump)  # bump only inside 300 m
 
   def test_spot_off_path_hidden_while_route_guided(self):
     guided = NS(valid=True, state=1, pathIndex=0)
@@ -103,6 +105,19 @@ class TestHudFallback(OpenpilotTestCase):
       cp.carFingerprint = "other"
       self.assertIsNone(shown())
       reader.return_value.update.assert_called_once()
+
+  def test_bump_visible_without_full_navigation_or_extras(self):
+    from unittest.mock import Mock, patch
+    from openpilot.selfdrive.ui.mici.onroad import oniq_hud
+
+    published = navi(bump=spot(True, 28.0), camera=spot(True, 18.0, 50))
+    hud = Mock(on=False, _show_navi=False, _navi=Mock(return_value=published))
+    with patch.object(oniq_hud, "ui_state") as ui:
+      ui.started = True
+      oniq_hud.OniqHudExtras.render_navi(hud, Mock())
+    view = hud._navi_hud.render.call_args.args[1]
+    self.assertEqual(view.bump.distance, 28.0)
+    self.assertIsNone(view.spot)
 
   def test_invalid_stale_or_future_service_is_unavailable(self):
     from unittest.mock import MagicMock, patch

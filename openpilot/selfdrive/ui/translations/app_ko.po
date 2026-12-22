@@ -2280,8 +2280,12 @@ msgid "software"
 msgstr "소프트웨어"
 
 #: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "slowing down"
+msgstr "감속 중"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
 msgid "speed bump"
-msgstr "과속 방지턱"
+msgstr "방지턱"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "ssh keys"

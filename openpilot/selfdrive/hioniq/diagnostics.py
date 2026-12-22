@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from openpilot.oniq.compat.view import AbsentField
+from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay, navi_bump
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
@@ -27,7 +28,7 @@ CALIBRATION_TTL_MS = 3000
 INTENT_TTL_MS = 1000
 # bookmark.v1: bookmark.CAPABILITY
 CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1, bookmark.v1, roadVideoSetting.v1, speedLimitSetting.v1, personalitySetting.v1"
-SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan")
+SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan", "oniqNavi")
 
 # carrot XState values (selfdrive/carrot/carrot_functions.py). Copied, not imported: the planner module pulls in the
 # whole control stack, and this process only reads.
@@ -361,6 +362,15 @@ class Diagnostics:
     return {"tick_ns": tick_ns, "events": dict(self.latest), "display": self.display._raw,
             "params": {"signalMode": self._signal_mode, "stopGapM": self._stop_params[0], "stopAdjustM": self._stop_params[1]}}
 
+  def speed_bump(self, tick_ns: int) -> tuple[int, BumpDisplay] | None:
+    event = self.samples.get("oniqNavi")
+    if event is None or not event.valid or not 0 < event.logMonoTime <= tick_ns:
+      return None
+    if tick_ns - event.logMonoTime > BUMP_MAX_AGE_NS:
+      return None
+    bump = navi_bump(event.stock.oniqNavi)
+    return (event.logMonoTime, bump) if bump is not None else None
+
   def calibration(self, tick_ns: int) -> CameraCalibration | None:
     event = self.samples.get("liveCalibration")
     if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
@@ -377,6 +387,7 @@ class DiagnosticFrame(SceneFrame):
   planner_signal: PlannerSignal | None = None
   camera_calibration: CameraCalibration | None = None
   intent: Intent | None = None
+  speed_bump: tuple[int, BumpDisplay] | None = None
   voice_relay: str = ""
   voice_relay_pulse: bool = False
   protocol: int = 1
@@ -396,6 +407,10 @@ class DiagnosticFrame(SceneFrame):
                             ("intent", self.intent)):
       if diagnostic is not None and (value := diagnostic.to_wire(now)) is not None:
         body[key] = value
+    if self.speed_bump is not None:
+      stamp, bump = self.speed_bump
+      if 0 <= now - stamp <= BUMP_MAX_AGE_NS:
+        body["speedBump"] = {"distance": bump.distance, "state": "slowing" if bump.slowing else "recognized"}
     if self.voice_relay:
       body["voiceRelay"] = self.voice_relay
       body["voiceRelayPulse"] = self.voice_relay_pulse
@@ -438,6 +453,7 @@ class DiagnosticSource(LiveSource):
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
         intent=self.diagnostics.intent(tick_ns),
+        speed_bump=self.diagnostics.speed_bump(tick_ns),
         voice_relay=voice_relay,
         voice_relay_pulse=pulse > 0,
         tick_ns=tick_ns,

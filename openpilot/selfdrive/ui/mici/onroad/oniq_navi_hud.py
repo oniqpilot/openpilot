@@ -6,19 +6,19 @@ OniqNavi field names, so it is tested on plain namespaces. Carrot did this from 
 `_draw_set_speed` speed-limit sign and turn box); here the source is the factory navi.
 """
 from dataclasses import dataclass
+from itertools import pairwise
 
 import raylib_nb as rl
+from openpilot.oniq.navi.bump_display import BumpDisplay, navi_bump
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 TURN_SHOW_M = 1000.0
 SPOT_SHOW_M = 1000.0
-BUMP_SHOW_M = 300.0
-SPOT_PAST_M = -30.0   # navid keeps a spot down to -30 m once the car is past it; the screen drops it at the spot
 CURVE_SHOW_M = 500.0
 
-SPOT_CAMERA, SPOT_BUMP, SPOT_SCHOOL = "speed_camera", "bump", "school"
+SPOT_CAMERA, SPOT_SCHOOL = "speed_camera", "school"
 RED = rl.Color(230, 20, 30, 255)
 AMBER = rl.Color(255, 160, 0, 255)
 WHITE = rl.Color(255, 255, 255, 240)
@@ -30,6 +30,7 @@ class NaviView:
   turn: tuple[str, float] | None = None       # ("left" | "right", metres)
   spot: tuple[str, float, int] | None = None  # (SPOT_*, metres, kph, 0 for none)
   curve: tuple[float, int] | None = None      # (metres, reference kph)
+  bump: BumpDisplay | None = None
 
 
 def _limit(navi) -> int | None:
@@ -53,9 +54,9 @@ def _turn(navi) -> tuple[str, float] | None:
 
 
 def _spot(navi) -> tuple[str, float, int] | None:
-  """The nearest of camera, school zone and bump that is still ahead (and on the guided path when guidance is on)."""
+  """The nearest camera or school zone that is still ahead (and on the guided path when guidance is on)."""
   found = []
-  for kind, spot, limit in ((SPOT_CAMERA, navi.camera, SPOT_SHOW_M), (SPOT_SCHOOL, navi.schoolZone, SPOT_SHOW_M), (SPOT_BUMP, navi.bump, BUMP_SHOW_M)):
+  for kind, spot, limit in ((SPOT_CAMERA, navi.camera, SPOT_SHOW_M), (SPOT_SCHOOL, navi.schoolZone, SPOT_SHOW_M)):
     if not spot.valid or not 0.0 <= spot.distance <= limit:
       continue
     if navi.guidance.valid and navi.guidance.state == 1 and not spot.onPath:
@@ -77,7 +78,7 @@ def _curve(navi) -> tuple[float, int] | None:
 def navi_view(navi) -> NaviView:
   if navi is None or not navi.enabled or navi.error:
     return NaviView()
-  return NaviView(_limit(navi), _turn(navi), _spot(navi), _curve(navi))
+  return NaviView(_limit(navi), _turn(navi), _spot(navi), _curve(navi), navi_bump(navi))
 
 
 def distance_text(metres: float) -> str:
@@ -106,7 +107,9 @@ class OniqNaviHud:
       self._draw_turn(rect.x + 18, y, *view.turn)
     if view.spot is not None:
       self._draw_spot(rect.x + rect.width - 18, y, *view.spot)
-    if view.curve is not None and view.spot is None:
+    if view.bump is not None:
+      self._draw_bump(rect.x + rect.width - 18, y - 29 if view.spot is not None else y, view.bump)
+    if view.curve is not None and view.spot is None and view.bump is None:
       self._draw_curve(rect.x + rect.width - 18, y, *view.curve)
 
   def _draw_limit(self, cx: float, cy: float, kph: int) -> None:
@@ -127,10 +130,24 @@ class OniqNaviHud:
     self._text(self._font, distance_text(metres), 30, x + 52, y + 2, WHITE)
 
   def _draw_spot(self, right: float, y: float, kind: str, metres: float, kph: int) -> None:
-    label = {SPOT_CAMERA: tr("camera"), SPOT_SCHOOL: tr("school zone"), SPOT_BUMP: tr("speed bump")}[kind]
+    label = {SPOT_CAMERA: tr("camera"), SPOT_SCHOOL: tr("school zone")}[kind]
     text = f"{label} {kph} {distance_text(metres)}" if kph else f"{label} {distance_text(metres)}"
     w = measure_text_cached(self._font, text, 24).x
     self._text(self._font, text, 24, right - w, y + 6, AMBER)
+
+  def _draw_bump(self, right: float, y: float, bump: BumpDisplay) -> None:
+    label = tr("speed bump")
+    if bump.slowing:
+      label = f"{label} · {tr('slowing down')}"
+    text = f"{label} {distance_text(bump.distance)}"
+    x = right - measure_text_cached(self._font, text, 24).x
+    color = AMBER if bump.slowing else WHITE
+    self._text(self._font, text, 24, x, y + 6, color)
+    left = x - 29
+    points = ((left, y + 23), (left + 5, y + 23), (left + 10, y + 16),
+              (left + 16, y + 16), (left + 21, y + 23), (left + 25, y + 23))
+    for start, end in pairwise(points):
+      rl.draw_line_ex(rl.Vector2(*start), rl.Vector2(*end), 2.5, color)
 
   def _draw_curve(self, right: float, y: float, metres: float, ref_kph: int) -> None:
     text = f"{tr('curve')} {ref_kph} {distance_text(metres)}"

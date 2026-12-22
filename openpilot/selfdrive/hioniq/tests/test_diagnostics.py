@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from openpilot.cereal import messaging
+from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq import stock
 from openpilot.selfdrive.hioniq.diagnostics import CALIBRATION_TTL_MS, DiagnosticFrame, Diagnostics, DiagnosticSource
@@ -69,6 +70,35 @@ class TestCalibration(unittest.TestCase):
     t = time.monotonic_ns() - 10 * MS
     calibration = self.diagnostics(calibration_event(t, "invalid", 80)).calibration(t + 10 * MS)
     self.assertEqual(v2_payload(calibration, t + 20 * MS)["cameraCalibration"]["percent"], None)
+
+
+class TestSpeedBump(unittest.TestCase):
+  def test_stock_navi_to_v2_wire(self):
+    stamp = time.monotonic_ns()
+    for valid, on_path, distance, recognized in (
+      (True, True, 26.5, True), (False, True, 26.5, False), (True, False, 26.5, False),
+      (True, True, -1, False), (True, True, 301, False), (True, True, float("nan"), False),
+    ):
+      with self.subTest(valid=valid, on_path=on_path, distance=distance):
+        msg = messaging.new_message("oniqNavi", valid=valid, logMonoTime=stamp)
+        nav = msg.oniqNavi
+        nav.enabled = True
+        nav.guidance.valid, nav.guidance.state = True, 1
+        nav.bump.valid, nav.bump.distance, nav.bump.onPath = True, distance, on_path
+        diag = Diagnostics(ListBus([messaging.log_from_bytes(msg.to_bytes())]))
+        self.assertEqual(diag.receive(), [])
+        self.assertIsNone(diag.speed_bump(stamp - 1))
+        self.assertIsNone(diag.speed_bump(stamp + BUMP_MAX_AGE_NS + 1))
+
+        frame = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                                speed_bump=diag.speed_bump(stamp), protocol=2)
+        expected = {"distance": distance, "state": "recognized"} if recognized else None
+        self.assertEqual(json.loads(frame.to_json(stamp)).get("speedBump"), expected)
+        self.assertNotIn("speedBump", json.loads(frame.to_json(stamp + BUMP_MAX_AGE_NS + 1)))
+        self.assertNotIn("speedBump", json.loads(replace(frame, protocol=1).to_json(stamp)))
+        if recognized:
+          slowing = replace(frame, speed_bump=(stamp, BumpDisplay(distance, slowing=True)))
+          self.assertEqual(json.loads(slowing.to_json(stamp))["speedBump"]["state"], "slowing")
 
 
 class LiveCalibrationBus:
