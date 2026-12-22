@@ -16,7 +16,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
+from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_START_TIME, DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
 
@@ -707,8 +707,8 @@ class TestSetting(OpenpilotTestCase):
       d.update(cs(), True, 0.0, m)
     assert d.need_torque == 1  # and the one after
 
-  def test_torque_setting_is_stock(self):
-    """need_torque=1 reproduces stock DesireHelper frame by frame on random inputs."""
+  def test_torque_setting_preserves_stock_outside_early_occupancy_veto(self):
+    """Stock parity when no new obstacle appears during the first half second."""
     rng = random.Random(7)
     stock, ours = DesireHelper(), LeverDesireHelper(need_torque=1, lever_min_kph=40)
     lamp, lat = 0, True
@@ -721,6 +721,11 @@ class TestSetting(OpenpilotTestCase):
              pressed=rng.random() < 0.2, torque=rng.uniform(-2, 2), lbsd=rng.random() < 0.1, rbsd=rng.random() < 0.1)
       prob = rng.choice((0.0, 0.01, 0.5, 1.0))
       m = model(left_room=rng.choice((0.3, 3.7)), right_room=rng.choice((0.3, 3.7)))
+      if stock.lane_change_state == STARTING and stock.lane_change_timer < LANE_CHANGE_START_TIME:
+        if stock.lane_change_direction == LaneChangeDirection.left:
+          c.leftBlindspot = False
+        else:
+          c.rightBlindspot = False
       stock.update(c, lat, prob)
       ours.update(c, lat, prob, m)
       assert (ours.lane_change_state, ours.lane_change_direction, ours.desire, ours.lane_change_timer) == \
