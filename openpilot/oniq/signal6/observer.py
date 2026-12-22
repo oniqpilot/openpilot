@@ -1,0 +1,163 @@
+"""Optional on-road observer. Writes a transient HUD timestamp and diagnostic logs only."""
+import importlib.util
+import os
+from pathlib import Path
+import signal
+import time
+
+import numpy as np
+
+from .detect import boxes, crop, paired
+from .status import publish
+
+BUNDLE = Path('/data/oniq/signal6')
+MAX_AGE_NS = 250_000_000
+
+
+class Vote:
+  def __init__(self):
+    self.last = 0
+    self.count = 0
+    self.cap = None
+
+  def update(self, capture, age, red, accel, override):
+    if not 0 <= age <= MAX_AGE_NS or not red:
+      self.__init__()
+      return False
+    if not 300_000_000 <= capture-self.last <= 460_000_000:
+      self.__init__()
+    self.last = capture
+    if not self.count and accel < 0:
+      self.cap = accel
+    if override:
+      self.cap = None
+    self.count += 1
+    return self.count >= 3
+
+
+def load_session():
+  from .sidecar import verified_files
+  library, model = verified_files(BUNDLE)
+  spec = importlib.util.spec_from_file_location('onnxruntime_pybind11_state', str(library))
+  if spec is None or spec.loader is None:
+    raise ImportError('runtime unavailable')
+  runtime = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(runtime)
+  options = runtime.SessionOptions()
+  options.intra_op_num_threads = 2
+  options.inter_op_num_threads = 1
+  session = runtime.InferenceSession(options, model.read_bytes(), False, False)
+  session.initialize_session(['CPUExecutionProvider'], [{}], set())
+  return session
+
+
+def frequencies():
+  try:
+    return [int(p.read_text()) for p in sorted(Path('/sys/devices/system/cpu/cpufreq').glob('policy*/scaling_cur_freq'))]
+  except (ValueError, OSError):
+    return []
+
+
+def healthy(device, model):
+  return str(device.thermalStatus) == 'ok' and model.frameDropPerc == 0
+
+
+def run(log):
+  from msgq.visionipc import VisionIpcClient
+  from openpilot.cereal import messaging
+  from openpilot.cereal.visionipc import VisionStreamType
+
+  os.nice(19)
+  os.sched_setaffinity(0, {0, 2})
+  os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+  signal.alarm(30)
+  session = load_session()
+  outputs = [o.name for o in session.outputs_meta]
+  client = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
+  sm = messaging.SubMaster(['modelV2', 'deviceState', 'liveCalibration', 'carState', 'longitudinalPlan'])
+  while not client.connect(False):
+    time.sleep(.2)
+  vote = Vote()
+  armed_until = 0.
+  next_frame = 0
+  last_camera = None
+  while True:
+    signal.alarm(3)
+    sm.update(0)
+    if sm.all_alive(['modelV2', 'deviceState']) and not healthy(sm['deviceState'], sm['modelV2']):
+      raise RuntimeError('thermal warning or model frame drop')
+    model = sm['modelV2']
+    now = time.monotonic()
+    if not sm.all_alive() or not sm.all_valid() or len(model.position.x) == 0 or len(model.velocity.x) == 0:
+      if vote.count:
+        publish(0)
+      vote = Vote()
+      last_camera = None
+      time.sleep(.1)
+      continue
+    if model.action.desiredAcceleration < 0 and (model.action.shouldStop or
+                                                (0 < model.position.x[-1] < 50 and abs(model.velocity.x[-1]) < 1)):
+      armed_until = now + .4
+    if now > armed_until:
+      last_camera = None
+      if vote.count:
+        publish(0)
+      vote = Vote()
+      time.sleep(.05)
+      continue
+    if last_camera is None:
+      last_camera = now
+    if now - last_camera > 2.:
+      raise TimeoutError('no fresh camera frame')
+    buf = client.recv()
+    if buf is None or client.frame_id < next_frame:
+      continue
+    frame, stamp = int(client.frame_id), int(client.timestamp_sof)
+    last_camera = now
+    next_frame = frame + 8
+    image = crop(buf)
+    if int(buf.frame_id) != frame:
+      vote = Vote()
+      publish(0)
+      continue
+    rpy = sm['liveCalibration'].rpyCalib
+    path = model.position
+    j = min(range(len(path.x)), key=lambda i: abs(path.x[i]-30))
+    center = float('nan')
+    if len(rpy) == 3 and str(sm['liveCalibration'].calStatus) == 'calibrated' and path.x[j] >= 5:
+      center = 208 + 1141.5 * (path.y[j]/path.x[j] + rpy[2])
+    inputs = image.transpose(2, 0, 1)[None].astype(np.float32)
+    output = session.run(outputs, {'images': inputs}, None)[0][0]
+    scores = output[:, 4:5] * output[:, 5:]
+    best = np.unravel_index(scores.argmax(), scores.shape)
+    red = paired(image, boxes(output), center)
+    sm.update(0)
+    car, device, model = sm['carState'], sm['deviceState'], sm['modelV2']
+    safe = sm.all_alive() and sm.all_valid() and healthy(device, model)
+    accel = sm['longitudinalPlan'].aTarget
+    override = car.gasPressed or car.brakePressed or car.standstill or car.leftBlinker or car.rightBlinker
+    age = time.monotonic_ns()-stamp
+    confirmed = vote.update(stamp, age, red and safe, accel, override)
+    publish(stamp if confirmed else 0)
+    log.info('signal6 capture_ns=%d frame=%d age_ms=%.2f stale=%d class=%d score=%.4f pair=%d confirmed=%d ' +
+             'shadow_cap=%s target=%.3f actual=%.3f gas=%s brake=%s temp=%s khz=%s frame_drop_pct=%.5f thermal=%s',
+             stamp, frame, age/1e6, not 0 <= age <= MAX_AGE_NS, int(best[1]), float(scores[best]), red, confirmed,
+             vote.cap, accel, car.aEgo, car.gasPressed, car.brakePressed, list(device.cpuTempC), frequencies(),
+             model.frameDropPerc, device.thermalStatus)
+    if not healthy(device, model):
+      raise RuntimeError('thermal warning or model frame drop')
+
+
+def main():
+  from openpilot.common.swaglog import cloudlog
+  try:
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    run(cloudlog)
+  except Exception as exc:
+    cloudlog.warning(f'signal6 off: {exc!s}')
+  finally:
+    signal.alarm(0)
+    try:
+      publish(0)
+    except OSError:
+      pass
