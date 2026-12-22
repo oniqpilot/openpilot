@@ -1,11 +1,11 @@
 {
-  "version": "1.0.21",
+  "version": "1.0.22",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "순정 내비에서 안내하는 과속방지턱의 거리와 지도 출처를 콤마와 하이오닉에 표시합니다."
+    "앞차 뒤 저속 정차 간격 실험판, 실차 확인 전."
   ],
   "notes_en": [
-    "Show the distance and map source for speed bumps reported by factory navigation on comma and Hioniq."
+    "Experimental low-speed stopping distance behind a lead vehicle. In-vehicle validation is pending."
   ]
 }
