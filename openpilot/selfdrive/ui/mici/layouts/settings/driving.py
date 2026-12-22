@@ -1,3 +1,7 @@
+from collections.abc import Callable
+
+import raylib_nb as rl
+
 from opendbc.car.hyundai.values import CAR as HyundaiCar
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
@@ -5,13 +9,56 @@ from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MIN
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
+from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.widgets.button import Button
+from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 from openpilot.system.ui.lib.multilang import tr
 
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
+
+
+def road_offset_text(offset: int) -> str:
+  return f"{offset:+d} km/h".replace("-", "−") if offset else "0 km/h"
+
+
+class RoadOffsetPicker(BigDialogBase):
+  def __init__(self, on_change: Callable[[], None]):
+    super().__init__()
+    self._on_change = on_change
+    self._value = self._child(UnifiedLabel("", 46, FontWeight.BOLD, alignment=TextAlignment.CENTER,
+                                           alignment_vertical=TextAlignmentVertical.MIDDLE))
+    self._decrease = self._child(Button("−1", lambda: self._step(-1)))
+    self._increase = self._child(Button("+1", lambda: self._step(1)))
+    self._decrease.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset > MIN_OFFSET_KPH)
+    self._increase.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset < MAX_OFFSET_KPH)
+    self._offset = 0
+
+  def show_event(self):
+    super().show_event()
+    self._refresh()
+
+  def _refresh(self):
+    self._offset = read_offset_kph(ui_state.params)
+    self._value.set_text(road_offset_text(self._offset))
+
+  def _step(self, step: int):
+    params = ui_state.params
+    if params.get(FOLLOW_PARAM, return_default=True):
+      offset = max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
+      params.put(OFFSET_PARAM, offset, block=True)
+    self._refresh()
+    self._on_change()
+
+  def _render(self, rect: rl.Rectangle):
+    self._value.render(rl.Rectangle(rect.x, rect.y + 20, rect.width, 48))
+    center = rect.x + rect.width / 2
+    width, height, gap = 200, 140, 16
+    self._decrease.render(rl.Rectangle(center - width - gap / 2, rect.y + 80, width, height))
+    self._increase.render(rl.Rectangle(center + gap / 2, rect.y + 80, width, height))
 
 
 class DrivingLayoutMici(NavScroller):
@@ -55,12 +102,11 @@ class DrivingLayoutMici(NavScroller):
                                              description=tr("Use - or + to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
                                                             "Cruise stays at or below your set speed.\n"  # noqa: ISC002
                                                             "Applies from the next drive. Camera slowdown has its own setting."))
-    self._offset_down = BigButton("−")
-    self._offset_up = BigButton(tr("road speed allowance") + " +")
-    for widget in (self._road_limit_toggle, self._offset_down, self._offset_up):
+    self._road_offset = BigButton(tr("road speed allowance"))
+    self._offset_picker = RoadOffsetPicker(self._refresh_road_offset)
+    self._road_offset.set_click_callback(lambda: gui_app.push_widget(self._offset_picker))
+    for widget in (self._road_limit_toggle, self._road_offset):
       widget.set_visible(lambda: ui_state.CP is not None and supports_road_speed_limit(ui_state.CP))
-    self._offset_down.set_click_callback(lambda: self._change_road_offset(-1))
-    self._offset_up.set_click_callback(lambda: self._change_road_offset(1))
     speed_camera_toggle = BigParamControl(tr("speed camera slowdown"), "SpeedCameraSlowdown",
                                           description=tr("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                                                          "Keep watching the road and control speed when needed."))
@@ -105,8 +151,7 @@ class DrivingLayoutMici(NavScroller):
       corner_radar_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
-      self._offset_down,
-      self._offset_up,
+      self._road_offset,
       speed_camera_toggle,
       lane_center_toggle,
       lever_lane_change_toggle,
@@ -158,18 +203,10 @@ class DrivingLayoutMici(NavScroller):
     self._update_toggles()
 
   def _set_road_limit_enabled(self, enabled: bool):
-    self._offset_down.set_enabled(enabled)
-    self._offset_up.set_enabled(enabled)
+    self._road_offset.set_enabled(enabled)
 
-  def _change_road_offset(self, step: int):
-    params = ui_state.params
-    if params.get(FOLLOW_PARAM, return_default=True):
-      offset = max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
-      params.put(OFFSET_PARAM, offset, block=True)
-      self._show_road_offset(offset)
-
-  def _show_road_offset(self, offset: int):
-    self._offset_up.set_value(f"{offset:+d} km/h".replace("-", "−") if offset else "0")
+  def _refresh_road_offset(self):
+    self._road_offset.set_value(road_offset_text(read_offset_kph(ui_state.params)))
 
   def _update_toggles(self):
     ui_state.update_params()
@@ -178,7 +215,7 @@ class DrivingLayoutMici(NavScroller):
     follow = ui_state.params.get(FOLLOW_PARAM, return_default=True)
     self._road_limit_toggle.set_checked(follow)
     self._set_road_limit_enabled(follow)
-    self._show_road_offset(read_offset_kph(ui_state.params))
+    self._refresh_road_offset()
 
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)

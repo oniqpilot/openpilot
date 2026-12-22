@@ -43,6 +43,18 @@ class TestOniqHud(OpenpilotTestCase):
     self.assertEqual(info.distance, "98")  # 98.4 ft
     self.assertEqual(info.closing, "+11")  # 11.2 mph, opening
 
+  def test_lead_distance_hysteresis(self):
+    previous = lead_info(True, 3.49, 0.0, True)
+    jitter = lead_info(True, 3.55, -2.0, True, previous)
+    self.assertEqual((jitter.distance, jitter.closing, jitter.level), ("3", "-7", 2))
+    changed = lead_info(True, 3.66, 0.0, True, jitter)
+    self.assertEqual(changed.distance, "4")
+    self.assertEqual(lead_info(True, 3.45, 0.0, True, changed).distance, "4")
+    self.assertEqual(lead_info(True, 3.34, 0.0, True, changed).distance, "3")
+    self.assertIsNone(lead_info(False, 3.5, 0.0, True, changed))
+    self.assertEqual(lead_info(True, 1.12, 0.0, False, changed).distance, "4")
+    self.assertEqual(lead_info(True, 1.04, 0.0, False, changed).distance, "3")
+
   def test_blindspot_sides(self):
     self.assertEqual(blindspot_sides(False, False, True, True), (0.0, 0.0))
     self.assertEqual(blindspot_sides(True, False, False, False), (0.45, 0.0))

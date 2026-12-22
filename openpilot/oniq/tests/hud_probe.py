@@ -143,6 +143,7 @@ def _road_frame(view, navi) -> dict:
 def _road() -> dict:
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
   params = Params()
+  params.put_bool("OniqNavi", True, block=True)
   navi = navi_message(clusterSign=NS(valid=True, kph=60), camera=spot(True, 300.0, 80),
                       curve=NS(valid=True, distance=200.0, curvature=0.01, refKph=75.0, roadAllowed=True))
 

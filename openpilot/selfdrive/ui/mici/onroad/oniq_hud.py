@@ -54,7 +54,7 @@ def clock_texts(now: datetime) -> tuple[str, str]:
   return now.strftime("%H:%M"), f"{now:%m-%d}({weekdays[now.weekday()]})"
 
 
-def lead_info(present: bool, d_rel: float, v_rel: float, is_metric: bool) -> LeadInfo | None:
+def lead_info(present: bool, d_rel: float, v_rel: float, is_metric: bool, previous: LeadInfo | None = None) -> LeadInfo | None:
   """v_rel is m/s, negative while the gap closes. Closing is flagged from 1 m/s; fast and near is under 3 s to contact."""
   if not present or not math.isfinite(d_rel) or not math.isfinite(v_rel) or d_rel <= 0:
     return None
@@ -67,7 +67,11 @@ def lead_info(present: bool, d_rel: float, v_rel: float, is_metric: bool) -> Lea
   level = 0
   if v_rel <= -1.0:
     level = 2 if d_rel / -v_rel < 3.0 else 1
-  return LeadInfo(f"{round(distance)}", unit, closing, level)
+  # A small deadband around each rounding boundary suppresses one-digit jitter.
+  rounded = round(distance)
+  if previous is not None and previous.distance_unit == unit and abs(distance - int(previous.distance)) < 0.65:
+    rounded = int(previous.distance)
+  return LeadInfo(str(rounded), unit, closing, level)
 
 
 def blindspot_sides(left: bool, right: bool, left_blinker: bool, right_blinker: bool) -> tuple[float, float]:
@@ -97,6 +101,8 @@ class OniqHudExtras(Widget):
     self._font_display = gui_app.font(FontWeight.DISPLAY)
     self._navi_hud = OniqNaviHud()
     self._sign: HudSign | None = None
+    self._lead_info: LeadInfo | None = None
+    self._lead_started_time = 0.0
 
   @property
   def on(self) -> bool:
@@ -114,21 +120,27 @@ class OniqHudExtras(Widget):
   def _render(self, rect: rl.Rectangle) -> None:
     """The right side panel: clock, date, lead car, device temperature, top to bottom."""
     if not self.on:
+      self._lead_info = None
       return
     cx = rect.x + rect.width / 2
     time_text, date_text = clock_texts(datetime.now())
     self._text_center(self._font_bold, time_text, 30, cx, rect.y + 14, TEXT)
     self._text_center(self._font_medium, date_text, 17, cx, rect.y + 48, TEXT_DIM)
 
+    if self._lead_started_time != ui_state.started_time:
+      self._lead_started_time = ui_state.started_time
+      self._lead_info = None
     if ui_state.started and ui_state.received_since_started('radarState'):
       lead = ui_state.sm['radarState'].leadOne
-      info = lead_info(lead.present, lead.dRel, lead.vRel, ui_state.is_metric)
-      if info is not None:
-        color = (TEXT, LEAD_WARN_COLOR, LEAD_NEAR_COLOR)[info.level]
-        self._text_center(self._font_display, info.distance, 54, cx, rect.y + 84, color)
-        self._text_center(self._font_medium, info.distance_unit, 20, cx, rect.y + 140, TEXT_DIM)
-        if info.closing:
-          self._text_center(self._font_bold, info.closing, 26, cx, rect.y + 164, color)
+      self._lead_info = lead_info(lead.present, lead.dRel, lead.vRel, ui_state.is_metric, self._lead_info)
+    else:
+      self._lead_info = None
+    if (info := self._lead_info) is not None:
+      color = (TEXT, LEAD_WARN_COLOR, LEAD_NEAR_COLOR)[info.level]
+      self._text_center(self._font_display, info.distance, 54, cx, rect.y + 84, color)
+      self._text_center(self._font_medium, info.distance_unit, 20, cx, rect.y + 140, TEXT_DIM)
+      if info.closing:
+        self._text_center(self._font_bold, info.closing, 26, cx, rect.y + 164, color)
 
     temps = ui_state.sm['deviceState'].cpuTempC
     if ui_state.started and len(temps):
