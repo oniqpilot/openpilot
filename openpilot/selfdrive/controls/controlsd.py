@@ -11,6 +11,7 @@ from openpilot.common.realtime import config_realtime_process, DT_CTRL, Priority
 from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
+from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -159,7 +160,12 @@ class Controls:
     # Only calibrated (car) frame is relevant for the carcontroller
     CC.currentCurvature = self.curvature
     if self.calibrated_pose is not None:
-      CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
+      if self.CP.carFingerprint != HYUNDAI.HYUNDAI_IONIQ_9:
+        CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
+      elif self.pose_calibrator.calib_valid and self.sm.all_checks(['deviceMotion', 'extrinsicsCalibration']):
+        motion = self.sm['deviceMotion']
+        if motion.orientationNED.valid and motion.sensorsOK and motion.inputsOK:
+          CC.orientationNED = self.calibrated_pose.orientation.xyz.tolist()
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
 
     CC.cruiseControl.override = CC.enabled and not CC.longActive and self.CP.openpilotLongitudinalControl
