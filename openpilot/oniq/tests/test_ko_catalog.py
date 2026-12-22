@@ -42,6 +42,18 @@ def korean() -> dict:
 
 
 class TestKoreanCatalog(unittest.TestCase):
+  def test_bump_camera_source_has_distinct_translation(self):
+    ko = korean()
+    self.assertEqual(ko["camera detection"].msgstr, "카메라")
+    self.assertEqual(ko["camera"].msgstr, "단속 카메라")
+    tree = ast.parse((MICI_DIR / "onroad/oniq_navi_hud.py").read_text())
+    bump_draw = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_draw_bump")
+    labels = {node.args[0].value for node in ast.walk(bump_draw)
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr"
+              and node.args and isinstance(node.args[0], ast.Constant)}
+    self.assertIn("camera detection", labels)
+    self.assertNotIn("camera", labels)
+
   def test_speed_camera_setting_has_korean(self):
     ko = korean()
     self.assertEqual(ko["speed camera slowdown"].msgstr, "과속카메라 감속")

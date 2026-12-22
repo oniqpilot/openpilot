@@ -2887,3 +2887,7 @@ msgstr "켜면 openpilot 작동 여부와 관계없이 주의 분산과 무반�
 
 msgid "map"
 msgstr "지도"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py
+msgid "camera detection"
+msgstr "카메라"
