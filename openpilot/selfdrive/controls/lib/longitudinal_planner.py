@@ -31,9 +31,12 @@ J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
-QUEUE_STOP_DISTANCE = 3.0
+QUEUE_STOP_DISTANCE = 3.25
 QUEUE_SPEED = 5.0  # m/s, narrow low-speed queue scope
 QUEUE_MAX_RANGE = 4.5
+QUEUE_SAME_MODEL_LAG_NS = 20_000_000
+QUEUE_CREEP_RANGE = 4.3
+QUEUE_CREEP_SPEED = 1.0  # m/s
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
 QUEUE_RADAR_MAX_AGE_NS = 150_000_000
 QUEUE_BRAKE_LIMIT = -1.8  # m/s²
@@ -41,6 +44,10 @@ QUEUE_BRAKE_APPLY_JERK = 1.5  # m/s³
 QUEUE_BRAKE_RELEASE_JERK = 1.0
 QUEUE_HEADWAY = 0.65  # seconds of room above the stopped gap
 QUEUE_HEADWAY_RESPONSE = 1.5  # seconds to reduce the speed to fit that room
+
+
+def stationary_queue_lead(lead):
+  return abs(lead.vLead) <= 0.3 and lead.vRel <= 0.1
 
 
 def queue_stop_guard(a_target, v_ego, lead, delay):
@@ -80,6 +87,7 @@ class LongitudinalPlanner:
     self.queue_since = 0
     self.queue_radar_time = 0
     self.queue_brake = 0.0
+    self.queue_hold_range = None
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
@@ -106,8 +114,10 @@ class LongitudinalPlanner:
 
     lead = sm['radarState'].leadOne
     now, radar_time = sm.logMonoTime['modelV2'], sm.logMonoTime['radarState']
+    # radard can publish a few ms after the model it consumed, before plannerd polls.
+    same_cycle = sm['radarState'].mdMonoTime == now and 0 < radar_time - now <= QUEUE_SAME_MODEL_LAG_NS
     if (not sm.valid['radarState'] or not lead.present or not lead.radar or lead.radarTrackId < 0
-        or not 0 <= now - radar_time <= QUEUE_RADAR_MAX_AGE_NS
+        or not (same_cycle or 0 <= now - radar_time <= QUEUE_RADAR_MAX_AGE_NS)
         or not all(map(math.isfinite, (lead.dRel, lead.vLead, lead.aLeadK, lead.vRel)))
         or lead.dRel <= 0):
       self.queue_track = -1
@@ -117,6 +127,19 @@ class LongitudinalPlanner:
       self.queue_track, self.queue_since = lead.radarTrackId, radar_time
     self.queue_radar_time = radar_time
     return radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS
+
+  def queue_hold(self, confirmed, lead, v_ego, stopping):
+    # Never start a stop ramp at speed. Keep an existing ramp through a creep
+    # rebound until the same radar target opens a gap beyond range jitter.
+    if not confirmed or not 0.0 <= v_ego <= QUEUE_CREEP_SPEED:
+      self.queue_hold_range = None
+    elif self.queue_hold_range is not None:
+      self.queue_hold_range = min(self.queue_hold_range, lead.dRel)
+      if lead.dRel - self.queue_hold_range >= 0.25:
+        self.queue_hold_range = None
+    elif lead.dRel <= QUEUE_CREEP_RANGE and stationary_queue_lead(lead) and (stopping or v_ego < 0.1):
+      self.queue_hold_range = lead.dRel
+    return self.queue_hold_range is not None
 
   def update(self, sm):
     v_ego = sm['carState'].vEgo
@@ -157,7 +180,8 @@ class LongitudinalPlanner:
     cs = sm['carState']
     queue_enabled = (self.queue_stop and not reset_state and not cs.gasPressed and not cs.brakePressed
                      and not sm['controlsState'].forceDecel and personality == log.LongitudinalPersonality.aggressive)
-    queue_lead = self.update_queue_lead(sm, queue_enabled) if self.queue_stop else False
+    # Keep observing radar during a gas override, but clear the hold and cap until control resumes.
+    queue_lead = self.update_queue_lead(sm, queue_enabled or cs.gasPressed) if self.queue_stop else False
     lead = sm['radarState'].leadOne
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
@@ -213,11 +237,14 @@ class LongitudinalPlanner:
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
-    # The guard is an output cap only. Feeding it back into the MPC or cruise
+    # The acceleration guard is an output cap only. Feeding it back into the MPC or cruise
     # state can make later requests weaker than the unmodified planner.
+    confirmed = queue_enabled and queue_lead and self.mpc.solution_status == 0 and not self.fcw
+    if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, sm['controlsState'].longControlState == LongCtrlState.stopping):
+      self.output_should_stop = True
     if queue_enabled and not self.output_should_stop:
       guard_target = self.output_a_target
-      if queue_lead and self.mpc.solution_status == 0 and not self.fcw:
+      if confirmed:
         guard_target = queue_stop_guard(self.output_a_target, v_ego, lead, action_t)
       # Hand the last part of the stop back to the stock request before
       # LongControl enters its existing stop ramp.
