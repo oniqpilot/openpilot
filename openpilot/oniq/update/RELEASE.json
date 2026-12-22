@@ -1,17 +1,11 @@
 {
-  "version": "1.0.17",
+  "version": "1.0.18",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "제한속도 보정값을 한 화면에서 올리거나 내릴 수 있습니다.",
-    "앞차 거리 숫자가 반올림 경계에서 흔들리는 현상을 줄였습니다.",
-    "목표 차로에 장애물이 감지되면 자동 차선 변경을 차단합니다.",
-    "아이오닉 9의 저속 정체 구간에서 앞차와의 간격이 너무 짧으면 제동을 보완합니다."
+    "아이오닉 9가 오르막에서 정차할 때 제동력을 미리 서서히 높입니다."
   ],
   "notes_en": [
-    "Adjust the speed-limit offset in either direction on one screen.",
-    "Reduce lead-distance display jitter at rounding boundaries.",
-    "Block automated lane changes when an obstacle is detected in the target lane.",
-    "Add braking when the lead gap becomes too short in low-speed Ioniq 9 traffic."
+    "Build braking progressively before an uphill stop on Ioniq 9."
   ]
 }
