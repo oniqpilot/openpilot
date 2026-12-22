@@ -15,6 +15,7 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
+from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
@@ -184,6 +185,7 @@ class AugmentedRoadView(CameraView):
     self._oniq_hud = OniqHudExtras()
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer(background=False)
+    self._voice_indicator = VoiceIndicator()
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
     self._offroad_label = UnifiedLabel(tr("start the car"), 46, FontWeight.DISPLAY,
@@ -321,18 +323,35 @@ class AugmentedRoadView(CameraView):
     if show_navigation:
       left_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, LEFT_COLUMN_WIDTH, self._content_rect.height)
 
-    # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
-    self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
-    self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
-    self._driver_state_renderer.set_show_under_alerts(not show_navigation)
-    # the 52px cone is centered 36px from the top left
-    dm_size = self._driver_state_renderer.rect.width
-    self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
-    self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
+    slot_clear = not show_navigation or not self._hud_renderer.drawing_top_icons()
+    center = rl.Vector2(left_rect.x + left_rect.width / 2, left_rect.y + 36)
+    if ui_state.always_on_dm or not ui_state.started:
+      self._driver_state_renderer.set_should_draw(slot_clear)
+      self._driver_state_renderer.set_dimmed(0.0 if ui_state.started else 1.0)
+      self._driver_state_renderer.set_show_under_alerts(not show_navigation)
+      dm_size = self._driver_state_renderer.rect.width
+      self._driver_state_renderer.set_position(center.x - dm_size / 2, center.y - dm_size / 2)
+      self._driver_state_renderer.render()
+    elif ui_state.recording_audio and slot_clear and (not show_navigation or ui_state.sm["selfdriveState"].alertSize == log.SelfdriveState.AlertSize.none):
+      self._render_voice_indicator(center)
+    self._long_indicator.set_should_draw(slot_clear)
     self._long_indicator.set_has_lead(ui_state.started and self._model_renderer.has_lead)
     self._long_indicator.render(left_rect)
     self._hud_renderer.render_steering_wheel(left_rect)
+
+  def _render_voice_indicator(self, center: rl.Vector2):
+    state, pulse = self._voice_indicator.status()
+    if not state:
+      return
+    color = rl.Color(84, 236, 147, 255) if state == "listening" else rl.Color(255, 184, 73, 255)
+    x, y = int(center.x), int(center.y)
+    rl.draw_circle(x, y, 23, rl.Color(16, 21, 24, 220))
+    if pulse:
+      rl.draw_circle_lines(x, y, 22 + 5 * (1 - pulse), rl.Color(color.r, color.g, color.b, int(255 * pulse)))
+    rl.draw_rectangle_rounded(rl.Rectangle(x - 5, y - 14, 10, 20), 1.0, 12, color)
+    rl.draw_ring(rl.Vector2(x, y + 2), 9, 11, 0, 180, 16, color)
+    rl.draw_rectangle(x - 1, y + 12, 2, 5, color)
+    rl.draw_rectangle(x - 6, y + 16, 12, 2, color)
 
   def close(self):
     self._navigation.close()

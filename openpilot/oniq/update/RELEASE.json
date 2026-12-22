@@ -1,11 +1,11 @@
 {
-  "version": "1.0.18",
+  "version": "1.0.19",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "아이오닉 9가 오르막에서 정차할 때 제동력을 미리 서서히 높입니다."
+    "운전자 감시 경고가 꺼져 있으면 주행 화면 왼쪽 위에 음성 도우미의 듣기, 일시정지 및 전송 상태를 표시합니다."
   ],
   "notes_en": [
-    "Build braking progressively before an uphill stop on Ioniq 9."
+    "Show voice relay listening, pause, and send status in the upper-left driving display when driver monitoring alerts are off."
   ]
 }
