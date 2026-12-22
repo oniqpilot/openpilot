@@ -267,7 +267,7 @@ class LongitudinalPlanner:
     confirmed = queue_enabled and queue_lead and self.mpc.solution_status == 0 and not self.fcw
     if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, sm['controlsState'].longControlState == LongCtrlState.stopping):
       self.output_should_stop = True
-    if queue_enabled and not self.output_should_stop and self.queue_released_range is None:
+    if queue_enabled and not self.output_should_stop:
       guard_target = self.output_a_target
       if confirmed:
         guard_target = queue_stop_guard(self.output_a_target, v_ego, lead, action_t)
