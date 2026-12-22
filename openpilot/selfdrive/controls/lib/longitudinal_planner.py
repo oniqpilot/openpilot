@@ -33,7 +33,7 @@ A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 QUEUE_STOP_DISTANCE = 3.0
 QUEUE_SPEED = 5.0  # m/s, narrow low-speed queue scope
-QUEUE_MAX_RANGE = 12.0
+QUEUE_MAX_RANGE = 4.5
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
 QUEUE_RADAR_MAX_AGE_NS = 150_000_000
 QUEUE_BRAKE_LIMIT = -1.8  # m/s²
@@ -219,7 +219,10 @@ class LongitudinalPlanner:
       guard_target = self.output_a_target
       if queue_lead and self.mpc.solution_status == 0 and not self.fcw:
         guard_target = queue_stop_guard(self.output_a_target, v_ego, lead, action_t)
-      self.queue_brake = float(np.clip(guard_target - self.output_a_target,
+      # Hand the last part of the stop back to the stock request before
+      # LongControl enters its existing stop ramp.
+      taper = float(np.interp(v_ego, [0.3, 1.4], [0.0, 1.0]))
+      self.queue_brake = float(np.clip(taper * (guard_target - self.output_a_target),
                                        self.queue_brake - QUEUE_BRAKE_APPLY_JERK * self.dt,
                                        self.queue_brake + QUEUE_BRAKE_RELEASE_JERK * self.dt))
     else:
