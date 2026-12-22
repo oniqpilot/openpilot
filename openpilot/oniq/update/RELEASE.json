@@ -1,11 +1,11 @@
 {
-  "version": "1.0.22",
+  "version": "1.0.23",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "앞차 뒤 저속 정차 간격 실험판, 실차 확인 전."
+    "빨간불 관찰 표시 · 기록(실험, 기본 꺼짐). 브레이크를 밟지 않음. 많은 빨간불을 표시하지 못하며, 표시가 없어도 빨간불일 수 있음."
   ],
   "notes_en": [
-    "Experimental low-speed stopping distance behind a lead vehicle. In-vehicle validation is pending."
+    "Experimental red-light observation and logging, off by default. Does not apply the brakes. Many red lights are missed, and no indication can still mean the light is red."
   ]
 }
