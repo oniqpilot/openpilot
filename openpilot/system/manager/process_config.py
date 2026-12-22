@@ -205,7 +205,6 @@ procs = [
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanechangeyieldd", "openpilot.oniq.lanechange.yield_shadow", lane_change_yield_shadow),
-  SignalShadowProcess(),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
@@ -229,3 +228,13 @@ procs = [
 ]
 
 managed_processes = {p.name: p for p in procs}
+
+
+def sync_signal_shadow(started: bool, params: Params) -> None:
+  # Keep the default registry and managerState identical when the option is off.
+  observer = managed_processes.get("signal6d")
+  if observer is None:
+    if started and params.get_bool("OniqSignalShadow"):
+      managed_processes["signal6d"] = SignalShadowProcess()
+  elif not started and observer.proc is None:
+    del managed_processes["signal6d"]

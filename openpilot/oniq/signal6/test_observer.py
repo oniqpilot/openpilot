@@ -8,10 +8,15 @@ import numpy as np
 
 from . import status
 from .detect import boxes, crop, paired
-from .observer import Vote, healthy
+from .observer import SERVICES, Vote, healthy
 
 
 class TestObserver(TestCase):
+  def test_registered_services(self):
+    import runpy
+    registry = runpy.run_path(str(Path(__file__).parents[2] / 'cereal/services.py'))
+    self.assertFalse(set(SERVICES) - registry['SERVICE_LIST'].keys())
+
   def test_drop_and_heat(self):
     for state, drops, allowed in [('ok', 0., True), ('ok', .001, False), ('overheated', 0., False), ('critical', 0., False)]:
       self.assertEqual(healthy(SimpleNamespace(thermalStatus=state), SimpleNamespace(frameDropPerc=drops)), allowed)
@@ -57,16 +62,16 @@ class TestObserver(TestCase):
   def test_scene(self):
     image = np.zeros((192, 416, 3), np.uint8)
     image[61:65, 122:127, 2] = image[61:65, 242:247, 2] = 255
-    heads = [(120, 60, 150, 70, 0), (240, 60, 270, 70, 0)]
+    heads = [(120, 60, 150, 70, 0, .9), (240, 60, 270, 70, 0, .9)]
     self.assertTrue(paired(image, heads, 208))
     self.assertFalse(paired(image, heads, 70))
     self.assertFalse(paired(image, heads[:1]*3, 208))
     for c in range(1, 5):
-      self.assertFalse(paired(image, heads+[(1, 2, 10, 6, c)], 208))
+      self.assertFalse(paired(image, heads+[(1, 2, 10, 6, c, .8)], 208))
     image[61:65, 122:127, 1] = 220
     self.assertFalse(paired(image, heads, 208))
 
   def test_decode(self):
     y = np.zeros((1638, 12))
     y[53, 4:6] = (1, .5)
-    self.assertEqual(list(boxes(y)), [(4., 4., 12., 12., 0)])
+    self.assertEqual(list(boxes(y)), [(4., 4., 12., 12., 0, .5)])

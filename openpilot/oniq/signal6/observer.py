@@ -12,6 +12,7 @@ from .status import publish
 
 BUNDLE = Path('/data/oniq/signal6')
 MAX_AGE_NS = 250_000_000
+SERVICES = ['modelV2', 'deviceState', 'extrinsicsCalibration', 'carState', 'longitudinalPlan']
 
 
 class Vote:
@@ -74,7 +75,7 @@ def run(log):
   session = load_session()
   outputs = [o.name for o in session.outputs_meta]
   client = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
-  sm = messaging.SubMaster(['modelV2', 'deviceState', 'liveCalibration', 'carState', 'longitudinalPlan'])
+  sm = messaging.SubMaster(SERVICES)
   while not client.connect(False):
     time.sleep(.2)
   vote = Vote()
@@ -120,17 +121,18 @@ def run(log):
       vote = Vote()
       publish(0)
       continue
-    rpy = sm['liveCalibration'].rpyCalib
+    rpy = sm['extrinsicsCalibration'].rpyCalib
     path = model.position
     j = min(range(len(path.x)), key=lambda i: abs(path.x[i]-30))
     center = float('nan')
-    if len(rpy) == 3 and str(sm['liveCalibration'].calStatus) == 'calibrated' and path.x[j] >= 5:
+    if len(rpy) == 3 and str(sm['extrinsicsCalibration'].calStatus) == 'calibrated' and path.x[j] >= 5:
       center = 208 + 1141.5 * (path.y[j]/path.x[j] + rpy[2])
     inputs = image.transpose(2, 0, 1)[None].astype(np.float32)
     output = session.run(outputs, {'images': inputs}, None)[0][0]
     scores = output[:, 4:5] * output[:, 5:]
     best = np.unravel_index(scores.argmax(), scores.shape)
-    red = paired(image, boxes(output), center)
+    raw = list(boxes(output))
+    red = paired(image, raw, center)
     sm.update(0)
     car, device, model = sm['carState'], sm['deviceState'], sm['modelV2']
     safe = sm.all_alive() and sm.all_valid() and healthy(device, model)
@@ -140,10 +142,10 @@ def run(log):
     confirmed = vote.update(stamp, age, red and safe, accel, override)
     publish(stamp if confirmed else 0)
     log.info('signal6 capture_ns=%d frame=%d age_ms=%.2f stale=%d class=%d score=%.4f pair=%d confirmed=%d ' +
-             'shadow_cap=%s target=%.3f actual=%.3f gas=%s brake=%s temp=%s khz=%s frame_drop_pct=%.5f thermal=%s',
+             'shadow_cap=%s target=%.3f actual=%.3f gas=%s brake=%s temp=%s khz=%s frame_drop_pct=%.5f thermal=%s raw=%s',
              stamp, frame, age/1e6, not 0 <= age <= MAX_AGE_NS, int(best[1]), float(scores[best]), red, confirmed,
              vote.cap, accel, car.aEgo, car.gasPressed, car.brakePressed, list(device.cpuTempC), frequencies(),
-             model.frameDropPerc, device.thermalStatus)
+             model.frameDropPerc, device.thermalStatus, [[round(float(x), 3) for x in box] for box in raw])
     if not healthy(device, model):
       raise RuntimeError('thermal warning or model frame drop')
 

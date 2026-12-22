@@ -22,7 +22,7 @@ def boxes(output):
       row = layer[i]
       x, y = (row[:2] + [i % cols, i // cols]) * stride
       w, h = np.exp(row[2:4]) * stride
-      yield x-w/2, y-h/2, x+w/2, y+h/2, int(row[5:].argmax())
+      yield x-w/2, y-h/2, x+w/2, y+h/2, int(row[5:].argmax()), float(row[4] * row[5:].max())
     offset += n
 
 
@@ -30,7 +30,7 @@ def paired(image, candidates, center):
   if not np.isfinite(center) or abs(center - 208) > 165:
     return False
   heads = []
-  for x, y, u, v, state in candidates:
+  for x, y, u, v, state, _score in candidates:
     if state in (1, 2, 3, 4):
       return False
     if state != 0 or not (0 <= x < u <= 416 and 0 <= y < v <= 192):

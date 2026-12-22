@@ -31,5 +31,5 @@ class OniqSignalIndicator(Widget):
     # Two short lines fit the 72 px side panel above the temperature row.
     for label, offset in ((tr("observed"), 85), (tr("red light"), 65)):
       width = measure_text_cached(self._font, label, 16)
-      rl.draw_text_ex(self._font, label, rl.Vector2(rect.x + (rect.width - width) / 2, rect.y + rect.height - offset),
+      rl.draw_text_ex(self._font, label, rl.Vector2(rect.x + (rect.width - width.x) / 2, rect.y + rect.height - offset),
                       16, 0, rl.Color(255, 255, 255, 235))
