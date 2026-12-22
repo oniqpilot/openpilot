@@ -1,11 +1,11 @@
 {
-  "version": "1.0.20",
+  "version": "1.0.21",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "음성 도우미 마이크를 대기 중에는 회색, 호출 후에는 초록색, 기기 보호로 일시정지하면 주황색으로 표시합니다."
+    "순정 내비에서 안내하는 과속방지턱의 거리와 지도 출처를 콤마와 하이오닉에 표시합니다."
   ],
   "notes_en": [
-    "Show the voice assistant microphone in gray while idle, green after wake, and amber during a watchdog pause."
+    "Show the distance and map source for speed bumps reported by factory navigation on comma and Hioniq."
   ]
 }
