@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from openpilot.oniq.compat.view import AbsentField
+from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
 from openpilot.selfdrive.hioniq.road import RoadHub
@@ -376,6 +377,7 @@ class DiagnosticFrame(SceneFrame):
   planner_signal: PlannerSignal | None = None
   camera_calibration: CameraCalibration | None = None
   intent: Intent | None = None
+  voice_relay: str = ""
   protocol: int = 1
   # For the frame log only, never on the wire: the reader's tick (monotonic ns) and Diagnostics.inputs at that tick.
   tick_ns: int | None = field(default=None, compare=False)
@@ -393,6 +395,8 @@ class DiagnosticFrame(SceneFrame):
                             ("intent", self.intent)):
       if diagnostic is not None and (value := diagnostic.to_wire(now)) is not None:
         body[key] = value
+    if self.voice_relay:
+      body["voiceRelay"] = self.voice_relay
     return json.dumps(body, allow_nan=False, separators=(",", ":"))
 
 
@@ -401,6 +405,7 @@ class DiagnosticSource(LiveSource):
     self.diagnostics: Diagnostics
     self.active: Callable[[], bool] = lambda: True
     self.road_hub: RoadHub | None = None
+    self.voice_indicator = VoiceIndicator()
 
     def make_bus(addr):
       reader = bus(addr)
@@ -425,11 +430,13 @@ class DiagnosticSource(LiveSource):
         frame, tick_ns = next(frames)
       except StopIteration:
         return
+      voice_relay, _ = self.voice_indicator.status()
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
         intent=self.diagnostics.intent(tick_ns),
+        voice_relay=voice_relay,
         tick_ns=tick_ns,
         inputs=self.diagnostics.inputs(tick_ns),
       ), tick_ns

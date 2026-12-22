@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from openpilot.cereal import messaging
+from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq import stock
 from openpilot.selfdrive.hioniq.diagnostics import CALIBRATION_TTL_MS, DiagnosticFrame, Diagnostics, DiagnosticSource
 from openpilot.selfdrive.hioniq.stock import StockAdapter
@@ -107,6 +108,23 @@ class TestLiveSource(unittest.TestCase):
     self.assertEqual(body["cameraCalibration"]["status"], "calibrated")
     self.assertEqual(body["cameraCalibration"]["percent"], 100)
     self.assertNotIn("cameraCalibration", json.loads(replace(frame, protocol=2).to_json(tick_ns + CALIBRATION_TTL_MS * MS + MS)))
+
+  def test_ticks_carry_voice_relay_only_on_the_v2_wire(self):
+    stock.install()
+    d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    status = d / "voice"
+    status.write_text(f"P {time.monotonic_ns()} 0\n")
+    source = DiagnosticSource(bus=lambda addr: LiveCalibrationBus(), params_dir=d, display_path=d / "display")
+    source.voice_indicator = VoiceIndicator(status)
+    ticks = source.ticks()
+    try:
+      frame, _ = next(ticks)
+    finally:
+      source.stop()
+      ticks.close()
+    self.assertNotIn("voiceRelay", json.loads(frame.to_json()))
+    self.assertEqual(json.loads(replace(frame, protocol=2).to_json())["voiceRelay"], "paused")
+    self.assertNotIn("voiceRelay", json.loads(replace(frame, protocol=2, voice_relay="").to_json()))
 
 
 if __name__ == "__main__":

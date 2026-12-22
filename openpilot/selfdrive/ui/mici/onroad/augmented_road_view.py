@@ -347,7 +347,8 @@ class AugmentedRoadView(CameraView):
     x, y = int(center.x), int(center.y)
     rl.draw_circle(x, y, 23, rl.Color(16, 21, 24, 220))
     if pulse:
-      rl.draw_circle_lines(x, y, 22 + 5 * (1 - pulse), rl.Color(color.r, color.g, color.b, int(255 * pulse)))
+      radius = 22 + 5 * (1 - pulse)
+      rl.draw_ring(rl.Vector2(x, y), radius - 1, radius, 0, 360, 32, rl.Color(color.r, color.g, color.b, int(255 * pulse)))
     rl.draw_rectangle_rounded(rl.Rectangle(x - 5, y - 14, 10, 20), 1.0, 12, color)
     rl.draw_ring(rl.Vector2(x, y + 2), 9, 11, 0, 180, 16, color)
     rl.draw_rectangle(x - 1, y + 12, 2, 5, color)
