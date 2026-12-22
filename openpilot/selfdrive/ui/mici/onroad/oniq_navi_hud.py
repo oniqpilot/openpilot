@@ -137,9 +137,9 @@ class OniqNaviHud:
 
   def _draw_bump(self, right: float, y: float, bump: BumpDisplay) -> None:
     source = tr("camera") if bump.source == "camera" else tr("map")
-    label = f"{tr('speed bump')} · {source}"
+    label = f"{tr('speed bump')} ({source})"
     if bump.slowing:
-      label = f"{label} · {tr('slowing down')}"
+      label = f"{label} - {tr('slowing down')}"
     text = f"{label} {distance_text(bump.distance)}"
     x = right - measure_text_cached(self._font, text, 24).x
     color = AMBER if bump.slowing else WHITE
