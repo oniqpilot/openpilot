@@ -116,7 +116,7 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # Angle steering restarts at the measured angle after a command the panda refused (angle_echo.py). opendbc/safety is unchanged.
 # With MAIN off the 0x161 copy keeps the camera's gap byte (no distance mark before the cruise is on). opendbc/safety is
 # unchanged.
-opendbc_repo	e991fc911a655eea55b09e379fb6765de40bb59e	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	f7f88fb3aa69d19555da8b444874c467d9547881	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
