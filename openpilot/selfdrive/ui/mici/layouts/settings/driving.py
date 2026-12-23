@@ -38,13 +38,19 @@ EXAMPLE_LIMIT_KPH = 50
 
 class WheelPanel(GuiScrollPanel2):
   """Stock horizontal scrolling, for a strip that fills only part of the screen."""
+  REST_SECONDS = 0.1  # touch is sampled at 140 Hz
 
   def _handle_mouse_event(self, mouse_event: MouseEvent, bounds: rl.Rectangle, bounds_size: float, content_size: float):
     # Stock takes a press anywhere while coasting.
     if mouse_event.left_pressed and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), bounds):
       return
     was_pressed = self._state == ScrollState.PRESSED
+    # The device sends nothing while a finger is still, so a long gap before the release means it had stopped.
+    rested = (mouse_event.left_released and self._state == ScrollState.MANUAL_SCROLL and
+              mouse_event.t - self._previous_mouse_event.t > self.REST_SECONDS)
     super()._handle_mouse_event(mouse_event, bounds, bounds_size, content_size)
+    if rested:
+      self._velocity = 0.0  # no coast; a release past an end still returns to it
     # A swipe so fast that its first sample past the drag threshold is the release: stock stays in MANUAL_SCROLL
     # with no finger down.
     if was_pressed and mouse_event.left_released and self._state == ScrollState.MANUAL_SCROLL:

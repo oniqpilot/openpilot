@@ -67,8 +67,7 @@ class Driver:
     self.mouse(x, y, pressed=True)
     for i in range(1, frames + 1):
       self.mouse(x + dx * i / frames, y + dy * i / frames)
-    for _ in range(hold):  # a resting finger keeps reporting, which is what stops the coast
-      self.mouse(x + dx, y + dy)
+    self.frames(hold)  # the device reports nothing while a finger rests: MouseState only adds changes
     self.mouse(x + dx, y + dy, released=True)
     self.seconds(settle)
 
@@ -123,8 +122,7 @@ def test_nothing_is_written_until_the_strip_rests(screen):
   ui.mouse(450, Y, pressed=True)
   for i in range(1, 25):
     ui.mouse(450 - 340 * i / 24, Y)
-  for _ in range(60):  # finger still down two steps along
-    ui.mouse(110, Y)
+  ui.seconds(1.0)  # finger still down two steps along
   assert saved(ui) == 0 and picker.writes == [] and picker._example.text == "제한 50 → 60까지"
   ui.mouse(110, Y, released=True)
   ui.seconds(2.0)
@@ -272,3 +270,16 @@ def test_swipe_reported_only_as_press_and_release_moves_and_settles(screen):
   assert saved(ui) == 5 and picker.writes == [5]
   ui.tap(RIGHT, Y)
   assert saved(ui) == 10 and picker.writes == [5, 10]
+
+
+def test_drag_that_rests_with_a_jitter_does_not_coast(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.mouse(400, Y, pressed=True)
+  for i in range(1, 25):
+    ui.mouse(400 - 170 * i / 24, Y)
+  for i in range(30):
+    ui.mouse(230 + i % 2, Y)
+  ui.mouse(230, Y, released=True)
+  ui.seconds(2.0)
+  assert saved(ui) == 5 and picker.writes == [5]
