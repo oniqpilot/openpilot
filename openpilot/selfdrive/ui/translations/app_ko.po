@@ -3009,8 +3009,8 @@ msgid ""
 "Follow the posted road limit plus the allowance below. Cruise stays at or below your set speed.\n"
 "Camera slowdown has its own setting."
 msgstr ""
-"도로 제한속도에 아래 허용 폭을 더한 속도를 따릅니다. 설정 속도보다 빨라지지 않습니다.\n"
-"카메라 감속은 따로 설정합니다."
+"도로 제한속도에 아래 허용 범위를 더한 속도를 따릅니다. 크루즈 설정 속도는 넘지 않습니다.\n"
+"과속카메라 감속은 별도로 설정합니다."
 
 #: openpilot/oniq/settings/registry.py
 msgid "Applies from the next update check."
