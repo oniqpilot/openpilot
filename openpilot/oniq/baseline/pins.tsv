@@ -116,13 +116,12 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # Angle steering restarts at the measured angle after a command the panda refused (angle_echo.py). opendbc/safety is unchanged.
 # With MAIN off the 0x161 copy keeps the camera's gap byte (no distance mark before the cruise is on). opendbc/safety is
 # unchanged.
-# Branch oniq/standstill-lead-panda (user decision 2026-12-23): one physical SET / RES press at a full stop engages with the
-# camera's MAIN off, behind alternativeExperience 256 (default off, then unchanged).
+# Branch oniq/panda-bundle-1025 on 1.0.24's a38dfea3, all behind their own opt-in. User decision 2026-12-23: one physical SET / RES press at a full stop engages with the
 # camera's MAIN off, behind alternativeExperience 256 (default off, then unchanged). Behind 512 the panda's 0x162 replacement
 # keeps the lead from blinking on the cluster (display only, default off).
-# Branch oniq/lane-change-icon (user decision 2026-12-23): behind 1024 openpilot's 0x161 copy may show the cluster's lane change
+# Behind 1024 (user decision 2026-12-23) openpilot's 0x161 copy may show the cluster's lane change
 # icons, gray or green, while controls are allowed (display only, default off).
-opendbc_repo	93ed09653afe2f230d4af4fcde9c42722ac37f70	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	ae923a610e727aa1a06a8f7a3481fffb95031814	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
