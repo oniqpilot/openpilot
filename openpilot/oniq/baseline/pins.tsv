@@ -122,7 +122,7 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # keeps the lead from blinking on the cluster (display only, default off).
 # Branch oniq/lane-change-icon (user decision 2026-12-23): behind 1024 openpilot's 0x161 copy may show the cluster's lane change
 # icons, gray or green, while controls are allowed (display only, default off).
-opendbc_repo	9ab982c59629341acca588a7f28034e369cceb47	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	93ed09653afe2f230d4af4fcde9c42722ac37f70	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
