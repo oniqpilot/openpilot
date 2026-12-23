@@ -2784,10 +2784,6 @@ msgid "Stopped for this drive: restart limit reached"
 msgstr "재시작 횟수 초과로 이번 운행 중 중지됨"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "Starts when the car is on"
-msgstr "시동을 켜면 시작합니다"
-
-#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 #: openpilot/selfdrive/ui/mici/layouts/home.py
 msgid "No Wi-Fi"
 msgstr "와이파이 연결 없음"
@@ -2810,13 +2806,13 @@ msgstr "QR 코드를 보려면 와이파이에 연결하세요"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "Video · unencrypted"
-msgstr "전방 영상 · 암호화 안 됨"
+msgid "Road video"
+msgstr "전방 영상"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."
-msgstr "끄기 전까지 연결한 폰으로 전방 영상 전체를 보냅니다. 믿을 수 있는 와이파이에서만 사용하세요."
+msgid "Share the full front view with a paired phone until switched off."
+msgstr "끄기 전까지 연결한 폰으로 전방 영상 전체를 보냅니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
@@ -2837,12 +2833,36 @@ msgid "address"
 msgstr "주소"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "token"
-msgstr "토큰"
+msgid "Update the Hioniq app first, then scan this in the app under Settings, Connection."
+msgstr "먼저 하이오닉 앱을 업데이트하고, 앱의 설정 › 연결에서 이 QR을 찍으세요."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
-msgid "tap to show"
-msgstr "눌러서 보기"
+msgid "new QR code"
+msgstr "새 QR 만들기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "disconnects every phone"
+msgstr "연결한 폰이 모두 끊깁니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "slide for a\nnew QR code"
+msgstr "밀어서\n새 QR 만들기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "The new QR code could not be stored. Try again."
+msgstr "새 QR을 저장하지 못했습니다. 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "The new QR code works, but may be lost if the power is cut now. Make another one to be sure."
+msgstr "새 QR을 쓸 수 있지만 지금 전원이 끊기면 사라질 수 있습니다. 확실히 하려면 한 번 더 만드세요."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Could not open the connection, trying again"
+msgstr "연결을 열지 못해 다시 시도하고 있습니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
+msgid "Preparing the QR code"
+msgstr "QR 코드를 준비하고 있습니다"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Turn on the Hioniq bridge to show the QR code"

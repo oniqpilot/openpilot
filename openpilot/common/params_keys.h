@@ -66,7 +66,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HioniqBridgeLaunches", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches this drive (12.16 key)
     {"HioniqBridgeStarts", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, INT, "0"}},  // oniq: hioniq bridge launches that opened msgq (12.16 key)
     {"HioniqBridgeStatus", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: hioniq bridge state for a screen (12.16 key)
-    {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},  // oniq: the app's token (12.16 key: a paired phone keeps working)
+    {"HioniqBridgeToken", {PERSISTENT | DONT_LOG, STRING}},  // oniq: the plain app link's token of 1.0.25 and older; kept for a rollback, link_identity.py replaces it
     {"HioniqBridgeTripped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},  // oniq: hioniq bridge stopped for this drive (12.16 key)
     {"HioniqFrame", {PERSISTENT, BOOL, "1"}},  // oniq: run the hioniq app bridge (selfdrive/hioniq/bridged.py), default on
     {"HioniqRoadVideo", {PERSISTENT, BOOL, "0"}},  // video consent persists until switched off

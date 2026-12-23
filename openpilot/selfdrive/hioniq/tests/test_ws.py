@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest import mock
 
-from openpilot.selfdrive.hioniq import ws
-from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
+from openpilot.selfdrive.hioniq import link_identity, ws
+from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, PLAIN_CAPABILITIES, DiagnosticBroadcaster
+from openpilot.selfdrive.hioniq.tests.phone import bearer, client_context, identity, many_connections
 
 TOKEN = "t0ken-for-tests"
 
@@ -57,23 +58,31 @@ async def read_server_frame(reader):
 
 
 class Server:
-  """A broadcaster behind a WsServer on an ephemeral loopback port."""
+  """A broadcaster behind a WsServer on an ephemeral loopback port, plain or as the encrypted link."""
 
-  def __init__(self, out, **kw):
-    self.out = out
+  def __init__(self, out, secure=False, **kw):
+    self.out, self.secure = out, secure
+    if secure:
+      out.secret = identity().secret
+      if isinstance(out, DiagnosticBroadcaster):
+        out.v2.secret = out.secret
+      kw["tls"] = link_identity.server_context(identity())
     self.server = ws.WsServer(out.handle, **kw)
 
   async def __aenter__(self):
     await self.server.start("127.0.0.1", 0)
-    self.port = self.server._server.sockets[0].getsockname()[1]
+    self.port = self.server.port
     return self
 
   async def __aexit__(self, *exc):
     await self.out.close(drain_s=0)
     await self.server.cleanup()
 
-  async def connect(self, query="?token=" + TOKEN, headers=(), key=None, raw_head=None):
-    reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+  async def connect(self, query=None, headers=(), key=None, raw_head=None):
+    reader, writer = await asyncio.open_connection("127.0.0.1", self.port, ssl=client_context() if self.secure else None)
+    if query is None:
+      query = "" if self.secure else "?token=" + TOKEN
+      headers = (*headers, bearer(identity())) if self.secure else headers
     key = key or base64.b64encode(os.urandom(16)).decode()
     lines = [f"GET /{query} HTTP/1.1", "Host: x", "Upgrade: websocket", "Connection: Upgrade",
              f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13", *headers]
@@ -245,6 +254,18 @@ class TestHandshake(unittest.TestCase):
           w.close()
     run(go())
 
+
+  def test_two_phones_do_not_take_the_last_place_together(self):
+    async def scenario():
+      async def admit():
+        await asyncio.sleep(0.1)
+        return True
+      async with Server(ws.Broadcaster(TOKEN), max_clients=1, admit=admit) as server:
+        answers = await asyncio.gather(*(server.connect() for _ in range(2)))
+        self.assertEqual(sorted(status for status, *_ in answers), [101, 503])
+        for *_, writer in answers:
+          writer.close()
+    run(scenario())
 
   def test_silent_sockets_past_the_pending_cap_are_closed_unread(self):
     async def go():
@@ -490,9 +511,16 @@ class TestSlowReader(unittest.TestCase):
 class TestProtocolNegotiation(unittest.TestCase):
   """DiagnosticBroadcaster.handle: the 12.16 Hioniq-Protocol headers, now on ws.py."""
 
+  def setUp(self):
+    self.enterContext(many_connections())
+
   def test_v2_v1_and_refusals(self):
     async def go():
       async with Server(DiagnosticBroadcaster(TOKEN)) as s:
+        _, hdrs, _, w = await s.connect(headers=("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 5"))
+        self.assertEqual((hdrs["hioniq-protocol"], hdrs["hioniq-capabilities"]), ("2", PLAIN_CAPABILITIES))
+        w.close()
+      async with Server(DiagnosticBroadcaster(TOKEN), secure=True) as s:
         status, hdrs, _, w = await s.connect(headers=("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 5"))
         self.assertEqual((status, hdrs["hioniq-protocol"], hdrs["hioniq-capabilities"]), (101, "2", CAPABILITIES))
         w.close()

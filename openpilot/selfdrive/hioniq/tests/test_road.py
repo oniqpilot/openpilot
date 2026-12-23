@@ -51,11 +51,17 @@ class TestRoad(unittest.TestCase):
 
   def test_auth_and_opt_in(self):
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
-    out = DiagnosticBroadcaster('test')
+    out = DiagnosticBroadcaster('test', secret='s')
     out.road_hub = RoadHub()
     req = Request('/', {}, {'hioniq-protocol-min': ['1'], 'hioniq-protocol-max': ['2'], 'hioniq-road': ['1']}, 'local')
     self.assertIsInstance(out.handle(req), Reject)
     req.query['token'] = 'test'
+    reply = out.handle(req)
+    assert isinstance(reply, Upgrade)
+    self.assertNotIn('road.v1', reply.headers['Hioniq-Capabilities'])  # never over the plain link
+    req.secure = True
+    self.assertIsInstance(out.handle(req), Reject)  # the plain link's token opens nothing here
+    req.headers['authorization'] = ['Bearer s']
     reply = out.handle(req)
     assert isinstance(reply, Upgrade)
     self.assertIn('road.v1', reply.headers['Hioniq-Capabilities'])

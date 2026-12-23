@@ -10,7 +10,8 @@ from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.hioniq import bookmark, ws
 from openpilot.selfdrive.hioniq.bookmark import ACK_FAIL, ACK_OK, KEY, MESSAGE, BookmarkRequests, BookmarkTick
 from openpilot.selfdrive.hioniq.diagnostics import CAPABILITIES, DiagnosticBroadcaster
-from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import connect, free_port
+from openpilot.selfdrive.hioniq.tests.phone import connect
+from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import free_port
 from openpilot.selfdrive.hioniq.tests.test_ws import TOKEN, Server, client_frame, read_server_frame, run
 
 
@@ -186,7 +187,7 @@ class TestWebSocketText(unittest.TestCase):
 
     async def go():
       out = DiagnosticBroadcaster(TOKEN, on_message=handler)
-      async with Server(out) as s:
+      async with Server(out, secure=True) as s:
         for headers in ((), ("Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2")):  # v1 and v2 clients
           status, _, reader, writer = await s.connect(headers=headers)
           self.assertEqual(status, 101)
@@ -205,7 +206,7 @@ class TestWebSocketText(unittest.TestCase):
 
   def test_the_handlers_reply_goes_back_to_that_client(self):
     async def go():
-      async with Server(DiagnosticBroadcaster(TOKEN, on_message=lambda text: "ack:" + text)) as s:
+      async with Server(DiagnosticBroadcaster(TOKEN, on_message=lambda text: "ack:" + text), secure=True) as s:
         _, _, reader, writer = await s.connect()
         writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode()))
         await writer.drain()
@@ -218,7 +219,7 @@ class TestWebSocketText(unittest.TestCase):
       raise RuntimeError(text)
 
     async def go():
-      async with Server(DiagnosticBroadcaster(TOKEN, on_message=boom)) as s:
+      async with Server(DiagnosticBroadcaster(TOKEN, on_message=boom), secure=True) as s:
         _, _, reader, writer = await s.connect()
         writer.write(client_frame(ws.OP_TEXT, MESSAGE.encode()) + client_frame(ws.OP_PING, b"still here"))
         await writer.drain()
@@ -247,7 +248,7 @@ class TestEndToEnd(unittest.TestCase):
 
     params = Params()
     port = free_port()
-    bridge = Bridge(params, "bookmark-e2e", lookup=lambda iface: "127.0.0.1", port=port, check_s=0.3)
+    bridge = Bridge(params, "bookmark-e2e", lookup=lambda iface: "127.0.0.1", port=port, plain_port=free_port(), check_s=0.3)
     ui_pm = messaging.PubMaster(["bookmarkButton", "userBookmark"])  # the UI's own publisher, as layouts/main.py holds it
 
     def on_bookmark():  # layouts/main.py _on_bookmark_clicked
@@ -271,10 +272,10 @@ class TestEndToEnd(unittest.TestCase):
       while bridge.session is None:
         await bridge.step()
         await asyncio.sleep(0.05)
-      client = await asyncio.to_thread(connect, f"ws://127.0.0.1:{port}/?token=bookmark-e2e")
+      client = await asyncio.to_thread(connect, port, bridge.link)
       self.assertIn("bookmark.v1", client.getheaders()["hioniq-capabilities"])
-      wrong = await asyncio.to_thread(lambda: _refused(port))
-      self.assertTrue(wrong, "a wrong token never gets a socket to send on")
+      wrong = await asyncio.to_thread(lambda: _refused(port, bridge.link))
+      self.assertTrue(wrong, "a wrong secret never gets a socket to send on")
       client.send(MESSAGE)
       self.assertEqual(await asyncio.to_thread(_next_ack, client), ACK_OK)
       client.send(MESSAGE)  # inside the bridge's interval
@@ -297,9 +298,9 @@ def _next_ack(client) -> str:
       return text
 
 
-def _refused(port: int) -> bool:
+def _refused(port: int, link) -> bool:
   try:
-    connect(f"ws://127.0.0.1:{port}/?token=wrong")
+    connect(port, link, secret="wrong")
   except Exception as e:  # websocket-client raises WebSocketBadStatusException on 401
     return "401" in str(e)
   return False

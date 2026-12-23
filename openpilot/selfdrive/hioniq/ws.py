@@ -2,11 +2,15 @@
 probed 2026-12-18: aiohttp, websockets and tornado all missing), so the hash-pinned hioniq_bridge/server.py cannot be
 imported on the car. This module carries the parts of it the bridge used, with the same wire:
 
-  GET /?token=<token>  then an RFC 6455 upgrade; frames go out as text, one JSON frame each.
+  GET / with `Authorization: Bearer <secret>`, inside TLS 1.3 (link_identity.py), then an RFC 6455 upgrade; frames go out
+  as text, one JSON frame each.
 
-Display-only, as server.py was. What a client may do, and nothing more:
-  - connect with the right token (constant-time compare). A wrong or missing token gets 401 before any upgrade; the
-    token is never logged (no access log, the request line is not logged);
+The plain link of 1.0.25 (GET /?token=<token>, no TLS) stays for phones paired before, until the first one is paired anew
+(bridged.Session). It shows the scene and nothing else: whatever such a client sends is dropped.
+
+What a client of the encrypted link may do, and nothing more:
+  - connect with the right secret (constant-time compare). A wrong or missing one gets 401 before any upgrade; neither the
+    secret nor the token is ever logged (no access log, no request line, no header);
   - answer pings and send pings (both are answered or dropped), close;
   - send one unfragmented text frame to the broadcaster's `on_message` (the bridge passes the bookmark request on, and
     only exactly its text: bookmark.py), which may answer that client with one text frame (the bookmark ack);
@@ -33,8 +37,11 @@ import math
 import random
 import re
 import secrets
+import socket
+import ssl
 import struct
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -45,9 +52,13 @@ log = logging.getLogger("hioniq_bridge")
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_HEAD = 8192
 HEAD_TIMEOUT_S = 5.0
+HANDSHAKE_TIMEOUT_S = 5.0
+SEND_BUFFER = 64 * 1024  # as a plain asyncio transport; TLS's own 512 KiB would let a slow phone fall seconds behind
 MAX_FRAME = 4096  # the one text a client may send (a bookmark request), pings and close frames are tiny
 MAX_CLIENTS = 8
 MAX_PENDING = 8  # sockets past the served ones that may sit in their HEAD_TIMEOUT_S, unauthenticated
+MAX_PENDING_ONE = 4  # TLS: of these, from one address; a phone opens at most three at once
+REFUSED_PAUSE_S = 0.1  # TLS: accepting rests this long after a refused connection, so a flood gets 10 a second and no more
 HEARTBEAT_S = 10.0
 WRITE_TIMEOUT_S = 5.0  # a peer that stops reading: its send gives up and the client is dropped (below 2 * HEARTBEAT_S)
 DRAIN_S = 1.0
@@ -111,6 +122,7 @@ class Request:
   headers: dict[str, list[str]]  # lower-case name -> every value
   remote: str
   local: str = ""
+  secure: bool = False  # it came over TLS
 
   def header(self, name: str) -> str | None:
     values = self.headers.get(name.lower(), [])
@@ -151,8 +163,8 @@ class WebSocket:
   its `on_text` and drops the rest."""
 
   def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str,
-               heartbeat_s: float | None = None, write_timeout_s: float | None = None) -> None:
-    self.reader, self.writer, self.remote = reader, writer, remote
+               heartbeat_s: float | None = None, write_timeout_s: float | None = None, secure: bool = False) -> None:
+    self.reader, self.writer, self.remote, self.secure = reader, writer, remote, secure
     self.heartbeat_s = HEARTBEAT_S if heartbeat_s is None else heartbeat_s
     self.write_timeout_s = WRITE_TIMEOUT_S if write_timeout_s is None else write_timeout_s
     self.closed = False
@@ -303,24 +315,89 @@ class Reject:
 Handler = Callable[[Request], "Upgrade | Reject"]
 
 
-class WsServer:
-  """asyncio.start_server on one address; every connection goes through `handler` before any upgrade."""
+class Bucket:
+  def __init__(self, burst: float, per_s: float) -> None:
+    self.burst, self.per_s = burst, per_s
+    self.left, self.at = burst, 0.0
 
-  def __init__(self, handler: Handler, max_clients: int = MAX_CLIENTS, max_pending: int = MAX_PENDING) -> None:
+  def level(self, now: float) -> float:
+    return min(self.burst, self.left + (now - self.at) * self.per_s)
+
+  def take(self, now: float) -> None:
+    self.left, self.at = self.level(now) - 1, now
+
+
+class HandshakeLimit:
+  """How many TLS handshakes may start. Each costs a signature before the peer has proved anything, and a bridge over its
+  CPU limit stops for the drive (bridged.CpuGuard). One address cannot use up everybody's share; a phone has at most
+  three connections (driving view, Android Auto, Reality View)."""
+  TOTAL = (16, 4.0)  # burst, per second
+  ONE = (8, 2.0)
+  MAX_ADDRESSES = 256
+
+  def __init__(self) -> None:
+    self.total = Bucket(*self.TOTAL)
+    self.each: dict[str, Bucket] = {}
+
+  def allow(self, address: str, now: float) -> bool:
+    if len(self.each) >= self.MAX_ADDRESSES:
+      self.each = {a: b for a, b in self.each.items() if b.level(now) < b.burst}
+    one = self.each.get(address) or Bucket(*self.ONE)
+    if one.level(now) < 1 or self.total.level(now) < 1:
+      return False
+    self.each[address] = one
+    one.take(now)
+    self.total.take(now)
+    return True
+
+
+class WsServer:
+  """One listening address; every connection goes through `handler` before any upgrade. With a TLS context it accepts by
+  itself: asyncio.start_server(ssl=...) reports a connection only after the handshake, so nothing could be limited before.
+  `admit` has the last word before the 101, for what must be stored before the client may rely on it."""
+
+  def __init__(self, handler: Handler, max_clients: int = MAX_CLIENTS, max_pending: int = MAX_PENDING,
+               tls: ssl.SSLContext | None = None, admit: Callable[[], Awaitable[bool]] | None = None) -> None:
+    self.tls = tls
+    self.admit = admit
+    self.handshakes = HandshakeLimit()
+    self._socket: socket.socket | None = None
     self.handler = handler
     self.max_clients = max_clients
     self.max_pending = max_pending
     self.connections = 0  # every open socket, served or still sending its head
     self.clients = 0  # upgraded ones: the 503 cap, so silent unauthenticated sockets cannot take a phone's place
+    self.waiting: Counter[str] = Counter()  # TLS: sockets by address that have not been upgraded, until they are closed
     self._server: asyncio.Server | None = None
+    self._accepting: asyncio.Task | None = None
     self._tasks: set[asyncio.Task] = set()
 
+  @property
+  def port(self) -> int:
+    listening = self._socket or (self._server.sockets[0] if self._server is not None else None)
+    return listening.getsockname()[1] if listening is not None else 0
+
   async def start(self, host: str, port: int) -> None:
+    if self.tls is not None:
+      self._socket = socket.create_server((host, port), backlog=self.max_clients + self.max_pending)
+      self._socket.setblocking(False)
+      self._accepting = asyncio.create_task(self._accept_tls(self._socket, self.tls))
+      return
     self._server = await asyncio.start_server(self._accept, host, port, limit=MAX_HEAD, reuse_address=True)
 
-  async def cleanup(self) -> None:
+  async def stop_listening(self) -> None:
+    """Nobody new gets in; the clients stay."""
     if self._server is not None:
       self._server.close()
+    if self._accepting is not None:
+      self._accepting.cancel()
+      await asyncio.gather(self._accepting, return_exceptions=True)
+      self._accepting = None
+    if self._socket is not None:
+      self._socket.close()
+
+  async def cleanup(self) -> None:
+    await self.stop_listening()
     for task in list(self._tasks):
       task.cancel()
     await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -329,6 +406,75 @@ class WsServer:
         await asyncio.wait_for(self._server.wait_closed(), 1.0)
       except TimeoutError:
         pass
+
+  def _may_start(self, address: str) -> bool:
+    return (self.waiting.total() < self.max_pending and self.waiting[address] < MAX_PENDING_ONE
+            and self.handshakes.allow(address, time.monotonic()))
+
+  async def _accept_tls(self, listening: socket.socket, tls: ssl.SSLContext) -> None:
+    loop = asyncio.get_running_loop()
+    while True:
+      try:
+        sock, peer = await loop.sock_accept(listening)
+      except OSError:  # out of descriptors, or the peer is gone already
+        await asyncio.sleep(0.1)
+        continue
+      if not self._may_start(peer[0]):
+        sock.close()
+        await asyncio.sleep(REFUSED_PAUSE_S)
+        continue
+      self.connections += 1
+      self.waiting[peer[0]] += 1
+      task = asyncio.create_task(self._secure(sock, peer[0], tls))
+      self._tasks.add(task)
+      task.add_done_callback(self._tasks.discard)
+      await asyncio.sleep(0)  # sock_accept does not yield while more are queued
+
+  async def _secure(self, sock: socket.socket, address: str, tls: ssl.SSLContext) -> None:
+    writer = None
+    waiting = True
+
+    def upgraded() -> None:
+      nonlocal waiting
+      if waiting:
+        waiting = False
+        self.waiting[address] -= 1
+        self.waiting += Counter()  # forgets the addresses at zero
+
+    try:
+      loop = asyncio.get_running_loop()
+      reader = asyncio.StreamReader(limit=MAX_HEAD)
+      protocol = asyncio.StreamReaderProtocol(reader)
+      transport, _ = await loop.connect_accepted_socket(lambda: protocol, sock, ssl=tls, ssl_handshake_timeout=HANDSHAKE_TIMEOUT_S,
+                                                        ssl_shutdown_timeout=CLOSE_S)
+      transport.set_write_buffer_limits(high=SEND_BUFFER)
+      writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+      await self._serve(reader, writer, secure=True, upgraded=upgraded)
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ValueError):
+      pass  # ssl.SSLError is an OSError
+    except asyncio.CancelledError:  # the server is stopping: nothing waits for the peer
+      if writer is not None:
+        writer.transport.abort()
+      raise
+    finally:
+      try:
+        if writer is None:
+          sock.close()
+        else:
+          await self._closed(writer)
+      finally:  # a socket still shutting down keeps its place
+        upgraded()
+        self.connections -= 1
+
+  @staticmethod
+  async def _closed(writer: asyncio.StreamWriter) -> None:
+    writer.close()
+    try:
+      await asyncio.wait_for(writer.wait_closed(), CLOSE_S)
+    except (OSError, TimeoutError):
+      pass
+    finally:
+      writer.transport.abort()
 
   async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     task = asyncio.current_task()
@@ -346,7 +492,8 @@ class WsServer:
       if task is not None:
         self._tasks.discard(task)
 
-  async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+  async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, secure: bool = False,
+                   upgraded: Callable[[], None] = lambda: None) -> None:
     peer = writer.get_extra_info("peername")
     remote = str(peer[0]) if isinstance(peer, tuple) and peer else "?"
     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_S)
@@ -359,6 +506,7 @@ class WsServer:
       return
     local = writer.get_extra_info("sockname")
     request.local = str(local[0]) if isinstance(local, tuple) and local else ""
+    request.secure = secure
     answer = self.handler(request)
     if isinstance(answer, Reject):
       writer.write(http_response(answer.status, answer.reason, answer.text, answer.headers))
@@ -369,22 +517,30 @@ class WsServer:
     if request.path != "/" or key is None or upgrade != "websocket" or request.header("sec-websocket-version") != "13":
       writer.write(http_response(400, "Bad Request", "websocket upgrade required\n"))
       return
+    self.clients += 1  # before anything is awaited: two phones must not take the last place
+    upgraded()
+    try:
+      await self._upgrade(reader, writer, remote, secure, answer, key)
+    finally:
+      self.clients -= 1
+
+  async def _upgrade(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, remote: str, secure: bool, answer: Upgrade, key: str) -> None:
+    if self.admit is not None and not await self.admit():
+      writer.write(http_response(503, "Service Unavailable", "try again\n"))
+      return
     lines = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
              f"Sec-WebSocket-Accept: {accept_key(key)}", *(f"{k}: {v}" for k, v in answer.headers.items())]
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode())
     await writer.drain()
-    self.clients += 1
-    try:
-      await answer.on_open(WebSocket(reader, writer, remote))
-    finally:
-      self.clients -= 1
+    await answer.on_open(WebSocket(reader, writer, remote, secure=secure))
 
 
 class Broadcaster:
   """server.py's Broadcaster: each client gets its own sender task and a one-frame slot, so a new frame replaces an
   unsent one and a peer with a full write buffer only falls behind itself."""
 
-  def __init__(self, token: str | None = None) -> None:
+  def __init__(self, token: str | None = None, secret: str | None = None) -> None:
+    self.secret = secret  # the encrypted link's; `token` is the plain link's
     self.token = token
     self._challenges: dict[tuple[str, str, str], float] = {}
     self._slots: dict[object, asyncio.Queue] = {}
@@ -393,6 +549,8 @@ class Broadcaster:
     self.on_message: Callable[[str], Any] | None = None  # a client's text frames (bookmark.BookmarkRequests): a str it returns
     # goes back to that client; None drops them
     self.settings: Any = None  # settings_hub.SettingsHub, for the clients that may use it
+    self.closing = False  # nobody is added any more
+    self.plain_ended = False  # nobody without encryption is
 
   @property
   def count(self) -> int:
@@ -417,6 +575,8 @@ class Broadcaster:
           # producer/scheduler lag and this peer's queue wait, once; only this field (server.py)
           late_ms = math.ceil(max(0.0, time.monotonic() - scheduled_at) * 1000)
           frame = replace(frame, carStateAgeMs=frame.carStateAgeMs + late_ms)
+        if not getattr(ws, "secure", True) and getattr(frame, "voice_relay", ""):
+          frame = replace(frame, voice_relay="", voice_relay_pulse=False)
         text = frame.to_json()
         await ws.send_str(text)
         self._tap(frame, text)
@@ -441,7 +601,12 @@ class Broadcaster:
         slot.task_done()
       slot.put_nowait((frame, scheduled_at))
 
+  def refuse(self) -> None:
+    """Nobody is added any more, not even who is between a good secret and its 101."""
+    self.closing = True
+
   async def close(self, drain_s: float = DRAIN_S) -> None:
+    self.refuse()
     slots = list(self._slots.values())
     if slots:
       try:
@@ -453,14 +618,18 @@ class Broadcaster:
     for ws in clients:
       self.remove(ws)
     await asyncio.gather(*tasks, return_exceptions=True)
-    for ws in clients:
-      if isinstance(ws, WebSocket):
-        await ws.close(1001)
+    await asyncio.gather(*(ws.close(1001) for ws in clients if isinstance(ws, WebSocket)))
 
   async def serve_client(self, ws: WebSocket) -> None:
+    if self.closing or (self.plain_ended and not ws.secure):  # ended between its 101 and here
+      await ws.close(1001)
+      return
     self.add(ws)
-    log.info("client connected %s (%d total)", ws.remote, self.count)
+    log.info("client connected %s (%d total)%s", ws.remote, self.count, "" if ws.secure else ", not encrypted")
     try:
+      if not ws.secure:
+        await ws.run()  # display only
+        return
       await ws.run(self.on_message if self.settings is None else self.settings.messages(ws, self.on_message))
     finally:
       if self.settings is not None:
@@ -468,7 +637,18 @@ class Broadcaster:
       self.remove(ws)
       log.info("client left %s (%d total)", ws.remote, self.count)
 
+  def end_plain(self) -> list[WebSocket]:
+    """From this moment nothing more is sent to a client without encryption, and none is added; the caller closes these."""
+    self.plain_ended = True
+    ended = [ws for ws in self._slots if isinstance(ws, WebSocket) and not ws.secure]
+    for ws in ended:
+      self.remove(ws)
+    return ended
+
   def authorized(self, request: Request) -> bool:
+    if request.secure:
+      scheme, _, given = (request.header("Authorization") or "").partition(" ")
+      return bool(self.secret) and scheme == "Bearer" and token_ok(self.secret or "", given)
     if self.token is None or token_ok(self.token, request.query.get("token")):
       return True
     authorization = request.header("Hioniq-Discovery-Authorization") or ""
@@ -484,7 +664,7 @@ class Broadcaster:
 
   def handle(self, request: Request) -> Upgrade | Reject:
     """server.py's Broadcaster.handle: a token, then the upgrade."""
-    if "hioniq_discovery" in request.query:
+    if "hioniq_discovery" in request.query and not request.secure:
       nonce = request.query["hioniq_discovery"]
       if request.path != "/" or not re.fullmatch(r"[0-9a-f]{64}", nonce) or not self.token or not request.local:
         return Reject(400, "Bad Request", "invalid discovery request\n")
@@ -499,7 +679,7 @@ class Broadcaster:
       self._challenges[(request.remote, request.local, challenge)] = now + 5.0
       return Reject(200, "OK", proof, {"Hioniq-Discovery-Challenge": challenge})
     if not self.authorized(request):
-      log.warning("rejected client %s: %s token", request.remote, "wrong" if request.query.get("token") else "no")
+      log.warning("rejected client %s", request.remote)
       return Reject(401, "Unauthorized", "token required\n")
     return Upgrade(self.serve_client)
 

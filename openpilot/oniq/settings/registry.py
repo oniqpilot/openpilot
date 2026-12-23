@@ -266,8 +266,8 @@ SETTINGS: tuple[Setting, ...] = (
 
   Setting("HioniqFrame", HIONIQ, tr_noop("Hioniq bridge"), tr_noop("Connect the Hioniq app on the same Wi-Fi network."),
           comma_only=ON_COMMA),
-  Setting("HioniqRoadVideo", HIONIQ, tr_noop("Video · unencrypted"),
-          tr_noop("Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."),
+  Setting("HioniqRoadVideo", HIONIQ, tr_noop("Road video"),
+          tr_noop("Share the full front view with a paired phone until switched off."),
           # once on it can always be switched off
           blocked=lambda ctx: BRIDGE_OFF if not ctx.flag("HioniqFrame") else None if ctx.flag("HioniqRoadVideo") else car_off(ctx)),
 

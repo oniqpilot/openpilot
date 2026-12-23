@@ -7,6 +7,7 @@ calibration maps to stock extrinsicsCalibration.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Callable
@@ -21,13 +22,15 @@ from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
 from openpilot.selfdrive.hioniq.road import RoadHub
 from openpilot.selfdrive.hioniq.stock import StockBus
-from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade
+from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade, WebSocket
 
 SIGNAL_TTL_MS = 1000
 CALIBRATION_TTL_MS = 3000
 INTENT_TTL_MS = 1000
 # bookmark.v1: bookmark.CAPABILITY
 CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1, bookmark.v1, roadVideoSetting.v1, speedLimitSetting.v1, personalitySetting.v1"
+# The plain link: the scene only. secureLink.v1 tells an app that can that a scan of the QR brings the rest.
+PLAIN_CAPABILITIES = "plannerSignal.v1, cameraCalibration.v1, intent.v1"
 SERVICES = ("longitudinalPlan", "carControl", "liveCalibration", "carrotMan", "oniqNavi")
 
 # carrot XState values (selfdrive/carrot/carrot_functions.py). Copied, not imported: the planner module pulls in the
@@ -466,11 +469,11 @@ class DiagnosticBroadcaster(Broadcaster):
   """Use the existing latest-frame queue independently for each wire version. Every frame also goes to the recorder
   (frame_log.FrameRecorder), whether or not a client is connected; its offer never blocks or raises."""
 
-  def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None,
-               settings: Any = None):
-    super().__init__(token)
+  def __init__(self, token: str | None, recorder: Any = None, on_message: Callable[[str], Any] | None = None,
+               settings: Any = None, secret: str | None = None):
+    super().__init__(token, secret)
     self.road_hub: RoadHub | None = None
-    self.v2 = Broadcaster(token)
+    self.v2 = Broadcaster(token, secret)
     self.on_message = self.v2.on_message = on_message  # one handler for both wire versions (bookmark requests)
     self.v2.settings = settings  # settings_hub.SettingsHub or None
     self.recorder = recorder
@@ -487,9 +490,15 @@ class DiagnosticBroadcaster(Broadcaster):
     if isinstance(frame, DiagnosticFrame) and self.v2.count:
       self.v2.offer(replace(frame, protocol=2), scheduled_at)
 
+  def refuse(self) -> None:
+    super().refuse()
+    self.v2.refuse()
+
   async def close(self, drain_s: float = 0) -> None:
-    await super().close(drain_s)
-    await self.v2.close(drain_s)
+    await asyncio.gather(super().close(drain_s), self.v2.close(drain_s))
+
+  def end_plain(self) -> list[WebSocket]:
+    return super().end_plain() + self.v2.end_plain()
 
   def handle(self, request: Request) -> Upgrade | Reject:
     """The 12.16 protocol negotiation on ws.py: no Hioniq-Protocol headers is v1 (Broadcaster.handle); otherwise the
@@ -510,11 +519,13 @@ class DiagnosticBroadcaster(Broadcaster):
     if version < lo:
       return Reject(426, "Upgrade Required", "unsupported protocol range\n")
     headers = {"Hioniq-Protocol-Min": "1", "Hioniq-Protocol-Max": "2", "Hioniq-Protocol": str(version)}
-    if version == 2:
+    if version == 2 and not request.secure:
+      headers["Hioniq-Capabilities"] = f"{PLAIN_CAPABILITIES}, secureLink.v1" if self.secret else PLAIN_CAPABILITIES
+    elif version == 2:
       headers["Hioniq-Capabilities"] = CAPABILITIES if self.v2.settings is None else f"{CAPABILITIES}, settings.v1"
     clients = self.v2 if version == 2 else self
     hub = self.road_hub
-    if version == 2 and hub is not None and request.header("Hioniq-Road") == "1":
+    if version == 2 and request.secure and hub is not None and request.header("Hioniq-Road") == "1":
       headers["Hioniq-Capabilities"] += ", road.v1"
       return Upgrade(lambda ws: hub.serve(ws, clients.serve_client), headers)
     return Upgrade(clients.serve_client, headers)

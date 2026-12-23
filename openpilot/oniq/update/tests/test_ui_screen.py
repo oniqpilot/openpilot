@@ -431,7 +431,7 @@ def test_home_shortcuts(screen):
 
 
 @pytest.mark.parametrize("case", ["bridge_on", "bridge_off", "no_wifi"])
-def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
+def test_home_logo_opens_the_qr_first(screen, monkeypatch, tmp_path, case):
   """The device path: the main layout's home and the logo tap.
 
   Bridge on: the Hioniq page with the whole QR in view (a grey placeholder there instead when there is no Wi-Fi).
@@ -442,6 +442,7 @@ def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
   from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
   from openpilot.selfdrive.ui.ui_state import device
   ui = screen.ui_
+  link = tmp_path / "link"
   # main.py registers on global singletons: keep those registrations out of the other tests.
   monkeypatch.setattr(device, "add_interactive_timeout_callback", lambda callback: None)
   monkeypatch.setattr(ui.state, "add_on_body_changed_callbacks", lambda callback: None)
@@ -450,6 +451,8 @@ def test_home_logo_opens_the_qr_first(screen, monkeypatch, case):
   for module in (home, hioniq):
     monkeypatch.setattr(module, "iface_ipv4", lambda iface: addr)
   ui.params.put_bool("HioniqFrame", case != "bridge_off", block=True)
+  monkeypatch.setattr(hioniq.link_identity, "default_directory", lambda: link)
+  hioniq.link_identity.ensure(link, had_token=False)
 
   layout = main.MiciMainLayout()
   try:
@@ -485,7 +488,7 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, case):
   assert ui.params.get_bool("HioniqFrame") is (case != "bridge_off")
 
   items = [w for w in page._scroller.items if w.is_visible]
-  assert items[:2] == [page._qr, page._bridge]
+  assert items[:3] == [page._qr, page._guide, page._bridge]
   qr = page._qr.rect
   assert 0 <= qr.x and qr.x + qr.width <= ui.app.width  # whole QR on screen
   tile, scale = _screen_crop(ui, qr)
@@ -494,7 +497,7 @@ def _tap_logo_and_check_qr(ui, layout, hioniq, case):
     assert (tile == 255).all(axis=2).any() and (tile == 0).all(axis=2).any()  # black modules on white
     return
 
-  # No code: a grey tile says how to get one, and the bridge switch is the next item.
+  # No code: a grey tile says how to get one, and the bridge switch follows the guide.
   assert page._qr._texture is None
   expected = "Turn on the Hioniq bridge to show the QR code" if case == "bridge_off" else "Connect to Wi-Fi to show the QR code"
   assert page._qr._placeholder.text == hioniq.tr(expected)

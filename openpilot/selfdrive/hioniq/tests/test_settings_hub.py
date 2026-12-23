@@ -11,8 +11,9 @@ from openpilot.oniq.settings import store
 from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.settings.tests.test_store import car_params
 from openpilot.selfdrive.hioniq import bridged
-from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
-from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import FreshBus, connect, free_port
+from openpilot.selfdrive.hioniq.bridged import Bridge
+from openpilot.selfdrive.hioniq.tests.phone import connect, identity
+from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import FreshBus, free_port
 
 SMOOTH = "SmoothStop"
 
@@ -20,8 +21,8 @@ SMOOTH = "SmoothStop"
 class Phone:
   """The app's side: one connection, the list as the messages build it."""
 
-  def __init__(self, url, subscribe=True):
-    self.ws = connect(url)
+  def __init__(self, port, subscribe=True):
+    self.ws = connect(port, identity())
     self.capabilities = self.ws.getheaders().get("hioniq-capabilities", "")
     self.items, self.acks, self.messages = {}, {}, []
     if subscribe:
@@ -62,16 +63,16 @@ class TestSettingsHub(unittest.TestCase):
   def setUp(self):
     self.enterContext(OpenpilotPrefix())
     self.params = Params()
-    self.token = ensure_token(self.params)
     self.params.put("CarParamsPersistent", car_params(), block=True)
     self.params.put_bool("HioniqFrame", True, block=True)
     self.params.put_bool("IsEngaged", False, block=True)
     self.params.put_bool("IsOffroad", True, block=True)
     port = free_port()
-    self.url = f"ws://127.0.0.1:{port}/?token={self.token}"
+    self.port = port
     bus = bridged.SharedBus(lambda _: FreshBus())
     with patch.object(bridged, "SharedBus", lambda on_open: bus):  # all else as the bridge builds it
-      self.bridge = Bridge(self.params, self.token, lookup=lambda _: "127.0.0.1", port=port)
+      self.bridge = Bridge(self.params, None, lookup=lambda _: "127.0.0.1", port=port, plain_port=free_port(),
+                           link_directory=identity().directory)
     self.hub = self.bridge.settings
 
   def run_with(self, phone_side):
@@ -90,7 +91,7 @@ class TestSettingsHub(unittest.TestCase):
 
   def test_the_list_carries_everything_the_app_draws_in_korean(self):
     def side(_step):
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       self.assertIn("settings.v1", phone.capabilities)
       self.assertTrue(phone.messages[0]["full"])
       shown = [s for s in SETTINGS if s.visible(self.hub._reader.ctx)]
@@ -102,13 +103,15 @@ class TestSettingsHub(unittest.TestCase):
       self.assertEqual({key for key, item in phone.items.items() if "blocked" in item}, {"HioniqFrame", "AdbEnabled", "SshEnabled"})
       self.assertRegex(phone.items["SshEnabled"]["blocked"], "암호화.*Comma에서만")
       self.assertEqual(phone.items["HioniqFrame"]["blocked"], "Comma에서만 바꿀 수 있습니다.")
-      self.assertNotIn(self.token, json.dumps(phone.messages))
+      told = json.dumps(phone.messages)
+      self.assertNotIn(identity().secret, told)
+      self.assertNotIn(identity().pin, told)
       phone.close()
     self.run_with(side)
 
   def test_changes_go_both_ways_within_a_second(self):
     def side(_step):
-      one, two = Phone(self.url), Phone(self.url)
+      one, two = Phone(self.port), Phone(self.port)
       slowest = 0.0
       for value in (True, False, True, False):
         self.params.put_bool(SMOOTH, value, block=True)  # the comma
@@ -125,7 +128,7 @@ class TestSettingsHub(unittest.TestCase):
 
   def test_a_change_from_an_old_value_is_refused_and_brings_the_current_one(self):
     def side(_step):
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       self.params.put("LongitudinalPersonality", 2, block=True)
       ack = phone.set("LongitudinalPersonality", 0, base=1)
       self.assertFalse(ack["ok"])
@@ -137,7 +140,7 @@ class TestSettingsHub(unittest.TestCase):
 
   def test_what_is_not_allowed_is_refused_and_bad_messages_are_dropped(self):
     def side(_step):
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       for key, value in (("SshEnabled", True), ("AdbEnabled", True), ("HioniqFrame", False), ("GithubSshKeys", "x"), ("DoReboot", True),
                          ("HioniqBridgeToken", "x"), (SMOOTH, 1), ([], True)):
         base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
@@ -156,13 +159,13 @@ class TestSettingsHub(unittest.TestCase):
 
   def test_starting_the_car_locks_settings_and_a_reconnect_gets_everything_again(self):
     def side(step):
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       self.assertNotIn("blocked", phone.items["OniqPersonShadow"])
       self.params.put_bool("IsOffroad", False, block=True)
       step()  # the session is rebuilt with every drive, so the phone is cut off
       self.params.put_bool(SMOOTH, True, block=True)
       phone.close()
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       self.assertIs(phone.items[SMOOTH]["value"], True)
       self.assertTrue(phone.items["OniqPersonShadow"]["blocked"])
       self.assertFalse(phone.set("OniqPersonShadow", True)["ok"])
@@ -178,7 +181,7 @@ class TestSettingsHub(unittest.TestCase):
   def test_a_mode_shows_the_others_off_with_its_answer(self):
     self.params.put_bool("LateralManeuverMode", True, block=True)
     def side(_step):
-      phone = Phone(self.url)
+      phone = Phone(self.port)
       self.assertTrue(phone.set("JoystickDebugMode", True)["ok"])
       self.assertEqual([phone.items[k]["value"] for k in ("JoystickDebugMode", "LateralManeuverMode")], [True, False])
       phone.close()
@@ -190,7 +193,7 @@ class TestSettingsHub(unittest.TestCase):
       self.params.put_bool("IsOffroad", False, block=True)
       return commit(*args)
     def side(_step):
-      old, new = Phone(self.url, subscribe=False), Phone(self.url)
+      old, new = Phone(self.port, subscribe=False), Phone(self.port)
       def ask(value):
         old.send({"type": "setRoadVideo", "value": value})
         return json.loads(old.ws.recv())
@@ -222,7 +225,7 @@ class TestSettingsHub(unittest.TestCase):
 
   def test_an_app_that_does_not_ask_gets_nothing_new_and_its_own_requests_still_work(self):
     def side(_step):
-      phone, new = Phone(self.url, subscribe=False), Phone(self.url)
+      phone, new = Phone(self.port, subscribe=False), Phone(self.port)
       self.assertTrue(new.set("LongitudinalPersonality", 0)["ok"])
       phone.send({"type": "setSetting", "id": "1", "key": SMOOTH, "value": True, "base": False})  # not subscribed: dropped
       phone.send({"type": "setPersonality", "value": 2})

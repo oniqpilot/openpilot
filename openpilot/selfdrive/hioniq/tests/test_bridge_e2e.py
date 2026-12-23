@@ -17,8 +17,9 @@ import websocket
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.hioniq import bridged
-from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
+from openpilot.selfdrive.hioniq.bridged import Bridge
 from openpilot.selfdrive.hioniq.stock import StockAdapter
+from openpilot.selfdrive.hioniq.tests.phone import V2, connect, identity, many_connections
 
 
 class TestCpuGuard(unittest.TestCase):
@@ -74,6 +75,9 @@ class FreshBus:
       events.append(msg.as_reader())
     return self.adapter.adapt(events)
 
+  def discard_pending(self) -> None:
+    pass  # nothing is queued: every receive is made now
+
 
 def status_of(url: str) -> int:
   """The HTTP status a websocket upgrade gets (101 when it is served)."""
@@ -84,8 +88,8 @@ def status_of(url: str) -> int:
   return 101
 
 
-def connect(url: str) -> websocket.WebSocket:
-  return websocket.create_connection(url, timeout=3, header=["Hioniq-Protocol-Min: 1", "Hioniq-Protocol-Max: 2"])
+def connect_plain(url: str) -> websocket.WebSocket:
+  return websocket.create_connection(url, timeout=3, header=V2)
 
 
 class TestSession(unittest.TestCase):
@@ -94,11 +98,11 @@ class TestSession(unittest.TestCase):
     source = IdleSource()
 
     async def scenario():
-      session = bridged.Session("127.0.0.1", port, "tok", source)
+      session = bridged.Session("127.0.0.1", free_port(), "tok", source, plain_port=port)
       await session.start()
       self.assertEqual(await asyncio.to_thread(status_of, f"ws://127.0.0.1:{port}/"), 401)
       self.assertEqual(await asyncio.to_thread(status_of, f"ws://127.0.0.1:{port}/?token=nope"), 401)
-      ws = await asyncio.to_thread(connect, f"ws://127.0.0.1:{port}/?token=tok")
+      ws = await asyncio.to_thread(connect_plain, f"ws://127.0.0.1:{port}/?token=tok")
       for _ in range(50):
         if session.clients == 1:
           break
@@ -168,7 +172,7 @@ class TestFrameLog(unittest.TestCase):
     port = free_port()
     bus = bridged.SharedBus(lambda addr: FreshBus())
     bridge = Bridge(Params(), "tok", lookup=lambda iface: "127.0.0.1", port=port, recorder=recorder,
-                    session=bridged.live_session(d / "params", bus, lambda: recorder), check_s=0.3)
+                    session=bridged.live_session(d / "params", bus, lambda: recorder, plain_port=port), check_s=0.3)
     sent: list[dict] = []
 
     async def scenario():
@@ -176,7 +180,7 @@ class TestFrameLog(unittest.TestCase):
       while bridge.session is None:
         await bridge.step()
         await asyncio.sleep(0.05)
-      client = await asyncio.to_thread(connect, f"ws://127.0.0.1:{port}/?token=tok")
+      client = await asyncio.to_thread(connect_plain, f"ws://127.0.0.1:{port}/?token=tok")
       for _ in range(5):
         sent.append(json.loads(await asyncio.to_thread(client.recv)))
       client.close()
@@ -201,10 +205,10 @@ class TestBridge(unittest.TestCase):
   def test_revocation_closes_active_video_even_before_the_next_address_check(self):
     from unittest.mock import AsyncMock
     params = self.params
-    token = ensure_token(params)
     params.put_bool("HioniqRoadVideo", True, block=True)
-    bridge = Bridge(params, token, lookup=lambda _: None)
-    active = bridge.make_session("127.0.0.1", 8765, token)
+    bridge = Bridge(params, None, lookup=lambda _: None, link_directory=identity().directory)
+    bridge.link = identity()
+    active = bridge.make_session("127.0.0.1", 8765, None)
     active.stop = AsyncMock()
     bridge.session = active
     bridge._next_check = float("inf")
@@ -213,13 +217,15 @@ class TestBridge(unittest.TestCase):
     asyncio.run(bridge.step())
     active.stop.assert_awaited_once()
     self.assertIsNone(bridge.session)
-    self.assertFalse(bridge.make_session("127.0.0.1", 8765, token).allow_road)
+    self.assertFalse(bridge.make_session("127.0.0.1", 8765, None).allow_road)
 
   def test_video_permission_is_separate_and_persists_after_a_drive(self):
     from openpilot.common.params import ParamKeyFlag
     params = self.params
     params.put_bool("HioniqFrame", True, block=True)
     bridge = Bridge(params, "test")
+    self.assertFalse(bridge.make_session("127.0.0.1", 8765, "test").allow_road)
+    bridge.link = identity()
     def session():
       return bridge.make_session("127.0.0.1", 8765, "test")
 
@@ -287,19 +293,19 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(reply, {"type": "speedLimitAck", "ok": True, "follow": follow, "offsetKph": 0})
 
   def test_authenticated_app_video_setting_and_session_rebuild_on_same_wifi(self):
+    self.enterContext(many_connections())
     params = self.params
-    token = ensure_token(params)
     params.put_bool("HioniqFrame", True, block=True)
     params.put_bool("IsOffroad", True, block=True)
     port = free_port()
-    url = f"ws://127.0.0.1:{port}/"
-    bridge = Bridge(params, token, lookup=lambda _: "127.0.0.1", port=port)
+    bridge = Bridge(params, None, lookup=lambda _: "127.0.0.1", port=port, link_directory=identity().directory)
     # A fake bus keeps this test independent of messaging and camera producers.
     bridge.make_session = bridged.live_session(bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
-                                               on_message=bridge.on_message, offroad=bridge.is_offroad)
+                                               on_message=bridge.on_message, offroad=bridge.is_offroad,
+                                               link=lambda: bridge.link, plain_port=free_port())
 
     def request(message, ack_type="roadVideoAck"):
-      ws = connect(f"{url}?token={token}")
+      ws = connect(port, identity())
       try:
         capabilities = ws.getheaders()["hioniq-capabilities"]
         self.assertIn("roadVideoSetting.v1", capabilities)
@@ -327,7 +333,6 @@ class TestBridge(unittest.TestCase):
       try:
         first = bridge.session
         self.assertIsNone(first.source)
-        self.assertEqual(await asyncio.to_thread(status_of, f"{url}?token=invalid"), 401)
         self.assertEqual(await speed_limit("getSpeedLimit"),
                          {"type": "speedLimitAck", "ok": True, "follow": True, "offsetKph": 0})
         self.assertEqual(await speed_limit("setSpeedLimit", follow=False, offsetKph=-30),
@@ -404,66 +409,6 @@ class TestBridge(unittest.TestCase):
           await bridge.session.stop()
 
     asyncio.run(scenario())
-
-  def test_a_rotation_turns_the_old_token_away_and_serves_the_new_one_without_a_new_launch(self):
-    params = self.params
-    params.put("HioniqBridgeLaunches", 1, block=True)  # this process's launch, as main() counts it
-    old = ensure_token(params)
-    self.assertEqual(params.get("HioniqBridgeToken"), old, "the token is on disk before a phone can see it")
-    port = free_port()
-    opened = []
-    bus = bridged.SharedBus(lambda addr: opened.append(addr) or FreshBus(), on_open=lambda: bridged.count_start(params))
-    with tempfile.TemporaryDirectory() as d:
-      bridge = Bridge(params, old, lookup=lambda iface: "127.0.0.1", port=port, session=bridged.live_session(Path(d), bus), check_s=0.3)
-      url = f"ws://127.0.0.1:{port}/"
-
-      async def until(cond, limit_s=5.0):
-        loop = asyncio.get_running_loop()
-        end = loop.time() + limit_s
-        while not cond():
-          self.assertLess(loop.time(), end, "timed out")
-          await bridge.step()
-          await asyncio.sleep(0.05)
-
-      async def frame(ws) -> str:
-        return await asyncio.to_thread(ws.recv)
-
-      async def scenario():
-        bridge.begin()
-        await until(lambda: bridge.session is not None)
-        first = bridge.session
-        ws_old = await asyncio.to_thread(connect, f"{url}?token={old}")
-        self.assertEqual(ws_old.getheaders().get("hioniq-protocol"), "2")
-        self.assertEqual(json.loads(await frame(ws_old))["version"], 2)
-
-        new = "rotated-token-01"
-        params.put("HioniqBridgeToken", new, block=True)
-        await until(lambda: bridge.session is not None and bridge.session is not first)
-        self.assertEqual(bridge.status.state, "serving")
-
-        def drain_to_close():
-          try:
-            while ws_old.recv():  # what was already queued
-              pass
-          except (websocket.WebSocketConnectionClosedException, ConnectionError):
-            pass
-          return ws_old.connected
-        self.assertFalse(await asyncio.to_thread(drain_to_close))
-
-        self.assertEqual(await asyncio.to_thread(status_of, f"{url}?token={old}"), 401)
-        ws_new = await asyncio.to_thread(connect, f"{url}?token={new}")
-        self.assertTrue(await frame(ws_new))
-        second = bridge.session
-        checks = bridge._next_check
-        await until(lambda: bridge._next_check != checks)
-        self.assertIs(bridge.session, second, "the stored token reads back equal: one rebuild only")
-        ws_new.close()
-        await bridge.session.stop()
-
-      asyncio.run(scenario())
-    self.assertEqual(len(opened), 1, "one set of sub sockets for both sessions")
-    self.assertEqual(params.get("HioniqBridgeStarts"), 1)
-    self.assertEqual(params.get("HioniqBridgeLaunches"), 1)
 
 
 if __name__ == "__main__":

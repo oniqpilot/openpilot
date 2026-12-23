@@ -149,7 +149,7 @@ def hioniq_body(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("HioniqBody")
 
 def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, LAN on wlan0 with a token. It reads the bus
+  # oniq: the hioniq app bridge is opt-in (Params HioniqFrame); display only, LAN on wlan0, encrypted (link_identity.py). It reads the bus
   # and accepts authenticated bookmark and video-consent requests. Offroad, the app can change video consent.
   # Its own gate (bridged.may_run: tripped latch, launch budget) is imported only once it is on. Never raises.
   if not params.get_bool("HioniqFrame"):

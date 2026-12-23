@@ -16,7 +16,7 @@ image before masking**. This is a low-resolution H.264 stream, including non-roa
 pedestrians, plates and surroundings. It is not an anonymized road crop. All encoded frames (normally
 20 Hz) are needed for decoding. The phone decodes the stream and applies the road mask to 5 Hz observations.
 An opted-in client can see the original frames, including frames without a valid pose. The existing
-WebSocket authenticates with a token and does not encrypt the link. Use only on a trusted network.
+The stream goes out on the encrypted link only (`link_identity.py`), never on the plain one of 1.0.25.
 
 ## Isolation and recovery
 
