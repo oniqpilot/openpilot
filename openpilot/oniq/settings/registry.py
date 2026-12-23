@@ -63,6 +63,10 @@ def ioniq_9(ctx: Context) -> bool:
   return ctx.CP is not None and ctx.CP.carFingerprint == IONIQ_9
 
 
+def ioniq_9_long(ctx: Context) -> bool:
+  return ioniq_9(ctx) and ctx.has_long
+
+
 def road_limit(ctx: Context) -> bool:
   return ctx.CP is not None and supports_road_speed_limit(ctx.CP)
 
@@ -169,10 +173,24 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                   " Applies from the next drive."),
           visible=ioniq_9, applies=NEXT_DRIVE),
+  Setting("OniqLeadSmooth", DRIVING, tr_noop("steady lead display"),
+          tr_noop("Keep the car ahead from blinking on the instrument cluster. "  # noqa: ISC002
+                  "Works with cluster car icons on. Applies from the next drive."),
+          visible=ioniq_9, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
+  Setting("OniqLaneChangeIcon", DRIVING, tr_noop("cluster lane change icon"),
+          tr_noop("Show the lane change icons on the instrument cluster while openpilot is driving. "  # noqa: ISC002
+                  "They mean openpilot can change lanes, not that the next lane is clear. "  # noqa: ISC002
+                  "Always check the lane yourself. Applies from the next drive."),
+          visible=ioniq_9, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
   Setting("OniqCornerRadarActivate", DRIVING, tr_noop("corner radar activation"),
           tr_noop("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
                   "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."),
           visible=ioniq_9, blocked=car_off, applies=NEXT_DRIVE, restart=True),
+  Setting("OniqStandstillEngage", DRIVING, tr_noop("engage at a stop"),
+          tr_noop("While stopped, one press of SET or RES engages even if cruise is off.\n"  # noqa: ISC002
+                  "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
+                  "Applies from the next drive."),
+          visible=ioniq_9_long, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
   Setting("SmoothStop", DRIVING, tr_noop("smooth stop"),
           tr_noop("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                   "and hold firmly only after the car has stopped.\n"  # noqa: ISC002

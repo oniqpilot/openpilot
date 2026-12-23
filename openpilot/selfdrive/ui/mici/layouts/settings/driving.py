@@ -266,12 +266,30 @@ class DrivingLayoutMici(NavScroller):
                                           description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                                                          " Applies from the next drive."))
     cluster_cars_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    lead_smooth_toggle = BigParamControl(tr("steady lead display"), "OniqLeadSmooth",
+                                         description=tr("Keep the car ahead from blinking on the instrument cluster. "  # noqa: ISC002
+                                                        "Works with cluster car icons on. Applies from the next drive."))
+    lead_smooth_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    lead_smooth_toggle.set_enabled(lambda: not ui_state.started)
+    lane_change_icon_toggle = BigParamControl(tr("cluster lane change icon"), "OniqLaneChangeIcon",
+                                              description=tr("Show the lane change icons on the instrument cluster while openpilot is driving. "  # noqa: ISC002
+                                                             "They mean openpilot can change lanes, not that the next lane is clear. "  # noqa: ISC002
+                                                             "Always check the lane yourself. Applies from the next drive."))
+    lane_change_icon_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    lane_change_icon_toggle.set_enabled(lambda: not ui_state.started)
     corner_radar_toggle = BigParamControl(tr("corner radar activation"), "OniqCornerRadarActivate",
                                           toggle_callback=restart_needed_callback,
                                           description=tr("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
                                                          "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."))
     corner_radar_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     corner_radar_toggle.set_enabled(lambda: not ui_state.started)
+    standstill_engage_toggle = BigParamControl(tr("engage at a stop"), "OniqStandstillEngage",
+                                               description=tr("While stopped, one press of SET or RES engages even if cruise is off.\n"  # noqa: ISC002
+                                                              "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
+                                                              "Applies from the next drive."))
+    standstill_engage_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
+                                         ui_state.has_longitudinal_control)
+    standstill_engage_toggle.set_enabled(lambda: not ui_state.started)
     smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
                                          description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
@@ -343,7 +361,10 @@ class DrivingLayoutMici(NavScroller):
       hud_extras_toggle,
       signal_shadow_toggle,
       cluster_cars_toggle,
+      lead_smooth_toggle,
+      lane_change_icon_toggle,
       corner_radar_toggle,
+      standstill_engage_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
       self._road_offset,
@@ -366,7 +387,10 @@ class DrivingLayoutMici(NavScroller):
       ("OniqHudExtras", hud_extras_toggle),
       ("OniqSignalShadow", signal_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
+      ("OniqLeadSmooth", lead_smooth_toggle),
+      ("OniqLaneChangeIcon", lane_change_icon_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
+      ("OniqStandstillEngage", standstill_engage_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),

@@ -155,3 +155,13 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # ramp boost gate: the
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # blinker yield: final lower-only output cap, BlinkerYield (oniq/long/blinker_yield.py); None unless OniqBlinkerYield (default 0) and openpilot longitudinal
 openpilot/common/params_keys.h   # blinker yield: OniqBlinkerYield (BOOL, default 0 = off), read by the longitudinal planner
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # blinker yield: the 「깜박이 켜면 옆 차 먼저 보내기」 toggle (OniqBlinkerYield), shown with openpilot longitudinal
+
+openpilot/selfdrive/car/card.py   # standstill engage (user decision 2026-12-23): SET / RES at a full stop with the camera's MAIN off. Sets the panda's opt-in (alternativeExperience) and opendbc's StandstillEngage together, starts a set speed for that press and tells it when openpilot disengages; unchanged when off (oniq/tests/test_standstill_engage.py)
+openpilot/common/params_keys.h   # standstill engage: OniqStandstillEngage (default 0 = off until the parked test passes)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # standstill engage: 정차 중 바로 켜기 (OniqStandstillEngage), locked while driving
+openpilot/selfdrive/car/card.py   # lead display smoothing (user decision 2026-12-23): sets the panda's opt-in and opendbc's LeadSmooth together; unchanged when off (oniq/tests/test_lead_smooth.py)
+openpilot/common/params_keys.h   # lead display smoothing: OniqLeadSmooth (default 0 = off until the parked test passes)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead display smoothing: 앞차 표시 안정화 (OniqLeadSmooth), locked while driving
+openpilot/selfdrive/car/card.py   # cluster lane change icons (user decision 2026-12-23): sets the panda's opt-in and the 0x161 copy's icons together; unchanged when off (oniq/tests/test_lane_change_icon.py)
+openpilot/common/params_keys.h   # cluster lane change icons: OniqLaneChangeIcon (default 0 = off until the parked and road check passes)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # cluster lane change icons: 계기판 차선 변경 아이콘 (OniqLaneChangeIcon), locked while driving
