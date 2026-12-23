@@ -1,4 +1,4 @@
-"""The hotspot log lease, the bookmark marks, the upload process and the settings card's text."""
+"""The hotspot log lease, the upload process and the settings card's text."""
 import json
 import re
 import sys
@@ -12,8 +12,6 @@ from openpilot.oniq.lanecenter.process import OptionalProcess
 from openpilot.oniq.logsend import logsendd
 from openpilot.oniq.logsend.ui import usage_text
 from openpilot.system.manager.process_config import managed_processes
-
-ROUTE = "0000000b--2222222222"
 
 
 class SM:
@@ -70,20 +68,6 @@ def test_lease_file(tmp_path):
   lease.set(None)
   lease.set(None)
   assert list(tmp_path.iterdir()) == []
-
-
-def test_bookmark_marks_the_minute_being_recorded(tmp_path):
-  logs, folder = tmp_path / "logs", tmp_path / "nas"
-  for name in (f"{ROUTE}--9", f"{ROUTE}--10", "0000000a--1111111111--77", "boot"):
-    (logs / name).mkdir(parents=True)
-  params = Params(str(tmp_path / "params"))
-  params.put("CurrentRoute", ROUTE, block=True)
-  marks = logsendd.Bookmarks(params, folder, str(logs))
-  marks.add()  # the upload was never installed: nothing to write to
-  assert not folder.exists()
-  folder.mkdir()
-  marks.add()
-  assert re.fullmatch(rf"{ROUTE} 10 bookmark \d+\n", (folder / "marks.log").read_text())
 
 
 def upload(tmp_path, script):

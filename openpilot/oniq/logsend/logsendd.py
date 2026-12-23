@@ -1,4 +1,4 @@
-"""Says when the hotspot log upload may run, starts it, and records which minutes the driver bookmarked.
+"""Says when the hotspot log upload (qlogs only) may run, and starts it.
 
 Only with Params OniqHotspotLogs (default off). The upload itself is the lab's comma_hotspot_upload.py in
 /data/oniqpilot-nas (openpilot-lab tools/replay): it needs its own Python libraries and knows nothing of cereal. This
@@ -12,8 +12,6 @@ import time
 from pathlib import Path
 
 import openpilot.cereal.messaging as messaging
-from openpilot.common.hardware.hw import Paths
-from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.update.vehicle import car_state_park_status, ignition_status
 
@@ -63,23 +61,6 @@ class Lease:
     os.replace(pending, self.path)
 
 
-class Bookmarks:
-  """One line per bookmark in marks.log: "<route> <segment> bookmark <wall ms>". The voice reader adds its own lines."""
-
-  def __init__(self, params: Params, folder: Path = FOLDER, log_root: str | None = None):
-    self.params, self.folder, self.log_root = params, folder, log_root or Paths.log_root()
-
-  def add(self) -> None:
-    route = self.params.get("CurrentRoute")
-    if not route or not self.folder.is_dir():
-      return
-    numbers = [int(tail) for head, _, tail in (name.rpartition("--") for name in os.listdir(self.log_root))
-               if head == route and tail.isdigit()]
-    if numbers:
-      with open(self.folder / "marks.log", "a") as f:
-        f.write(f"{route} {max(numbers)} bookmark {time.time_ns() // 1_000_000}\n")
-
-
 class Upload:
   """At most one upload process, only while the lease is held; a new pass NEXT_PASS_S after the last one ended."""
 
@@ -113,15 +94,12 @@ class Upload:
 
 
 def main() -> None:
-  params = Params()
-  sm = messaging.SubMaster(["deviceState", "carState", "pandaStates", "userBookmark"])
-  lease, after_off, bookmarks, upload = Lease(), AfterOff(), Bookmarks(params), Upload()
+  sm = messaging.SubMaster(["deviceState", "carState", "pandaStates"])
+  lease, after_off, upload = Lease(), AfterOff(), Upload()
   try:
     while True:
       sm.update(0)
       try:
-        if sm.updated["userBookmark"]:
-          bookmarks.add()
         now = time.monotonic()
         state = after_off.update(sm.alive["deviceState"] and sm["deviceState"].started, parked_or_off(sm), now)
         lease.set(state)

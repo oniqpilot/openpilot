@@ -157,7 +157,7 @@ def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
     return False
 
 def hotspot_logs(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: opt-in; also onroad, to notice bookmarks and Park. It uploads only in Park or with the ignition off
+  # oniq: opt-in; also onroad, to notice Park. It uploads only in Park or with the ignition off
   return params.get_bool("OniqHotspotLogs")
 
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
