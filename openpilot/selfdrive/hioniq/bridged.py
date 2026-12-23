@@ -352,8 +352,9 @@ class Bridge:
     self._personality_setting_lock = asyncio.Lock()
     self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
     self.params_dir = Path(params.get_param_path())
+    self.settings = SettingsHub(params)
     self.make_session = session or live_session(self.params_dir, SharedBus(on_open=lambda: count_start(params)), lambda: self.recorder,
-                                                self.on_message, self.is_offroad, SettingsHub(params))
+                                                self.on_message, self.is_offroad, self.settings)
     self.guard = guard or CpuGuard()
     self.check_s = check_s
     self.status = StatusWriter(params, port, clock())
@@ -441,15 +442,11 @@ class Bridge:
   def _set_road_video(self, value: Any) -> str:
     ok = False
     current = int(road_video_allowed(self.params_dir))
-    try:
-      if (type(value) is int and value in (0, 1) and self.params.get_bool("HioniqFrame")
-          and (value <= current or self.is_offroad())):
-        if value != current:
-          self.params.put_bool("HioniqRoadVideo", bool(value), block=True)
-          current = int(road_video_allowed(self.params_dir))
-        ok = value == current
-    except (OSError, RuntimeError):
-      cloudlog.exception("hioniq bridge: video consent could not be written")
+    if type(value) is int and value in (0, 1) and self.params.get_bool("HioniqFrame"):
+      if value != current:
+        self.settings.change("HioniqRoadVideo", bool(value), bool(current))
+        current = int(road_video_allowed(self.params_dir))
+      ok = value == current
     return json.dumps({"type": "roadVideoAck", "ok": ok, "value": current})
 
   async def step(self) -> None:

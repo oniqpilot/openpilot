@@ -1,10 +1,8 @@
-"""Every setting on the comma screens, once: its text, its values, when it is shown, when it may change and what a phone may do.
+"""Every setting on the comma screens, once: its text, its values, when it is shown and when it may change.
 
 The comma pages (ui.py) and the hioniq app (selfdrive/hioniq/settings_hub.py) both read this table. A new setting needs an
-entry here and its Korean text in app_ko.po; the app needs no change. `phone` decides what the app may do:
-  AS_COMMA   the comma's own rule
-  OFFROAD    also only with the car off
-  READ_ONLY  shown, never changed
+entry here and its Korean text in app_ko.po; the app needs no change. A phone may change what the comma may, under the same
+rule (user decision 2026-12-23), except the app's own link (HioniqFrame) and what opens a way into the device (NOT_ENCRYPTED).
 """
 from __future__ import annotations
 
@@ -17,7 +15,6 @@ from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MAX_OFFSET_KPH, M
 from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, V_CRUISE_MAX
 from openpilot.system.ui.lib.multilang import tr_noop
 
-AS_COMMA, OFFROAD, READ_ONLY = "as_comma", "offroad", "read_only"
 NOW, NEXT_DRIVE = "", tr_noop("Applies from the next drive.")
 NEXT_CHECK = tr_noop("Applies from the next update check.")
 
@@ -25,6 +22,9 @@ CAR_OFF = tr_noop("Can be changed with the car off.")
 DISENGAGE = tr_noop("Disengage openpilot to change this.")
 LOCKED = tr_noop("Locked on this device.")
 ON_COMMA = tr_noop("Can be changed only on the comma.")
+BRIDGE_OFF = tr_noop("Hioniq bridge is off")
+# The app's link is plain ws:// with the reusable token in its URL: whoever reads it on the same Wi-Fi can send changes too.
+NOT_ENCRYPTED = tr_noop("The app connection is not encrypted, so this can be changed only on the comma.")
 FOLLOW_OFF = tr_noop("Follow road speed limit is off.")
 NOT_AVAILABLE = tr_noop("Not available on this car.")
 BAD_VALUE = tr_noop("This value cannot be used.")
@@ -105,17 +105,15 @@ class Setting:
   options: Callable[[Context], list[tuple[int | bool, str]]] | None = None  # choice: (stored value, label), in order
   visible: Callable[[Context], bool] = always
   blocked: Callable[[Context], str | None] = free  # why it may not change now, None when it may
-  phone: str = AS_COMMA
   applies: str = NOW
-  restart: bool = False  # the comma page also restarts a running drive
-  clears: tuple[str, ...] = ()  # params set to off with every change
+  restart: bool = False  # a change also restarts a running drive
+  clears: tuple[str, ...] = ()  # bool params set to off with every change
   phone_description: str = ""  # instead of description, where that talks about the comma's screen
   confirm: str = ""  # the app asks this before turning it on
+  comma_only: str = ""  # why a phone may only look at it
 
   def phone_blocked(self, ctx: Context) -> str | None:
-    if self.phone == READ_ONLY:
-      return ON_COMMA
-    return self.blocked(ctx) or (car_off(ctx) if self.phone == OFFROAD else None)
+    return self.comma_only or self.blocked(ctx)
 
 
 def cruise_options(ctx: Context) -> list[tuple[int | bool, str]]:
@@ -158,7 +156,7 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("AlwaysOnDM", DRIVING, tr_noop("Driver Monitoring Alerts"),
           tr_noop("Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
                   "Turning this off also disables driver-monitoring slowdown and disengagement."),
-          blocked=unlocked("AlwaysOnDMLock"), phone=READ_ONLY),
+          blocked=unlocked("AlwaysOnDMLock")),
   Setting("IsLdwEnabled", DRIVING, tr_noop("lane departure warnings"),
           tr_noop("Warn when you drift across a detected lane line.\n"  # noqa: ISC002
                   "Only above 31 mph (50 km/h), with no turn signal.")),
@@ -172,7 +170,7 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqPersonShadow", DRIVING, tr_noop("pedestrian slowdown record"),
           tr_noop("Record where the car would have slowed gently for people. "  # noqa: ISC002
                   "Records only. Does not slow the car. Applies from the next drive."),
-          blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
+          blocked=car_off, applies=NEXT_DRIVE),
   Setting("OniqClusterCars", DRIVING, tr_noop("cluster car icons"),
           tr_noop("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                   " Applies from the next drive."),
@@ -180,12 +178,12 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqLeadSmooth", DRIVING, tr_noop("steady lead display"),
           tr_noop("Keep the car ahead from blinking on the instrument cluster. "  # noqa: ISC002
                   "Works with cluster car icons on. Applies from the next drive."),
-          visible=ioniq_9, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
+          visible=ioniq_9, blocked=car_off, applies=NEXT_DRIVE),
   Setting("OniqLaneChangeIcon", DRIVING, tr_noop("cluster lane change icon"),
           tr_noop("Show the lane change icons on the instrument cluster while openpilot is driving. "  # noqa: ISC002
                   "They mean openpilot can change lanes, not that the next lane is clear. "  # noqa: ISC002
                   "Always check the lane yourself. Applies from the next drive."),
-          visible=ioniq_9, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
+          visible=ioniq_9, blocked=car_off, applies=NEXT_DRIVE),
   Setting("OniqCornerRadarActivate", DRIVING, tr_noop("corner radar activation"),
           tr_noop("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
                   "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."),
@@ -194,7 +192,7 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("While stopped, one press of SET or RES engages even if cruise is off.\n"  # noqa: ISC002
                   "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
                   "Applies from the next drive."),
-          visible=ioniq_9_long, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
+          visible=ioniq_9_long, blocked=car_off, applies=NEXT_DRIVE),
   Setting("SmoothStop", DRIVING, tr_noop("smooth stop"),
           tr_noop("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                   "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
@@ -224,7 +222,7 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqLaneChangeLamp", DRIVING, tr_noop("keep turn signal on"),
           tr_noop("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
                   "Your own lever always wins. Applies from the next drive."),
-          blocked=disengaged, phone=OFFROAD, applies=NEXT_DRIVE, restart=True),
+          blocked=disengaged, applies=NEXT_DRIVE, restart=True),
   Setting("EarlyLeadDecel", DRIVING, tr_noop("early slowdown for the car ahead"),
           tr_noop("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
                   "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
@@ -244,18 +242,18 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. "  # noqa: ISC002
                   "What openpilot itself asks for is unchanged.\n"  # noqa: ISC002
                   "Applies from the next drive. It does not slow the car for the top of a ramp."),
-          visible=has_long, phone=READ_ONLY, applies=NEXT_DRIVE),
+          visible=has_long, applies=NEXT_DRIVE),
   Setting("OniqBlinkerYield", DRIVING, tr_noop("make room when signalling"),
           tr_noop("With openpilot longitudinal, if a car is beside you when you signal, "  # noqa: ISC002
                   "stop accelerating and slow down slightly for a few seconds. "  # noqa: ISC002
                   "Below 36 km/h it only stops accelerating.\n"  # noqa: ISC002
                   "The car cannot see what is behind you. Check behind you before signalling.\n"  # noqa: ISC002
                   "Applies from the next drive. It can also act when you signal for a turn."),
-          visible=has_long, phone=READ_ONLY, applies=NEXT_DRIVE),
+          visible=has_long, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                   "Disable to use your car's stock driver assistance."),
-          blocked=disengaged, phone=OFFROAD, applies=NEXT_DRIVE, restart=True),
+          blocked=disengaged, applies=NEXT_DRIVE, restart=True),
 
   Setting("GsmRoaming", NETWORK, tr_noop("enable roaming"), tr_noop("Allow cellular data roaming."), visible=own_sim),
   Setting("GsmApn", NETWORK, tr_noop("apn settings"),
@@ -266,41 +264,43 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Sends light drive logs home over the phone hotspot while parked or right after the car is turned off. "  # noqa: ISC002
                   "Uses mobile data up to the daily limit. Video and audio files are only sent at home.")),
 
-  Setting("HioniqFrame", HIONIQ, tr_noop("Hioniq bridge"), tr_noop("Connect the Hioniq app on the same Wi-Fi network."), phone=READ_ONLY),
+  Setting("HioniqFrame", HIONIQ, tr_noop("Hioniq bridge"), tr_noop("Connect the Hioniq app on the same Wi-Fi network."),
+          comma_only=ON_COMMA),
   Setting("HioniqRoadVideo", HIONIQ, tr_noop("Video · unencrypted"),
           tr_noop("Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."),
           # once on it can always be switched off
-          blocked=lambda ctx: ON_COMMA if not ctx.flag("HioniqFrame") else None if ctx.flag("HioniqRoadVideo") else car_off(ctx)),
+          blocked=lambda ctx: BRIDGE_OFF if not ctx.flag("HioniqFrame") else None if ctx.flag("HioniqRoadVideo") else car_off(ctx)),
 
   Setting("IsMetric", DEVICE, tr_noop("use metric units")),
   Setting("RecordFront", DEVICE, tr_noop("record & upload cabin camera"), tr_noop("Upload cabin camera data to help improve driver monitoring."),
-          blocked=unlocked("RecordFrontLock", disengaged), phone=OFFROAD, applies=NEXT_DRIVE, restart=True),
+          blocked=unlocked("RecordFrontLock", disengaged), applies=NEXT_DRIVE, restart=True),
   Setting("RecordAudio", DEVICE, tr_noop("record & upload mic audio"),
           tr_noop("Record microphone audio while driving.\n"  # noqa: ISC002
                   "Audio is included in dashcam videos in comma connect."),
-          blocked=disengaged, phone=OFFROAD, applies=NEXT_DRIVE, restart=True),
+          blocked=disengaged, applies=NEXT_DRIVE, restart=True),
 
   Setting("OniqUpdateAuto", SOFTWARE, tr_noop("update method"), kind="choice",
           options=fixed((False, tr_noop("check, then download")), (True, tr_noop("download automatically"))), applies=NEXT_CHECK),
   Setting("OniqNoAutoOnMetered", SOFTWARE, tr_noop("don't download automatically on mobile data (hotspot)"), applies=NEXT_CHECK),
 
   Setting("AdbEnabled", DEVELOPER, tr_noop("enable ADB"), tr_noop("Use Android Debug Bridge (ADB) over USB or the network."),
-          blocked=car_off, phone=READ_ONLY),
-  Setting("SshEnabled", DEVELOPER, tr_noop("enable SSH"), tr_noop("Access the device remotely using your SSH keys."), phone=READ_ONLY),
+          blocked=car_off, comma_only=NOT_ENCRYPTED),
+  Setting("SshEnabled", DEVELOPER, tr_noop("enable SSH"), tr_noop("Access the device remotely using your SSH keys."),
+          comma_only=NOT_ENCRYPTED),
   Setting("JoystickDebugMode", DEVELOPER, tr_noop("joystick debug\nmode"), tr_noop("Control the car with a joystick for debugging."),
-          visible=not_release, blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE, clears=("LongitudinalManeuverMode", "LateralManeuverMode")),
+          visible=not_release, blocked=car_off, applies=NEXT_DRIVE, clears=("LongitudinalManeuverMode", "LateralManeuverMode")),
   Setting("LongitudinalManeuverMode", DEVELOPER, tr_noop("longitudinal maneuver mode"),
           tr_noop("Run longitudinal maneuvers for testing gas and brake control."),
           visible=not_release, blocked=lambda ctx: car_off_known_car(ctx) or (None if ctx.has_long else NOT_AVAILABLE),
-          phone=READ_ONLY, applies=NEXT_DRIVE, restart=True, clears=("JoystickDebugMode", "LateralManeuverMode")),
+          applies=NEXT_DRIVE, restart=True, clears=("JoystickDebugMode", "LateralManeuverMode")),
   Setting("LateralManeuverMode", DEVELOPER, tr_noop("lateral maneuver mode"), tr_noop("Run lateral maneuvers for testing steering control."),
-          visible=not_release, blocked=car_off_known_car, phone=READ_ONLY, applies=NEXT_DRIVE, restart=True,
+          visible=not_release, blocked=car_off_known_car, applies=NEXT_DRIVE, restart=True,
           clears=("JoystickDebugMode", "LongitudinalManeuverMode")),
   Setting("AlphaLongitudinalEnabled", DEVELOPER, tr_noop("alpha longitudinal"),
           tr_noop("Use alpha openpilot longitudinal control instead of stock ACC. This may disable Automatic Emergency "  # noqa: ISC002
                   "Braking (AEB)."),
           visible=lambda ctx: not ctx.release and ctx.CP is not None and ctx.CP.alphaLongitudinalAvailable,
-          blocked=disengaged, phone=READ_ONLY, applies=NEXT_DRIVE, restart=True,
+          blocked=disengaged, applies=NEXT_DRIVE, restart=True,
           confirm=tr_noop("WARNING: alpha longitudinal control may disable Automatic Emergency Braking (AEB)")),
   Setting("ShowDebugInfo", DEVELOPER, tr_noop("ui debug mode"), tr_noop("Show touch locations and the UI frame rate.")),
   Setting("NavigationEnabled", DEVELOPER, tr_noop("navigation (alpha)"),

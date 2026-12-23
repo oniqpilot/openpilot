@@ -11,8 +11,8 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import BY_KEY, FLAGS, NOT_AVAILABLE, READ_ONLY
-from openpilot.oniq.settings.tests.test_store import car_params
+from openpilot.oniq.settings.registry import BY_KEY, FLAGS, NOT_ENCRYPTED, ON_COMMA
+from openpilot.oniq.settings.tests.test_store import another, car_params
 
 UI_DIRS = ("openpilot/selfdrive/ui/mici/layouts/settings", "openpilot/oniq/update/ui")
 # What the settings pages write that is not a setting for the phone: secrets, one-time actions, requests to other processes.
@@ -104,6 +104,7 @@ def test_every_toggle_is_registered_with_its_text(ui, monkeypatch):
     assert asked.get("title", getattr(widget, "text", setting.title)) == setting.title, key
 
 
+COMMA_ONLY = {"HioniqFrame": ON_COMMA, "AdbEnabled": NOT_ENCRYPTED, "SshEnabled": NOT_ENCRYPTED}  # a phone may only look at these
 CARS = {
   "none": None,
   "ioniq9": {},
@@ -148,8 +149,49 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
       if widget.is_visible:
         reason = setting.blocked(ctx)
         assert (reason is None) == bool(widget.enabled), (case, reason)
-        if reason is None and setting.phone == READ_ONLY:
-          assert setting.phone_blocked(ctx) not in (None, NOT_AVAILABLE)
+        assert setting.phone_blocked(ctx) == COMMA_ONLY.get(key, reason), case
+
+
+@pytest.mark.parametrize("car", ["ioniq9", "alpha"])
+@pytest.mark.parametrize("started,engaged", [(False, False), (True, False), (True, True)])
+def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, engaged):
+  """The real toggle on one side, the write path of the bridge on the other, for every setting."""
+  ui_state, state = ui
+  params = ui_state.params
+  for key in FLAGS:
+    params.put_bool(key, False, block=True)
+  params.put("PrimeType", 0, block=True)
+  params.put_bool("IsReleaseBranch", False, block=True)
+  params.put("CarParamsPersistent", car_params(**CARS[car]), block=True)
+  params.put_bool("IsOffroad", not started, block=True)
+  params.put_bool("IsEngaged", engaged, block=True)
+  ui_state.CP, ui_state.is_release, ui_state.started, state["engaged"] = None, False, started, engaged
+  answers = {True: 0, False: 0}
+  for key, setting in BY_KEY.items():
+    for needed in ("FollowRoadSpeedLimit", "HioniqFrame", "AlphaLongitudinalEnabled"):
+      params.put_bool(needed, True, block=True)
+    params.put_bool("HioniqRoadVideo", False, block=True)
+    shown = pages()
+    for page in shown:
+      if hasattr(page, "_update_toggles"):
+        page._update_toggles()
+    for page in shown[1:3]:
+      page._update_state()
+    widget = setting_widgets(shown)[key]
+    reader = store.ParamsReader(params)
+    reader.refresh()
+    value = another(setting, reader)
+    params.put_bool("OnroadCycleRequested", False, block=True)
+    reason = store.change(params, reader.ctx, key, value, reader.values[key])
+    if key in COMMA_ONLY:
+      assert reason == COMMA_ONLY[key]
+      continue
+    allowed = bool(widget.is_visible and widget.enabled)
+    answers[allowed] += 1
+    assert (reason is None) == allowed, (key, reason)
+    assert store.same(store.read(params, setting), value if allowed else reader.values[key]), key
+    assert params.get_bool("OnroadCycleRequested") == (allowed and setting.restart), key
+  assert min(answers.values()) >= (1 if not started else 10), answers
 
 
 def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
@@ -159,9 +201,14 @@ def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
   params = ui_state.params
   state["engaged"] = False
   ui_state.started = False
-  params.put("CarParamsPersistent", car_params(), block=True)
-  for key in ("SmoothStop", "GsmRoaming", "IsMetric", "ShowDebugInfo", "HioniqRoadVideo", "SshEnabled"):
-    params.put_bool(key, False, block=True)
+  params.put_bool("IsReleaseBranch", False, block=True)
+  ui_state.is_release = False
+  params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
+  toggles = [s.key for s in BY_KEY.values() if s.kind == "bool"]
+  before = {}
+  for i, key in enumerate(toggles):
+    before[key] = key == "HioniqFrame" or i % 2 == 0
+    params.put_bool(key, before[key], block=True)
   params.put("LongitudinalPersonality", 1, block=True)
   params.put("InitialCruiseSpeedKph", 40, block=True)
   shown = pages()
@@ -172,14 +219,16 @@ def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
   stack = gui_app._nav_stack[:]
   gui_app._nav_stack[:] = [*shown, picker]
   try:
+    for key in toggles:
+      params.put_bool(key, not before[key], block=True)
+    params.put_bool("ShowDebugInfo", True, block=True)
     params.put_bool("IsMetric", True, block=True)
-    for key in ("SmoothStop", "GsmRoaming", "ShowDebugInfo", "HioniqRoadVideo", "SshEnabled"):
-      params.put_bool(key, True, block=True)
+    before |= {"ShowDebugInfo": False, "IsMetric": False}
     params.put("LongitudinalPersonality", 2, block=True)
     params.put("InitialCruiseSpeedKph", 70, block=True)
     start = time.monotonic()
     found = setting_widgets(shown)
-    while not (all(found[key]._checked for key in ("SmoothStop", "GsmRoaming", "IsMetric", "HioniqRoadVideo", "SshEnabled"))
+    while not (all(found[key]._checked is not before[key] for key in toggles)
                and driving._personality_toggle.value == driving._personality_toggle._options[2]
                and picker._speed_scroller._options[picker._speed_scroller._locked_idx] == 70 and gui_app.show_touches):
       assert time.monotonic() - start < 1.0
@@ -225,8 +274,28 @@ def test_a_tap_on_the_driving_style_is_stored_before_a_refresh_can_read_it(ui):
 
 
 def test_a_setting_with_a_restart_is_one_the_screen_restarts_for(ui, monkeypatch):
-  """The phone never restarts a drive, so each of these must be refused while the car is on."""
-  from openpilot.oniq.settings.registry import OFFROAD
-  for setting in BY_KEY.values():
-    if setting.restart:
-      assert setting.phone in (OFFROAD, READ_ONLY) or setting.blocked(store.ParamsContext(offroad=False)), setting.key
+  """The phone's change restarts for `restart`; the screens must do it for the same ones, and never while engaged."""
+  ui_state, state = ui
+  from openpilot.system.ui.lib.application import MousePos, gui_app
+  params = ui_state.params
+  params.put_bool("IsReleaseBranch", False, block=True)
+  params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
+  for key in ("HioniqFrame", "AlphaLongitudinalEnabled"):  # on: turning alpha longitudinal off asks nothing
+    params.put_bool(key, True, block=True)
+  ui_state.is_release, ui_state.started, state["engaged"] = False, False, False
+  written, put_bool = [], params.put_bool
+  monkeypatch.setattr(params, "put_bool", lambda key, *args, **kwargs: (written.append(key), put_bool(key, *args, **kwargs)))
+  found = setting_widgets(pages())
+  asked = set()
+  for key, setting in BY_KEY.items():
+    if setting.kind != "bool":
+      continue
+    written.clear()
+    found[key]._handle_mouse_release(MousePos(0, 0))
+    if "OnroadCycleRequested" in written:
+      asked.add(key)
+  gui_app.set_show_touches(False)
+  gui_app.set_show_fps(False)
+  assert asked == {s.key for s in BY_KEY.values() if s.restart}
+  for key in asked:
+    assert BY_KEY[key].blocked(store.ParamsContext(offroad=False, engaged=True)), key

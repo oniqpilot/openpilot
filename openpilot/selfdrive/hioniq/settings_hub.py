@@ -22,7 +22,7 @@ from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import NOT_SAVED, ON_COMMA
+from openpilot.oniq.settings.registry import BRIDGE_OFF, NOT_SAVED
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations
 
 POLL_S = 0.25
@@ -130,7 +130,7 @@ class SettingsHub:
     if len(ident) > MAX_ID or not ident.isascii():  # it goes back in the ack: half a surrogate pair could not be sent
       return
     async with self._lock:
-      reason = await asyncio.to_thread(self._change, request)
+      reason = await asyncio.to_thread(self.change, request["key"], request["value"], request["base"])
       self._tell()
       if reason is not None and isinstance(request["key"], str) and request["key"] in self._items:
         client.items[request["key"]] = self._items[request["key"]]
@@ -162,11 +162,12 @@ class SettingsHub:
       self._latest = {item["key"]: item for item in store.items(self._reader, self._tr)}
     return self._reader
 
-  def _change(self, request: dict) -> str | None:
+  def change(self, key: Any, value: Any, base: Any) -> str | None:
+    """None when stored, else why not, in Korean."""
     with self._files:
       ctx = self._refresh().ctx  # the rules look at now, not at the last poll
       try:
-        reason = store.change(self.params, ctx, request["key"], request["value"], request["base"]) if ctx.flag("HioniqFrame") else ON_COMMA
+        reason = store.change(self.params, ctx, key, value, base) if ctx.flag("HioniqFrame") else BRIDGE_OFF
       except (OSError, RuntimeError):
         cloudlog.exception("hioniq settings: could not be written")
         reason = NOT_SAVED

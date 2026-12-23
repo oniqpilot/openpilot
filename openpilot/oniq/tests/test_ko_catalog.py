@@ -120,6 +120,12 @@ class TestKoreanCatalog(unittest.TestCase):
     renamed = [e.msgid for e in korean().values() if "openpilot" in e.msgid and e.msgstr and "openpilot" not in e.msgstr]
     self.assertEqual(renamed, [])
 
+  def test_the_device_is_written_comma(self):
+    # user decision 2026-12-23: Comma, not 컴마 or 콤마; its particle follows the reading 콤마 (Comma를, Comma는)
+    texts = [t for e in korean().values() for t in (e.msgstr, *e.msgstr_plural.values())]
+    self.assertEqual([t for t in texts if re.search(r"컴마|콤마|Comma(을|은|이 |과|으로)", t)], [])
+    self.assertTrue(any("Comma" in t for t in texts))
+
   def test_underlined_phrase_is_inside_its_korean_sentence(self):
     # a label underlines its phrase by finding it in the text, so the Korean phrase must be part of the Korean sentence
     def tr_value(node):

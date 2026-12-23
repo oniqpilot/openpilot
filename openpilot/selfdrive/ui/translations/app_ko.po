@@ -2766,6 +2766,7 @@ msgstr "{} → {}"
 msgid "Connect Hioniq"
 msgstr "하이오닉 연결"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Hioniq bridge is off"
 msgstr "하이오닉 연결 꺼짐"
@@ -3086,8 +3087,12 @@ msgid "Locked on this device."
 msgstr "이 기기에서 잠긴 설정입니다."
 
 #: openpilot/oniq/settings/registry.py
+msgid "The app connection is not encrypted, so this can be changed only on the comma."
+msgstr "앱 연결이 암호화되지 않아 Comma에서만 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
 msgid "Can be changed only on the comma."
-msgstr "컴마 화면에서만 바꿀 수 있습니다."
+msgstr "Comma에서만 바꿀 수 있습니다."
 
 #: openpilot/oniq/settings/registry.py
 msgid "Not available on this car."

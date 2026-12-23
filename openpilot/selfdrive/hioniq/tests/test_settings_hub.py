@@ -3,10 +3,12 @@ import asyncio
 import json
 import time
 import unittest
+from unittest.mock import patch
 
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
-from openpilot.oniq.settings.registry import READ_ONLY, SETTINGS
+from openpilot.oniq.settings import store
+from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.settings.tests.test_store import car_params
 from openpilot.selfdrive.hioniq import bridged
 from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
@@ -97,7 +99,10 @@ class TestSettingsHub(unittest.TestCase):
       for setting in shown:
         item = phone.items[setting.key]
         self.assertRegex(item["title"] + item["description"], "[가-힣]", setting.key)
-        self.assertEqual("blocked" in item, setting.phone == READ_ONLY or setting.blocked(self.hub._reader.ctx) is not None, setting.key)
+        self.assertEqual("blocked" in item, setting.phone_blocked(self.hub._reader.ctx) is not None, setting.key)
+      self.assertEqual({key for key, item in phone.items.items() if "blocked" in item}, {"HioniqFrame", "AdbEnabled", "SshEnabled"})
+      self.assertRegex(phone.items["SshEnabled"]["blocked"], "암호화.*Comma에서만")
+      self.assertEqual(phone.items["HioniqFrame"]["blocked"], "Comma에서만 바꿀 수 있습니다.")
       self.assertNotIn(self.token, json.dumps(phone.messages))
       phone.close()
     self.run_with(side)
@@ -134,7 +139,7 @@ class TestSettingsHub(unittest.TestCase):
   def test_what_is_not_allowed_is_refused_and_bad_messages_are_dropped(self):
     def side(_step):
       phone = Phone(self.url)
-      for key, value in (("SshEnabled", True), ("HioniqFrame", False), ("AlwaysOnDM", False), ("GithubSshKeys", "x"), ("DoReboot", True),
+      for key, value in (("SshEnabled", True), ("AdbEnabled", True), ("HioniqFrame", False), ("GithubSshKeys", "x"), ("DoReboot", True),
                          ("HioniqBridgeToken", "x"), (SMOOTH, 1), ([], True)):
         base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
         self.assertFalse(phone.set(key, value, base=base)["ok"], key)
@@ -153,18 +158,46 @@ class TestSettingsHub(unittest.TestCase):
   def test_starting_the_car_locks_settings_and_a_reconnect_gets_everything_again(self):
     def side(step):
       phone = Phone(self.url)
-      self.assertNotIn("blocked", phone.items["RecordFront"])
+      self.assertNotIn("blocked", phone.items["OniqPersonShadow"])
       self.params.put_bool("IsOffroad", False, block=True)
       step()  # the session is rebuilt with every drive, so the phone is cut off
       self.params.put_bool(SMOOTH, True, block=True)
       phone.close()
       phone = Phone(self.url)
       self.assertIs(phone.items[SMOOTH]["value"], True)
-      self.assertTrue(phone.items["RecordFront"]["blocked"])
-      self.assertFalse(phone.set("RecordFront", True)["ok"])
+      self.assertTrue(phone.items["OniqPersonShadow"]["blocked"])
+      self.assertFalse(phone.set("OniqPersonShadow", True)["ok"])
+      self.assertTrue(phone.set("RecordFront", True)["ok"])  # driving by hand: as on the comma, the drive restarts
+      self.assertTrue(self.params.get_bool("OnroadCycleRequested"))
+      self.params.put_bool("IsEngaged", True, block=True)
+      phone.until(lambda: "blocked" in phone.items["RecordFront"])
+      self.assertFalse(phone.set("RecordFront", False)["ok"])
       self.assertTrue(phone.set(SMOOTH, False)["ok"])
       phone.close()
     self.run_with(side)
+
+  def test_a_mode_shows_the_others_off_with_its_answer(self):
+    self.params.put_bool("LateralManeuverMode", True, block=True)
+    def side(_step):
+      phone = Phone(self.url)
+      self.assertTrue(phone.set("JoystickDebugMode", True)["ok"])
+      self.assertEqual([phone.items[k]["value"] for k in ("JoystickDebugMode", "LateralManeuverMode")], [True, False])
+      phone.close()
+    self.run_with(side)
+
+  def test_the_older_video_request_does_not_turn_it_on_when_the_car_comes_on_before_the_write(self):
+    put_parked = store.put_parked
+    def late(*args):
+      self.params.put_bool("IsOffroad", False, block=True)
+      return put_parked(*args)
+    async def ask(value):
+      return json.loads(await self.bridge.on_message(json.dumps({"type": "setRoadVideo", "value": value})))
+    with patch.object(store, "put_parked", late):
+      self.assertEqual(asyncio.run(ask(1)), {"type": "roadVideoAck", "ok": False, "value": 0})
+    self.assertFalse(self.params.get_bool("HioniqRoadVideo"))
+    self.params.put_bool("HioniqRoadVideo", True, block=True)
+    self.assertEqual(asyncio.run(ask(0)), {"type": "roadVideoAck", "ok": True, "value": 0})  # off works while driving
+    self.assertEqual(asyncio.run(ask(0)), {"type": "roadVideoAck", "ok": True, "value": 0})
 
   def test_an_app_that_does_not_ask_gets_nothing_new_and_its_own_requests_still_work(self):
     def side(_step):

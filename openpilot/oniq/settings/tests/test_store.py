@@ -11,8 +11,8 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_SAVED, OFFROAD, ON_COMMA, READ_ONLY,
-                                              SETTINGS, STALE)
+from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_ENCRYPTED,
+                                              NOT_SAVED, ON_COMMA, SETTINGS, STALE)
 
 OFFSET, FOLLOW, IONIQ_9 = "SpeedLimitOffsetKph", "FollowRoadSpeedLimit", "HYUNDAI_IONIQ_9"
 FORBIDDEN = ("GithubSshKeys", "HioniqBridgeToken", "DoReboot", "DoUninstall", "CalibrationParams", "OnroadCycleRequested", "AccessToken")
@@ -67,36 +67,67 @@ def test_every_registered_param_exists_with_the_kind_of_its_setting(params):
     assert store.valid(setting, r.ctx, r.values[setting.key]), setting.key  # the default can be put back
 
 
-def test_with_the_car_off_everything_but_the_read_only_ones_changes_and_reads_back(params):
-  changed = 0
+@pytest.mark.parametrize("fields", [{}, {"openpilotLongitudinalControl": False, "alphaLongitudinalAvailable": True}])
+def test_with_the_car_off_everything_but_the_comma_only_ones_changes_and_reads_back(params, fields):
+  params.put("CarParamsPersistent", car_params(**fields), block=True)
+  params.put_bool("AlphaLongitudinalEnabled", bool(fields), block=True)
+  refused, changed = set(), set()
   for setting in SETTINGS:
     r = reader(params)
     if not setting.visible(r.ctx):
       continue
     value = another(setting, r)
     reason = change(params, setting.key, value)
-    if setting.phone == READ_ONLY:
-      assert reason == ON_COMMA, setting.key
+    if reason in (NOT_ENCRYPTED, ON_COMMA):
+      refused.add(setting.key)
       assert store.same(reader(params).values[setting.key], r.values[setting.key])
-    elif setting.key == OFFSET and not r.ctx.flag(FOLLOW):
-      assert reason == FOLLOW_OFF
     else:
       assert reason is None, setting.key
       assert store.same(reader(params).values[setting.key], value), setting.key
-      changed += 1
-  assert changed >= 27
+      changed.add(setting.key)
+      if setting.key == FOLLOW:  # the allowance needs it on
+        params.put_bool(FOLLOW, True, block=True)
+  assert refused == {"HioniqFrame", "AdbEnabled", "SshEnabled"}
+  assert len(changed) >= 39
 
 
-def test_offroad_only_settings_are_refused_with_the_car_on(params):
+def test_what_needs_openpilot_off_changes_while_driving_by_hand_and_restarts_the_drive(params):
+  keys = [s.key for s in SETTINGS if s.blocked(store.ParamsContext(engaged=True)) == DISENGAGE]
+  assert set(keys) == {"OniqLaneChangeLamp", "OpenpilotEnabledToggle", "RecordFront", "RecordAudio", "AlphaLongitudinalEnabled"}
+  params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
+  for key in keys:
+    driving(params, engaged=True)
+    params.put_bool("OnroadCycleRequested", False, block=True)
+    before = reader(params).values[key]
+    assert change(params, key, not before) == DISENGAGE, key
+    assert reader(params).values[key] is before and not params.get_bool("OnroadCycleRequested"), key
+    driving(params)
+    assert change(params, key, not before) is None, key
+    assert reader(params).values[key] is not before and params.get_bool("OnroadCycleRequested"), key
+
+
+def test_only_a_stored_change_of_a_restart_setting_asks_for_a_restart(params, monkeypatch):
+  assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) is None
+  assert change(params, "OpenpilotEnabledToggle", reader(params).values["OpenpilotEnabledToggle"]) is None  # nothing changed
+  monkeypatch.setattr(store, "put", lambda *_: None)
   driving(params)
-  for setting in SETTINGS:
-    if setting.phone == OFFROAD:
-      r = reader(params)
-      assert change(params, setting.key, another(setting, r)) == CAR_OFF, setting.key
+  assert change(params, "RecordAudio", True) == NOT_SAVED
+  assert not params.get_bool("OnroadCycleRequested")
+
+
+def test_car_off_settings_are_refused_with_the_car_on(params):
+  driving(params)
   assert change(params, "OniqSignalShadow", True) == CAR_OFF
   driving(params, engaged=True)
   assert change(params, "OpenpilotEnabledToggle", False) == DISENGAGE
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) is None
+
+
+def test_a_setting_that_needs_another_one_says_so(params):
+  params.put_bool(FOLLOW, False, block=True)
+  assert change(params, OFFSET, 5) == FOLLOW_OFF
+  params.put_bool("HioniqFrame", False, block=True)
+  assert change(params, "HioniqRoadVideo", True) == BRIDGE_OFF
 
 
 def test_unknown_drive_state_counts_as_engaged(params):
@@ -145,10 +176,29 @@ def test_an_empty_text_clears_the_param(params):
   assert params.get("GsmApn") is None
 
 
-def test_a_mode_switches_the_others_off(params):
+MODES = ("JoystickDebugMode", "LongitudinalManeuverMode", "LateralManeuverMode")
+
+
+@pytest.mark.parametrize("key", MODES)
+def test_a_mode_switches_the_others_off(params, key):
+  for other in MODES:
+    params.put_bool(other, other != key, block=True)
+  assert change(params, key, True) is None
+  assert [k for k in MODES if params.get_bool(k)] == [key]
+
+
+def test_a_mode_that_could_not_be_stored_leaves_no_two_on(params, monkeypatch):
   params.put_bool("LateralManeuverMode", True, block=True)
-  store.put(params, BY_KEY["JoystickDebugMode"], True)
-  assert params.get_bool("JoystickDebugMode") and not params.get_bool("LateralManeuverMode")
+  replace = os.replace
+  def fail_last(src, dst):
+    if Path(dst).name == "JoystickDebugMode":
+      raise OSError("disk")
+    replace(src, dst)
+  monkeypatch.setattr(store.os, "replace", fail_last)
+  with pytest.raises(OSError, match="disk"):
+    change(params, "JoystickDebugMode", True)
+  assert [k for k in MODES if params.get_bool(k)] == []
+  assert not list(Path(params.get_param_path()).parent.glob(".tmp_value_*"))
 
 
 def test_polling_reports_only_what_changed(params):
@@ -182,16 +232,16 @@ def test_a_write_the_disk_refused_is_not_called_stored(params, monkeypatch):
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) == NOT_SAVED
 
 
-CAR_OFF_KEYS = ("RecordAudio", "RecordFront", "OpenpilotEnabledToggle", "OniqLaneChangeLamp", "OniqSignalShadow", "OniqCornerRadarActivate",
-                "HioniqRoadVideo")
+CAR_OFF_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
+                "HioniqRoadVideo", *MODES)
 
 
 def test_the_settings_a_phone_changes_only_with_the_car_off(params):
   r = reader(params)
-  car_off = [s for s in SETTINGS if s.phone != READ_ONLY and s.phone_blocked(r.ctx) is None
+  car_off = [s for s in SETTINGS if s.phone_blocked(r.ctx) is None
              and s.phone_blocked(store.ParamsContext(CP=r.ctx.CP, flags=r.ctx.flags | {FOLLOW: True})) is not None]
   assert {s.key for s in car_off} == set(CAR_OFF_KEYS)
-  assert not any(s.clears for s in car_off)  # put_parked writes one param
+  assert {s.key for s in SETTINGS if s.clears} <= set(CAR_OFF_KEYS)  # only put_parked clears
 
 
 @pytest.mark.parametrize("key", CAR_OFF_KEYS)
@@ -220,7 +270,7 @@ def test_the_car_turned_on_before_the_write_never_shows_a_car_off_value(params, 
 
 def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
   r, directory, answer = reader(params), Path(params.get_param_path()), []
-  phone = threading.Thread(target=lambda: answer.append(store.change(params, r.ctx, "RecordAudio", True, False)))
+  phone = threading.Thread(target=lambda: answer.append(store.change(params, r.ctx, "OniqSignalShadow", True, False)))
   with open(directory.parent / ".lock", "rb") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     phone.start()
@@ -232,7 +282,7 @@ def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
     (directory / "IsOffroad").write_bytes(b"0")  # Params would wait for the lock held here
   phone.join(5)
   assert answer == [CAR_OFF]
-  assert not (directory / "RecordAudio").exists()
+  assert not (directory / "OniqSignalShadow").exists()
 
 
 def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypatch):
@@ -245,10 +295,10 @@ def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypa
     seen.append((manager.is_alive(), params.get("IsOffroad")))
     replace(src, dst)
   monkeypatch.setattr(store.os, "replace", while_locked)
-  assert change(params, "RecordAudio", True) is None
+  assert change(params, "OniqSignalShadow", True) is None
   manager.join(5)
   assert seen == [(True, True)]
-  assert params.get("IsOffroad") is False and params.get("RecordAudio") is True
+  assert params.get("IsOffroad") is False and params.get("OniqSignalShadow") is True
 
 
 def test_a_value_already_shown_counts_as_stored_when_the_directory_sync_fails(params, monkeypatch):
@@ -259,9 +309,9 @@ def test_a_value_already_shown_counts_as_stored_when_the_directory_sync_fails(pa
       raise OSError("disk")
     fsync(fd)
   monkeypatch.setattr(store.os, "fsync", failing)
-  assert change(params, "RecordAudio", True) is None
+  assert change(params, "OniqSignalShadow", True) is None
   assert len(failed) == 1  # and not written a second time
-  assert params.get("RecordAudio") is True
+  assert params.get("OniqSignalShadow") is True
 
 
 def test_a_car_off_write_that_fails_leaves_the_old_value_and_no_file(params, monkeypatch):
@@ -269,7 +319,7 @@ def test_a_car_off_write_that_fails_leaves_the_old_value_and_no_file(params, mon
     raise OSError("disk")
   monkeypatch.setattr(store.os, "replace", full)
   with pytest.raises(OSError, match="disk"):  # settings_hub.py answers NOT_SAVED
-    change(params, "RecordAudio", True)
-  assert not params.get_bool("RecordAudio")
+    change(params, "OniqSignalShadow", True)
+  assert not params.get_bool("OniqSignalShadow")
   assert not list(Path(params.get_param_path()).parent.glob(".tmp_value_*"))
-  params.put_bool("RecordAudio", True, block=True)  # the lock is free again
+  params.put_bool("OniqSignalShadow", True, block=True)  # the lock is free again

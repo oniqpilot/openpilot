@@ -44,35 +44,38 @@ def valid(setting: Setting, ctx: Context, value: Any) -> bool:
 
 
 def put(params: Any, setting: Setting, value: Value) -> None:
-  """Write a value and what it clears, on disk before this returns. No checks: for the comma's own pages."""
+  """Write a value, on disk before this returns. No checks, and nothing cleared: put_parked does that."""
   if setting.kind == "text" and value == "":
     params.remove(setting.key)
   else:
     params.put(setting.key, value, block=True)
-  for key in setting.clears:
-    params.put_bool(key, False, block=True)
 
 
 def put_parked(params: Any, setting: Setting, value: Value) -> bool:
-  """Write a value only while the car is off; False, with nothing shown to any reader, once it is on.
+  """Write a value, after what it clears, only while the car is off; False, with nothing shown to any reader, once it is on.
 
   Params.put (common/params.cc) with the check under its lock. The manager's IsOffroad write takes the same lock, so a
   value stored here was stored before the drive began. No Params write inside the lock: it would wait for itself.
+  The value goes last, so a failure in between never leaves two modes on.
   """
   directory = Path(params.get_param_path())
-  data = params.python2cpp(type(value), params.get_type(setting.key), value, setting.key)
-  fd, temporary = tempfile.mkstemp(prefix=".tmp_value_", dir=directory.parent)
+  files: list[tuple[str, str]] = []  # temporary file, key
   try:
-    with os.fdopen(fd, "wb") as f:
-      f.write(data.encode())
-      f.flush()
-      os.fsync(f.fileno())
+    for key, new in (*((key, False) for key in setting.clears), (setting.key, value)):
+      data = params.python2cpp(type(new), params.get_type(key), new, key)
+      fd, temporary = tempfile.mkstemp(prefix=".tmp_value_", dir=directory.parent)
+      files.append((temporary, key))
+      with os.fdopen(fd, "wb") as f:
+        f.write(data.encode())
+        f.flush()
+        os.fsync(f.fileno())
     lock = os.open(directory.parent / ".lock", os.O_RDONLY | os.O_CREAT, 0o775)
     try:
       fcntl.flock(lock, fcntl.LOCK_EX)
       if params.get("IsOffroad") is not True:
         return False
-      os.replace(temporary, directory / setting.key)
+      for temporary, key in files:
+        os.replace(temporary, directory / key)
       try:  # every reader has the value now: a failure here may lose it at a power cut, but does not take it back
         entries = os.open(directory, os.O_RDONLY)
         try:
@@ -85,7 +88,8 @@ def put_parked(params: Any, setting: Setting, value: Value) -> bool:
       os.close(lock)
     return True
   finally:
-    Path(temporary).unlink(missing_ok=True)
+    for temporary, _ in files:
+      Path(temporary).unlink(missing_ok=True)
 
 
 def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | None:
@@ -113,6 +117,8 @@ def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | 
       return blocked
     if not same(read(params, setting), value):  # Params drops a write error
       return NOT_SAVED
+    if setting.restart:  # as the comma page does; hardwared drops it when openpilot has engaged meanwhile
+      params.put_bool("OnroadCycleRequested", True, block=True)
   return None
 
 
