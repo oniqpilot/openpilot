@@ -151,6 +151,34 @@ def test_hold_repeats_and_release_adds_nothing(screen):
   assert saved(ui) == -30
 
 
+@pytest.mark.parametrize("leave", ["release", "slide off"])
+def test_no_extra_step_when_the_finger_leaves_on_a_repeat_frame(screen, leave):
+  ui, picker = screen
+  x, y = ui.centre(picker._decrease)
+  ui.mouse(x, y, pressed=True)
+  while saved(ui) == 0:
+    ui.frames(1)
+  while ui.clock[0] < picker._decrease._next_repeat:  # the next frame is the one the second repeat is due on
+    ui.frames(1)
+  if leave == "release":
+    ui.mouse(x, y, released=True)
+  else:
+    ui.mouse(x, y + 200)
+    ui.mouse(x, y + 200, released=True)
+  ui.seconds(1.0)
+  assert saved(ui) == -5
+
+
+def test_change_from_elsewhere_shows_without_a_touch(screen):
+  ui, picker = screen
+  told = []
+  picker._on_change = lambda: told.append(saved(ui))
+  ui.params.put(PARAM, 13, block=True)
+  ui.seconds(1.0)
+  assert picker._value.text == "+13" and picker._example.text == "제한 50 → 63까지"
+  assert told and told[-1] == 13
+
+
 def test_finger_sliding_down_on_a_button_keeps_the_screen_open(screen):
   ui, picker = screen
   x, y = ui.centre(picker._decrease)

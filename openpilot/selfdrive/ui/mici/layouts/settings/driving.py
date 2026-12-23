@@ -48,9 +48,10 @@ class HoldButton(Button):
     if not self._repeated:
       self._on_step()
 
-  def _update_state(self):
-    super()._update_state()
-    if self.enabled and self.is_pressed and rl.get_time() >= self._next_repeat:
+  def _process_mouse_events(self):
+    # Repeat only after this frame's input, so a release or slide-off on a due frame adds no step.
+    super()._process_mouse_events()
+    if self.is_pressed and rl.get_time() >= self._next_repeat:
       self._next_repeat = rl.get_time() + self._repeat_interval
       self._repeated = True
       self._on_step()
