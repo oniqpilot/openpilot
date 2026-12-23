@@ -64,7 +64,42 @@ def test_no_toggle_restarts_the_drive_while_engaged(ui, layout):
     assert not cycle_requested(ui_state.params), getattr(widget, "param", widget)
 
 
-def test_the_lamp_toggle_saves_and_never_restarts(ui):
+class Recorder:
+  """Params that only remember what was asked of them."""
+  def __init__(self, stored=()):
+    self.stored, self.calls = dict.fromkeys(stored, True), []
+
+  def get_bool(self, key):
+    return self.stored.get(key, False)
+
+  def put_bool(self, key, value, block=False):
+    self.calls.append((key, value))
+
+  def remove(self, key):
+    self.calls.append((key, None))
+
+
+@pytest.mark.parametrize("engaged", [False, True])
+def test_the_shared_callback_asks_for_a_restart_only_while_disengaged(ui, engaged, monkeypatch):
+  ui_state, state = ui
+  from openpilot.selfdrive.ui.layouts.settings import common
+  params = Recorder()
+  monkeypatch.setattr(ui_state, "params", params)
+  state["engaged"] = engaged
+  common.restart_needed_callback(True)
+  assert params.calls == ([] if engaged else [(CYCLE, True)])
+
+
+@pytest.mark.parametrize("engaged", [False, True])
+def test_hardwared_drops_a_request_that_reaches_it_while_engaged(engaged):
+  from openpilot.system.hardware.hardwared import take_cycle_request
+  params = Recorder([CYCLE])
+  assert take_cycle_request(params, engaged) is not engaged
+  assert params.calls == [(CYCLE, False)]  # consumed either way: it must not fire later
+  assert not take_cycle_request(Recorder(), engaged)
+
+
+def test_the_lamp_toggle_is_locked_while_engaged(ui):
   ui_state, state = ui
   from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
   lamp = next(w for w in toggles(DrivingLayoutMici()) if getattr(w, "param", "") == "OniqLaneChangeLamp")
@@ -73,12 +108,27 @@ def test_the_lamp_toggle_saves_and_never_restarts(ui):
     ui_state.params.remove(CYCLE)
     before = ui_state.params.get_bool("OniqLaneChangeLamp")
     tap(lamp)
-    assert ui_state.params.get_bool("OniqLaneChangeLamp") is not before
-    assert not cycle_requested(ui_state.params)
+    assert ui_state.params.get_bool("OniqLaneChangeLamp") is (before if engaged else not before)
+    assert cycle_requested(ui_state.params) is not engaged
 
 
-@pytest.mark.parametrize("engaged", [False, True])
-def test_alpha_longitudinal_confirmed_after_engaging_changes_nothing(ui, engaged, monkeypatch):
+def test_alpha_longitudinal_confirmed_while_engaged_touches_no_param(ui, monkeypatch):
+  ui_state, state = ui
+  state["engaged"] = False
+  from openpilot.selfdrive.ui.mici.layouts.settings import developer
+  layout = developer.DeveloperLayoutMici()
+  confirm = []
+  monkeypatch.setattr(developer, "AlphaLongConfirmPage", lambda on_confirm: confirm.append(on_confirm))
+  monkeypatch.setattr(developer.gui_app, "push_widget", lambda widget: None)
+  layout._on_alpha_long_enabled(True)
+  state["engaged"] = True  # while the page was open
+  params = Recorder(["AlphaLongitudinalEnabled"])
+  monkeypatch.setattr(ui_state, "params", params)
+  confirm[0]()
+  assert params.calls == []
+
+
+def test_alpha_longitudinal_confirmed_while_disengaged_restarts(ui, monkeypatch):
   ui_state, state = ui
   state["engaged"] = False
   from openpilot.selfdrive.ui.mici.layouts.settings import developer
@@ -89,7 +139,6 @@ def test_alpha_longitudinal_confirmed_after_engaging_changes_nothing(ui, engaged
   monkeypatch.setattr(developer, "AlphaLongConfirmPage", lambda on_confirm: confirm.append(on_confirm))
   monkeypatch.setattr(developer.gui_app, "push_widget", lambda widget: None)
   layout._on_alpha_long_enabled(True)
-  state["engaged"] = engaged  # while the page was open
   confirm[0]()
-  assert ui_state.params.get_bool("AlphaLongitudinalEnabled") is not engaged
-  assert cycle_requested(ui_state.params) is not engaged
+  assert ui_state.params.get_bool("AlphaLongitudinalEnabled")
+  assert cycle_requested(ui_state.params)

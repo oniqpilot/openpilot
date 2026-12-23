@@ -197,6 +197,17 @@ def hw_state_thread(end_event, hw_queue):
     time.sleep(DT_HW)
 
 
+def take_cycle_request(params, engaged: bool) -> bool:
+  """True when the drive should restart now. oniq: a request that arrives while engaged is dropped, not kept for later:
+  the setting that asked for it is saved and applies from the next drive."""
+  if not params.get_bool("OnroadCycleRequested"):
+    return False
+  params.put_bool("OnroadCycleRequested", False, block=True)
+  if engaged:
+    cloudlog.warning("onroad cycle request dropped: engaged")
+  return not engaged
+
+
 def hardware_thread(end_event, hw_queue) -> None:
   system_stats = LinuxSystemStats() if sys.platform == "linux" else None
   pm = messaging.PubMaster(['deviceState'])
@@ -259,8 +270,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     peripheralState = sm['peripheralState']
 
     # handle requests to cycle system started state
-    if params.get_bool("OnroadCycleRequested"):
-      params.put_bool("OnroadCycleRequested", False, block=True)
+    if take_cycle_request(params, sm['selfdriveState'].enabled):
       offroad_cycle_count = sm.frame
     onroad_conditions["not_onroad_cycle"] = (sm.frame - offroad_cycle_count) >= ONROAD_CYCLE_TIME * SERVICE_LIST['pandaStates'].frequency
 
