@@ -130,3 +130,6 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+# Camera rotation that misses a tight garage turn is not learned as gyro bias (false steering angle offset, no entry).
+openpilot/selfdrive/locationd/locationd.py
+openpilot/selfdrive/locationd/test/test_locationd_tight_turn.py

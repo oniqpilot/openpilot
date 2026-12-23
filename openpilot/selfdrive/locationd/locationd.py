@@ -31,6 +31,11 @@ POSENET_STD_HIST_HALF = 20
 CAM_ODO_POSE_DELAY = 0.1 # dependent on the vision model context frames and temporal frequency (current model is 5 fps with 2 context frames)
 CAM_ODO_ROT_STD_MULT = 10
 CAM_ODO_TRANS_STD_MULT = 4
+# oniq: in tight low-speed turns (garage ramps) the model can under-report rotation, down to 0 at full lock, with a small std.
+# The filter would learn the difference as gyro bias, and paramsd the wrong yaw rate as a steering angle offset.
+TIGHT_TURN_STEER_ANGLE = 90.0  # deg at the wheel
+TIGHT_TURN_SPEED = (0.3, 10.0)  # m/s, the camera rotation is always used when stopped or faster
+TIGHT_TURN_YAWRATE_ERR = np.radians(6.0)  # rad/s, camera against the raw gyro: well above the gyro bias, and independent of its estimate
 
 
 def calculate_invalid_input_decay(invalid_limit, recovery_time, frequency):
@@ -59,6 +64,7 @@ class LocationEstimator:
 
     self.posenet_stds = np.array([POSENET_STD_INITIAL_VALUE] * (POSENET_STD_HIST_HALF * 2))
     self.car_speed = 0.0
+    self.steering_angle = 0.0
     self.camodo_yawrate_distribution = np.array([0.0, 10.0])  # mean, std
     self.device_from_calib = np.eye(3)
 
@@ -96,6 +102,12 @@ class LocationEstimator:
     if not all_finite:
       cloudlog.error("Non-finite values detected, kalman reset")
       self.reset(t)
+
+  def _camera_misses_tight_turn(self, camera_yawrate: float) -> bool:
+    min_speed, max_speed = TIGHT_TURN_SPEED
+    tight_turn = min_speed < self.car_speed < max_speed and self.steering_angle > TIGHT_TURN_STEER_ANGLE
+    raw_gyro_yawrate = self.observations[ObservationKind.PHONE_GYRO][2]
+    return bool(tight_turn and abs(raw_gyro_yawrate - camera_yawrate) > TIGHT_TURN_YAWRATE_ERR)
 
   def handle_log(self, t: float, which: str, msg: capnp._DynamicStructReader) -> HandleLogResult:
     new_x, new_P = None, None
@@ -147,6 +159,7 @@ class LocationEstimator:
 
     elif which == "carState":
       self.car_speed = abs(msg.vEgo)
+      self.steering_angle = abs(msg.steeringAngleDeg)
 
     elif which == "extrinsicsCalibration":
       # Note that we use this message during calibration
@@ -190,7 +203,9 @@ class LocationEstimator:
       rot_device_noise = rot_device_std ** 2
       trans_device_noise = trans_device_std ** 2
 
-      cam_odo_rot_res = self.kf.predict_and_observe(t, ObservationKind.CAMERA_ODO_ROTATION, rot_device, np.array([np.diag(rot_device_noise)]))
+      cam_odo_rot_res = None
+      if not self._camera_misses_tight_turn(rot_device[2]):
+        cam_odo_rot_res = self.kf.predict_and_observe(t, ObservationKind.CAMERA_ODO_ROTATION, rot_device, np.array([np.diag(rot_device_noise)]))
       cam_odo_trans_res = self.kf.predict_and_observe(t, ObservationKind.CAMERA_ODO_TRANSLATION, trans_device, np.array([np.diag(trans_device_noise)]))
       self.camodo_yawrate_distribution =  np.array([rot_device[2], rot_device_std[2]])
       if cam_odo_rot_res is not None:
