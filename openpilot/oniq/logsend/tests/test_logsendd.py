@@ -49,6 +49,18 @@ def test_lease_only_in_park_or_with_the_ignition_off(sample, state):
   assert logsendd.parked_or_off(SM(**sample)) == state
 
 
+def test_off_only_counts_for_a_while_after_a_seen_ignition_off():
+  after = logsendd.AfterOff()
+  assert after.update(False, "O", 0.0) is None  # the car was already off when this started
+  assert after.update(True, "P", 10.0) == "P"
+  assert after.update(True, None, 11.0) is None
+  assert after.update(False, None, 12.0) is None
+  assert after.update(False, "O", 13.0) == "O"
+  assert after.update(False, "O", 12.0 + logsendd.AFTER_OFF_S) is None
+  assert after.update(True, "P", 5000.0) == "P"
+  assert after.update(False, "O", 5001.0) == "O"
+
+
 def test_lease_file(tmp_path):
   lease = logsendd.Lease(tmp_path / "lease")
   lease.set("P")

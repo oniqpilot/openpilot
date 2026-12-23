@@ -20,6 +20,7 @@ from openpilot.oniq.update.vehicle import car_state_park_status, ignition_status
 PERIOD_S = 0.5
 NEXT_PASS_S = 60.0
 KILL_AFTER_S = 2.0
+AFTER_OFF_S = 600.0  # how long after the ignition went off logs may still go; the rest waits for home
 LEASE = Path("/dev/shm/oniq-log-lease")
 FOLDER = Path("/data/oniqpilot-nas")
 UPLOADER = "comma_hotspot_upload.py"
@@ -33,6 +34,20 @@ def parked_or_off(sm) -> str | None:
   if sm["deviceState"].started:
     return "P" if park is True else None
   return "O" if ignition_status(sm) is False and park is not False else None
+
+
+class AfterOff:
+  """Limits 'O' to AFTER_OFF_S from an ignition-off seen by this process: none if the car was off when it started."""
+
+  def __init__(self):
+    self.was_on, self.until = False, 0.0
+
+  def update(self, started: bool, state: str | None, now: float) -> str | None:
+    if started:
+      self.was_on = True
+    elif self.was_on:
+      self.was_on, self.until = False, now + AFTER_OFF_S
+    return state if state != "O" or now < self.until else None
 
 
 class Lease:
@@ -100,16 +115,17 @@ class Upload:
 def main() -> None:
   params = Params()
   sm = messaging.SubMaster(["deviceState", "carState", "pandaStates", "userBookmark"])
-  lease, bookmarks, upload = Lease(), Bookmarks(params), Upload()
+  lease, after_off, bookmarks, upload = Lease(), AfterOff(), Bookmarks(params), Upload()
   try:
     while True:
       sm.update(0)
       try:
         if sm.updated["userBookmark"]:
           bookmarks.add()
-        state = parked_or_off(sm)
+        now = time.monotonic()
+        state = after_off.update(sm.alive["deviceState"] and sm["deviceState"].started, parked_or_off(sm), now)
         lease.set(state)
-        upload.update(state is not None, time.monotonic())
+        upload.update(state is not None, now)
       except OSError:
         cloudlog.exception("logsendd: pass skipped")
       time.sleep(PERIOD_S)
