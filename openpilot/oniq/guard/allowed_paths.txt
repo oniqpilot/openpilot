@@ -130,3 +130,6 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+
+# Restart guard: no drive restart from a settings tap while engaged (oniq/tests/test_restart_guard.py)
+openpilot/selfdrive/ui/layouts/settings/common.py
