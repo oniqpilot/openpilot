@@ -130,3 +130,6 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # ramp boost gate: one call after AccelBoost, RampBoostGate (oniq/long/ramp_boost.py) scales only the boost on steep uphill; None unless OniqRampBoostGate (default 0) and openpilot longitudinal
+openpilot/common/params_keys.h   # ramp boost gate: OniqRampBoostGate (BOOL, default 0 = off), read by the longitudinal planner
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # ramp boost gate: the 「가파른 오르막에서 덜 가속」 toggle (OniqRampBoostGate), shown with openpilot longitudinal

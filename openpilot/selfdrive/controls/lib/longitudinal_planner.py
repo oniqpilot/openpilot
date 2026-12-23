@@ -25,6 +25,7 @@ from openpilot.oniq.long.early_decel import EarlyLeadDecel  # oniq
 from openpilot.oniq.long.road_speed_limit import RoadSpeedLimit  # oniq
 from openpilot.oniq.long.speed_camera import SpeedCameraSlowdown  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
+from openpilot.oniq.long.ramp_boost import RampBoostGate  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -96,6 +97,7 @@ class LongitudinalPlanner:
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
+    self.ramp_boost = RampBoostGate.create(CP)  # oniq: None unless OniqRampBoostGate (default off) and openpilot longitudinal
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
     self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
@@ -239,7 +241,10 @@ class LongitudinalPlanner:
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, self.output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
+    a_model = output_a_target_e2e
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+    if self.ramp_boost is not None:  # oniq: less of our boost on steep uphill ramps (openpilot/oniq/long/ramp_boost.py)
+      output_a_target_e2e = self.ramp_boost.apply(sm, a_model, output_a_target_e2e, reset_state)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),

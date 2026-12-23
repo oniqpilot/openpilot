@@ -140,6 +140,11 @@ class DrivingLayoutMici(NavScroller):
                                                        "The stopping position may change.\n"  # noqa: ISC002
                                                        "Applies from the next drive. This adjustment stops when a lead is detected."))
     model_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    ramp_boost_toggle = BigParamControl(tr("gentler on steep ramps"), "OniqRampBoostGate",
+                                        description=tr("With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. "  # noqa: ISC002
+                                                       "What openpilot itself asks for is unchanged.\n"  # noqa: ISC002
+                                                       "Applies from the next drive. It does not slow the car for the top of a ramp."))
+    ramp_boost_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -164,6 +169,7 @@ class DrivingLayoutMici(NavScroller):
       early_decel_toggle,
       closer_stop_toggle,
       model_stop_toggle,
+      ramp_boost_toggle,
       enable_openpilot,
     ])
 
@@ -183,6 +189,7 @@ class DrivingLayoutMici(NavScroller):
       ("EarlyLeadDecel", early_decel_toggle),
       ("CloserLeadStop", closer_stop_toggle),
       ("SmoothModelStop", model_stop_toggle),
+      ("OniqRampBoostGate", ramp_boost_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
