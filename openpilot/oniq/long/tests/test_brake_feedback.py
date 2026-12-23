@@ -156,6 +156,38 @@ def test_weak_brake_ends_near_the_plan_and_not_above_it():
   assert request - 0.1 < delivered < request + 0.2
 
 
+def logged(**kw):
+  events = []
+  with patch.object(brake_feedback.cloudlog, 'event', lambda name, **fields: events.append((name, fields))):
+    control = make_control()
+    added, speeds = drive(control=control, **kw)
+    control.reset()
+  return events, added, speeds
+
+
+def test_one_log_event_per_correction_with_amounts_and_ending():
+  events, added, _ = logged(request=lambda t: -2.0 if t < 3 else 0.5, gain=0.7, seconds=5)
+  (name, e), = events
+  assert name == "oniq_brake_feedback"
+  assert e['end'] == "released"
+  assert abs(e['added_peak'] - added.min()) < 0.01
+  assert abs(e['seconds'] - np.count_nonzero(added)*DT_CTRL) < 0.2
+  assert e['request_at_peak'] == -2.0
+  assert -2.0 < e['accel_at_peak'] < -1.0
+
+
+def test_log_names_the_driver_and_the_stop():
+  for pedal in ('brake', 'gas'):
+    events, _, _ = logged(request=ramp(-2.0), gain=0.7, seconds=3.2, **{pedal: lambda t: t >= 3.0})
+    assert [e['end'] for _, e in events] == [f"{pedal} pedal"]
+  events, _, _ = logged(request=ramp(-1.0), gain=0.7, seconds=8, v=5.0)
+  assert events[-1][1]['v_end'] < 0.5
+
+
+def test_no_log_when_the_brake_is_normal():
+  assert logged(request=ramp(-2.0))[0] == []
+
+
 def test_bad_measurement_leaves_the_request():
   f = BrakeFeedback()
   assert f.update(-1.0, 10.0, math.nan) == -1.0

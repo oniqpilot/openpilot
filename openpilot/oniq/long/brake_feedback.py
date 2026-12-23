@@ -11,6 +11,9 @@ The correction only adds braking, up to CAP, and fades out in the last walking-s
 
 Param `OniqBrakeFeedback` (BOOL, default 1) is a debug switch without a menu entry, read once when controlsd starts. Only a stored
 "0" turns it off.
+
+Each time it acts, one `oniq_brake_feedback` event goes to the log when it ends: how long, how much, what was asked and measured,
+and how it ended.
 """
 import math
 from collections import deque
@@ -36,6 +39,7 @@ LEAK = 2.0  # m/s^3
 FADE_SPEED = (0.0, 1.5)  # m/s; none below, full above
 APPLY_JERK = 0.8  # m/s^3
 RELEASE_JERK = 1.5  # m/s^3
+LOG_FROM = 0.05  # m/s^2; smaller corrections are not logged
 
 
 def feedback_enabled() -> bool:
@@ -51,6 +55,7 @@ class BrakeFeedback:
     self.dt = dt
     self.settle = int(round(SETTLE / dt))
     self.asked: deque[float] = deque(maxlen=int(round(WINDOW / dt)))
+    self.episode: dict | None = None  # the running correction, for the log
     self.reset()
 
   @classmethod
@@ -59,7 +64,8 @@ class BrakeFeedback:
       return None
     return cls() if feedback_enabled() else None
 
-  def reset(self):
+  def reset(self, why: str = "off"):
+    self._log_end(why)
     self.asked.clear()
     self.accel: float | None = None  # low-passed measured acceleration
     self.shortfall = 0.0  # learned missing deceleration, positive
@@ -68,7 +74,7 @@ class BrakeFeedback:
   def update(self, request: float, v_ego: float, a_ego: float) -> float:
     """The plan's request plus the correction. Call every frame while openpilot controls the speed, reset() otherwise."""
     if not all(map(math.isfinite, (request, v_ego, a_ego))):
-      self.reset()
+      self.reset("bad input")
       return request
     self.accel = a_ego if self.accel is None else self.accel + (a_ego - self.accel) * self.dt / DECEL_TAU
 
@@ -87,4 +93,30 @@ class BrakeFeedback:
     target = -fade * self.shortfall
     self.added = min(0.0, max(self.added - APPLY_JERK * self.dt, min(self.added + RELEASE_JERK * self.dt, target)))
     self.asked.append(request)
+    self._log(request, v_ego, a_ego)
     return request + self.added
+
+  def _log(self, request: float, v_ego: float, a_ego: float):
+    if self.episode is None:
+      if self.added > -LOG_FROM:
+        return
+      self.episode = {'frames': 0, 'peak': 0.0, 'v_start': v_ego, 'request_sum': 0.0, 'accel_sum': 0.0}
+    ep = self.episode
+    ep['frames'] += 1
+    ep['request_sum'] += request
+    ep['accel_sum'] += a_ego
+    ep['v_end'], ep['accel_end'] = v_ego, a_ego
+    if self.added < ep['peak']:
+      ep['peak'], ep['request_at_peak'], ep['accel_at_peak'] = self.added, request, self.accel
+    if self.added == 0.0:
+      self._log_end("released")
+
+  def _log_end(self, why: str):
+    if self.episode is None:
+      return
+    ep, self.episode = self.episode, None
+    n = ep['frames']
+    fields = {'added_peak': ep['peak'], 'request_at_peak': ep['request_at_peak'], 'accel_at_peak': ep['accel_at_peak'],
+              'request_mean': ep['request_sum'] / n, 'accel_mean': ep['accel_sum'] / n, 'v_start': ep['v_start'], 'v_end': ep['v_end'],
+              'accel_end': ep['accel_end'], 'seconds': n * self.dt}
+    cloudlog.event("oniq_brake_feedback", end=why, **{k: round(float(v), 2) for k, v in fields.items()})

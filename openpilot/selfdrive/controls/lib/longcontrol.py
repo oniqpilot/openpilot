@@ -48,7 +48,7 @@ class LongControl:
   def reset(self):
     self.pid.reset()
     if self.brake_feedback is not None:
-      self.brake_feedback.reset()
+      self.brake_feedback.reset("stop hold" if self.long_control_state == LongCtrlState.stopping else "off")
 
   def update(self, active, CS, a_target, should_stop, accel_limits):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
@@ -75,7 +75,7 @@ class LongControl:
                                      feedforward=a_target)
       if self.brake_feedback is not None:  # oniq: only ever adds braking
         if CS.brakePressed or CS.gasPressed:
-          self.brake_feedback.reset()
+          self.brake_feedback.reset("brake pedal" if CS.brakePressed else "gas pedal")
         else:
           output_accel = self.brake_feedback.update(output_accel, CS.vEgo, CS.aEgo)
 
