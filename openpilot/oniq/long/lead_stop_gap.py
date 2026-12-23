@@ -19,6 +19,7 @@ MIN_SPEED = 0.6  # m/s; below this the offset is never raised
 MAX_RANGE = 25.0  # m
 LEAD_SPEED = [0.4, 1.2]  # m/s; full offset below, none above
 RISE, FALL = 2.0, 3.0  # m/s; how fast the offset comes and goes
+VISION_SHORT = 1.0  # m; the camera putting the lead this much nearer than radar: radar may see an axle, not the bumper
 PERSIST = 0.3  # s of one steady radar lead
 JUMP = 0.6  # m from the extrapolated range: a new object
 STOP_LAG = 0.5  # s; request to brake, for the stop profile
@@ -55,12 +56,15 @@ class LeadStopGap:
     self.last = (lead.dRel, lead.vRel) if ok else None
     return ok and self.seen >= PERSIST
 
-  def update(self, lead, v_ego: float, model_stop: float | None, active: bool, dt: float) -> float:
+  def update(self, lead, v_ego: float, model_stop: float | None, vision_gap: float | None, active: bool, dt: float) -> float:
     if not active:
       self.reset()
       return 0.0
     self.odo += v_ego * dt
     steady = self._steady(lead, dt)
+    if vision_gap is None or vision_gap < lead.dRel - VISION_SHORT:
+      steady = False
+      self.offset = 0.0
     want = self.full * float(np.interp(abs(lead.vLead), LEAD_SPEED, [1.0, 0.0])) if steady and lead.dRel < MAX_RANGE else 0.0
     if want > self.offset and v_ego < MIN_SPEED:
       want = self.offset
