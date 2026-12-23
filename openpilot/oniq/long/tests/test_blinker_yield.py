@@ -17,7 +17,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 
 
 class Sm(dict):
-  ok = True
+  ok = True  # every check of every service
+  valid = {"carState": True}
 
   def all_checks(self, services):
     return self.ok
@@ -138,6 +139,46 @@ class TestShape(OpenpilotTestCase):
         drive(y, 0.2, 0.5, side=before, occupied=False)
         drive(y, 0.2, DT_MDL, v=22., **{pedal: True})
         self.assertEqual(set(drive(y, 0.2, 3., v=22.)), {0.2})
+
+  def test_pedal_counts_while_another_input_fails_as_the_signal_appears(self):
+    # Bundle review of 1.0.25, B1: the frame with the pedal failed a check, and the next one started the side anew.
+    for pedal in ("gasPressed", "brakePressed"):
+      for before in (None, "right"):  # the first signalled frame, and a straight switch of sides
+        with self.subTest(pedal=pedal, before=before):
+          y = BlinkerYield()
+          drive(y, 0.2, 0.5, side=before, occupied=False)
+          sm = scene(v=22., **{pedal: True})
+          sm.ok = False
+          y.update(sm, 0.2, DT_MDL, False)
+          self.assertEqual(set(drive(y, 0.2, 3., v=22.)), {0.2})
+          drive(y, 0.2, 0.1, side=None)
+          self.assertEqual(drive(y, 0.2, 2., v=22.)[-1], by.SLOW_ACCEL)
+
+  def test_a_failed_check_without_a_pedal_only_delays(self):
+    for before in (None, "right"):
+      with self.subTest(before=before):
+        y = BlinkerYield()
+        drive(y, 0.2, 0.5, side=before, occupied=False)
+        sm = scene(v=22.)
+        sm.ok = False
+        self.assertEqual(y.update(sm, 0.2, DT_MDL, False), 0.2)
+        self.assertEqual(drive(y, 0.2, 2., v=22.)[-1], by.SLOW_ACCEL)
+
+  def test_a_pedal_ends_it_even_with_an_invalid_car_state(self):
+    y = BlinkerYield()
+    drive(y, 0.2, 1., v=22.)
+    sm = scene(v=22., gasPressed=True)
+    sm.ok, sm.valid = False, {"carState": False}
+    y.update(sm, 0.2, DT_MDL, False)
+    self.assertEqual(set(drive(y, 0.2, 3., v=22.)), {0.2})
+
+  def test_invalid_car_state_does_not_change_the_side(self):
+    y = BlinkerYield()
+    drive(y, 0.2, 0.1, v=22., gasPressed=True)
+    sm = scene(v=22., side=None)  # looks like the blinker went off, which would allow a new activation
+    sm.ok, sm.valid = False, {"carState": False}
+    y.update(sm, 0.2, DT_MDL, False)
+    self.assertEqual(set(drive(y, 0.2, 3., v=22.)), {0.2})
 
   def test_waiting_while_disengaged_spends_nothing(self):
     y = BlinkerYield()

@@ -69,15 +69,20 @@ class BlinkerYield:
     self.slow_done = False
     self.finished = False
 
-  def goal(self, cs, meta, dt: float, engaged: bool) -> float | None:
-    """The acceleration to ease toward, or None when there is nothing to wait for."""
+  def follow_side(self, cs):
+    """Needs only carState: if a frame on which another input fails skipped this, a pedal on it would be lost, as the next
+    frame would start this side anew."""
     side = None if cs.leftBlinker == cs.rightBlinker else "left" if cs.leftBlinker else "right"
     if side is None:
       self.new_activation()
     elif side != self.side:
       # A straight switch may act for the new side, on what is left of the same budget.
-      self.finished = cs.gasPressed or cs.brakePressed
+      self.finished = False
     self.side = side
+
+  def goal(self, cs, meta, engaged: bool) -> float | None:
+    """The acceleration to ease toward, or None when there is nothing to wait for."""
+    side = self.side
     if side is None:
       return None
 
@@ -104,8 +109,10 @@ class BlinkerYield:
       self.time += dt
     if self.cap is not None and self.cap < 0.0:
       self.slow_time += dt
+    if sm.valid["carState"]:
+      self.follow_side(cs)
     self.finished |= cs.gasPressed or cs.brakePressed
-    goal = self.goal(cs, sm["modelV2"].meta, dt, engaged) if sm.all_checks(SERVICES) else None
+    goal = self.goal(cs, sm["modelV2"].meta, engaged) if sm.all_checks(SERVICES) else None
     if not engaged:
       self.cap = None  # nothing of ours to ease out
     elif goal is not None:
