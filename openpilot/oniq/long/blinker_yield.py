@@ -75,7 +75,8 @@ class BlinkerYield:
     if side is None:
       self.new_activation()
     elif side != self.side:
-      self.finished = False  # a straight switch may act for the new side, on what is left of the same budget
+      # A straight switch may act for the new side, on what is left of the same budget.
+      self.finished = cs.gasPressed or cs.brakePressed
     self.side = side
     if side is None:
       return None

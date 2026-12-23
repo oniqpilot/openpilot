@@ -131,6 +131,14 @@ class TestShape(OpenpilotTestCase):
       drive(y, 0.8, 0.1, side=None)
       self.assertEqual(drive(y, 0.8, 2.)[-1], by.SLOW_ACCEL)
 
+  def test_pedal_held_as_the_signal_appears_ends_that_side(self):
+    for pedal in ("gasPressed", "brakePressed"):
+      for before in (None, "right"):
+        y = BlinkerYield()
+        drive(y, 0.2, 0.5, side=before, occupied=False)
+        drive(y, 0.2, DT_MDL, v=22., **{pedal: True})
+        self.assertEqual(set(drive(y, 0.2, 3., v=22.)), {0.2})
+
   def test_waiting_while_disengaged_spends_nothing(self):
     y = BlinkerYield()
     drive(y, 0.8, 20., long=False)

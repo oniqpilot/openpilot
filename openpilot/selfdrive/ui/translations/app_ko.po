@@ -1757,8 +1757,8 @@ msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, if a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds.\nThe car cannot see what is behind you. Check behind you before signalling.\nApplies from the next drive. It can also act when you signal for a turn."
-msgstr "openpilot 이 가감속할 때, 깜박이를 켰는데 옆에 차가 있으면 가속을 멈추고 몇 초 동안 살짝 줄입니다.\n차는 뒤차를 보지 못합니다. 깜박이를 켜기 전에 뒤를 직접 확인하세요.\n다음 주행부터 적용됩니다. 좌회전 · 우회전 깜박이에도 작동할 수 있습니다."
+msgid "With openpilot longitudinal, if a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds. Below 36 km/h it only stops accelerating.\nThe car cannot see what is behind you. Check behind you before signalling.\nApplies from the next drive. It can also act when you signal for a turn."
+msgstr "openpilot 이 가감속할 때, 깜박이를 켰는데 옆에 차가 있으면 가속을 멈추고 몇 초 동안 살짝 줄입니다. 시속 36 km 아래에서는 가속만 멈춥니다.\n차는 뒤차를 보지 못합니다. 깜박이를 켜기 전에 뒤를 직접 확인하세요.\n다음 주행부터 적용됩니다. 좌회전 · 우회전 깜박이에도 작동할 수 있습니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
