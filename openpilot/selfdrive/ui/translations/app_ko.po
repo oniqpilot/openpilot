@@ -1800,18 +1800,22 @@ msgstr "앞차 없는 정지도 부드럽게"
 msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nTurned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."
 msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다. 앞차가 감지되면 이 조절을 중단합니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "gentler on steep ramps"
 msgstr "가파른 오르막에서 덜 가속"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. What openpilot itself asks for is unchanged.\nApplies from the next drive. It does not slow the car for the top of a ramp."
 msgstr "openpilot 이 가감속할 때, 가파른 오르막을 저속으로 올라가면 덧붙이던 가속을 뺍니다. openpilot 본래 요청은 그대로입니다.\n다음 주행부터 적용됩니다. 오르막 끝에서 미리 감속하지는 않습니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, if a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds. Below 36 km/h it only stops accelerating.\nThe car cannot see what is behind you. Check behind you before signalling.\nApplies from the next drive. It can also act when you signal for a turn."
 msgstr "openpilot 이 가감속할 때, 깜박이를 켰는데 옆에 차가 있으면 가속을 멈추고 몇 초 동안 살짝 줄입니다. 시속 36 km 아래에서는 가속만 멈춥니다.\n차는 뒤차를 보지 못합니다. 깜박이를 켜기 전에 뒤를 직접 확인하세요.\n다음 주행부터 적용됩니다. 좌회전 · 우회전 깜박이에도 작동할 수 있습니다."
@@ -2987,26 +2991,32 @@ msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다�
 msgid "steady lead display"
 msgstr "앞차 표시 안정화"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Keep the car ahead from blinking on the instrument cluster. Works with cluster car icons on. Applies from the next drive."
 msgstr "계기판에서 앞차가 깜박이지 않게 합니다. 계기판 차 모양을 켜야 작동하며, 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "cluster lane change icon"
 msgstr "계기판 차선 변경 아이콘"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show the lane change icons on the instrument cluster while openpilot is driving. They mean openpilot can change lanes, not that the next lane is clear. Always check the lane yourself. Applies from the next drive."
 msgstr "openpilot이 운전하는 동안 계기판에 차선 변경 아이콘을 표시합니다. 차선 변경 기능을 쓸 수 있다는 뜻이며, 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 꼭 직접 확인하세요. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "engage at a stop"
 msgstr "정차 중 바로 켜기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "While stopped, one press of SET or RES engages even if cruise is off.\nThe car may set off at once if the road ahead is clear. Applies from the next drive."
 msgstr "멈춘 상태에서 크루즈가 꺼져 있어도 SET이나 RES를 한 번 누르면 켜집니다.\n앞이 비어 있으면 바로 출발할 수 있습니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "corner radar activation"
 msgstr "코너 레이더 활성화"
@@ -3103,18 +3113,22 @@ msgstr "주행 중에 올리면 차가 바로 빨라질 수 있습니다. 설정
 msgid "Raising this can speed the car up at once."
 msgstr "올리면 바로 빨라질 수 있습니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "pedestrian slowdown record"
 msgstr "보행자 감속 기록"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Record where the car would have slowed gently for people. Records only. Does not slow the car. Applies from the next drive."
 msgstr "사람 때문에 살짝 감속했을 순간을 기록합니다. 기록만 하며 차를 감속하지 않습니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/logsend/ui.py
 msgid "send drive logs over hotspot"
 msgstr "핫스팟으로 주행 기록 보내기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/logsend/ui.py
 msgid "Sends light drive logs home over the phone hotspot while parked or right after the car is turned off. Uses mobile data up to the daily limit. Video and audio files are only sent at home."
 msgstr "P단에 두거나 시동을 끈 직후 휴대폰 핫스팟으로 가벼운 주행 기록을 집으로 보냅니다. 하루 한도까지만 모바일 데이터를 씁니다. 영상과 음성 파일은 집에서만 보냅니다."
