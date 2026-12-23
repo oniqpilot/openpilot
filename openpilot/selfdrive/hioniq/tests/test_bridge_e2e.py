@@ -233,6 +233,21 @@ class TestBridge(unittest.TestCase):
     params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
     self.assertTrue(session().allow_road)
 
+  def test_a_failed_first_speed_limit_write_stops_the_second(self):
+    """Params drops a write error. The planner follows each write, so the allowance must not change with the old switch."""
+    params = self.params
+    params.put_bool("HioniqFrame", True, block=True)
+    bridge = Bridge(params, "test")
+    for stored, follow, offset, failing in ((True, False, -30, "put_bool"), (False, True, 30, "put")):
+      with self.subTest(failing=failing):
+        params.put_bool("FollowRoadSpeedLimit", stored, block=True)
+        params.put("SpeedLimitOffsetKph", 0, block=True)
+        with patch.object(params, failing) as lost:
+          reply = json.loads(bridge._speed_limit_reply("setSpeedLimit", {"type": "setSpeedLimit", "follow": follow, "offsetKph": offset}))
+        lost.assert_called_once()
+        self.assertEqual(reply, {"type": "speedLimitAck", "ok": False, "follow": stored, "offsetKph": 0})
+        self.assertEqual((params.get("FollowRoadSpeedLimit"), params.get("SpeedLimitOffsetKph")), (stored, 0))
+
   def test_authenticated_app_video_setting_and_session_rebuild_on_same_wifi(self):
     params = self.params
     token = ensure_token(params)
