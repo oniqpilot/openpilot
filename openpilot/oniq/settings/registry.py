@@ -218,6 +218,11 @@ SETTINGS: tuple[Setting, ...] = (
                   "The stopping position may change.\n"  # noqa: ISC002
                   "Turned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."),
           visible=has_long),
+  Setting("OniqRampBoostGate", DRIVING, tr_noop("gentler on steep ramps"),
+          tr_noop("With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. "  # noqa: ISC002
+                  "What openpilot itself asks for is unchanged.\n"  # noqa: ISC002
+                  "Applies from the next drive. It does not slow the car for the top of a ramp."),
+          visible=has_long, phone=READ_ONLY, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                   "Disable to use your car's stock driver assistance."),

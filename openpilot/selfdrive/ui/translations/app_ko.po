@@ -1792,6 +1792,14 @@ msgstr "앞차 없는 정지도 부드럽게"
 msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nTurned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."
 msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다. 앞차가 감지되면 이 조절을 중단합니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "gentler on steep ramps"
+msgstr "가파른 오르막에서 덜 가속"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. What openpilot itself asks for is unchanged.\nApplies from the next drive. It does not slow the car for the top of a ramp."
+msgstr "openpilot 이 가감속할 때, 가파른 오르막을 저속으로 올라가면 덧붙이던 가속을 뺍니다. openpilot 본래 요청은 그대로입니다.\n다음 주행부터 적용됩니다. 오르막 끝에서 미리 감속하지는 않습니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

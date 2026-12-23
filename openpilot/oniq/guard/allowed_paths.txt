@@ -147,3 +147,7 @@ openpilot/selfdrive/ui/translations/update_translations.py   # also walk oniq/se
 openpilot/selfdrive/controls/plannerd.py   # live settings (user decision 2026-12-23): builds and starts the reader (oniq/long/live.py) the planner takes its settings from
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # live settings: follow_settings() takes the current values once per frame, follow_closer_stop() waits until no stop is shaped or held; without a reader they are read once as before
 openpilot/selfdrive/car/card.py   # live settings: SmoothStop is re-read by params_thread and switched only while no stop is being shaped
+
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # ramp boost gate: one call after AccelBoost, RampBoostGate (oniq/long/ramp_boost.py) scales only the boost on steep uphill; None unless OniqRampBoostGate (default 0) and openpilot longitudinal
+openpilot/common/params_keys.h   # ramp boost gate: OniqRampBoostGate (BOOL, default 0 = off), read by the longitudinal planner
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # ramp boost gate: the 「가파른 오르막에서 덜 가속」 toggle (OniqRampBoostGate), shown with openpilot longitudinal
