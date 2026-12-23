@@ -18,13 +18,15 @@ from openpilot.selfdrive.ui.translations.potools import extract_strings, parse_p
 
 MICI_DIR = Path(BASEDIR) / "openpilot/selfdrive/ui/mici"
 ONIQ_KO_DIR = Path(BASEDIR) / "openpilot/oniq/ko"
+ONIQ_SETTINGS_DIR = Path(BASEDIR) / "openpilot/oniq/settings"
 KO_PO = Path(BASEDIR) / "openpilot/selfdrive/ui/translations/app_ko.po"
 
 
 def mici_sources() -> list[str]:
-  """The mici UI and our list of selfdrived alert texts (oniq/ko/event_texts.py), which the mici alert renderer draws."""
+  """The mici UI, our list of selfdrived alert texts (oniq/ko/event_texts.py), which the mici alert renderer draws, and the
+  settings the phone lists (oniq/settings/registry.py)."""
   return sorted(os.path.relpath(os.path.join(root, f), BASEDIR)
-                for folder in (MICI_DIR, ONIQ_KO_DIR) for root, _, files in os.walk(folder)
+                for folder in (MICI_DIR, ONIQ_KO_DIR, ONIQ_SETTINGS_DIR) for root, _, files in os.walk(folder)
                 for f in files if f.endswith(".py") and "/tests" not in root)
 
 

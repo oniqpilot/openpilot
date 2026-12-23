@@ -1,3 +1,4 @@
+import math
 from collections.abc import Callable
 
 import raylib_nb as rl
@@ -5,14 +6,17 @@ import raylib_nb as rl
 from opendbc.car.hyundai.values import CAR as HyundaiCar
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
-from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
+from openpilot.oniq.long.road_speed_limit import (FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, MIN_ROAD_TARGET_KPH,
+                                                 read_offset_kph, supports_road_speed_limit)
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
-from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
-from openpilot.system.ui.widgets.button import Button
+from openpilot.system.ui.lib.application import FontWeight, MouseEvent, MousePos, TextAlignment, TextAlignmentVertical, gui_app
 from openpilot.system.ui.widgets.label import UnifiedLabel
+from openpilot.system.ui.lib.scroll_panel2 import GuiScrollPanel2, ScrollState, MIN_DRAG_PIXELS, MIN_VELOCITY_FOR_CLICKING
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
@@ -21,44 +25,216 @@ from openpilot.system.ui.lib.multilang import tr
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
 
 
+def road_offset_number(offset: int) -> str:
+  return f"{offset:+d}".replace("-", "−") if offset else "0"
+
+
 def road_offset_text(offset: int) -> str:
-  return f"{offset:+d} km/h".replace("-", "−") if offset else "0 km/h"
+  return f"{road_offset_number(offset)} km/h"
+
+
+EXAMPLE_LIMIT_KPH = 50
+
+
+class WheelPanel(GuiScrollPanel2):
+  """Stock horizontal scrolling, for a strip that fills only part of the screen."""
+  REST_SECONDS = 0.1  # touch is sampled at 140 Hz
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent, bounds: rl.Rectangle, bounds_size: float, content_size: float):
+    # Stock takes a press anywhere while coasting.
+    if mouse_event.left_pressed and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), bounds):
+      return
+    was_pressed = self._state == ScrollState.PRESSED
+    # The device sends nothing while a finger is still, so a long gap before the release means it had stopped.
+    rested = (mouse_event.left_released and self._state == ScrollState.MANUAL_SCROLL and
+              mouse_event.t - self._previous_mouse_event.t > self.REST_SECONDS)
+    super()._handle_mouse_event(mouse_event, bounds, bounds_size, content_size)
+    if rested:
+      self._velocity = 0.0  # no coast; a release past an end still returns to it
+    # A swipe so fast that its first sample past the drag threshold is the release: stock stays in MANUAL_SCROLL
+    # with no finger down.
+    if was_pressed and mouse_event.left_released and self._state == ScrollState.MANUAL_SCROLL:
+      self.set_offset(self.get_offset() + mouse_event.pos.x - self._initial_click_event.pos.x)
+      self._state = ScrollState.STEADY
+      self._velocity = 0.0
+
+
+class RoadOffsetWheel(Widget):
+  """Sideways strip of allowances in 5 km/h steps, lower values on the left.
+
+  on_settled gets a value only after the user moved the strip and it came to rest, never one it is passing.
+  """
+  VALUES = tuple(range(MIN_OFFSET_KPH, MAX_OFFSET_KPH + 1, 5))
+  CELL = 170
+  COAST_VELOCITY = 250  # px/s, snap to a value only below this so a flick travels
+
+  def __init__(self, on_settled: Callable[[int], None]):
+    super().__init__()
+    self._on_settled = on_settled
+    self.set_value(0)
+
+  def set_value(self, value: int):
+    """Show a stored value as it is, also one that is not a multiple of 5."""
+    self.value = value
+    self.panel = WheelPanel(horizontal=True)
+    self.panel.set_offset(-self._position(value) * self.CELL)
+    self._press_x: float | None = None
+    self._moved = False
+    self._tapped: int | None = None
+    self._was_coasting = False
+    self._stopping = False
+
+  @property
+  def idle(self) -> bool:
+    return self._press_x is None and not self._moved
+
+  @property
+  def shown_value(self) -> int:
+    return self.VALUES[self._nearest()] if self._moved else self.value
+
+  @staticmethod
+  def _position(value: int) -> float:
+    return (value - MIN_OFFSET_KPH) / 5
+
+  def _nearest(self) -> int:
+    return max(0, min(len(self.VALUES) - 1, round(-self.panel.get_offset() / self.CELL)))
+
+  def _tap_index(self, x: float) -> int | None:
+    cells = round((x - (self._rect.x + self._rect.width / 2)) / self.CELL)
+    if not cells:
+      return None
+    position = self._position(self.value) if not self._moved else self._nearest()
+    # From a value between two steps, the neighbours are the steps around it.
+    index = math.floor(position) + cells if cells > 0 else math.ceil(position) + cells
+    return max(0, min(len(self.VALUES) - 1, index))
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent):
+    x = mouse_event.pos.x
+    if mouse_event.left_pressed:
+      self._press_x = x
+      self._tapped = None
+      self._dragged = False
+      self._stopping = self._was_coasting  # as it was when the finger landed
+      return
+    if self._press_x is None:
+      return
+    if abs(x - self._press_x) > MIN_DRAG_PIXELS:
+      self._moved = self._dragged = True
+    if mouse_event.left_released:
+      # A touch that stops a coasting strip is not a choice of the value under it.
+      if not self._dragged and not self._stopping:
+        self._tapped = self._tap_index(x)
+        self._moved = self._moved or self._tapped is not None
+      self._press_x = None
+
+  def _update_state(self):
+    if not self.enabled:
+      self._press_x = None
+
+  def _render(self, rect: rl.Rectangle):
+    self._was_coasting = abs(self.panel.velocity) > MIN_VELOCITY_FOR_CLICKING
+    target = None
+    if self._moved and self._press_x is None and (self._tapped is not None or abs(self.panel.velocity) < self.COAST_VELOCITY):
+      target = -(self._nearest() if self._tapped is None else self._tapped) * self.CELL
+    self.panel.set_enabled(self.enabled)
+    offset = self.panel.update(rect, rect.width + (len(self.VALUES) - 1) * self.CELL, snap_target=target)
+
+    if target is not None and self.enabled and self.panel.state == ScrollState.STEADY and abs(offset - target) < 0.5:
+      value = self.VALUES[self._nearest()]
+      self._moved, self._tapped = False, None
+      self.value = value
+      self._on_settled(value)
+
+    self._draw(rect)
+
+  def _draw(self, rect: rl.Rectangle):
+    center = rect.x + rect.width / 2
+    if self._moved or self.value in self.VALUES:
+      offset = self.panel.get_offset()
+      cells = [(center + offset + i * self.CELL, v) for i, v in enumerate(self.VALUES)]
+    else:  # between two steps: the stored value in the middle, its neighbouring steps beside it
+      below, above = math.floor(self._position(self.value)), math.ceil(self._position(self.value))
+      cells = [(center, self.value), (center - self.CELL, self.VALUES[below]), (center + self.CELL, self.VALUES[above])]
+    for x, value in cells:
+      if abs(x - center) > rect.width / 2 + self.CELL / 2:
+        continue
+      near = max(0.0, 1.0 - abs(x - center) / self.CELL)
+      size = 40 + 56 * near
+      weight = FontWeight.BOLD if near > 0.5 else FontWeight.MEDIUM
+      alpha = int((90 + 165 * near) * (1.0 if self.enabled else 0.35))
+      text = road_offset_number(value)
+      font = gui_app.font(weight)
+      extent = measure_text_cached(font, text, int(size))
+      rl.draw_text_ex(font, text, rl.Vector2(x - extent.x / 2, rect.y + (rect.height - extent.y) / 2),
+                      int(size), 0, rl.Color(255, 255, 255, alpha))
 
 
 class RoadOffsetPicker(BigDialogBase):
+  REFRESH_SECONDS = 0.5  # the phone app can change the setting while this is open
+
   def __init__(self, on_change: Callable[[], None]):
     super().__init__()
     self._on_change = on_change
-    self._value = self._child(UnifiedLabel("", 46, FontWeight.BOLD, alignment=TextAlignment.CENTER,
-                                           alignment_vertical=TextAlignmentVertical.MIDDLE))
-    self._decrease = self._child(Button("−1", lambda: self._step(-1)))
-    self._increase = self._child(Button("+1", lambda: self._step(1)))
-    self._decrease.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset > MIN_OFFSET_KPH)
-    self._increase.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset < MAX_OFFSET_KPH)
-    self._offset = 0
+    self._follow = True
+    self._refreshed_at = 0.0
+    self._press_pos: MousePos | None = None
+
+    def label(size, weight=FontWeight.MEDIUM, color=rl.WHITE):
+      return self._child(UnifiedLabel("", size, weight, color, alignment=TextAlignment.CENTER,
+                                      alignment_vertical=TextAlignmentVertical.MIDDLE))
+
+    self._example = label(48, FontWeight.BOLD)
+    self._unit = label(22, color=rl.GRAY)
+    self._note = label(26, color=rl.GRAY)
+    self._unit.set_text("km/h")
+    self._wheel = self._child(RoadOffsetWheel(self._save))
+    self._wheel.set_enabled(lambda: self.enabled and not self.is_dismissing and self._follow)
 
   def show_event(self):
     super().show_event()
+    self._press_pos = None
+    self._wheel.set_value(read_offset_kph(ui_state.params))
     self._refresh()
 
   def _refresh(self):
-    self._offset = read_offset_kph(ui_state.params)
-    self._value.set_text(road_offset_text(self._offset))
+    self._refreshed_at = rl.get_time()
+    self._follow = ui_state.params.get(FOLLOW_PARAM, return_default=True)
+    stored = read_offset_kph(ui_state.params)
+    if not self._follow or (self._wheel.idle and stored != self._wheel.value):
+      self._wheel.set_value(stored)
+      self._on_change()
+    self._note.set_text(tr("Applies from the next drive.") if self._follow else tr("Follow road speed limit is off."))
 
-  def _step(self, step: int):
+  def _save(self, offset: int):
     params = ui_state.params
-    if params.get(FOLLOW_PARAM, return_default=True):
-      offset = max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
+    if params.get(FOLLOW_PARAM, return_default=True) and offset != read_offset_kph(params):
       params.put(OFFSET_PARAM, offset, block=True)
     self._refresh()
     self._on_change()
 
+  def _update_state(self):
+    super()._update_state()
+    if rl.get_time() - self._refreshed_at >= self.REFRESH_SECONDS:
+      self._refresh()
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent):
+    if mouse_event.left_pressed:
+      self._press_pos = mouse_event.pos
+    super()._handle_mouse_event(mouse_event)
+
+  def _back_enabled(self) -> bool:
+    # A sideways swipe that drifts down must not close the screen; swipe down from above the strip to close.
+    if self._press_pos is None:
+      return True
+    return not rl.check_collision_point_rec(rl.Vector2(self._press_pos.x, self._press_pos.y), self._wheel.rect)
+
   def _render(self, rect: rl.Rectangle):
-    self._value.render(rl.Rectangle(rect.x, rect.y + 20, rect.width, 48))
-    center = rect.x + rect.width / 2
-    width, height, gap = 200, 140, 16
-    self._decrease.render(rl.Rectangle(center - width - gap / 2, rect.y + 80, width, height))
-    self._increase.render(rl.Rectangle(center + gap / 2, rect.y + 80, width, height))
+    applied = max(MIN_ROAD_TARGET_KPH, EXAMPLE_LIMIT_KPH + self._wheel.shown_value)
+    self._example.set_text(tr("Limit {} → up to {}").format(EXAMPLE_LIMIT_KPH, applied) if self._follow else "")
+    self._example.render(rl.Rectangle(rect.x, rect.y + 18, rect.width, 56))
+    self._wheel.render(rl.Rectangle(rect.x, rect.y + 78, rect.width, 104))
+    self._unit.render(rl.Rectangle(rect.x, rect.y + 176, rect.width, 24))
+    self._note.render(rl.Rectangle(rect.x, rect.y + 204, rect.width, 32))
 
 
 class DrivingLayoutMici(NavScroller):
@@ -103,7 +279,7 @@ class DrivingLayoutMici(NavScroller):
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     self._road_limit_toggle = BigParamControl(tr("follow road speed limit"), FOLLOW_PARAM,
                                              toggle_callback=self._set_road_limit_enabled,
-                                             description=tr("Use - or + to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
+                                             description=tr("Swipe sideways to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
                                                             "Cruise stays at or below your set speed.\n"  # noqa: ISC002
                                                             "Applies from the next drive. Camera slowdown has its own setting."))
     self._road_offset = BigButton(tr("road speed allowance"))
@@ -187,6 +363,7 @@ class DrivingLayoutMici(NavScroller):
     )
 
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
+    lane_change_lamp_toggle.set_enabled(lambda: not ui_state.engaged)  # it starts and stops blinkerd, mid lane change too
     dm_alerts_toggle.set_enabled(not ui_state.params.get_bool("AlwaysOnDMLock"))
 
     if ui_state.params.get_bool("ShowDebugInfo"):

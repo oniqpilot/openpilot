@@ -17,21 +17,21 @@ REPEAT_DELAY = 0.5  # seconds held before repeating
 REPEAT_INTERVAL = 0.2  # seconds
 
 
-def _speed_conversion() -> float:
-  return 1 if ui_state.is_metric else CV.KPH_TO_MPH
+def _speed_conversion(metric: bool | None = None) -> float:
+  return 1 if (ui_state.is_metric if metric is None else metric) else CV.KPH_TO_MPH
 
 
-def get_speed_options() -> tuple[list[int], int]:
+def get_speed_options(metric: bool | None = None) -> tuple[list[int], int]:
   """Initial cruise speeds in display units, and the index of the nearest to the saved one"""
-  conversion = _speed_conversion()
+  conversion = _speed_conversion(metric)
   options = list(range(round(V_CRUISE_INITIAL * conversion), round(V_CRUISE_MAX * conversion) + 1, SPEED_STEP))
   idx = round((ui_state.initial_cruise_speed * conversion - options[0]) / SPEED_STEP)
   return options, max(0, min(len(options) - 1, idx))
 
 
-def set_initial_cruise_speed(speed: int) -> None:
-  """Save an initial cruise speed in display units"""
-  ui_state.params.put("InitialCruiseSpeedKph", round(speed / _speed_conversion()), block=True)
+def set_initial_cruise_speed(speed: int, metric: bool | None = None) -> None:
+  """Save an initial cruise speed in display units: the ones in use, or those the speed was chosen in"""
+  ui_state.params.put("InitialCruiseSpeedKph", round(speed / _speed_conversion(metric)), block=True)
   ui_state.update_params()
 
 

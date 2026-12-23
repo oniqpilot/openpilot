@@ -43,13 +43,15 @@ class SpeedScroller(Widget):
     self.set_click_callback(self._on_tap)
 
     self._options: list[int] = []
+    self.metric = ui_state.is_metric  # oniq: the unit of the options, kept while a finger is on them
     self._center_widths: list[float] = []
     self._side_widths: list[float] = []
     self._locked_idx: int | None = None  # value the scroller is easing onto, None while the user drags
 
   def show_event(self):
     super().show_event()
-    self._options, self._locked_idx = get_speed_options()
+    self.metric = ui_state.is_metric  # once: another thread may change it between two reads
+    self._options, self._locked_idx = get_speed_options(self.metric)
     self._center_widths = [measure_text_cached(self._center_font, str(option), CENTER_FONT_SIZE,
                                                CENTER_LETTER_SPACING * CENTER_FONT_SIZE * FONT_SCALE).x for option in self._options]
     self._side_widths = [measure_text_cached(self._side_font, str(option), SIDE_FONT_SIZE,
@@ -57,16 +59,24 @@ class SpeedScroller(Widget):
 
     self._scroll_panel.set_offset(-self._locked_idx * ITEM_DRAG_DISTANCE)
 
+  def settings_changed(self):
+    """oniq: the saved speed changed elsewhere (oniq/settings/ui.py); a finger on the picker wins."""
+    if self._locked_idx is not None and self._scroll_panel.state != ScrollState.PRESSED and \
+       (self.metric != ui_state.is_metric or get_speed_options(self.metric) != (self._options, self._locked_idx)):
+      self.show_event()
+
   def _clamp_index(self, idx: int) -> int:
     return max(0, min(len(self._options) - 1, idx))
 
   def _lock(self, idx: int):
     self._locked_idx = self._clamp_index(idx)
-    set_initial_cruise_speed(self._options[self._locked_idx])
+    set_initial_cruise_speed(self._options[self._locked_idx], self.metric)
     self._change_callback()
 
   def _update_state(self):
     super()._update_state()
+    if self.metric != ui_state.is_metric:
+      self.settings_changed()  # oniq: the unit changed while a finger was on the picker
 
     # when the finger releases, lock the value where the scroll will stop
     if self._scroll_panel.state == ScrollState.MANUAL_SCROLL:
@@ -136,10 +146,18 @@ class InitialCruiseSpeedPicker(BigDialogBase):
 
   def show_event(self):
     super().show_event()
-    self._unit_label.set_text(tr("KPH") if ui_state.is_metric else tr("MPH"))
+    self._show_unit()
+
+  def settings_changed(self):
+    self._speed_scroller.settings_changed()
+    self._show_unit()
+
+  def _show_unit(self):
+    self._unit_label.set_text(tr("KPH") if self._speed_scroller.metric else tr("MPH"))
 
   def _render(self, _):
     self._speed_scroller.render(self._rect)
+    self._show_unit()
     self._unit_label.render(rl.Rectangle(self._rect.x, self._rect.y + 166, self._rect.width, self._rect.height - 166))
 
 

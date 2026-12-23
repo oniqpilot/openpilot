@@ -1,10 +1,12 @@
-"""The bridge cannot publish or send CAN. Params writes are restricted to explicit settings and Hioniq* keys.
+"""The bridge cannot publish or send CAN. Params writes are restricted to explicit settings and Hioniq* keys; any other
+setting is written only by oniq/settings/store.change(), which checks the registry's rules (oniq/settings/tests/test_store.py).
 
 The guard walks the code that ships (bridged.py, ws.py, stock.py, the vendored hioniq_bridge/, ...; not these tests) and flags:
 - PubMaster, PubSocket, pub_sock: anything that can publish on msgq;
 - sendcan, as a name or inside a string;
 - a Params write (put*, remove, clear_all) whose key is not a string literal starting with "Hioniq",
   or one of the explicit exceptions for that source file (OTHER_KEYS);
+- store.put, the unchecked write of the comma's own pages;
 - a Params object the guard cannot follow: Params() bound to a name without "params" in it, or passed along.
 A Params write is a write method called on Params(...) or on a name or attribute containing "params".
 """
@@ -16,8 +18,8 @@ HERE = Path(__file__).resolve().parents[1]
 PUBLISHERS = {"PubMaster", "PubSocket", "pub_sock"}
 WRITES = {"put", "put_bool", "put_int", "put_float", "put_nonblocking", "put_bool_nonblocking", "remove", "clear_all"}
 OWN_PREFIX = "Hioniq"
-# The authenticated speed limit command can persist only these two non-Hioniq params.
-OTHER_KEYS = {"bridged.py": frozenset({"FollowRoadSpeedLimit", "SpeedLimitOffsetKph"})}
+# The older speed limit and personality requests can persist only these non-Hioniq params.
+OTHER_KEYS = {"bridged.py": frozenset({"FollowRoadSpeedLimit", "SpeedLimitOffsetKph", "LongitudinalPersonality"})}
 
 
 def _is_params_call(node: ast.AST) -> bool:
@@ -61,6 +63,10 @@ def violations(source: str, other_keys: frozenset[str] = frozenset()) -> list[st
               (key.value.startswith(OWN_PREFIX) or key.value in other_keys)):
         found.append(f"Params.{node.func.attr} without a literal {OWN_PREFIX}* key at line {line}")
 
+    if (isinstance(node, ast.Attribute) and node.attr == "put" and isinstance(node.value, ast.Name) and node.value.id == "store") or \
+       (isinstance(node, ast.ImportFrom) and node.module == "openpilot.oniq.settings.store"):
+      found.append(f"a settings write past store.change at line {line}")
+
     if _is_params_call(node):
       parent = parents.get(node)
       if isinstance(parent, ast.Attribute):
@@ -99,6 +105,8 @@ CAUGHT = [
   "p = Params()",
   "use(Params())",
   "def f(p: Params): pass",
+  "store.put(params, setting, True)",
+  "from openpilot.oniq.settings.store import put",
 ]
 
 ALLOWED = [
@@ -110,6 +118,7 @@ ALLOWED = [
   "self.params = Params()",
   "def f(params: Params): pass",
   "self.remove(ws)",
+  "store.change(self.params, ctx, key, value, base)",
   "slot.put_nowait(frame)",
   "messaging.sub_sock('carState', conflate=True)",
 ]
@@ -118,7 +127,7 @@ ALLOWED = [
 class TestReadOnly(unittest.TestCase):
   def test_the_guard_covers_the_daemon_the_transport_and_the_vendored_package(self):
     names = {p.relative_to(HERE).as_posix() for p in shipped_files()}
-    self.assertLessEqual({"bridged.py", "ws.py", "stock.py", "diagnostics.py", "frame_log.py", "hioniq_bridge/server.py",
+    self.assertLessEqual({"bridged.py", "ws.py", "stock.py", "diagnostics.py", "frame_log.py", "settings_hub.py", "hioniq_bridge/server.py",
                           "hioniq_bridge/live.py", "hioniq_bridge/__main__.py"}, names)
 
   def test_shipped_code_cannot_publish_send_can_or_write_other_params(self):

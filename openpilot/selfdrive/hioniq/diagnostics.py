@@ -466,11 +466,13 @@ class DiagnosticBroadcaster(Broadcaster):
   """Use the existing latest-frame queue independently for each wire version. Every frame also goes to the recorder
   (frame_log.FrameRecorder), whether or not a client is connected; its offer never blocks or raises."""
 
-  def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None):
+  def __init__(self, token: str, recorder: Any = None, on_message: Callable[[str], Any] | None = None,
+               settings: Any = None):
     super().__init__(token)
     self.road_hub: RoadHub | None = None
     self.v2 = Broadcaster(token)
     self.on_message = self.v2.on_message = on_message  # one handler for both wire versions (bookmark requests)
+    self.v2.settings = settings  # settings_hub.SettingsHub or None
     self.recorder = recorder
     self.v2.on_sent = getattr(recorder, "sent", None)  # the log keeps the payload of the first v2 send that completed
 
@@ -509,7 +511,7 @@ class DiagnosticBroadcaster(Broadcaster):
       return Reject(426, "Upgrade Required", "unsupported protocol range\n")
     headers = {"Hioniq-Protocol-Min": "1", "Hioniq-Protocol-Max": "2", "Hioniq-Protocol": str(version)}
     if version == 2:
-      headers["Hioniq-Capabilities"] = CAPABILITIES
+      headers["Hioniq-Capabilities"] = CAPABILITIES if self.v2.settings is None else f"{CAPABILITIES}, settings.v1"
     clients = self.v2 if version == 2 else self
     hub = self.road_hub
     if version == 2 and hub is not None and request.header("Hioniq-Road") == "1":
