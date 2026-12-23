@@ -6,6 +6,7 @@ import numpy as np
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.locationd import locationd
 from openpilot.selfdrive.locationd.locationd import HandleLogResult, LocationEstimator
+from openpilot.selfdrive.locationd.models.constants import ObservationKind
 from openpilot.selfdrive.locationd.models.pose_kf import PoseKalman, States
 
 GYRO_BIAS = 2.5  # deg/s about the yaw axis, as measured on the car
@@ -25,7 +26,7 @@ class Drive:
       P[States.GYRO_BIAS, States.GYRO_BIAS] = np.eye(3) * np.radians(0.1)**2
       self.est.reset(None, x, P)
 
-  def run(self, seconds, speed, steer, yaw, camera_yaw=None):
+  def run(self, seconds, speed, steer, yaw, camera_yaw=None, camera_std=CAMERA_ROT_STD, gyro_on=True):
     camera_yaw = yaw if camera_yaw is None else camera_yaw
     for i in range(int(seconds * 100)):
       self.t += 0.01
@@ -34,12 +35,13 @@ class Drive:
                              gyroUncalibrated=SimpleNamespace(v=[-np.radians(yaw + self.true_bias), 0.0, 0.0]))
       accel = SimpleNamespace(which=lambda: "acceleration", timestamp=ts, source="lsm6ds3trc",
                               acceleration=SimpleNamespace(v=[GRAVITY, -speed * np.radians(yaw), 0.0]))
-      assert self.est.handle_log(self.t, "gyroscope", gyro) == HandleLogResult.SUCCESS
+      if gyro_on:
+        assert self.est.handle_log(self.t, "gyroscope", gyro) == HandleLogResult.SUCCESS
       assert self.est.handle_log(self.t, "accelerometer", accel) == HandleLogResult.SUCCESS
       if i % 5 == 0:
         self.est.handle_log(self.t, "carState", SimpleNamespace(vEgo=speed, steeringAngleDeg=steer))
         odometry = SimpleNamespace(timestampEof=ts, trans=[speed, 0.0, 0.0], transStd=[0.05] * 3,
-                                   rot=[0.0, 0.0, np.radians(camera_yaw)], rotStd=[CAMERA_ROT_STD] * 3)
+                                   rot=[0.0, 0.0, np.radians(camera_yaw)], rotStd=[camera_std] * 3)
         assert self.est.handle_log(self.t, "cameraOdometry", odometry) == HandleLogResult.SUCCESS
     return self
 
@@ -84,3 +86,25 @@ class TestLocationdTightTurn(OpenpilotTestCase):
     for error in (-10.0, 10.0):
       drive = Drive(GYRO_BIAS + error).run(5, 3.0, -400.0, 20.0, camera_yaw=0.0)
       assert abs(drive.run(30, 8.0, 0.0, 0.0).bias - GYRO_BIAS) < 0.4 * abs(error)
+
+  def test_missed_turn_does_not_reject_the_gyro(self):
+    # Drive asserts that every gyro sample is accepted; the camera is very sure of its zero here
+    drive = Drive().run(10, 5.0, 0.0, 0.0).run(1, 1.3, -520.0, 13.0, camera_yaw=0.0)
+    drive.run(8, 1.3, -520.0, 13.0, camera_yaw=0.0, camera_std=np.radians(0.02))
+    assert abs(drive.yaw - 13.0) < 0.5
+
+  def test_only_the_rotation_of_a_missed_turn_is_dropped(self):
+    drive = Drive().run(10, 5.0, 0.0, 0.0)
+    with patch.object(drive.est.kf, "predict_and_observe", wraps=drive.est.kf.predict_and_observe) as observe:
+      drive.run(1, 1.3, -520.0, 13.0, camera_yaw=0.0)
+    kinds = [call.args[1] for call in observe.call_args_list]
+    # the first frames look back 0.1 s, before the turn
+    assert kinds.count(ObservationKind.CAMERA_ODO_ROTATION) <= 3
+    assert kinds.count(ObservationKind.CAMERA_ODO_TRANSLATION) == 20
+
+  def test_old_gyro_samples_do_not_suppress_the_camera(self):
+    drive = Drive().run(5, 1.3, -520.0, 13.0)
+    with patch.object(drive.est.kf, "predict_and_observe", wraps=drive.est.kf.predict_and_observe) as observe:
+      drive.run(2, 1.3, -520.0, 0.0, gyro_on=False)
+    kinds = [call.args[1] for call in observe.call_args_list]
+    assert kinds.count(ObservationKind.CAMERA_ODO_ROTATION) >= 36
