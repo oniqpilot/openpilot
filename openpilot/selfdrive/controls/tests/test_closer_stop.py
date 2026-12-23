@@ -17,11 +17,11 @@ def make_lead(d_rel, v_ego, v_lead=0.0, present=True):
                          aLeadK=0.0, aLeadTau=1.5, modelProb=0.99 if present else 0.0)
 
 
-def approach(mpc, v_ego, distances):
+def approach(mpc, v_ego, distances, v_lead=0.0):
   for d_rel in distances:
     mpc.set_weights(True, personality=Personality.aggressive)
     mpc.set_cur_state(v_ego, 0.0)
-    mpc.update(None, SimpleNamespace(leadOne=make_lead(d_rel, v_ego), leadTwo=make_lead(0.0, v_ego, present=False)), personality=Personality.aggressive)
+    mpc.update(None, SimpleNamespace(leadOne=make_lead(d_rel, v_ego, v_lead), leadTwo=make_lead(0.0, v_ego, present=False)), personality=Personality.aggressive)
   return mpc.stop_offset
 
 
@@ -56,6 +56,12 @@ def test_offset_stays_through_the_end_of_a_gentle_stop(mpc):
   approach(mpc, 3.0, [20.0, 16.0])
   for v_ego in (2.5, 2.0, 1.5, 1.0, 0.5):  # an even 0.4 m/s^2 to the shortened gap
     assert approach(mpc, v_ego, [4.5 + v_ego ** 2 / 0.8]) == pytest.approx(CLOSER_STOP_OFFSET), v_ego
+
+
+def test_offset_stays_in_a_rolling_queue(mpc):
+  assert approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)]) == pytest.approx(CLOSER_STOP_OFFSET)
+  approach(mpc, 1.5, [20.0, 15.5, 11.0, 6.5])
+  assert approach(mpc, 0.9, [4.8] * 30, v_lead=0.9) == pytest.approx(CLOSER_STOP_OFFSET)
 
 
 def test_queue_at_rest_does_not_start_a_closer_stop(mpc):
@@ -101,3 +107,40 @@ def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6
 def test_queue_guard_does_not_depend_on_settings(monkeypatch, personality, closer_stop):
   published, planned = published_target(monkeypatch, personality, closer_stop)
   assert published < planned - 0.3
+
+
+def confirmations(ranges, speeds, track=7):
+  """Feeds 20 Hz radar reports of a stopped lead: does the guard trust it after each one?"""
+  CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, radarUnavailable=False,
+                       carFingerprint=HYUNDAI.HYUNDAI_IONIQ_9)
+  planner = longitudinal_planner.LongitudinalPlanner(CP)
+  out = []
+  for i, (d_rel, v_ego) in enumerate(zip(ranges, speeds, strict=True)):
+    now = 1_000_000_000 + i * 50_000_000
+    lead = make_lead(d_rel, v_ego)
+    sm = type("Snapshot", (dict,), {"valid": {"radarState": True}, "logMonoTime": {"modelV2": now, "radarState": now}})(
+      radarState=SimpleNamespace(leadOne=lead, mdMonoTime=now))
+    out.append(planner.update_queue_lead(sm, True))
+  return out
+
+
+def test_range_switch_does_not_delay_the_guard():
+  ranges = [5.975 - 0.075 * i for i in range(5)] + [3.6 - 0.075 * i for i in range(6)]
+  got = confirmations(ranges, [1.5] * 11)
+  assert not any(got[:5]) and all(got[5:])
+
+
+def test_flat_range_is_trusted_no_longer_once_the_car_moves():
+  speeds = [0.2] * 6 + [min(1.5, 0.2 + 0.04 * i) for i in range(60)]
+  got = confirmations([3.6] * len(speeds), speeds)
+  lost = next(i for i, v in enumerate(speeds) if v > 0.6)
+  assert not any(got[lost:])
+
+
+def test_proven_lead_keeps_the_guard_through_later_switches():
+  ranges = [4.4 - 0.05 * i for i in range(12)] + [6.2, 6.15, 3.7, 3.65, 6.0]
+  assert all(confirmations(ranges, [1.0] * len(ranges))[5:])
+
+
+def test_small_speed_error_at_a_crawl_keeps_the_guard():
+  assert all(confirmations([3.8] * 400, [0.08] * 400)[5:])

@@ -46,6 +46,7 @@ CLOSER_STOP_GENTLE = 0.5  # m/s^2; the offset grows only while an even stop need
 CLOSER_STOP_FIRM = 0.7  # m/s^2; and is given back once the stop needs more, e.g. when the car brakes less than asked
 CLOSER_STOP_CREEP = 2.0  # m/s; the offset never grows below this speed
 CLOSER_STOP_LAG = 0.5  # s from request to braking
+CLOSER_STOP_LEAD_DECEL = 1.0  # m/s^2; a lead still rolling is expected to stop this firmly
 ACADOS_SOLVER_TYPE = 'SQP_RTI'
 
 # Fewer timestamps don't hurt performance and lead to
@@ -219,10 +220,10 @@ def gen_long_ocp():
   return ocp
 
 
-def closer_stop_decel(d_rel, v_ego):
-  """Even deceleration that still ends at the shortened gap behind a stopped lead."""
+def closer_stop_decel(d_rel, v_ego, v_lead):
+  """Even deceleration that still ends at the shortened gap once the lead has stopped."""
   lag = CLOSER_STOP_LAG if v_ego > CLOSER_STOP_CREEP else 0.0  # already braking for this stop
-  room = d_rel - (STOP_DISTANCE - CLOSER_STOP_OFFSET) - lag * v_ego
+  room = d_rel - (STOP_DISTANCE - CLOSER_STOP_OFFSET) - lag * v_ego + max(0.0, v_lead) ** 2 / (2.0 * CLOSER_STOP_LEAD_DECEL)
   return v_ego ** 2 / (2.0 * max(room, 1.0 if lag else 0.25))
 
 
@@ -368,7 +369,7 @@ class LongitudinalMpc:
     self.last_stop_range = lead.dRel if self.closer_stop and lead.present else 0.0
     if self.closer_stop and lead.present and lead.radar and abs(lead.vLead) < 1.0:
       # Only for a gentle stop. Never initiate a closer stop in a queue at rest.
-      decel = closer_stop_decel(lead.dRel, self.x0[1])
+      decel = closer_stop_decel(lead.dRel, self.x0[1], lead.vLead)
       if decel > CLOSER_STOP_FIRM:
         self.stop_offset = max(0.0, self.stop_offset - 2.0 * self.dt)
       elif self.x0[1] > CLOSER_STOP_CREEP and lead.dRel > 15.0 and decel < CLOSER_STOP_GENTLE:

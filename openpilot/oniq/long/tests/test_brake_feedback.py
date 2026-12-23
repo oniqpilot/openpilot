@@ -172,11 +172,32 @@ def test_frozen_wheel_speeds_add_nothing():
   assert (sent == -1.0).all()
 
 
-def test_speed_that_freezes_later_clears_the_correction():
+def test_speed_that_freezes_later_releases_the_correction_without_a_step():
   control = make_control()
-  assert brake_at(control, -1.0, 10.0, -0.5, 300)[-1] < -1.3
-  sent = brake_at(control, -1.0, 10.0, -0.5, 300, raw=10.0)
-  assert (sent[31:] == -1.0).all()
+  before = brake_at(control, -1.0, 10.0, -0.7, 200)[-1]
+  assert before < -1.1
+  sent = brake_at(control, -1.0, 10.0, -0.7, 300, raw=10.0)
+  assert sent.min() > before - 0.15  # nothing learned beyond the first 0.3 s
+  assert np.diff(sent).max() <= brake_feedback.RELEASE_JERK * DT_CTRL + 1e-6
+  assert (sent[250:] == -1.0).all()
+
+
+def test_steady_speed_within_one_wheel_step_keeps_the_correction():
+  # A 70% brake that just balances a downhill: fresh readings, but the same 0.03125 km/h step for a while
+  step = 0.03125 / 3.6
+  added, _ = drive(lambda t: -0.6, gain=0.7, slope=0.9, seconds=20, v=6.0, raw=lambda t, v: round(v / step) * step)
+  assert added.min() < -CAP + 1e-6
+  first = int(np.argmin(added))
+  assert np.diff(added).max() <= brake_feedback.RELEASE_JERK * DT_CTRL + 1e-6
+  assert added[first:].max() < -CAP + 0.3
+
+
+def test_correction_is_released_when_the_plan_eases_below_the_measured_braking():
+  control = make_control()
+  assert brake_at(control, -2.8, 20.0, -2.45 + 0.6, 300)[-1] == -3.5
+  sent = brake_at(control, -1.5, 20.0, -2.45, 60)
+  assert sent[-1] > -1.7
+  assert np.diff(sent).max() <= brake_feedback.RELEASE_JERK * DT_CTRL + 1e-6
 
 
 def test_speed_filter_reset_clears_the_correction():

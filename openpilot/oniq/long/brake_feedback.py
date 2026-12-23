@@ -9,9 +9,10 @@ reached that request by then, so a delay up to WINDOW does not wind the correcti
 request is the target, not the request with the correction in it, so braking harder than the plan gives the correction back.
 The correction only adds braking, up to CAP, and fades out in the last walking-speed metres.
 
-The measurement is wheel speed only, so it is not trusted, and the correction is cleared, when the raw speed stands still while
-braking is asked (frozen wheel signals or a stale CarState), when the speed jumps (the speed filter was reset), and when the car
-brakes far harder than asked (its own emergency braking). A new correction then needs a full WINDOW of requests.
+The measurement is wheel speed only. When the speed jumps (the speed filter was reset) or the car brakes far harder than asked
+(its own emergency braking), the correction is cleared and a new one needs a full WINDOW of requests. A raw speed that stands
+still while braking is asked is either frozen or a steady speed within one wheel speed step (a weak brake that just balances a
+downhill), so nothing more is learned; if it lasts, the correction is released without a step.
 
 Param `OniqBrakeFeedback` (BOOL, default 1) is a debug switch without a menu entry, read once when controlsd starts. Only a stored
 "0" turns it off.
@@ -43,7 +44,9 @@ LEAK = 2.0  # m/s^3
 FADE_SPEED = (0.0, 1.5)  # m/s; none below, full above
 APPLY_JERK = 0.8  # m/s^3
 RELEASE_JERK = 1.5  # m/s^3
-FROZEN_TIME = 0.3  # s of exactly the same raw speed while braking is asked
+FROZEN_TIME = 0.3  # s of exactly the same raw speed while braking is asked: learn nothing more
+FROZEN_RELEASE = 1.0  # s; and give the correction back
+FROZEN_LEAK = 0.5  # m/s^3; slowly, because a balanced car speeds up again as soon as it is given back
 FROZEN_SPEED = 0.5  # m/s; below this the car may really be standing
 SPEED_JUMP = 0.5  # m/s in one frame; no car does that, the speed filter was reset
 CAR_BRAKES = 1.0  # m/s^2 harder than every request in the window: the car brakes by itself
@@ -91,30 +94,29 @@ class BrakeFeedback:
     self.v_last, self.v_raw = v_ego, v_raw
     if jump:
       return "speed jump"
-    return "frozen speed" if self.same_raw * self.dt >= FROZEN_TIME else None
+    return None
 
   def update(self, request: float, v_ego: float, v_raw: float, a_ego: float, limit: float) -> float:
     """The plan's request plus the correction. Call every frame while openpilot controls the speed, reset() otherwise."""
     fault = self._fault(request, v_ego, v_raw, a_ego)
     if fault is not None:
-      same_raw = self.same_raw
       self.reset(fault)
-      if fault == "frozen speed":  # stays frozen until the raw speed moves
-        self.v_raw, self.same_raw = v_raw, same_raw
       return request
     self.accel = a_ego if self.accel is None else self.accel + (a_ego - self.accel) * self.dt / DECEL_TAU
 
-    if request > END_REQUEST:
-      self.shortfall = max(0.0, self.shortfall - LEAK * self.dt)
+    frozen = self.same_raw * self.dt
+    if request > END_REQUEST or frozen >= FROZEN_RELEASE:
+      self.shortfall = max(0.0, self.shortfall - (LEAK if request > END_REQUEST else FROZEN_LEAK) * self.dt)
     elif len(self.asked) == self.asked.maxlen:
       answered = list(self.asked)[:-self.settle]
       short = self.accel - max(*answered, request) - DEAD_BAND
-      over = min(answered) - self.accel
-      if over > CAR_BRAKES:
+      over = max(min(answered), request) - self.accel  # also when the plan has just eased
+      if min(*self.asked, request) - self.accel > CAR_BRAKES:
         self.reset("car brakes itself")
         return request
       if short > 0.0 and request < START_REQUEST:
-        self.shortfall = min(CAP, self.shortfall + GAIN_UP * min(short, MAX_ERROR) * self.dt)
+        if frozen < FROZEN_TIME:
+          self.shortfall = min(CAP, self.shortfall + GAIN_UP * min(short, MAX_ERROR) * self.dt)
       elif over > 0.0:
         self.shortfall = max(0.0, self.shortfall - GAIN_DOWN * over * self.dt)
 
