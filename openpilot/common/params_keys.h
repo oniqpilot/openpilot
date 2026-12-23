@@ -139,6 +139,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqDriverReference", {PERSISTENT | DONT_LOG, BYTES}},  // parked display, local aggregate only
     {"OniqCornerRadarActivate", {PERSISTENT, BOOL, "0"}},
     {"OniqClusterCars", {PERSISTENT, BOOL, "1"}},
+    {"OniqLeadSmooth", {PERSISTENT, BOOL, "0"}},
     {"OniqStandstillEngage", {PERSISTENT, BOOL, "0"}},
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqLaneCenterBias", {PERSISTENT, BOOL, "1"}},  // oniq: hold the lane centre with a bounded curvature bias (oniq/lanecenter/bias.py); Ioniq 9 only, default on

@@ -2870,6 +2870,14 @@ msgid "Show vehicles ahead and beside you as car icons on the instrument cluster
 msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "steady lead display"
+msgstr "앞차 표시 안정화"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Keep the car ahead from blinking on the instrument cluster. Works with cluster car icons on. Applies from the next drive."
+msgstr "계기판에서 앞차가 깜박이지 않게 합니다. 계기판 차 모양을 켜야 작동하며, 다음 주행부터 적용됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "engage at a stop"
 msgstr "정차 중 바로 켜기"
 

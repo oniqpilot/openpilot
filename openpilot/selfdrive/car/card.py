@@ -172,6 +172,11 @@ class Car:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_STANDSTILL_ENGAGE
       self.standstill_engage = self.CI.CS.standstill_engage
       self.standstill_engage.enabled = True
+    # oniq: the cluster's lead does not blink when the camera drops it for a moment; the panda's opt-in and the 0x161 copy together
+    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
+        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CLUSTER_CARS and self.params.get_bool("OniqLeadSmooth")):
+      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LEAD_SMOOTH
+      self.CI.CS.lead_smooth.enabled = True
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams
