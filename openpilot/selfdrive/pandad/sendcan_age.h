@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 
 // How old a sendcan message may be and still go to the panda (P0 2026-12-18, route 0000000f--a5e20c612b seg 30).
@@ -24,7 +23,7 @@ inline bool stale(uint64_t now_ns, uint64_t log_mono_ns) {
   return age_ns(now_ns, log_mono_ns) > MAX_AGE_NS;
 }
 
-// millis_since_boot() past which a refused write of this message is given up (same clock as nanos_since_boot())
+// millis_since_boot() past which a write of this message is not sent any more, refused or not (same clock as nanos_since_boot())
 inline double nack_deadline_ms(uint64_t log_mono_ns) {
   return static_cast<double>(log_mono_ns + MAX_AGE_NS) * 1e-6;
 }
@@ -36,11 +35,19 @@ inline double nack_deadline_ms(uint64_t log_mono_ns) {
 // the host), so a refusal means the host's own frames are stuck there. A bus that drains at all frees a slot in
 // well under 1 ms (one CAN-FD frame), and a write needs only one control cycle's frames, so 5 ms only gives up on
 // a stuck bus. With one stuck bus a 10 ms control cycle still leaves half the cycle free.
+// It counts from the panda's first refusal (NACK) of the write, never from its start: waiting for the SPI lock or for a
+// panda that isn't ready yet says nothing about the bus. Counted from the start it threw away 72-610 control writes a
+// drive with not one refusal (2026-12-19..22), and one lost 0xCB in a turn locked the steering out for up to 4 s. Those
+// waits are bounded by the message's age alone (nack_deadline_ms), except on the camera's bus (camera_deadline_ms).
 constexpr double BUS_NACK_BUDGET_MS = 5.0;
 
-// millis_since_boot() past which a refused write for one bus is given up, for a write started at now_ms
-inline double bus_nack_deadline_ms(double now_ms, double msg_nack_deadline_ms) {
-  return std::min(msg_nack_deadline_ms, now_ms + BUS_NACK_BUDGET_MS);
+// The camera's bus gets a copy of the MDPS frame carrying the camera's own last request, which must not get older while the
+// car's frames or the messages before it wait, and the next message brings a newer one. So nothing goes there past this age:
+// the two bus budgets a message without a queue could take when the budget counted from the start of a write.
+constexpr uint64_t CAMERA_MAX_AGE_NS = 10ULL * 1000ULL * 1000ULL;
+
+inline double camera_deadline_ms(uint64_t log_mono_ns) {
+  return static_cast<double>(log_mono_ns + CAMERA_MAX_AGE_NS) * 1e-6;
 }
 
 }  // namespace sendcan_age

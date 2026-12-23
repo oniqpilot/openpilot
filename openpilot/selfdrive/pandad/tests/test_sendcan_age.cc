@@ -30,10 +30,10 @@ int main() {
     CHECK(sendcan_age::nack_deadline_ms(t0) == 5000.0 * 1000.0 + 40.0);
     CHECK(sendcan_age::nack_deadline_ms(0) == 40.0);
 
-    // a bus write is given up 5 ms after it starts, or when its message is too old, whichever is first
+    // the camera's copy goes no older than two budgets
+    CHECK(sendcan_age::camera_deadline_ms(t0) == 5000.0 * 1000.0 + 2 * sendcan_age::BUS_NACK_BUDGET_MS);
+
+    // a write the panda refuses is given up this long after its first refusal (tests/test_pandad_can_tx.cc)
     CHECK(sendcan_age::BUS_NACK_BUDGET_MS == 5.0);
-    CHECK(sendcan_age::bus_nack_deadline_ms(1000.0, 1040.0) == 1005.0);
-    CHECK(sendcan_age::bus_nack_deadline_ms(1038.0, 1040.0) == 1040.0);
-    CHECK(sendcan_age::bus_nack_deadline_ms(1000.0, INFINITY) == 1005.0);
   });
 }

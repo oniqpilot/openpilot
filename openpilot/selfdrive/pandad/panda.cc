@@ -2,6 +2,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cassert>
 #include <stdexcept>
 #include <vector>
@@ -190,18 +191,21 @@ void Panda::pack_can_buffer(const capnp::List<cereal::CanData>::Reader &can_data
   if (pos > 0) write_func(send_buf, pos);
 }
 
-bool Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline) {
+static constexpr uint8_t CAMERA_BUS = 2;
+
+bool Panda::can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline, double camera_deadline) {
   // one write per bus: the panda takes a write only if all of its frames fit, so a bus with a full TX queue refuses
   // only its own frames, and the car's control frames on bus 0 never wait behind a stuck camera bus. A refused bus is
-  // given up after sendcan_age::BUS_NACK_BUDGET_MS (or at nack_deadline), and the next bus still goes
+  // given up sendcan_age::BUS_NACK_BUDGET_MS after its first refusal (or at nack_deadline), and the next bus still goes.
+  // The camera's bus has its own cutoff, sendcan_age::camera_deadline_ms, and waits for one budget at most
   bool sent = true;
   for (uint8_t bus = 0; bus < PANDA_BUS_OFFSET; bus++) {
     bool bus_sent = true;
     pack_can_buffer(can_data_list, [&](uint8_t* data, size_t size) {
       // each write holds whole frames, so giving one up never leaves the panda half a frame
       if (bus_sent) {
-        const double deadline = sendcan_age::bus_nack_deadline_ms(millis_since_boot(), nack_deadline);
-        bus_sent = handle->bulk_write(3, data, size, TIMEOUT, deadline) >= 0;
+        const double deadline = (bus == CAMERA_BUS) ? std::min(camera_deadline, millis_since_boot() + sendcan_age::BUS_NACK_BUDGET_MS) : nack_deadline;
+        bus_sent = handle->bulk_write(3, data, size, TIMEOUT, deadline, sendcan_age::BUS_NACK_BUDGET_MS) >= 0;
       }
     }, bus);
     sent = sent && bus_sent;

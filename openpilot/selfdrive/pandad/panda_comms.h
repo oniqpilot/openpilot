@@ -32,7 +32,9 @@ public:
   int control_write(uint8_t request, uint16_t param1, uint16_t param2, unsigned int timeout=TIMEOUT);
   int control_read(uint8_t request, uint16_t param1, uint16_t param2, unsigned char *data, uint16_t length, unsigned int timeout=TIMEOUT);
   // nack_deadline: millis_since_boot() after which a write the panda keeps refusing (NACK) is given up
-  int bulk_write(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout=TIMEOUT, double nack_deadline=INFINITY);
+  // nack_budget: milliseconds from its first refusal after which it is given up earlier than that
+  int bulk_write(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout=TIMEOUT, double nack_deadline=INFINITY,
+                 double nack_budget=INFINITY);
   int bulk_read(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout=TIMEOUT);
   void cleanup();
 
@@ -76,7 +78,7 @@ private:
   };
 
   int spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, unsigned int timeout,
-                         double nack_deadline=INFINITY);
+                         double nack_deadline=INFINITY, double nack_budget=INFINITY);
   int spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len,
                    double deadline, double send_by);
 

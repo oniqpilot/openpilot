@@ -76,7 +76,8 @@ public:
   void send_heartbeat(bool engaged);
   void set_can_fd_auto(uint16_t bus, bool enabled);
   // false if a write was given up at nack_deadline (millis_since_boot()): the rest of the message isn't sent
-  bool can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline=INFINITY);
+  bool can_send(const capnp::List<cereal::CanData>::Reader &can_data_list, double nack_deadline=INFINITY,
+                double camera_deadline=INFINITY);
   bool can_receive(std::vector<can_frame>& out_vec);
   void can_reset_communications();
 

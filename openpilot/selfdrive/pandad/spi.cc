@@ -141,9 +141,10 @@ int PandaSpiHandle::control_read(uint8_t request, uint16_t param1, uint16_t para
   return spi_transfer_retry(0, (uint8_t *) &packet, sizeof(packet), data, length, timeout);
 }
 
-int PandaSpiHandle::bulk_write(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout, double nack_deadline) {
+int PandaSpiHandle::bulk_write(unsigned char endpoint, unsigned char* data, int length, unsigned int timeout, double nack_deadline,
+                               double nack_budget) {
   for (int pos = 0; pos < length; pos += SPI_XFER_SIZE) {
-    int ret = spi_transfer_retry(endpoint, data + pos, std::min(SPI_XFER_SIZE, length - pos), NULL, 0, timeout, nack_deadline);
+    int ret = spi_transfer_retry(endpoint, data + pos, std::min(SPI_XFER_SIZE, length - pos), NULL, 0, timeout, nack_deadline, nack_budget);
     if (ret < 0) {
       return ret;
     }
@@ -221,7 +222,7 @@ PandaSpiHandle::CanTxNackStats PandaSpiHandle::take_can_tx_nack_stats() {
 }
 
 int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, unsigned int timeout,
-                                       double nack_deadline) {
+                                       double nack_deadline, double nack_budget) {
   // timeout of 0 means forever
   const double deadline = (timeout == 0) ? INFINITY : millis_since_boot() + std::max(timeout, SPI_MIN_TIMEOUT);
 
@@ -250,6 +251,8 @@ int PandaSpiHandle::spi_transfer_retry(uint8_t endpoint, uint8_t *tx_data, uint1
       // a new id, since the panda would answer the same id with the same NACK
       if (nack_count == 0) {
         first_nack = millis_since_boot();
+        // from here the bus may be stuck: no try, whatever it waits for, goes past the budget. See BUS_NACK_BUDGET_MS
+        nack_deadline = std::min(nack_deadline, first_nack + nack_budget);
       }
       if (endpoint == 3) {
         can_tx_nacks += 1;

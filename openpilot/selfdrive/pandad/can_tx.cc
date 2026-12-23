@@ -29,7 +29,7 @@ void on_sendcan(Panda *panda, const char *data, size_t size, uint64_t now_ns) {
     if (age_ms > oldest_ms.load()) {
       oldest_ms = age_ms;
     }
-  } else if (!panda->can_send(event.getSendcan(), sendcan_age::nack_deadline_ms(log_mono))) {
+  } else if (!panda->can_send(event.getSendcan(), sendcan_age::nack_deadline_ms(log_mono), sendcan_age::camera_deadline_ms(log_mono))) {
     expired_msgs += 1;
   }
 }
