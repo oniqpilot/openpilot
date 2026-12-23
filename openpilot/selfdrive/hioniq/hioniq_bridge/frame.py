@@ -220,6 +220,8 @@ class SceneFrame:
     frontZones: Zones | None = None
     # Cars driving towards us from the front radar's object list (radar.py); absent from the wire while there are none.
     oncoming: tuple[Oncoming, ...] = ()
+    # The model's std (m) for each of roadEdges, in order; absent from the wire when the model does not give one per edge.
+    roadEdgeStds: tuple[float, ...] | None = None
 
     def to_json(self) -> str:
         # Shallow: asdict would deep-copy every lane-line point on each frame, the costliest step of a live tick.
@@ -229,6 +231,8 @@ class SceneFrame:
         body["car"] = self.car.to_wire()
         if self.carStateAgeMs is None:
             del body["carStateAgeMs"]
+        if self.roadEdgeStds is None:
+            del body["roadEdgeStds"]
         if self.stream is None:
             del body["stream"]
         if self.carDoors is None:
@@ -371,6 +375,13 @@ def _r(value: float) -> float:
 def _model_line(xyz: Any) -> Line:
     isfinite = math.isfinite
     return tuple((round(x, 2), round(-y, 2)) for x, y in zip(xyz.x, xyz.y, strict=False) if isfinite(x) and isfinite(y))
+
+
+def _edge_stds(model: Any) -> tuple[float, ...] | None:
+    stds = [float(s) for s in getattr(model, "roadEdgeStds", ())]
+    if not stds or len(stds) != len(model.roadEdges) or not all(math.isfinite(s) for s in stds):
+        return None
+    return tuple(round(s, 2) for s in stds)
 
 
 def _lead(lead: Any) -> Lead:
@@ -675,6 +686,7 @@ def build_frame(
         laneLines=tuple(_model_line(line) for line in model.laneLines),
         laneLineProbs=tuple(_r(p) for p in model.laneLineProbs),
         roadEdges=tuple(_model_line(edge) for edge in model.roadEdges),
+        roadEdgeStds=_edge_stds(model),
         path=_model_line(model.position),
         leads=leads,
         cars=tuple(tag_classes(lead_cars + track_cars, ccnc_reading(latest.can.get(CCNC_ADDRESS)), can_ns, _same_track)),
