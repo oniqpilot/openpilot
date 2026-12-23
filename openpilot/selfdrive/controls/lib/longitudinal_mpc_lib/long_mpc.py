@@ -41,6 +41,10 @@ DANGER_ZONE_COST = 100.
 CRASH_DISTANCE = .25
 LEAD_DANGER_FACTOR = 0.75
 LIMIT_COST = 1e6
+CLOSER_STOP_OFFSET = 1.5  # m, most the stop gap shrinks behind a stopped lead
+CLOSER_STOP_GENTLE = 0.5  # m/s^2; the offset grows only while an even stop needs less than this
+CLOSER_STOP_FIRM = 0.7  # m/s^2; and is given back once the stop needs more, e.g. when the car brakes less than asked
+CLOSER_STOP_LAG = 0.5  # s from request to braking
 ACADOS_SOLVER_TYPE = 'SQP_RTI'
 
 # Fewer timestamps don't hurt performance and lead to
@@ -214,6 +218,12 @@ def gen_long_ocp():
   return ocp
 
 
+def closer_stop_decel(d_rel, v_ego):
+  """Even deceleration that still ends at the shortened gap behind a stopped lead."""
+  room = d_rel - (STOP_DISTANCE - CLOSER_STOP_OFFSET) - CLOSER_STOP_LAG * v_ego
+  return v_ego ** 2 / (2.0 * max(room, 1.0))
+
+
 class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.closer_stop = False
@@ -355,9 +365,13 @@ class LongitudinalMpc:
       self.stop_offset = 0.0
     self.last_stop_range = lead.dRel if self.closer_stop and lead.present else 0.0
     if self.closer_stop and lead.present and lead.radar and abs(lead.vLead) < 1.0:
-      # Start only with room to plan a gentle stop. Never initiate a closer stop in a queue at rest.
-      if lead.dRel > 15.0 and self.x0[1] > 2.0:
-        self.stop_offset = min(1.5, self.stop_offset + self.dt)
+      # Only for a gentle stop. Never initiate a closer stop in a queue at rest.
+      if self.x0[1] > 2.0:
+        decel = closer_stop_decel(lead.dRel, self.x0[1])
+        if decel > CLOSER_STOP_FIRM:
+          self.stop_offset = max(0.0, self.stop_offset - 2.0 * self.dt)
+        elif lead.dRel > 15.0 and decel < CLOSER_STOP_GENTLE:
+          self.stop_offset = min(CLOSER_STOP_OFFSET, self.stop_offset + self.dt)
     else:
       self.stop_offset = 0.0
 

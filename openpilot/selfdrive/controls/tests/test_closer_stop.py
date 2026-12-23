@@ -1,0 +1,90 @@
+from types import SimpleNamespace
+
+import pytest
+
+from openpilot.cereal import log
+from openpilot.selfdrive.controls.lib import longitudinal_planner
+from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import CLOSER_STOP_OFFSET, LongitudinalMpc
+from openpilot.selfdrive.modeld.constants import ModelConstants
+from opendbc.car.hyundai.values import CAR as HYUNDAI
+
+Personality = log.LongitudinalPersonality
+
+
+def make_lead(d_rel, v_ego, v_lead=0.0, present=True):
+  return SimpleNamespace(present=present, radar=present, radarTrackId=7 if present else -1, dRel=d_rel, vLead=v_lead, vRel=v_lead - v_ego,
+                         aLeadK=0.0, aLeadTau=1.5, modelProb=0.99 if present else 0.0)
+
+
+def approach(mpc, v_ego, distances):
+  for d_rel in distances:
+    mpc.set_weights(True, personality=Personality.aggressive)
+    mpc.set_cur_state(v_ego, 0.0)
+    mpc.update(None, SimpleNamespace(leadOne=make_lead(d_rel, v_ego), leadTwo=make_lead(0.0, v_ego, present=False)), personality=Personality.aggressive)
+  return mpc.stop_offset
+
+
+@pytest.fixture
+def mpc():
+  m = LongitudinalMpc()
+  m.closer_stop = True
+  return m
+
+
+def test_gentle_approach_gets_the_shorter_gap(mpc):
+  assert approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)]) == pytest.approx(CLOSER_STOP_OFFSET)
+
+
+def test_firm_approach_keeps_the_full_gap(mpc):
+  # 42 km/h, stopped bus seen at 65 m
+  assert approach(mpc, 11.7, [65.0 - 0.585 * i for i in range(60)]) == 0.0
+
+
+def test_offset_is_given_back_when_the_stop_turns_firm(mpc):
+  assert approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)]) > 1.0
+  assert approach(mpc, 5.0, [20.0 - 0.25 * i for i in range(30)]) == 0.0
+
+
+def test_queue_at_rest_does_not_start_a_closer_stop(mpc):
+  assert approach(mpc, 0.0, [20.0] * 40) == 0.0
+
+
+def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6):
+  monkeypatch.setattr(longitudinal_planner, "stop_feature_enabled", lambda key, params=None: closer_stop and key == "CloserLeadStop")
+  for name in ("RoadSpeedLimit", "SpeedCameraSlowdown", "LongPack", "EarlyLeadDecel", "SmoothModelStop"):
+    monkeypatch.setattr(getattr(longitudinal_planner, name), "create", classmethod(lambda cls, *args, **kwargs: None))
+  CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, radarUnavailable=False,
+                       carFingerprint=HYUNDAI.HYUNDAI_IONIQ_9)
+  planner = longitudinal_planner.LongitudinalPlanner(CP, init_v=v_ego)
+  car = SimpleNamespace(vEgo=v_ego, vEgoRaw=v_ego, aEgo=0.0, vCruise=60.0, vEgoCluster=v_ego, standstill=False, gasPressed=False, brakePressed=False,
+                        cruiseState=SimpleNamespace(standstill=False), steeringAngleDeg=0.0)
+  steps = len(ModelConstants.T_IDXS)
+  model_lead = SimpleNamespace(prob=0.0, x=[0.0], a=[0.0] * len(ModelConstants.LEAD_T_IDXS))
+  model = SimpleNamespace(action=SimpleNamespace(desiredAcceleration=0.5, shouldStop=False),
+                          position=SimpleNamespace(x=[2.0 * i for i in range(steps)], t=ModelConstants.T_IDXS),
+                          velocity=SimpleNamespace(x=[v_ego] * steps), orientationRate=SimpleNamespace(z=[]), leadsV3=[model_lead, model_lead])
+
+  class Snapshot(dict):
+    valid = {'carState': True, 'modelV2': True, 'radarState': True}
+    logMonoTime = {}
+
+    def all_checks(self, *args):
+      return True
+
+  for frame in range(20):
+    now = 1_000_000_000 + frame * 50_000_000
+    sm = Snapshot(carState=car, modelV2=model, vehicleParameters=SimpleNamespace(roll=0.0),
+                  selfdriveState=SimpleNamespace(personality=personality, enabled=True, experimentalMode=False),
+                  controlsState=SimpleNamespace(forceDecel=False, longControlState=LongCtrlState.pid),
+                  radarState=SimpleNamespace(leadOne=make_lead(d_rel, v_ego), leadTwo=make_lead(0.0, v_ego, present=False), mdMonoTime=now))
+    sm.logMonoTime = {'carState': now, 'modelV2': now, 'radarState': now}
+    planner.update(sm)
+  return planner.published_a_target, planner.output_a_target
+
+
+@pytest.mark.parametrize("closer_stop", [True, False])
+@pytest.mark.parametrize("personality", [Personality.aggressive, Personality.standard, Personality.relaxed])
+def test_queue_guard_does_not_depend_on_settings(monkeypatch, personality, closer_stop):
+  published, planned = published_target(monkeypatch, personality, closer_stop)
+  assert published < planned - 0.3
