@@ -100,9 +100,9 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.long_pack = LongPack.create(CP, dt)  # oniq: None unless OniqLongPack is set and openpilot longitudinal
-    self.early_decel = EarlyLeadDecel.create(CP)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
+    self.early_decel = EarlyLeadDecel.create(CP, settings=settings)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
     self.road_speed_limit = RoadSpeedLimit.create(CP, settings=settings)  # oniq
-    self.camera = SpeedCameraSlowdown.create(CP)  # oniq
+    self.camera = SpeedCameraSlowdown.create(CP, settings=settings)  # oniq
     self.model_stop = SmoothModelStop.create(CP, settings=settings)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -124,6 +124,10 @@ class LongitudinalPlanner:
       self.road_speed_limit.offset_kph = settings["SpeedLimitOffsetKph"]
     if self.model_stop is not None:
       self.model_stop.enabled = settings["SmoothModelStop"]
+    if self.camera is not None:
+      self.camera.enabled = settings["SpeedCameraSlowdown"]
+    if self.early_decel is not None:
+      self.early_decel.enabled = settings["EarlyLeadDecel"]
 
   def update_queue_lead(self, sm, enabled):
     if not enabled:

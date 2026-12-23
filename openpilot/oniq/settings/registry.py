@@ -191,7 +191,7 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("SpeedCameraSlowdown", DRIVING, tr_noop("speed camera slowdown"),
           tr_noop("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                   "Keep watching the road and control speed when needed."),
-          visible=has_long, applies=NEXT_DRIVE),
+          visible=has_long),
   Setting("OniqLaneCenterBias", DRIVING, tr_noop("lane centring"),
           tr_noop("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                   "Pauses in curves, while signalling or changing lanes, near a line and when you steer.")),
@@ -206,8 +206,8 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("EarlyLeadDecel", DRIVING, tr_noop("early slowdown for the car ahead"),
           tr_noop("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
                   "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
-                  "Applies from the next drive. Never brakes less than openpilot would."),
-          visible=has_long, applies=NEXT_DRIVE),
+                  "Never brakes less than openpilot would."),
+          visible=has_long),
   Setting("CloserLeadStop", DRIVING, tr_noop("shorter stop gap behind a car"),
           tr_noop("Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. "  # noqa: ISC002
                   "Actual distance may vary. Applies from the next drive."),

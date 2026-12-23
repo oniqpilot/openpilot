@@ -305,7 +305,7 @@ class DrivingLayoutMici(NavScroller):
     early_decel_toggle = BigParamControl(tr("early slowdown for the car ahead"), "EarlyLeadDecel",
                                          description=tr("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
                                                         "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
-                                                        "Applies from the next drive. Never brakes less than openpilot would."))
+                                                        "Never brakes less than openpilot would."))
     early_decel_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     closer_stop_toggle = BigParamControl(tr("shorter stop gap behind a car"), "CloserLeadStop",
                                          description=tr("Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. "  # noqa: ISC002

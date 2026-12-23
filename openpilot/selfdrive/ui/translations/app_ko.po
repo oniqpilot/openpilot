@@ -1779,8 +1779,8 @@ msgstr "앞차 보이면 미리 감속"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nApplies from the next drive. Never brakes less than openpilot would."
-msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\n다음 주행부터 적용됩니다. openpilot 보다 덜 밟는 일은 없습니다."
+msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nNever brakes less than openpilot would."
+msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\nopenpilot 보다 덜 밟는 일은 없습니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py

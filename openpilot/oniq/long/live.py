@@ -1,10 +1,10 @@
 """The longitudinal settings plannerd follows while driving."""
-from openpilot.oniq.long import model_stop
+from openpilot.oniq.long import early_decel, model_stop, speed_camera
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, parse_offset_kph, read_offset_kph
 from openpilot.oniq.long.stop_params import stop_feature_enabled
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
 
-STOP_FEATURES = (model_stop.PARAM,)
+STOP_FEATURES = (model_stop.PARAM, speed_camera.PARAM, early_decel.PARAM)
 
 
 def long_settings(params) -> LiveSettings:

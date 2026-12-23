@@ -1,6 +1,7 @@
 """Longitudinal settings changed while driving (oniq/long/live.py): no step in the plan, nothing dropped in the middle
-of what it is doing, no file touched by the planner, and the same plan as before when nothing changes."""
+of what it is doing, no file read by the planner, and the same plan as before when nothing changes."""
 import builtins
+import time
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -10,17 +11,18 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.oniq.long import model_stop
+from openpilot.oniq.long import early_decel, model_stop, speed_camera
 from openpilot.oniq.long.live import long_settings
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM
 from openpilot.oniq.long.tests.test_early_decel import lead
 from openpilot.oniq.long.tests.test_early_decel import sm_of as lead_sm
 from openpilot.oniq.long.tests.test_model_stop import model_msg, radar, stock_e2e
 from openpilot.oniq.long.tests.test_model_stop import sm_of as model_sm
+from openpilot.oniq.long.tests.test_speed_camera import message
 from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS, LongitudinalPlanner
 
 CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, carFingerprint="HYUNDAI_IONIQ_9")
-DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False}
+DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False}
 EPS = 1e-6
 
 
@@ -140,7 +142,7 @@ def model_drive(change_in=None, start_on=True, d0=50., v0=30 / 3.6):
   for _ in range(800):
     a_e2e, started = stock_e2e(car.v, d0 - car.x, started) if late else (-0.8, True)
     if change_in is not None and car.p.model_stop.phase == change_in:
-      car.set(**{model_stop.PARAM: False})
+      car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False})
       change_in = None
     car.step(model_sm(model_msg(d0 - car.x, car.v, a_e2e, 0.15 if late and car.v < 1.5 else 0.), rad, car.v, car.a))
     phases.append(car.p.model_stop.phase)
@@ -186,7 +188,7 @@ class TestSmoothModelStop(OpenpilotTestCase):
 
   def test_off_while_idle_is_stock_from_the_next_frame(self):
     car = Car(10., **{model_stop.PARAM: True})
-    car.set(**{model_stop.PARAM: False})
+    car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False})
     stock = Car(10.)
     for c in (car, stock):
       for _ in range(60):
@@ -211,6 +213,128 @@ class TestSmoothModelStop(OpenpilotTestCase):
         self.assertLessEqual(car.steps(6).max(), model_stop.RELEASE_JERK * DT_MDL + EPS)
 
 
+class Navi(dict):
+  """A live oniqNavi with one 50 km/h camera."""
+  alive = valid = {"oniqNavi": True}
+
+  def __init__(self):
+    super().__init__(oniqNavi=message(500))
+
+  def update(self, timeout):
+    self["oniqNavi"].controlStamp = self["oniqNavi"].ts = time.monotonic_ns()
+
+
+class CameraCar(Car):
+  def __init__(self, on):
+    super().__init__(90 / 3.6, **{speed_camera.PARAM: on})
+    self.p.camera.navi = Navi()
+
+  def approach(self, frames, start=500.):
+    for _ in range(frames):
+      self.p.camera.navi["oniqNavi"].controlCamera.distance = start - self.x
+      sm = lead_sm(lead(status=False), self.v, self.a)
+      sm['carState'].vCruise = 90.
+      sm['carState'].gasPressed = False
+      sm['carControl'] = NS(longActive=True)
+      self.step(sm)
+
+
+class TestSpeedCamera(OpenpilotTestCase):
+  JERK_STEP = speed_camera.JERK * DT_MDL + EPS
+
+  def test_off_while_braking_releases_at_its_jerk_and_ends(self):
+    car = CameraCar(True)
+    car.approach(100)
+    self.assertLess(car.out[-1], -0.4)
+    self.assertAlmostEqual(car.out[-1], car.p.camera.cap)
+    start = len(car.out)
+    car.set(**{speed_camera.PARAM: False})
+    car.approach(100)
+    self.assertGreater(car.out[start], car.out[start - 1])
+    self.assertLessEqual(car.steps(start).max(), self.JERK_STEP)
+    self.assertIsNone(car.p.camera.cap)
+    self.assertGreater(car.out[-1], -0.05)
+
+  def test_on_near_a_camera_brakes_at_its_jerk(self):
+    car = CameraCar(False)
+    car.approach(100)
+    self.assertIsNone(car.p.camera.cap)
+    start = len(car.out)
+    car.set(**{speed_camera.PARAM: True})
+    car.approach(60)
+    self.assertLess(car.out[-1], -0.8)
+    self.assertLessEqual(car.steps(start).max(), self.JERK_STEP)
+
+  def test_off_and_on_again_during_the_release_goes_on_from_there(self):
+    car = CameraCar(True)
+    car.approach(100)
+    start = len(car.out)
+    car.set(**{speed_camera.PARAM: False})
+    car.approach(6)
+    self.assertIsNotNone(car.p.camera.cap)
+    car.set(**{speed_camera.PARAM: True})
+    car.approach(60)
+    self.assertLess(car.out[-1], -0.4)
+    self.assertLessEqual(car.steps(start).max(), self.JERK_STEP)
+
+
+class LeadCar(Car):
+  """Toward a stopped car 150 m ahead at 50 km/h, seen by the radar."""
+
+  def __init__(self, on):
+    super().__init__(50 / 3.6, **{early_decel.PARAM: on})
+
+  def approach(self, frames):
+    for _ in range(frames):
+      sm = lead_sm(lead(150. - self.x, 0., self.v), self.v, self.a)
+      sm['carState'].vCruise = 60.
+      self.step(sm)
+
+
+class TestEarlyLeadDecel(OpenpilotTestCase):
+  STEP = cruise_step(10.)  # the release uses the cruise jerk, larger at a lower speed; all of this is above 10 m/s
+
+  def test_off_while_acting_releases_without_a_step(self):
+    car = LeadCar(True)
+    car.approach(60)
+    self.assertTrue(car.p.early_decel.holding)
+    self.assertAlmostEqual(car.out[-1], car.p.early_decel.a)
+    self.assertLess(car.out[-1], -0.3)
+    start = len(car.out)
+    car.set(**{early_decel.PARAM: False})
+    car.approach(60)
+    self.assertGreater(car.out[start], car.out[start - 1])
+    self.assertGreater(min(car.speeds), 10.)
+    self.assertLessEqual(car.steps(start).max(), self.STEP)
+    self.assertFalse(car.p.early_decel.holding)
+
+  def test_on_waits_for_a_steady_lead_and_starts_without_a_step(self):
+    car, stock = LeadCar(False), LeadCar(False)
+    car.approach(40)
+    stock.approach(48)
+    car.set(**{early_decel.PARAM: True})
+    car.approach(8)
+    self.assertEqual(car.out, stock.out)  # PERSIST is 10 frames
+    start = len(car.out)
+    car.approach(30)
+    self.assertTrue(car.p.early_decel.holding)
+    # it starts from this frame's stock plan, so stock's own movement adds to its jerk, as for any new lead
+    stock.approach(30)
+    self.assertLessEqual(car.steps(start).max(), early_decel.EASE_JERK * DT_MDL + stock.steps(start).max() + EPS)
+
+  def test_off_and_on_again_during_the_release_goes_on_from_there(self):
+    car = LeadCar(True)
+    car.approach(60)
+    start = len(car.out)
+    car.set(**{early_decel.PARAM: False})
+    car.approach(3)
+    self.assertTrue(car.p.early_decel.holding)
+    car.set(**{early_decel.PARAM: True})
+    car.approach(30)
+    self.assertTrue(car.p.early_decel.holding)
+    self.assertLessEqual(car.steps(start).max(), self.STEP)
+
+
 def scenario(p):
   """Cruise, a radar lead far ahead, then a model stop with no lead; the same inputs whatever the planner answers."""
   out = []
@@ -222,6 +346,8 @@ def scenario(p):
     else:
       sm = model_sm(model_msg(max(1., 40. - 0.2 * (i - 450)), v, -0.6), radar(), v)
     sm['selfdriveState'].personality = log.LongitudinalPersonality.standard
+    sm['carState'].gasPressed = 300 <= i < 320
+    sm['carControl'] = NS(longActive=True)
     p.update(sm)
     out.append((float(p.published_a_target), bool(p.output_should_stop), str(p.mpc.source), *p.a_desired_trajectory.tolist()))
   return out
@@ -232,6 +358,8 @@ class TestReader(OpenpilotTestCase):
     p = LongitudinalPlanner(CP, init_v=14., live=live)
     if p.road_speed_limit is not None:
       p.road_speed_limit.sign = Sign(50)
+    if p.camera is not None:
+      p.camera.navi = Navi()
     return p
 
   def test_same_plan_as_read_once_when_nothing_changes(self):
@@ -244,7 +372,7 @@ class TestReader(OpenpilotTestCase):
         live.poll()
         self.assertEqual(scenario(self.planner(live)), scenario(self.planner(None)))
 
-  def test_update_touches_no_file(self):
+  def test_update_reads_no_file(self):
     params = Params()
     live = long_settings(params)
     p = self.planner(live)
@@ -269,9 +397,17 @@ class TestReader(OpenpilotTestCase):
     self.assertFalse(p.road_speed_limit.enabled)
     self.assertEqual(p.road_speed_limit.offset_kph, 15)
     self.assertTrue(p.model_stop.enabled)
+    for param, feature in ((speed_camera.PARAM, p.camera), (early_decel.PARAM, p.early_decel)):
+      for on in (False, True):
+        params.put_bool(param, on, block=True)
+        live.poll()
+        p.follow_settings()
+        self.assertIs(feature.enabled, on)
 
   def test_nothing_is_built_for_a_car_without_openpilot_longitudinal(self):
     p = LongitudinalPlanner(NS(openpilotLongitudinalControl=False, longitudinalActuatorDelay=0.5), live=long_settings(Params()))
     p.follow_settings()
     self.assertIsNone(p.road_speed_limit)
     self.assertIsNone(p.model_stop)
+    self.assertIsNone(p.camera)
+    self.assertIsNone(p.early_decel)
