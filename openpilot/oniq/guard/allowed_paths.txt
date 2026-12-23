@@ -130,3 +130,10 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+
+# Pedestrian slowdown, record only (user decision 2026-12-23): oniq/person writes a log line and nothing else.
+openpilot/common/params_keys.h   # OniqPersonShadow (BOOL, default 0 = off)
+openpilot/system/manager/process_config.py   # persond (oniq/person), registered only onroad and only with OniqPersonShadow; shares the signal observer's one-attempt-per-drive process class; publishes nothing
+openpilot/system/manager/manager.py   # sync_observers replaces sync_signal_shadow, same place in the loop
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqPersonShadow toggle (보행자 감속 기록) and its refresh entry
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
