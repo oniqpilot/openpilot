@@ -206,13 +206,15 @@ class TestSettingsHub(unittest.TestCase):
       with patch.object(self.hub, "_refresh", side_effect=OSError("disk")):
         self.assertEqual(ask(1), {"type": "roadVideoAck", "ok": False, "value": 0})  # an answer all the same
       self.params.put_bool("HioniqRoadVideo", True, block=True)
-      refresh, calls = self.hub._refresh, []
-      def second_fails():
-        calls.append(1)
-        if len(calls) == 2:  # the one after the write
-          raise OSError("disk")
-        return refresh()
-      with patch.object(self.hub, "_refresh", second_fails):
+      change = store.change
+      def then_fails(*args):
+        reason = change(*args)
+        self.hub._refresh = broken  # the read after the write; the hub's own lock keeps the watcher out until then
+        return reason
+      def broken():
+        del self.hub._refresh
+        raise OSError("disk")
+      with patch.object(store, "change", then_fails):
         self.assertEqual(ask(0), {"type": "roadVideoAck", "ok": True, "value": 0})  # it is stored
       old.close()
       new.close()

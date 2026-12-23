@@ -22,7 +22,7 @@ from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import BRIDGE_OFF, NOT_SAVED
+from openpilot.oniq.settings.registry import NOT_SAVED
 from openpilot.system.ui.lib.multilang import TRANSLATIONS_DIR, load_translations
 
 POLL_S = 0.25
@@ -167,7 +167,7 @@ class SettingsHub:
     with self._files:
       ctx = self._refresh().ctx  # the rules look at now, not at the last poll
       try:
-        reason = store.change(self.params, ctx, key, value, base) if ctx.flag("HioniqFrame") else BRIDGE_OFF
+        reason = store.change(self.params, ctx, key, value, base)
       except (OSError, RuntimeError):
         cloudlog.exception("hioniq settings: could not be written")
         reason = NOT_SAVED

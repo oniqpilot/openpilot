@@ -14,6 +14,7 @@ from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_ENCRYPTED,
                                               ON_COMMA, SETTINGS, STALE)
+from openpilot.system.hardware.hardwared import take_cycle_request
 
 OFFSET, FOLLOW, IONIQ_9 = "SpeedLimitOffsetKph", "FollowRoadSpeedLimit", "HYUNDAI_IONIQ_9"
 FORBIDDEN = ("GithubSshKeys", "HioniqBridgeToken", "DoReboot", "DoUninstall", "CalibrationParams", "OnroadCycleRequested", "AccessToken")
@@ -125,8 +126,13 @@ def test_only_a_stored_change_of_a_restart_setting_asks_for_a_restart(params, mo
   assert not params.get_bool("RecordAudio") and not params.get_bool("OnroadCycleRequested")  # all or nothing
 
 
-def test_a_stored_restart_setting_always_has_its_request(params, monkeypatch):
-  """Else the retry finds the value stored and says it worked, with no restart."""
+@pytest.mark.parametrize("stored", [None, False])
+def test_a_restart_setting_and_its_request_are_stored_together_or_not_at_all(params, monkeypatch, stored):
+  """A value alone: the retry finds it stored and says it worked, with no restart. A request alone: a restart for nothing."""
+  if stored is not None:
+    params.put_bool("RecordAudio", stored, block=True)
+  path = Path(params.get_param_path("RecordAudio"))
+  before = path.read_bytes() if path.exists() else None
   driving(params)
   replace = os.replace
   def refuse(name):
@@ -139,11 +145,12 @@ def test_a_stored_restart_setting_always_has_its_request(params, monkeypatch):
     refuse(name)
     with pytest.raises(OSError, match="disk"):
       change(params, "RecordAudio", True)
-    assert not params.get_bool("RecordAudio"), name
+    assert (path.read_bytes() if path.exists() else None) == before, name
+    assert not take_cycle_request(params, engaged=False), name
+    assert not list(path.parent.parent.glob(".tmp_value_*")), name
   monkeypatch.setattr(store.os, "replace", replace)
-  params.put_bool("OnroadCycleRequested", False, block=True)
   assert change(params, "RecordAudio", True) is None
-  assert params.get_bool("RecordAudio") and params.get_bool("OnroadCycleRequested")
+  assert params.get_bool("RecordAudio") and take_cycle_request(params, engaged=False)
 
 
 def test_an_unchanged_value_needs_no_disk(params, monkeypatch):
@@ -154,7 +161,8 @@ def test_an_unchanged_value_needs_no_disk(params, monkeypatch):
 
 
 @pytest.mark.parametrize("key, needs, value, reason", [("LongitudinalManeuverMode", "AlphaLongitudinalEnabled", True, NOT_AVAILABLE),
-                                                       (OFFSET, FOLLOW, 5, FOLLOW_OFF), ("SmoothStop", "AlphaLongitudinalEnabled", None, NOT_AVAILABLE)])
+                                                       (OFFSET, FOLLOW, 5, FOLLOW_OFF), ("IsMetric", "HioniqFrame", None, BRIDGE_OFF),
+                                                       ("SmoothStop", "AlphaLongitudinalEnabled", None, NOT_AVAILABLE)])
 def test_what_a_setting_needs_was_switched_off_on_the_comma_before_the_write(params, key, needs, value, reason):
   params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
   params.put_bool("AlphaLongitudinalEnabled", True, block=True)

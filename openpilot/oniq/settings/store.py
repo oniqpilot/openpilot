@@ -13,7 +13,8 @@ from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings.live import Watch
-from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value, offset_label)
+from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value,
+                                              offset_label)
 from openpilot.oniq.long.road_speed_limit import OFFSET_PARAM
 
 MAX_TEXT = 100
@@ -50,6 +51,8 @@ def drive_state(params: Any) -> tuple[bool, bool]:
 
 def refused(setting: Setting, ctx: Context, value: Any) -> str | None:
   """Why a phone may not store this value, None when it may."""
+  if not ctx.flag("HioniqFrame"):  # the phone's link itself
+    return BRIDGE_OFF
   if not setting.visible(ctx):
     return NOT_AVAILABLE
   if (blocked := setting.phone_blocked(ctx)) is not None:
@@ -77,14 +80,14 @@ def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None
 
   Params.put (common/params.cc) with those checks under its lock, on values read again there. Every Params write takes the
   same lock, so neither the car turning on, openpilot engaging nor a tap on the comma can come in between. No Params write
-  inside the lock: it would wait for itself. The value goes last: a failure before it never leaves two modes on, nor a
-  stored value whose restart was not asked for.
+  inside the lock: it would wait for itself. The value goes after what it clears, so a failure never leaves two modes on.
+  The restart is asked for once the value is stored; when that fails the old value comes back, so the phone can try again.
   """
   directory = Path(params.get_param_path())
   writes: list[tuple[str, Value]] = [(key, False) for key in setting.clears]
-  if setting.restart:  # as the comma page does. hardwared takes it with a write, so after this lock; it drops it when engaged
-    writes.append(("OnroadCycleRequested", True))
   writes.append((setting.key, value))
+  if setting.restart:  # as the comma page does; hardwared drops it when engaged
+    writes.append(("OnroadCycleRequested", True))
   files: list[tuple[str, str]] = []  # temporary file, key
   try:
     for key, new in writes:
@@ -106,11 +109,23 @@ def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None
         return STALE
       if same(stored, value):
         return None
-      for temporary, key in files:
-        if key == setting.key and value == "":  # no text: the param is unset
-          (directory / key).unlink(missing_ok=True)
-        else:
-          os.replace(temporary, directory / key)
+      path, old = directory / setting.key, directory.parent / f"{Path(files[-1][0]).name}_old"
+      if setting.restart and path.exists():
+        files.append((str(old), ""))  # removed below
+        os.link(path, old)
+      for temporary, key in files[:len(writes)]:
+        try:
+          if key == setting.key and value == "":  # no text: the param is unset
+            path.unlink(missing_ok=True)
+          else:
+            os.replace(temporary, directory / key)
+        except OSError:
+          if key == "OnroadCycleRequested":
+            if old.exists():
+              os.replace(old, path)
+            else:
+              path.unlink(missing_ok=True)
+          raise
       try:  # every reader has the value now: a failure here may lose it at a power cut, but does not take it back
         entries = os.open(directory, os.O_RDONLY)
         try:
