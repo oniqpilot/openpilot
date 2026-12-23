@@ -1,6 +1,7 @@
 """Says when the hotspot log upload (qlogs only) may run, and starts it.
 
-Only with Params OniqHotspotLogs (default off). The upload itself is the lab's comma_hotspot_upload.py in
+Only with Params OniqHotspotLogs (default off). Switched off during a drive, this process stays up and only withholds the
+lease (process.py says why). The upload itself is the lab's comma_hotspot_upload.py in
 /data/oniqpilot-nas (openpilot-lab tools/replay): it needs its own Python libraries and knows nothing of cereal. This
 process gives it the one thing it cannot read, a fresh Park or ignition-off verdict, as a lease in /dev/shm. The upload
 checks the lease before every block and stops within LEASE_MAX_AGE (2 s) even if this process is gone. Publishes nothing.
@@ -12,6 +13,7 @@ import time
 from pathlib import Path
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.update.vehicle import car_state_park_status, ignition_status
 
@@ -93,6 +95,7 @@ class Upload:
 
 def main() -> None:
   sm = messaging.SubMaster(["deviceState", "carState", "pandaStates"])
+  params = Params()
   lease, after_off, upload = Lease(), AfterOff(), Upload()
   try:
     while True:
@@ -100,6 +103,8 @@ def main() -> None:
       try:
         now = time.monotonic()
         state = after_off.update(sm.alive["deviceState"] and sm["deviceState"].started, parked_or_off(sm), now)
+        if not params.get_bool("OniqHotspotLogs"):
+          state = None
         lease.set(state)
         upload.update(state is not None, now)
       except OSError:

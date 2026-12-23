@@ -11,6 +11,7 @@ from openpilot.common.params import Params
 from openpilot.oniq.lanecenter.process import OptionalProcess
 from openpilot.oniq.logsend import logsendd
 from openpilot.oniq.logsend.ui import usage_text
+from openpilot.system.manager import process as manager_process
 from openpilot.system.manager.process_config import managed_processes
 
 
@@ -116,7 +117,117 @@ def test_off_by_default_and_never_required(tmp_path):
   assert params.get_default_value("OniqHotspotLogs") is False
   assert not process.should_run(True, params, None)
   params.put_bool("OniqHotspotLogs", True, block=True)
-  assert process.should_run(True, params, None) and process.should_run(False, params, None)
+  assert process.should_run(False, params, None)
+
+
+class Drive:
+  """The manager's loop around the real logsendd entry; a start is counted instead of forked."""
+
+  def __init__(self, tmp_path, monkeypatch):
+    self.params, self.starts, self.now = Params(str(tmp_path)), 0, 1000.0
+    self.process = managed_processes["logsendd"]
+    monkeypatch.setattr(manager_process, "Process", self.fork)
+    monkeypatch.setattr(time, "monotonic", lambda: self.now)
+    monkeypatch.setattr(self.process, "signal", lambda sig: setattr(self.process.proc, "exitcode", -sig))
+    self.tick(started=False)
+
+  def fork(self, **kwargs):
+    self.starts += 1
+    return SimpleNamespace(start=lambda: None, join=lambda: None, exitcode=None, pid=1)
+
+  def tick(self, on=None, started=True):
+    if on is not None:
+      self.params.put_bool("OniqHotspotLogs", on, block=True)
+    for _ in range(30):  # 15 s: past OptionalProcess.RESTART_AFTER_S
+      self.now += 0.5
+      manager_process.ensure_running([self.process], started, self.params, None)
+
+  @property
+  def running(self):
+    return self.process.proc is not None and self.process.proc.exitcode is None
+
+
+@pytest.fixture
+def drive(tmp_path, monkeypatch):
+  drive = Drive(tmp_path, monkeypatch)
+  yield drive
+  drive.tick(on=False, started=False)
+  assert not drive.running
+
+
+def test_the_switch_and_crashes_start_it_at_most_once_a_drive(drive):
+  drive.tick()
+  assert drive.starts == 0  # off, the default: nothing
+  for on in (True, False) * 30:
+    drive.tick(on=on)
+    assert drive.running and drive.starts == 1
+  drive.process.proc.exitcode = -9
+  for on in (True, False) * 30:
+    drive.tick(on=on)
+    assert not drive.running and drive.starts == 1
+  drive.tick(on=True, started=False)
+  assert drive.running and drive.starts == 2
+
+
+def test_one_already_up_when_the_car_starts_is_the_one_of_that_drive(drive):
+  drive.tick(on=True, started=False)
+  drive.tick()
+  assert drive.running and drive.starts == 1
+  drive.process.proc.exitcode = 1
+  drive.tick()
+  assert not drive.running and drive.starts == 1
+  drive.tick(started=False)
+  assert drive.starts == 2  # offroad a crash is made good, and the switch really stops it
+  drive.tick(on=False, started=False)
+  assert not drive.running
+
+
+@pytest.mark.parametrize("on, starts", [(False, 1), (True, 2)])
+def test_one_still_ending_when_the_car_starts(drive, monkeypatch, on, starts):
+  drive.tick(on=True, started=False)
+  ending = drive.process.proc
+
+  class Ending(SimpleNamespace):
+    """Told to stop, gone only a few looks later."""
+    looks = 0
+
+    @property
+    def exitcode(self):
+      self.looks += 1
+      return None if self.looks < 5 else -2
+  monkeypatch.setattr(drive.process, "signal", lambda sig: setattr(drive.process, "proc", Ending(join=ending.join, pid=1)))
+  drive.params.put_bool("OniqHotspotLogs", False, block=True)
+  manager_process.ensure_running([drive.process], False, drive.params, None)
+  assert drive.process.shutting_down
+  monkeypatch.undo()
+  monkeypatch.setattr(manager_process, "Process", drive.fork)
+  monkeypatch.setattr(drive.process, "signal", lambda sig: setattr(drive.process.proc, "exitcode", -sig))
+  drive.tick(on=on)
+  assert drive.running is on and drive.starts == starts
+  for again in (True, False) * 5:
+    drive.tick(on=again)
+  assert drive.running and drive.starts == 2
+
+
+def test_switched_off_it_stays_up_without_a_lease(tmp_path, monkeypatch):
+  params, seen = Params(str(tmp_path)), []
+  sm = SM()
+  sm.update = lambda timeout: None
+  lease = logsendd.Lease(tmp_path / "lease")
+  switch = iter((True, False, True))
+
+  def sleep(seconds):
+    seen.append(lease.path.exists())
+    params.put_bool("OniqHotspotLogs", next(switch), block=True)
+  monkeypatch.setattr(logsendd, "Params", lambda: params)
+  monkeypatch.setattr(logsendd, "Lease", lambda: lease)
+  monkeypatch.setattr(logsendd, "Upload", lambda: SimpleNamespace(update=lambda allowed, now: seen.append(allowed)))
+  monkeypatch.setattr(logsendd.messaging, "SubMaster", lambda services: sm)
+  monkeypatch.setattr(logsendd.time, "sleep", sleep)
+  with pytest.raises(StopIteration):
+    logsendd.main()
+  assert seen == [False, False, True, True, False, False, True, True, False]
+  assert not lease.path.exists()
 
 
 def test_usage_text(tmp_path):
