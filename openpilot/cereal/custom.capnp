@@ -253,7 +253,9 @@ struct OniqLever @0xa1680744031fdb2d {
   rightPaintColor @5 :UInt8;
 }
 
-struct CustomReserved10 @0xcb9fd56c7057593a {
+# Ioniq 9 card -> selfdrived: tell the driver to steer (opendbc hyundai steer_watch.py). Nothing steers by it.
+struct OniqSteering @0xcb9fd56c7057593a {
+  notSteering @0 :Bool;  # asked to steer, and the car isn't getting it
 }
 
 struct CustomReserved11 @0xc2243c65e0340384 {

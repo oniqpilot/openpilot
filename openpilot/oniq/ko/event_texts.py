@@ -129,6 +129,12 @@ EVENT_TEXTS = (
   tr_noop("turn exceeds limit"),
 )
 
+# oniq/steer_alert.py's own alert, which is in none of events.py's tables (tests/test_steer_alert.py keeps the two the same)
+STEER_ALERT_TEXTS = (
+  tr_noop("Steer Now"),
+  tr_noop("Steering Assist Stopped"),
+)
+
 # Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key. None now:
 # belowSteerSpeed (events.py below_steer_speed_alert formats CP.minSteerSpeed) was the Ioniq 9's "12 km/h" / "7 mph";
 # since 2026-12-19 the Ioniq 9 has no minSteerSpeed (it steers down to 0.3 m/s, as stock v1.0) and its CarState never
