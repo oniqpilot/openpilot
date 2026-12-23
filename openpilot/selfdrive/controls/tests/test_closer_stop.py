@@ -46,6 +46,18 @@ def test_offset_is_given_back_when_the_stop_turns_firm(mpc):
   assert approach(mpc, 5.0, [20.0 - 0.25 * i for i in range(30)]) == 0.0
 
 
+def test_offset_is_given_back_at_creep_speed_when_the_room_closes(mpc):
+  assert approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)]) > 1.0
+  assert approach(mpc, 1.9, [7.0 - 0.095 * i for i in range(30)]) == 0.0
+
+
+def test_offset_stays_through_the_end_of_a_gentle_stop(mpc):
+  assert approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)]) == pytest.approx(CLOSER_STOP_OFFSET)
+  approach(mpc, 3.0, [20.0, 16.0])
+  for v_ego in (2.5, 2.0, 1.5, 1.0, 0.5):  # an even 0.4 m/s^2 to the shortened gap
+    assert approach(mpc, v_ego, [4.5 + v_ego ** 2 / 0.8]) == pytest.approx(CLOSER_STOP_OFFSET), v_ego
+
+
 def test_queue_at_rest_does_not_start_a_closer_stop(mpc):
   assert approach(mpc, 0.0, [20.0] * 40) == 0.0
 
@@ -77,7 +89,8 @@ def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6
     sm = Snapshot(carState=car, modelV2=model, vehicleParameters=SimpleNamespace(roll=0.0),
                   selfdriveState=SimpleNamespace(personality=personality, enabled=True, experimentalMode=False),
                   controlsState=SimpleNamespace(forceDecel=False, longControlState=LongCtrlState.pid),
-                  radarState=SimpleNamespace(leadOne=make_lead(d_rel, v_ego), leadTwo=make_lead(0.0, v_ego, present=False), mdMonoTime=now))
+                  radarState=SimpleNamespace(leadOne=make_lead(d_rel + v_ego * 0.05 * (19 - frame), v_ego), leadTwo=make_lead(0.0, v_ego, present=False),
+                                             mdMonoTime=now))
     sm.logMonoTime = {'carState': now, 'modelV2': now, 'radarState': now}
     planner.update(sm)
   return planner.published_a_target, planner.output_a_target

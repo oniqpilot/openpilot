@@ -24,14 +24,15 @@ def make_control(fingerprint=HYUNDAI.HYUNDAI_IONIQ_9, op_long=True, stored=True)
 
 
 def drive(request, control=None, gain=1.0, delay=0.0, slope=0.0, disturbance=lambda t: 0.0, seconds=4.0, v=15.0, brake=lambda t: False,
-          gas=lambda t: False):
+          gas=lambda t: False, raw=lambda t, v: v):
   """Brakes from v with the plan request(t); returns the correction (sent minus plan) at every frame, and the speeds."""
   control = control or make_control()
   pipe = deque([0.0] * (int(delay / DT_CTRL) + 1))
   accel, added, speeds = 0.0, [], []
   for i in range(int(seconds / DT_CTRL)):
     t = i * DT_CTRL
-    CS = SimpleNamespace(vEgo=v, aEgo=accel + disturbance(t), brakePressed=brake(t), gasPressed=gas(t), cruiseState=SimpleNamespace(standstill=False))
+    CS = SimpleNamespace(vEgo=v, vEgoRaw=raw(t, v), aEgo=accel + disturbance(t), brakePressed=brake(t), gasPressed=gas(t),
+                         cruiseState=SimpleNamespace(standstill=False))
     sent = control.update(True, CS, request(t), False, LIMITS)
     added.append(sent - request(t))
     speeds.append(v)
@@ -125,7 +126,7 @@ def test_disengaging_clears_it():
   control = make_control()
   drive(ramp(-2.0), control=control, gain=0.7)
   assert control.brake_feedback.added < 0
-  CS = SimpleNamespace(vEgo=10., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
+  CS = SimpleNamespace(vEgo=10., vEgoRaw=10., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
   assert control.update(False, CS, -1.0, False, LIMITS) == 0.0
   assert control.brake_feedback.added == 0.0
 
@@ -134,7 +135,7 @@ def test_stop_hold_clears_it_and_a_creep_starts_from_zero():
   control = make_control()
   drive(ramp(-2.0), control=control, gain=0.7)
   assert control.brake_feedback.added < 0
-  CS = SimpleNamespace(vEgo=0., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
+  CS = SimpleNamespace(vEgo=0., vEgoRaw=0., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
   control.update(True, CS, -0.5, True, LIMITS)
   assert control.long_control_state == LongCtrlState.stopping
   assert control.brake_feedback.added == control.brake_feedback.shortfall == 0.0
@@ -154,6 +155,61 @@ def test_weak_brake_ends_near_the_plan_and_not_above_it():
   added, _ = drive(ramp(request), gain=gain, seconds=7, v=30.0)
   delivered = gain * (request + added[-1])
   assert request - 0.1 < delivered < request + 0.2
+
+
+def brake_at(control, request, v, accel, frames, raw=None, stop=False):
+  """Feeds measurements that do not answer the request; returns what is sent each frame."""
+  sent = []
+  for i in range(frames):
+    CS = SimpleNamespace(vEgo=v, vEgoRaw=v + 1e-3 * (i % 2) if raw is None else raw, aEgo=accel, brakePressed=False, gasPressed=False,
+                         cruiseState=SimpleNamespace(standstill=False))
+    sent.append(control.update(True, CS, request, stop, LIMITS))
+  return np.array(sent)
+
+
+def test_frozen_wheel_speeds_add_nothing():
+  sent = brake_at(make_control(), -1.0, 10.0, 0.0, 400, raw=10.0)
+  assert (sent == -1.0).all()
+
+
+def test_speed_that_freezes_later_clears_the_correction():
+  control = make_control()
+  assert brake_at(control, -1.0, 10.0, -0.5, 300)[-1] < -1.3
+  sent = brake_at(control, -1.0, 10.0, -0.5, 300, raw=10.0)
+  assert (sent[31:] == -1.0).all()
+
+
+def test_speed_filter_reset_clears_the_correction():
+  control = make_control()
+  assert brake_at(control, -1.0, 10.0, -0.5, 300)[-1] < -1.3
+  assert brake_at(control, -1.0, 12.2, 0.0, 1)[0] == -1.0
+
+
+def test_the_cars_own_braking_clears_the_correction():
+  control = make_control()
+  assert brake_at(control, -1.0, 10.0, -0.5, 300)[-1] < -1.3
+  assert brake_at(control, -1.0, 10.0, -3.0, 40)[-1] == -1.0
+  assert (brake_at(control, -1.0, 10.0, -0.5, 50) == -1.0).all()  # a fresh window first
+
+
+def test_nothing_is_learned_at_the_accel_limit():
+  control = make_control()
+  assert (brake_at(control, LIMITS[0], 20.0, -3.0, 300) == LIMITS[0]).all()
+  assert brake_at(control, -2.5, 20.0, -3.0, 1)[0] == -2.5
+
+
+def test_stop_hold_starts_from_the_plan_request():
+  control = make_control()
+  assert brake_at(control, -2.0, 5.0, -1.2, 300)[-1] < -2.4
+  assert (brake_at(control, -2.0, 0.2, -1.2, 100, stop=True) >= -2.0 - DT_CTRL).all()
+
+
+def test_a_failing_log_does_not_keep_the_correction():
+  control = make_control()
+  brake_at(control, -1.0, 10.0, -0.5, 300)
+  with patch.object(brake_feedback.cloudlog, 'event', side_effect=OSError):
+    control.reset()
+  assert control.brake_feedback.added == control.brake_feedback.shortfall == 0.0
 
 
 def logged(**kw):
@@ -190,8 +246,8 @@ def test_no_log_when_the_brake_is_normal():
 
 def test_bad_measurement_leaves_the_request():
   f = BrakeFeedback()
-  assert f.update(-1.0, 10.0, math.nan) == -1.0
-  assert f.update(-1.0, 10.0, -1.0) == -1.0
+  assert f.update(-1.0, 10.0, 10.0, math.nan, LIMITS[0]) == -1.0
+  assert f.update(-1.0, 10.0, 10.0, -1.0, LIMITS[0]) == -1.0
 
 
 def test_on_unless_a_zero_is_stored():

@@ -89,6 +89,8 @@ class LongitudinalPlanner:
     self.queue_track = -1
     self.queue_since = 0
     self.queue_radar_time = 0
+    self.queue_consistent = False  # this lead's range has moved as its relative speed says
+    self.queue_expected_range = 0.0
     self.queue_brake = 0.0
     self.queue_previous_lead = (0.0, 0.0, 0.0)
     self.queue_hold_range = None
@@ -140,10 +142,19 @@ class LongitudinalPlanner:
     if not same_lead or not 0 <= elapsed <= QUEUE_RADAR_MAX_AGE_NS:
       self.queue_since = radar_time
       self.queue_released_range = None
+      self.queue_consistent = False
+      self.queue_expected_range = lead.dRel
+    elif not self.queue_consistent:
+      self.queue_expected_range += self.queue_previous_lead[2] * elapsed * 1e-9
+      if radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS:
+        # Checked once per lead: a real one may later flip between bumper and axle, and must keep the guard.
+        self.queue_consistent = abs(lead.dRel - self.queue_expected_range) <= QUEUE_TRACK_RANGE_TOLERANCE
+        if not self.queue_consistent:
+          self.queue_since, self.queue_expected_range = radar_time, lead.dRel
     self.queue_track = lead.radarTrackId
     self.queue_radar_time = radar_time
     self.queue_previous_lead = (lead.dRel, lead.vLead, lead.vRel)
-    return radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS
+    return self.queue_consistent
 
   def queue_hold(self, confirmed, lead, v_ego, extend_stop):
     # After release, require a closing approach before adding braking for this lead again.

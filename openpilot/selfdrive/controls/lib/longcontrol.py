@@ -63,6 +63,8 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.stopping:
       output_accel = self.last_output_accel
+      if self.brake_feedback is not None:  # oniq: the hold starts from the plan's own request
+        output_accel -= self.brake_feedback.added
       if output_accel > self.CP.stopAccel:
         output_accel = min(output_accel, 0.0)
         # TODO: can we just go straight to stopAccel?
@@ -77,7 +79,7 @@ class LongControl:
         if CS.brakePressed or CS.gasPressed:
           self.brake_feedback.reset("brake pedal" if CS.brakePressed else "gas pedal")
         else:
-          output_accel = self.brake_feedback.update(output_accel, CS.vEgo, CS.aEgo)
+          output_accel = self.brake_feedback.update(output_accel, CS.vEgo, CS.vEgoRaw, CS.aEgo, accel_limits[0])
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

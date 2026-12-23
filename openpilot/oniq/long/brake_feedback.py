@@ -9,6 +9,10 @@ reached that request by then, so a delay up to WINDOW does not wind the correcti
 request is the target, not the request with the correction in it, so braking harder than the plan gives the correction back.
 The correction only adds braking, up to CAP, and fades out in the last walking-speed metres.
 
+The measurement is wheel speed only, so it is not trusted, and the correction is cleared, when the raw speed stands still while
+braking is asked (frozen wheel signals or a stale CarState), when the speed jumps (the speed filter was reset), and when the car
+brakes far harder than asked (its own emergency braking). A new correction then needs a full WINDOW of requests.
+
 Param `OniqBrakeFeedback` (BOOL, default 1) is a debug switch without a menu entry, read once when controlsd starts. Only a stored
 "0" turns it off.
 
@@ -39,6 +43,10 @@ LEAK = 2.0  # m/s^3
 FADE_SPEED = (0.0, 1.5)  # m/s; none below, full above
 APPLY_JERK = 0.8  # m/s^3
 RELEASE_JERK = 1.5  # m/s^3
+FROZEN_TIME = 0.3  # s of exactly the same raw speed while braking is asked
+FROZEN_SPEED = 0.5  # m/s; below this the car may really be standing
+SPEED_JUMP = 0.5  # m/s in one frame; no car does that, the speed filter was reset
+CAR_BRAKES = 1.0  # m/s^2 harder than every request in the window: the car brakes by itself
 LOG_FROM = 0.05  # m/s^2; smaller corrections are not logged
 
 
@@ -65,16 +73,34 @@ class BrakeFeedback:
     return cls() if feedback_enabled() else None
 
   def reset(self, why: str = "off"):
-    self._log_end(why)
+    episode, self.episode = self.episode, None
     self.asked.clear()
+    self.v_last: float | None = None
+    self.v_raw: float | None = None
+    self.same_raw = 0  # frames with the same raw speed
     self.accel: float | None = None  # low-passed measured acceleration
     self.shortfall = 0.0  # learned missing deceleration, positive
     self.added = 0.0  # added to the request, never positive
+    self._log_end(episode, why)
 
-  def update(self, request: float, v_ego: float, a_ego: float) -> float:
+  def _fault(self, request: float, v_ego: float, v_raw: float, a_ego: float) -> str | None:
+    if not all(map(math.isfinite, (request, v_ego, v_raw, a_ego))):
+      return "bad input"
+    self.same_raw = self.same_raw + 1 if v_raw == self.v_raw and v_ego > FROZEN_SPEED and request < END_REQUEST else 0
+    jump = self.v_last is not None and abs(v_ego - self.v_last) > SPEED_JUMP
+    self.v_last, self.v_raw = v_ego, v_raw
+    if jump:
+      return "speed jump"
+    return "frozen speed" if self.same_raw * self.dt >= FROZEN_TIME else None
+
+  def update(self, request: float, v_ego: float, v_raw: float, a_ego: float, limit: float) -> float:
     """The plan's request plus the correction. Call every frame while openpilot controls the speed, reset() otherwise."""
-    if not all(map(math.isfinite, (request, v_ego, a_ego))):
-      self.reset("bad input")
+    fault = self._fault(request, v_ego, v_raw, a_ego)
+    if fault is not None:
+      same_raw = self.same_raw
+      self.reset(fault)
+      if fault == "frozen speed":  # stays frozen until the raw speed moves
+        self.v_raw, self.same_raw = v_raw, same_raw
       return request
     self.accel = a_ego if self.accel is None else self.accel + (a_ego - self.accel) * self.dt / DECEL_TAU
 
@@ -82,16 +108,22 @@ class BrakeFeedback:
       self.shortfall = max(0.0, self.shortfall - LEAK * self.dt)
     elif len(self.asked) == self.asked.maxlen:
       answered = list(self.asked)[:-self.settle]
-      short = self.accel - max(answered) - DEAD_BAND
+      short = self.accel - max(*answered, request) - DEAD_BAND
       over = min(answered) - self.accel
+      if over > CAR_BRAKES:
+        self.reset("car brakes itself")
+        return request
       if short > 0.0 and request < START_REQUEST:
         self.shortfall = min(CAP, self.shortfall + GAIN_UP * min(short, MAX_ERROR) * self.dt)
       elif over > 0.0:
         self.shortfall = max(0.0, self.shortfall - GAIN_DOWN * over * self.dt)
 
+    headroom = max(0.0, request - limit)  # nothing is learned that could not be sent
+    self.shortfall = min(self.shortfall, headroom)
     fade = min(1.0, max(0.0, (v_ego - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))
     target = -fade * self.shortfall
     self.added = min(0.0, max(self.added - APPLY_JERK * self.dt, min(self.added + RELEASE_JERK * self.dt, target)))
+    self.added = max(self.added, -headroom)
     self.asked.append(request)
     self._log(request, v_ego, a_ego)
     return request + self.added
@@ -109,14 +141,17 @@ class BrakeFeedback:
     if self.added < ep['peak']:
       ep['peak'], ep['request_at_peak'], ep['accel_at_peak'] = self.added, request, self.accel
     if self.added == 0.0:
-      self._log_end("released")
+      self.episode = None
+      self._log_end(ep, "released")
 
-  def _log_end(self, why: str):
-    if self.episode is None:
+  def _log_end(self, ep: dict | None, why: str):
+    if ep is None:
       return
-    ep, self.episode = self.episode, None
     n = ep['frames']
     fields = {'added_peak': ep['peak'], 'request_at_peak': ep['request_at_peak'], 'accel_at_peak': ep['accel_at_peak'],
               'request_mean': ep['request_sum'] / n, 'accel_mean': ep['accel_sum'] / n, 'v_start': ep['v_start'], 'v_end': ep['v_end'],
               'accel_end': ep['accel_end'], 'seconds': n * self.dt}
-    cloudlog.event("oniq_brake_feedback", end=why, **{k: round(float(v), 2) for k, v in fields.items()})
+    try:
+      cloudlog.event("oniq_brake_feedback", end=why, **{k: round(float(v), 2) for k, v in fields.items()})
+    except Exception:  # a log line never stops the control loop
+      pass
