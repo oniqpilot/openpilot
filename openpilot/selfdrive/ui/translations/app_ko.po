@@ -3102,3 +3102,11 @@ msgstr "주행 중에 올리면 차가 바로 빨라질 수 있습니다. 설정
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Raising this can speed the car up at once."
 msgstr "올리면 바로 빨라질 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "pedestrian slowdown record"
+msgstr "보행자 감속 기록"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Record where the car would have slowed gently for people. Records only. Does not slow the car. Applies from the next drive."
+msgstr "사람 때문에 살짝 감속했을 순간을 기록합니다. 기록만 하며 차를 감속하지 않습니다. 다음 주행부터 적용됩니다."

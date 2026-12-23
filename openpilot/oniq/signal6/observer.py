@@ -63,6 +63,12 @@ def healthy(device, model):
   return str(device.thermalStatus) == 'ok' and model.frameDropPerc == 0
 
 
+def stop_planned(model):
+  """The driving model plans a stop. While it does, this observer owns the shared inference slot (see person/observer.py)."""
+  return model.action.desiredAcceleration < 0 and (model.action.shouldStop or
+                                                   (0 < model.position.x[-1] < 50 and abs(model.velocity.x[-1]) < 1))
+
+
 def run(log):
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
@@ -96,8 +102,7 @@ def run(log):
       last_camera = None
       time.sleep(.1)
       continue
-    if model.action.desiredAcceleration < 0 and (model.action.shouldStop or
-                                                (0 < model.position.x[-1] < 50 and abs(model.velocity.x[-1]) < 1)):
+    if stop_planned(model):
       armed_until = now + .4
     if now > armed_until:
       last_camera = None

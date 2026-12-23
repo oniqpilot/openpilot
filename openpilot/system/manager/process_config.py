@@ -1,6 +1,7 @@
 import os
 import operator
 import platform
+import signal
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -13,10 +14,11 @@ from openpilot.oniq.update.gate import manager_gate  # oniq: device update stack
 WEBCAM = os.getenv("USE_WEBCAM") is not None
 
 
-class SignalShadowProcess(PythonProcess):
+class ObserverProcess(PythonProcess):
   """Optional observer with one start attempt per drive and no required-process alert."""
-  def __init__(self):
-    super().__init__("signal6d", "openpilot.oniq.signal6.observer", self._should_run)
+  def __init__(self, name: str, module: str, param: str):
+    super().__init__(name, module, self._should_run)
+    self._param = param
     self._attempted = False
     self._reported = False
 
@@ -25,28 +27,33 @@ class SignalShadowProcess(PythonProcess):
       self._attempted = False
       self._reported = False
       return False
-    return params.get_bool("OniqSignalShadow")
+    return params.get_bool(self._param)
 
   def start(self) -> None:
     if self._attempted:
       if self.proc is not None and self.proc.exitcode not in (None, 0) and not self._reported:
-        cloudlog.warning(f"signal6d exited with {self.proc.exitcode}; disabled until the next drive")
+        reason = " (watchdog timeout)" if self.proc.exitcode == -signal.SIGALRM else ""
+        cloudlog.warning(f"{self.name} exited with {self.proc.exitcode}{reason}; disabled until the next drive")
         self._reported = True
       return
+    if self.shutting_down and self.proc is not None and self.proc.exitcode is None:
+      return  # the last drive's process is still ending: try again next tick instead of making the manager wait
     self._attempted = True
     try:
       super().start()
     except Exception:
-      cloudlog.exception("signal6d start failed; disabled until the next drive")
+      cloudlog.exception(f"{self.name} start failed; disabled until the next drive")
       self._reported = True
       self.proc = None
 
   def stop(self, retry: bool = True, block: bool = True, sig=None):
+    if not block and self.shutting_down and self.proc is not None and self.proc.exitcode is None:
+      return None
     try:
       return super().stop(retry, block, sig)
     except Exception:
       if not self._reported:
-        cloudlog.exception("signal6d stop failed")
+        cloudlog.exception(f"{self.name} stop failed")
         self._reported = True
       return None
 
@@ -230,11 +237,18 @@ procs = [
 managed_processes = {p.name: p for p in procs}
 
 
-def sync_signal_shadow(started: bool, params: Params) -> None:
-  # Keep the default registry and managerState identical when the option is off.
-  observer = managed_processes.get("signal6d")
-  if observer is None:
-    if started and params.get_bool("OniqSignalShadow"):
-      managed_processes["signal6d"] = SignalShadowProcess()
-  elif not started and observer.proc is None:
-    del managed_processes["signal6d"]
+OBSERVERS = {  # oniq: record or display only, never required
+  "signal6d": ("openpilot.oniq.signal6.observer", "OniqSignalShadow"),
+  "persond": ("openpilot.oniq.person.observer", "OniqPersonShadow"),
+}
+
+
+def sync_observers(started: bool, params: Params) -> None:
+  # Keep the default registry and managerState identical when the options are off.
+  for name, (module, param) in OBSERVERS.items():
+    observer = managed_processes.get(name)
+    if observer is None:
+      if started and params.get_bool(param):
+        managed_processes[name] = ObserverProcess(name, module, param)
+    elif not started and observer.proc is None:
+      del managed_processes[name]

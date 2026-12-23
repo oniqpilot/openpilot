@@ -170,3 +170,10 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead display smoothi
 openpilot/selfdrive/car/card.py   # cluster lane change icons (user decision 2026-12-23): sets the panda's opt-in and the 0x161 copy's icons together; unchanged when off (oniq/tests/test_lane_change_icon.py)
 openpilot/common/params_keys.h   # cluster lane change icons: OniqLaneChangeIcon (default 0 = off until the parked and road check passes)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # cluster lane change icons: 계기판 차선 변경 아이콘 (OniqLaneChangeIcon), locked while driving
+
+# Pedestrian slowdown, record only (user decision 2026-12-23): oniq/person writes a log line and nothing else.
+openpilot/common/params_keys.h   # OniqPersonShadow (BOOL, default 0 = off)
+openpilot/system/manager/process_config.py   # persond (oniq/person), registered only onroad and only with OniqPersonShadow; shares the signal observer's one-attempt-per-drive process class; publishes nothing
+openpilot/system/manager/manager.py   # sync_observers replaces sync_signal_shadow, same place in the loop
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqPersonShadow toggle (보행자 감속 기록) and its refresh entry
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description

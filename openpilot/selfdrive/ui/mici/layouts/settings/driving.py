@@ -262,6 +262,10 @@ class DrivingLayoutMici(NavScroller):
                                            description=tr("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                                                           "Does not control braking. Applies from the next drive."))
     signal_shadow_toggle.set_enabled(lambda: not ui_state.started)
+    person_shadow_toggle = BigParamControl(tr("pedestrian slowdown record"), "OniqPersonShadow",
+                                           description=tr("Record where the car would have slowed gently for people. "  # noqa: ISC002
+                                                          "Records only. Does not slow the car. Applies from the next drive."))
+    person_shadow_toggle.set_enabled(lambda: not ui_state.started)
     cluster_cars_toggle = BigParamControl(tr("cluster car icons"), "OniqClusterCars",
                                           description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                                                          " Applies from the next drive."))
@@ -360,6 +364,7 @@ class DrivingLayoutMici(NavScroller):
       ldw_toggle,
       hud_extras_toggle,
       signal_shadow_toggle,
+      person_shadow_toggle,
       cluster_cars_toggle,
       lead_smooth_toggle,
       lane_change_icon_toggle,
@@ -386,6 +391,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", dm_alerts_toggle),
       ("OniqHudExtras", hud_extras_toggle),
       ("OniqSignalShadow", signal_shadow_toggle),
+      ("OniqPersonShadow", person_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
       ("OniqLeadSmooth", lead_smooth_toggle),
       ("OniqLaneChangeIcon", lane_change_icon_toggle),

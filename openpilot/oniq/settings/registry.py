@@ -169,6 +169,10 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                   "Does not control braking. Applies from the next drive."),
           blocked=car_off, applies=NEXT_DRIVE),
+  Setting("OniqPersonShadow", DRIVING, tr_noop("pedestrian slowdown record"),
+          tr_noop("Record where the car would have slowed gently for people. "  # noqa: ISC002
+                  "Records only. Does not slow the car. Applies from the next drive."),
+          blocked=car_off, phone=READ_ONLY, applies=NEXT_DRIVE),
   Setting("OniqClusterCars", DRIVING, tr_noop("cluster car icons"),
           tr_noop("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                   " Applies from the next drive."),
