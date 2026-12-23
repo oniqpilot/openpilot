@@ -58,6 +58,8 @@ def test_off_only_counts_for_a_while_after_a_seen_ignition_off():
   assert after.update(False, "O", 12.0 + logsendd.AFTER_OFF_S) is None
   assert after.update(True, "P", 5000.0) == "P"
   assert after.update(False, "O", 5001.0) == "O"
+  assert after.update(True, "P", 6000.0) == "P"
+  assert after.update(False, "O", 6001.0 + logsendd.AFTER_OFF_S) is None  # stalled while the car was turned off
 
 
 def test_lease_file(tmp_path):

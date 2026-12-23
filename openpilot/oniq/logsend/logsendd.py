@@ -35,16 +35,14 @@ def parked_or_off(sm) -> str | None:
 
 
 class AfterOff:
-  """Limits 'O' to AFTER_OFF_S from an ignition-off seen by this process: none if the car was off when it started."""
+  """Limits 'O' to AFTER_OFF_S after this process last saw the car on: none if the car was off when it started."""
 
   def __init__(self):
-    self.was_on, self.until = False, 0.0
+    self.until = 0.0
 
   def update(self, started: bool, state: str | None, now: float) -> str | None:
     if started:
-      self.was_on = True
-    elif state == "O" and self.was_on:  # confirmed by the panda, not merely nothing heard
-      self.was_on, self.until = False, now + AFTER_OFF_S
+      self.until = now + AFTER_OFF_S
     return state if state != "O" or now < self.until else None
 
 
