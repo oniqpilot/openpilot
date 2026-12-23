@@ -1752,6 +1752,14 @@ msgstr "앞차 없는 정지도 부드럽게"
 msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nApplies from the next drive. This adjustment stops when a lead is detected."
 msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n다음 주행부터 적용됩니다. 앞차가 감지되면 이 조절을 중단합니다."
 
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "make room when signalling"
+msgstr "깜박이 켜면 옆 차 먼저 보내기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, stop accelerating while your turn signal waits for a car beside you. The car cannot see what is behind you, so check yourself.\nApplies from the next drive. It can also act when you signal for a turn."
+msgstr "openpilot 이 가감속할 때, 깜박이를 켰는데 옆에 차가 있으면 속도를 더 올리지 않고 기다립니다. 뒤차는 차가 알 수 없으니 직접 확인하세요.\n다음 주행부터 적용됩니다. 좌회전 · 우회전 깜박이에도 작동할 수 있습니다."
+
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
 msgstr "수정"

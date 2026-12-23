@@ -130,3 +130,6 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # blinker yield: final lower-only output cap, BlinkerYield (oniq/long/blinker_yield.py); None unless OniqBlinkerYield (default 0) and openpilot longitudinal
+openpilot/common/params_keys.h   # blinker yield: OniqBlinkerYield (BOOL, default 0 = off), read by the longitudinal planner
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # blinker yield: the 「깜박이 켜면 옆 차 먼저 보내기」 toggle (OniqBlinkerYield), shown with openpilot longitudinal
