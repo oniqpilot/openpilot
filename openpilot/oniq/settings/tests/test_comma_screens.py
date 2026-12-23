@@ -11,7 +11,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import BY_KEY, FLAGS, NOT_ENCRYPTED, ON_COMMA
+from openpilot.oniq.settings.registry import BY_KEY, FLAGS, ON_COMMA
 from openpilot.oniq.settings.tests.test_store import another, car_params
 
 UI_DIRS = ("openpilot/selfdrive/ui/mici/layouts/settings", "openpilot/oniq/update/ui")
@@ -104,7 +104,7 @@ def test_every_toggle_is_registered_with_its_text(ui, monkeypatch):
     assert asked.get("title", getattr(widget, "text", setting.title)) == setting.title, key
 
 
-COMMA_ONLY = {"HioniqFrame": ON_COMMA, "AdbEnabled": NOT_ENCRYPTED, "SshEnabled": NOT_ENCRYPTED}  # a phone may only look at these
+COMMA_ONLY = {"HioniqFrame": ON_COMMA}  # a phone may only look at it
 CARS = {
   "none": None,
   "ioniq9": {},

@@ -2,7 +2,8 @@
 
 The comma pages (ui.py) and the hioniq app (selfdrive/hioniq/settings_hub.py) both read this table. A new setting needs an
 entry here and its Korean text in app_ko.po; the app needs no change. A phone may change what the comma may, under the same
-rule (user decision 2026-12-23), except the app's own link (HioniqFrame) and what opens a way into the device (NOT_ENCRYPTED).
+rule (user decision 2026-12-23), except the app's own link (HioniqFrame). Changes come over the encrypted link only
+(selfdrive/hioniq/link_identity.py): ADB and SSH open a way into the device.
 """
 from __future__ import annotations
 
@@ -23,8 +24,6 @@ DISENGAGE = tr_noop("Disengage openpilot to change this.")
 LOCKED = tr_noop("Locked on this device.")
 ON_COMMA = tr_noop("Can be changed only on the comma.")
 BRIDGE_OFF = tr_noop("Hioniq bridge is off")
-# The app's link is plain ws:// with the reusable token in its URL: whoever reads it on the same Wi-Fi can send changes too.
-NOT_ENCRYPTED = tr_noop("The app connection is not encrypted, so this can be changed only on the comma.")
 FOLLOW_OFF = tr_noop("Follow road speed limit is off.")
 NOT_AVAILABLE = tr_noop("Not available on this car.")
 BAD_VALUE = tr_noop("This value cannot be used.")
@@ -284,9 +283,8 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqNoAutoOnMetered", SOFTWARE, tr_noop("don't download automatically on mobile data (hotspot)"), applies=NEXT_CHECK),
 
   Setting("AdbEnabled", DEVELOPER, tr_noop("enable ADB"), tr_noop("Use Android Debug Bridge (ADB) over USB or the network."),
-          blocked=car_off, comma_only=NOT_ENCRYPTED),
-  Setting("SshEnabled", DEVELOPER, tr_noop("enable SSH"), tr_noop("Access the device remotely using your SSH keys."),
-          comma_only=NOT_ENCRYPTED),
+          blocked=car_off),
+  Setting("SshEnabled", DEVELOPER, tr_noop("enable SSH"), tr_noop("Access the device remotely using your SSH keys.")),
   Setting("JoystickDebugMode", DEVELOPER, tr_noop("joystick debug\nmode"), tr_noop("Control the car with a joystick for debugging."),
           visible=not_release, blocked=car_off, applies=NEXT_DRIVE, clears=("LongitudinalManeuverMode", "LateralManeuverMode")),
   Setting("LongitudinalManeuverMode", DEVELOPER, tr_noop("longitudinal maneuver mode"),

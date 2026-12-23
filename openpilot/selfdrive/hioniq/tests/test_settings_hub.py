@@ -100,8 +100,7 @@ class TestSettingsHub(unittest.TestCase):
         item = phone.items[setting.key]
         self.assertRegex(item["title"] + item["description"], "[가-힣]", setting.key)
         self.assertEqual("blocked" in item, setting.phone_blocked(self.hub._reader.ctx) is not None, setting.key)
-      self.assertEqual({key for key, item in phone.items.items() if "blocked" in item}, {"HioniqFrame", "AdbEnabled", "SshEnabled"})
-      self.assertRegex(phone.items["SshEnabled"]["blocked"], "암호화.*Comma에서만")
+      self.assertEqual({key for key, item in phone.items.items() if "blocked" in item}, {"HioniqFrame"})
       self.assertEqual(phone.items["HioniqFrame"]["blocked"], "Comma에서만 바꿀 수 있습니다.")
       told = json.dumps(phone.messages)
       self.assertNotIn(identity().secret, told)
@@ -141,7 +140,7 @@ class TestSettingsHub(unittest.TestCase):
   def test_what_is_not_allowed_is_refused_and_bad_messages_are_dropped(self):
     def side(_step):
       phone = Phone(self.port)
-      for key, value in (("SshEnabled", True), ("AdbEnabled", True), ("HioniqFrame", False), ("GithubSshKeys", "x"), ("DoReboot", True),
+      for key, value in (("HioniqFrame", False), ("GithubSshKeys", "x"), ("DoReboot", True),
                          ("HioniqBridgeToken", "x"), (SMOOTH, 1), ([], True)):
         base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
         self.assertFalse(phone.set(key, value, base=base)["ok"], key)
@@ -152,7 +151,6 @@ class TestSettingsHub(unittest.TestCase):
       self.assertTrue(phone.set(SMOOTH, True)["ok"])  # still served
       self.params.put_bool("HioniqFrame", False, block=True)
       self.assertFalse(phone.set(SMOOTH, False)["ok"])
-      self.assertFalse(self.params.get_bool("SshEnabled"))
       self.assertIsNone(self.params.get("DoReboot"))
       phone.close()
     self.run_with(side)
@@ -175,6 +173,20 @@ class TestSettingsHub(unittest.TestCase):
       phone.until(lambda: "blocked" in phone.items["RecordFront"])
       self.assertFalse(phone.set("RecordFront", False)["ok"])
       self.assertTrue(phone.set(SMOOTH, False)["ok"])
+      phone.close()
+    self.run_with(side)
+
+  def test_ssh_and_adb_follow_the_commas_rule(self):
+    def side(_step):
+      phone = Phone(self.port)
+      for key in ("SshEnabled", "AdbEnabled"):
+        self.assertTrue(phone.set(key, True)["ok"], key)
+        self.assertTrue(self.params.get_bool(key))
+      self.params.put_bool("IsOffroad", False, block=True)
+      self.assertFalse(phone.set("AdbEnabled", False)["ok"])  # with the car off only, as on the comma
+      self.assertTrue(self.params.get_bool("AdbEnabled"))
+      self.assertTrue(phone.set("SshEnabled", False)["ok"])
+      self.assertFalse(self.params.get_bool("SshEnabled"))
       phone.close()
     self.run_with(side)
 

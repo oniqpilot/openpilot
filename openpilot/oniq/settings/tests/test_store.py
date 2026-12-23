@@ -12,7 +12,7 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_ENCRYPTED,
+from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE,
                                               ON_COMMA, SETTINGS, STALE)
 from openpilot.system.hardware.hardwared import take_cycle_request
 
@@ -80,7 +80,7 @@ def test_with_the_car_off_everything_but_the_comma_only_ones_changes_and_reads_b
       continue
     value = another(setting, r)
     reason = change(params, setting.key, value)
-    if reason in (NOT_ENCRYPTED, ON_COMMA):
+    if reason == ON_COMMA:
       refused.add(setting.key)
       assert store.same(reader(params).values[setting.key], r.values[setting.key])
     else:
@@ -89,8 +89,8 @@ def test_with_the_car_off_everything_but_the_comma_only_ones_changes_and_reads_b
       changed.add(setting.key)
       if setting.key == FOLLOW:  # the allowance needs it on
         params.put_bool(FOLLOW, True, block=True)
-  assert refused == {"HioniqFrame", "AdbEnabled", "SshEnabled"}
-  assert len(changed) >= 39
+  assert refused == {"HioniqFrame"}
+  assert len(changed) >= 41
 
 
 def test_what_needs_openpilot_off_changes_while_driving_by_hand_and_restarts_the_drive(params):
@@ -303,7 +303,7 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
 
 
 CAR_OFF_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
-                "HioniqRoadVideo", *MODES)
+                "HioniqRoadVideo", "AdbEnabled", *MODES)
 
 
 def test_the_settings_a_phone_changes_only_with_the_car_off(params):
