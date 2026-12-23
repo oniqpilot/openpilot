@@ -176,17 +176,18 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("SmoothStop", DRIVING, tr_noop("smooth stop"),
           tr_noop("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                   "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
-                  "Applies from the next drive. Not an emergency braking function."),
-          visible=has_long, applies=NEXT_DRIVE),
+                  "A change in that last moment applies from the next stop. Not an emergency braking function."),
+          visible=has_long),
   Setting(FOLLOW_PARAM, DRIVING, tr_noop("follow road speed limit"),
           tr_noop("Swipe sideways to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
                   "Cruise stays at or below your set speed.\n"  # noqa: ISC002
-                  "Applies from the next drive. Camera slowdown has its own setting."),
+                  "Turning this off can speed the car up to your set speed right away. Camera slowdown has its own setting."),
           phone_description=tr_noop("Follow the posted road limit plus the allowance below. Cruise stays at or below your set speed.\n"  # noqa: ISC002
-                                    "Camera slowdown has its own setting."),
-          visible=road_limit, applies=NEXT_DRIVE),
+                                    "Turning this off can speed the car up to your set speed right away. Camera slowdown has its own setting."),
+          visible=road_limit),
   Setting(OFFSET_PARAM, DRIVING, tr_noop("road speed allowance"), kind="choice", options=offset_options, visible=road_limit,
-          blocked=lambda ctx: None if ctx.flag(FOLLOW_PARAM) else FOLLOW_OFF, applies=NEXT_DRIVE),
+          phone_description=tr_noop("Raising this while driving can speed the car up right away, but never above your set speed."),
+          blocked=lambda ctx: None if ctx.flag(FOLLOW_PARAM) else FOLLOW_OFF),
   Setting("SpeedCameraSlowdown", DRIVING, tr_noop("speed camera slowdown"),
           tr_noop("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                   "Keep watching the road and control speed when needed."),
@@ -215,8 +216,8 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
                   "(e.g. first at a red light), adjust braking near the stop. "  # noqa: ISC002
                   "The stopping position may change.\n"  # noqa: ISC002
-                  "Applies from the next drive. This adjustment stops when a lead is detected."),
-          visible=has_long, applies=NEXT_DRIVE),
+                  "Turned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."),
+          visible=has_long),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                   "Disable to use your car's stock driver assistance."),

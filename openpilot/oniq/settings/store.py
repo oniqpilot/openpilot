@@ -4,10 +4,10 @@ change() refuses anything outside the registry, its rules, its values, or based 
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from openpilot.oniq.settings.live import Watch
 from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, NOT_SAVED, SETTINGS, STALE, Context, Setting, Value,
                                               offset_label)
 from openpilot.oniq.long.road_speed_limit import OFFSET_PARAM
@@ -73,28 +73,6 @@ def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | 
     if not same(read(params, setting), value):  # Params drops a write error
       return NOT_SAVED
   return None
-
-
-class Watch:
-  """Notices changes of param files by their stamps, so an unchanged file is never read. poll() returns the changed keys."""
-
-  def __init__(self, params: Any, keys: tuple[str, ...]) -> None:
-    self._paths = {key: params.get_param_path(key) for key in keys}
-    self._stamps: dict[str, tuple[int, int, int] | None] = {}
-
-  @staticmethod
-  def _stamp(path: str) -> tuple[int, int, int] | None:
-    try:
-      st = os.stat(path)
-    except OSError:
-      return None
-    return st.st_ino, st.st_mtime_ns, st.st_size
-
-  def poll(self) -> set[str]:
-    stamps = {key: self._stamp(path) for key, path in self._paths.items()}
-    changed = {key for key, stamp in stamps.items() if key not in self._stamps or self._stamps[key] != stamp}
-    self._stamps = stamps
-    return changed
 
 
 CONTEXT_KEYS = ("IsOffroad", "IsEngaged", "CarParamsPersistent", "IsReleaseBranch", "PrimeType")

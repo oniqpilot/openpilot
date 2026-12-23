@@ -413,10 +413,14 @@ class Bridge:
         and type(follow) is bool and type(offset) is int and MIN_OFFSET_KPH <= offset <= MAX_OFFSET_KPH
         and self.params.get_bool("HioniqFrame")):
       try:
+        # The planner follows each write while driving. Off goes first and on goes last, so it never uses the new
+        # allowance with the old switch.
+        if not follow and self.params.get(FOLLOW_PARAM, return_default=True):
+          self.params.put_bool("FollowRoadSpeedLimit", False, block=True)
         if offset != read_offset_kph(self.params):
           self.params.put("SpeedLimitOffsetKph", offset, block=True)
-        if follow != self.params.get(FOLLOW_PARAM, return_default=True):
-          self.params.put_bool("FollowRoadSpeedLimit", follow, block=True)
+        if follow and not self.params.get(FOLLOW_PARAM, return_default=True):
+          self.params.put_bool("FollowRoadSpeedLimit", True, block=True)
         ok = True
       except (OSError, RuntimeError):
         cloudlog.exception("hioniq bridge: speed limit settings could not be written")

@@ -16,15 +16,28 @@ def read_offset_kph(params) -> int:
   return offset if type(offset) is int and MIN_OFFSET_KPH <= offset <= MAX_OFFSET_KPH else 0
 
 
+def parse_offset_kph(raw: bytes) -> int:
+  offset = int(raw)
+  if not MIN_OFFSET_KPH <= offset <= MAX_OFFSET_KPH:
+    raise ValueError("offset out of range")
+  return offset
+
+
 class RoadSpeedLimit:
-  def __init__(self, sign, offset_kph: int):
+  def __init__(self, sign, offset_kph: int, enabled: bool = True):
     self.sign = sign
     self.offset_kph = offset_kph
+    self.enabled = enabled  # may change while driving
 
   @classmethod
-  def create(cls, CP, params=None):
+  def create(cls, CP, params=None, settings=None):
+    """settings: the values plannerd follows while driving; then built even when off, so it can be turned on."""
     if not supports_road_speed_limit(CP):
       return None
+    if settings is not None:
+      from openpilot.oniq.navi.hud_sign import HudSign
+      HudSign.connect()
+      return cls(HudSign(), settings[OFFSET_PARAM], settings[FOLLOW_PARAM])
     if params is None:
       from openpilot.common.params import Params
       params = Params()
@@ -34,6 +47,9 @@ class RoadSpeedLimit:
     return cls(HudSign(), read_offset_kph(params))
 
   def cap(self, set_kph: float) -> float:
+    if not self.enabled:
+      self.sign.skip()
+      return set_kph
     limit_kph = self.sign.update()
     if limit_kph is None:
       return set_kph

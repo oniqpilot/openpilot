@@ -203,7 +203,7 @@ class RoadOffsetPicker(BigDialogBase):
     if not self._follow or (self._wheel.idle and stored != self._wheel.value):
       self._wheel.set_value(stored)
       self._on_change()
-    self._note.set_text(tr("Applies from the next drive.") if self._follow else tr("Follow road speed limit is off."))
+    self._note.set_text(tr("Raising this can speed the car up at once.") if self._follow else tr("Follow road speed limit is off."))
 
   def _save(self, offset: int):
     params = ui_state.params
@@ -275,13 +275,14 @@ class DrivingLayoutMici(NavScroller):
     smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
                                          description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
-                                                        "Applies from the next drive. Not an emergency braking function."))
+                                                        "A change in that last moment applies from the next stop. Not an emergency braking function."))
     smooth_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     self._road_limit_toggle = BigParamControl(tr("follow road speed limit"), FOLLOW_PARAM,
                                              toggle_callback=self._set_road_limit_enabled,
                                              description=tr("Swipe sideways to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
                                                             "Cruise stays at or below your set speed.\n"  # noqa: ISC002
-                                                            "Applies from the next drive. Camera slowdown has its own setting."))
+                                                            "Turning this off can speed the car up to your set speed right away. "  # noqa: ISC002
+                                                            "Camera slowdown has its own setting."))
     self._road_offset = BigButton(tr("road speed allowance"))
     self._offset_picker = RoadOffsetPicker(self._refresh_road_offset)
     self._road_offset.set_click_callback(lambda: gui_app.push_widget(self._offset_picker))
@@ -314,7 +315,8 @@ class DrivingLayoutMici(NavScroller):
                                         description=tr("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
                                                        "(e.g. first at a red light), adjust braking near the stop. "  # noqa: ISC002
                                                        "The stopping position may change.\n"  # noqa: ISC002
-                                                       "Applies from the next drive. This adjustment stops when a lead is detected."))
+                                                       "Turned off while adjusting a stop, it finishes that stop first. "  # noqa: ISC002
+                                                       "This adjustment stops when a lead is detected."))
     model_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002

@@ -1,4 +1,4 @@
-"""Read optional longitudinal settings once per planner, without enabling them on a bad read."""
+"""Read optional longitudinal settings when plannerd starts, without enabling them on a bad read."""
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
@@ -18,5 +18,5 @@ def stop_feature_enabled(key: str, params=None) -> bool:
       raise ValueError("invalid boolean encoding")
     return raw == b"1"
   except Exception as exc:
-    cloudlog.warning(f"{key} disabled for this drive, Params read failed ({type(exc).__name__}): {exc}")
+    cloudlog.warning(f"{key} starts off, Params read failed ({type(exc).__name__}): {exc}")
     return False
