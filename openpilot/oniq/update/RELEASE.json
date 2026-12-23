@@ -3,9 +3,9 @@
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "휴대폰과 Comma 사이의 통신을 보호합니다. 같은 Wi-Fi의 다른 기기는 내용을 볼 수 없습니다. QR 코드로 연결한 휴대폰만 들어올 수 있습니다.",
+    "Comma의 새 QR 코드로 연결한 휴대폰은 통신이 보호됩니다. 같은 Wi-Fi의 다른 기기는 내용을 볼 수 없습니다.",
     "먼저 하이오닉 앱을 0.1.41 이상으로 업데이트하세요. 그다음 차를 세우고 Comma의 새 QR 코드를 앱에서 한 번 스캔하세요.",
-    "새 QR 코드를 스캔하기 전에는 이전 연결로 주행 화면만 볼 수 있습니다. 새 QR 코드로 한 번 연결하면 이전 방식의 연결은 모두 끊어집니다.",
+    "새 QR 코드를 스캔하기 전에는 이전 연결로 주행 화면만 볼 수 있고, 이 연결은 보호되지 않습니다. 새로 한 번 연결하면 이전 방식의 연결은 모두 끊어집니다.",
     "휴대폰에서도 Comma와 같은 규칙으로 설정을 변경할 수 있습니다. ADB와 SSH도 됩니다. 하이오닉 브리지는 Comma에서만 변경합니다.",
     "Comma에서 새 QR 코드를 만들면 모든 휴대폰의 연결이 끊어집니다. 휴대폰을 바꾸거나 분실했을 때 사용하세요.",
     "하이오닉 앱의 브레이크등 표시에 차의 실제 브레이크등 신호를 사용합니다.",
@@ -14,9 +14,9 @@
     "알려진 한계: 연결 처리에 부담이 크면 그 주행 동안 휴대폰 화면이 꺼질 수 있습니다. 주행 보조에는 영향이 없습니다. 실제 차에서는 확인 전입니다."
   ],
   "notes_en": [
-    "The link between the phone and the Comma is encrypted. Only phones paired with the QR code can connect.",
+    "A phone paired with the Comma's new QR code uses an encrypted link. Other devices on the same Wi-Fi cannot read it.",
     "Update the Hioniq app to 0.1.41 or later first. Then, while parked, scan the Comma's new QR code once in the app.",
-    "Until you scan it, an old pairing shows the driving display only. The first new pairing ends every unencrypted connection.",
+    "Until you scan it, an old pairing shows the driving display only and is not encrypted. The first new pairing ends every unencrypted connection.",
     "The phone can change settings under the same rules as the Comma, ADB and SSH included. The Hioniq bridge can be changed only on the Comma.",
     "Making a new QR code on the Comma disconnects every phone. Use it if you lose a phone.",
     "The brake light in the Hioniq app follows the car's own brake light signal.",
