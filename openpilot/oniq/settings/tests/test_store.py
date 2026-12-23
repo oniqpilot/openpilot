@@ -2,6 +2,7 @@
 import fcntl
 import os
 import stat
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_ENCRYPTED,
-                                              NOT_SAVED, ON_COMMA, SETTINGS, STALE)
+                                              ON_COMMA, SETTINGS, STALE)
 
 OFFSET, FOLLOW, IONIQ_9 = "SpeedLimitOffsetKph", "FollowRoadSpeedLimit", "HYUNDAI_IONIQ_9"
 FORBIDDEN = ("GithubSshKeys", "HioniqBridgeToken", "DoReboot", "DoUninstall", "CalibrationParams", "OnroadCycleRequested", "AccessToken")
@@ -109,10 +110,19 @@ def test_what_needs_openpilot_off_changes_while_driving_by_hand_and_restarts_the
 def test_only_a_stored_change_of_a_restart_setting_asks_for_a_restart(params, monkeypatch):
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) is None
   assert change(params, "OpenpilotEnabledToggle", reader(params).values["OpenpilotEnabledToggle"]) is None  # nothing changed
-  monkeypatch.setattr(store, "put", lambda *_: None)
-  driving(params)
-  assert change(params, "RecordAudio", True) == NOT_SAVED
   assert not params.get_bool("OnroadCycleRequested")
+  driving(params)
+  staged = []
+  mkstemp = tempfile.mkstemp
+  def full(**kwargs):  # the disk takes the value but not the request
+    staged.append(kwargs)
+    if len(staged) == 2:
+      raise OSError("disk")
+    return mkstemp(**kwargs)
+  monkeypatch.setattr(store.tempfile, "mkstemp", full)
+  with pytest.raises(OSError, match="disk"):
+    change(params, "RecordAudio", True)
+  assert not params.get_bool("RecordAudio") and not params.get_bool("OnroadCycleRequested")  # all or nothing
 
 
 def test_car_off_settings_are_refused_with_the_car_on(params):
@@ -227,11 +237,6 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
   assert params.get("LongitudinalPersonality") == 2
 
 
-def test_a_write_the_disk_refused_is_not_called_stored(params, monkeypatch):
-  monkeypatch.setattr(store, "put", lambda *_: None)
-  assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) == NOT_SAVED
-
-
 CAR_OFF_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
                 "HioniqRoadVideo", *MODES)
 
@@ -241,7 +246,6 @@ def test_the_settings_a_phone_changes_only_with_the_car_off(params):
   car_off = [s for s in SETTINGS if s.phone_blocked(r.ctx) is None
              and s.phone_blocked(store.ParamsContext(CP=r.ctx.CP, flags=r.ctx.flags | {FOLLOW: True})) is not None]
   assert {s.key for s in car_off} == set(CAR_OFF_KEYS)
-  assert {s.key for s in SETTINGS if s.clears} <= set(CAR_OFF_KEYS)  # only put_parked clears
 
 
 @pytest.mark.parametrize("key", CAR_OFF_KEYS)
@@ -268,9 +272,10 @@ def test_the_car_turned_on_before_the_write_never_shows_a_car_off_value(params, 
   assert not list(path.parent.parent.glob(".tmp_value_*"))
 
 
-def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
-  r, directory, answer = reader(params), Path(params.get_param_path()), []
-  phone = threading.Thread(target=lambda: answer.append(store.change(params, r.ctx, "OniqSignalShadow", True, False)))
+def while_waiting(params, r, key, value, happens) -> str | None:
+  """The answer to a change whose write waits for the lock while the param files change."""
+  directory, answer = Path(params.get_param_path()), []
+  phone = threading.Thread(target=lambda: answer.append(store.change(params, r.ctx, key, value, r.values[key])))
   with open(directory.parent / ".lock", "rb") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     phone.start()
@@ -279,10 +284,39 @@ def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
       time.sleep(0.01)
     time.sleep(0.2)  # now it waits
     assert phone.is_alive()
-    (directory / "IsOffroad").write_bytes(b"0")  # Params would wait for the lock held here
+    for name, raw in happens.items():
+      (directory / name).write_bytes(raw)  # Params would wait for the lock held here
   phone.join(5)
-  assert answer == [CAR_OFF]
-  assert not (directory / "OniqSignalShadow").exists()
+  return answer[0]
+
+
+@pytest.mark.parametrize("key", ["RecordAudio", "OpenpilotEnabledToggle", "OniqLaneChangeLamp"])
+def test_openpilot_engaged_before_the_write_keeps_the_old_value(params, key):
+  driving(params)
+  r = reader(params)
+  assert while_waiting(params, r, key, not r.values[key], {"IsEngaged": b"1"}) == DISENGAGE
+  assert reader(params).values[key] is r.values[key] and not params.get_bool("OnroadCycleRequested")
+
+
+def test_a_tap_on_the_comma_before_the_write_wins(params):
+  r = reader(params)
+  assert while_waiting(params, r, "LongitudinalPersonality", 0, {"LongitudinalPersonality": b"2"}) == STALE
+  assert params.get("LongitudinalPersonality") == 2
+
+
+def test_video_switched_off_on_the_comma_cannot_be_switched_on_again_while_driving(params):
+  """The rules were looked at with the video on, when it may be switched while driving. The file says off by now."""
+  params.put_bool("HioniqRoadVideo", True, block=True)
+  driving(params)
+  r = reader(params)
+  params.put_bool("HioniqRoadVideo", False, block=True)
+  assert store.change(params, r.ctx, "HioniqRoadVideo", True, False) == CAR_OFF
+  assert not params.get_bool("HioniqRoadVideo")
+
+
+def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
+  assert while_waiting(params, reader(params), "OniqSignalShadow", True, {"IsOffroad": b"0"}) == CAR_OFF
+  assert not params.get_bool("OniqSignalShadow")
 
 
 def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypatch):

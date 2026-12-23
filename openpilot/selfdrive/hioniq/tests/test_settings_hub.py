@@ -12,7 +12,6 @@ from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.settings.tests.test_store import car_params
 from openpilot.selfdrive.hioniq import bridged
 from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
-from openpilot.selfdrive.hioniq.settings_hub import SettingsHub
 from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import FreshBus, connect, free_port
 
 SMOOTH = "SmoothStop"
@@ -71,7 +70,7 @@ class TestSettingsHub(unittest.TestCase):
     port = free_port()
     self.url = f"ws://127.0.0.1:{port}/?token={self.token}"
     self.bridge = Bridge(self.params, self.token, lookup=lambda _: "127.0.0.1", port=port)
-    self.hub = SettingsHub(self.params)
+    self.hub = self.bridge.settings
     self.bridge.make_session = bridged.live_session(self.bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
                                                     on_message=self.bridge.on_message, offroad=self.bridge.is_offroad, settings=self.hub)
 
@@ -186,18 +185,29 @@ class TestSettingsHub(unittest.TestCase):
     self.run_with(side)
 
   def test_the_older_video_request_does_not_turn_it_on_when_the_car_comes_on_before_the_write(self):
-    put_parked = store.put_parked
+    commit = store.commit
     def late(*args):
       self.params.put_bool("IsOffroad", False, block=True)
-      return put_parked(*args)
-    async def ask(value):
-      return json.loads(await self.bridge.on_message(json.dumps({"type": "setRoadVideo", "value": value})))
-    with patch.object(store, "put_parked", late):
-      self.assertEqual(asyncio.run(ask(1)), {"type": "roadVideoAck", "ok": False, "value": 0})
-    self.assertFalse(self.params.get_bool("HioniqRoadVideo"))
-    self.params.put_bool("HioniqRoadVideo", True, block=True)
-    self.assertEqual(asyncio.run(ask(0)), {"type": "roadVideoAck", "ok": True, "value": 0})  # off works while driving
-    self.assertEqual(asyncio.run(ask(0)), {"type": "roadVideoAck", "ok": True, "value": 0})
+      return commit(*args)
+    def side(_step):
+      old, new = Phone(self.url, subscribe=False), Phone(self.url)
+      def ask(value):
+        old.send({"type": "setRoadVideo", "value": value})
+        return json.loads(old.ws.recv())
+      self.assertEqual(ask(1), {"type": "roadVideoAck", "ok": True, "value": 1})
+      new.until(lambda: new.items["HioniqRoadVideo"]["value"] is True)
+      self.assertEqual(ask(0), {"type": "roadVideoAck", "ok": True, "value": 0})
+      with patch.object(store, "commit", late):
+        self.assertEqual(ask(1), {"type": "roadVideoAck", "ok": False, "value": 0})
+      self.assertFalse(self.params.get_bool("HioniqRoadVideo"))
+      self.params.put_bool("HioniqRoadVideo", True, block=True)
+      for _ in range(2):
+        self.assertEqual(ask(0), {"type": "roadVideoAck", "ok": True, "value": 0})  # off works while driving
+      with patch.object(self.hub, "_refresh", side_effect=OSError("disk")):
+        self.assertEqual(ask(1), {"type": "roadVideoAck", "ok": False, "value": 0})  # an answer all the same
+      old.close()
+      new.close()
+    self.run_with(side)
 
   def test_an_app_that_does_not_ask_gets_nothing_new_and_its_own_requests_still_work(self):
     def side(_step):

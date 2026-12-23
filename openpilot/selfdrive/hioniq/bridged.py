@@ -442,11 +442,14 @@ class Bridge:
   def _set_road_video(self, value: Any) -> str:
     ok = False
     current = int(road_video_allowed(self.params_dir))
-    if type(value) is int and value in (0, 1) and self.params.get_bool("HioniqFrame"):
-      if value != current:
-        self.settings.change("HioniqRoadVideo", bool(value), bool(current))
-        current = int(road_video_allowed(self.params_dir))
-      ok = value == current
+    try:
+      if type(value) is int and value in (0, 1) and self.params.get_bool("HioniqFrame"):
+        if value != current:
+          self.settings.change("HioniqRoadVideo", bool(value), bool(current))
+          current = int(road_video_allowed(self.params_dir))
+        ok = value == current
+    except (OSError, RuntimeError):
+      cloudlog.exception("hioniq bridge: video consent could not be written")
     return json.dumps({"type": "roadVideoAck", "ok": ok, "value": current})
 
   async def step(self) -> None:

@@ -6,7 +6,7 @@ The guard walks the code that ships (bridged.py, ws.py, stock.py, the vendored h
 - sendcan, as a name or inside a string;
 - a Params write (put*, remove, clear_all) whose key is not a string literal starting with "Hioniq",
   or one of the explicit exceptions for that source file (OTHER_KEYS);
-- store.put, the unchecked write of the comma's own pages;
+- store.commit, the write inside store.change, called past its checks;
 - a Params object the guard cannot follow: Params() bound to a name without "params" in it, or passed along.
 A Params write is a write method called on Params(...) or on a name or attribute containing "params".
 """
@@ -63,7 +63,7 @@ def violations(source: str, other_keys: frozenset[str] = frozenset()) -> list[st
               (key.value.startswith(OWN_PREFIX) or key.value in other_keys)):
         found.append(f"Params.{node.func.attr} without a literal {OWN_PREFIX}* key at line {line}")
 
-    if (isinstance(node, ast.Attribute) and node.attr == "put" and isinstance(node.value, ast.Name) and node.value.id == "store") or \
+    if (isinstance(node, ast.Attribute) and node.attr == "commit" and isinstance(node.value, ast.Name) and node.value.id == "store") or \
        (isinstance(node, ast.ImportFrom) and node.module == "openpilot.oniq.settings.store"):
       found.append(f"a settings write past store.change at line {line}")
 
@@ -105,8 +105,8 @@ CAUGHT = [
   "p = Params()",
   "use(Params())",
   "def f(p: Params): pass",
-  "store.put(params, setting, True)",
-  "from openpilot.oniq.settings.store import put",
+  "store.commit(params, setting, ctx, True, False)",
+  "from openpilot.oniq.settings.store import commit",
 ]
 
 ALLOWED = [

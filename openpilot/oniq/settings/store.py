@@ -7,14 +7,13 @@ from __future__ import annotations
 import fcntl
 import os
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings.live import Watch
-from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, NOT_SAVED, SETTINGS, STALE, Context, Setting, Value,
-                                              offset_label)
+from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value, offset_label)
 from openpilot.oniq.long.road_speed_limit import OFFSET_PARAM
 
 MAX_TEXT = 100
@@ -43,39 +42,64 @@ def valid(setting: Setting, ctx: Context, value: Any) -> bool:
   return type(value) is str and len(value) <= MAX_TEXT and value.isascii() and (value == "" or value.isprintable()) and value == value.strip()
 
 
-def put(params: Any, setting: Setting, value: Value) -> None:
-  """Write a value, on disk before this returns. No checks, and nothing cleared: put_parked does that."""
-  if setting.kind == "text" and value == "":
-    params.remove(setting.key)
-  else:
-    params.put(setting.key, value, block=True)
+def drive_state(params: Any) -> tuple[bool, bool]:
+  """(offroad, engaged). Unknown reads as driving and engaged."""
+  offroad = params.get("IsOffroad") is True
+  return offroad, not offroad and params.get("IsEngaged") is not False
 
 
-def put_parked(params: Any, setting: Setting, value: Value) -> bool:
-  """Write a value, after what it clears, only while the car is off; False, with nothing shown to any reader, once it is on.
+def change(params: Any, ctx: ParamsContext, key: Any, value: Any, base: Any) -> str | None:
+  """A phone's change: None when stored, else the reason for the user. Raises OSError when the disk refused it.
 
-  Params.put (common/params.cc) with the check under its lock. The manager's IsOffroad write takes the same lock, so a
-  value stored here was stored before the drive began. No Params write inside the lock: it would wait for itself.
-  The value goes last, so a failure in between never leaves two modes on.
+  base is the value the phone last got from the car.
+  """
+  setting = BY_KEY.get(key) if isinstance(key, str) else None
+  if setting is None or not setting.visible(ctx):
+    return NOT_AVAILABLE
+  if (blocked := setting.phone_blocked(ctx)) is not None:
+    return blocked
+  if not valid(setting, ctx, value):
+    return BAD_VALUE
+  return commit(params, setting, ctx, value, base)
+
+
+def commit(params: Any, setting: Setting, ctx: ParamsContext, value: Value, base: Any) -> str | None:
+  """Store the value, what it clears and the restart it asks for, if the rule and the base still hold now.
+
+  Params.put (common/params.cc) with those checks under its lock. Every Params write takes the same lock, so neither the
+  car turning on, openpilot engaging nor a tap on the comma can come in between. No Params write inside the lock: it
+  would wait for itself. The value goes after what it clears, so a failure in between never leaves two modes on.
   """
   directory = Path(params.get_param_path())
+  writes: list[tuple[str, Value]] = [*((key, False) for key in setting.clears), (setting.key, value)]
+  if setting.restart:  # as the comma page does; hardwared drops it when openpilot has engaged meanwhile
+    writes.append(("OnroadCycleRequested", True))
   files: list[tuple[str, str]] = []  # temporary file, key
   try:
-    for key, new in (*((key, False) for key in setting.clears), (setting.key, value)):
-      data = params.python2cpp(type(new), params.get_type(key), new, key)
+    for key, new in writes:
       fd, temporary = tempfile.mkstemp(prefix=".tmp_value_", dir=directory.parent)
       files.append((temporary, key))
       with os.fdopen(fd, "wb") as f:
-        f.write(data.encode())
+        f.write(params.python2cpp(type(new), params.get_type(key), new, key).encode())
         f.flush()
         os.fsync(f.fileno())
     lock = os.open(directory.parent / ".lock", os.O_RDONLY | os.O_CREAT, 0o775)
     try:
       fcntl.flock(lock, fcntl.LOCK_EX)
-      if params.get("IsOffroad") is not True:
-        return False
+      stored = read(params, setting)
+      offroad, engaged = drive_state(params)
+      flags = ctx.flags | {setting.key: stored} if type(stored) is bool else ctx.flags
+      if (blocked := setting.phone_blocked(replace(ctx, offroad=offroad, engaged=engaged, flags=flags))) is not None:
+        return blocked
+      if not same(stored, base):
+        return STALE
+      if same(stored, value):
+        return None
       for temporary, key in files:
-        os.replace(temporary, directory / key)
+        if key == setting.key and value == "":  # no text: the param is unset
+          (directory / key).unlink(missing_ok=True)
+        else:
+          os.replace(temporary, directory / key)
       try:  # every reader has the value now: a failure here may lose it at a power cut, but does not take it back
         entries = os.open(directory, os.O_RDONLY)
         try:
@@ -86,40 +110,10 @@ def put_parked(params: Any, setting: Setting, value: Value) -> bool:
         cloudlog.exception(f"{setting.key}: stored, but the directory could not be synced")
     finally:
       os.close(lock)
-    return True
+    return None
   finally:
     for temporary, _ in files:
       Path(temporary).unlink(missing_ok=True)
-
-
-def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | None:
-  """A phone's change: None when stored, else the reason for the user.
-
-  base is the value the phone last got from the car. A comma page in another process can still write between the check
-  and the put, a gap of one file read; both sides then show what ended up stored.
-  """
-  setting = BY_KEY.get(key) if isinstance(key, str) else None
-  if setting is None or not setting.visible(ctx):
-    return NOT_AVAILABLE
-  if (blocked := setting.phone_blocked(ctx)) is not None:
-    return blocked
-  if not valid(setting, ctx, value):
-    return BAD_VALUE
-  stored = read(params, setting)
-  if not same(stored, base):
-    return STALE
-  if not same(stored, value):
-    # The car may be turned on at any moment from here: what may not change then is checked again with the write.
-    blocked = setting.phone_blocked(ParamsContext(CP=ctx.CP, flags=ctx.flags))
-    if blocked is None:
-      put(params, setting, value)
-    elif not put_parked(params, setting, value):
-      return blocked
-    if not same(read(params, setting), value):  # Params drops a write error
-      return NOT_SAVED
-    if setting.restart:  # as the comma page does; hardwared drops it when openpilot has engaged meanwhile
-      params.put_bool("OnroadCycleRequested", True, block=True)
-  return None
 
 
 CONTEXT_KEYS = ("IsOffroad", "IsEngaged", "CarParamsPersistent", "IsReleaseBranch", "PrimeType")
@@ -165,8 +159,7 @@ class ParamsReader:
     if "CarParamsPersistent" in changed:
       ctx.CP = self._car_params()
     if changed:
-      ctx.offroad = params.get("IsOffroad") is True
-      ctx.engaged = not ctx.offroad and params.get("IsEngaged") is not False
+      ctx.offroad, ctx.engaged = drive_state(params)
       ctx.release = params.get_bool("IsReleaseBranch")
       prime = params.get("PrimeType")
       ctx.full_prime = isinstance(prime, int) and prime > 0 and prime != 2  # ui/lib/prime_state.py is_full_prime
