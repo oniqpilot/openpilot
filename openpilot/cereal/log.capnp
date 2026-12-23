@@ -2664,7 +2664,7 @@ struct Event {
     hioniqFrame @114 :Custom.HioniqFrame;  # oniq: hioniq app frame (selfdrive/hioniq) (was customReserved7)
     oniqBlinker @115 :Custom.OniqBlinker;  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd) (was customReserved8)
     oniqLever @116 :Custom.OniqLever;  # oniq: driver cancellation (was customReserved9)
-    customReserved10 @136 :Custom.CustomReserved10;
+    oniqSteering @136 :Custom.OniqSteering;  # oniq: openpilot's steering doesn't reach the car (was customReserved10)
     customReserved11 @137 :Custom.CustomReserved11;
     customReserved12 @138 :Custom.CustomReserved12;
     customReserved13 @139 :Custom.CustomReserved13;

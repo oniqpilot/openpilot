@@ -100,6 +100,7 @@ _services: dict[str, tuple] = {
   "oniqLongPlan": (True, 20., 20),  # oniq: longitudinal plan pack (reserved, nothing publishes yet)
   "hioniqBody": (True, 10., 10),  # oniq: car body signals for the hioniq app (reserved, nothing publishes yet)
   "oniqLever": (True, 5., 1),  # oniq: raw lever vetoes from card, independent of lamp ownership
+  "oniqSteering": (True, 5., 1),  # oniq: card, whether to tell the driver to steer; on change and at 5 Hz
   "oniqBlinker": (True, 20., 20),  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd, OniqBlinkerPiggyback 2); qlog 1 Hz
   "hioniqFrame": (False, 10.),  # oniq: hioniq app frame, never logged (reserved, nothing publishes yet)
 }

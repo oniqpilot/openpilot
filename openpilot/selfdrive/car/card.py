@@ -69,7 +69,7 @@ class Car:
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks', 'oniqLever'])
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks', 'oniqLever', 'oniqSteering'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -163,6 +163,7 @@ class Car:
         if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
             and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
           config.safetyParam |= corner_radar_flag
+    self.not_steering = False  # oniq: the last oniqSteering sent
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams
@@ -270,6 +271,14 @@ class Car:
       CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
+
+      # oniq: whether to tell the driver to steer (opendbc hyundai steer_watch.py)
+      steer_watch = getattr(self.CI.CC, "steer_watch", None)
+      if steer_watch is not None and (steer_watch.alert != self.not_steering or self.sm.frame % 20 == 0):
+        self.not_steering = steer_watch.alert
+        msg = messaging.new_message("oniqSteering", valid=True)
+        msg.oniqSteering.notSteering = self.not_steering
+        self.pm.send("oniqSteering", msg)
 
       self.CC_prev = CC
 

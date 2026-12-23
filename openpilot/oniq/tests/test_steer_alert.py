@@ -1,0 +1,127 @@
+"""The steering-lost warning, from card's message to what the screen, the sound and controlsd get: it warns and changes nothing else."""
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from opendbc.car.structs import car
+from openpilot.cereal import log, messaging
+from openpilot.oniq.ko.event_texts import STEER_ALERT_TEXTS
+from openpilot.oniq.steer_alert import SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert
+from openpilot.selfdrive.car.card import Car
+from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
+from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, Events
+from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
+from openpilot.selfdrive.selfdrived.state import StateMachine
+
+EventName = log.OnroadEvent.EventName
+
+
+class Selfdrive:
+  """selfdrived's own state machine, alert and publish steps, without its sockets"""
+
+  def __init__(self):
+    self.sent = {}
+    self.sm = mock.MagicMock()
+    self.sm.frame = 0
+    self.lost, self.alive = False, True
+    self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost)
+    self.sm.alive.__getitem__.side_effect = lambda s: self.alive
+    self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
+                             steer_alert=SteerAlert(), events=Events(), events_prev=[], personality=log.LongitudinalPersonality.standard,
+                             CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
+
+  def step(self, *events):
+    self.sm.frame += 1
+    self.d.events.clear()
+    for e in events:
+      self.d.events.add(e)
+    self.d.enabled, self.d.active = self.d.state_machine.update(self.d.events)
+    SelfdriveD.update_alerts(self.d, car.CarState.new_message())
+    SelfdriveD.publish_selfdriveState(self.d, None)
+    return self.sent['selfdriveState'].selfdriveState
+
+
+def state(ss):
+  return ss.enabled, ss.active, str(ss.state), ss.engageable, str(ss.alertHudVisual)
+
+
+class TestSteerAlert(unittest.TestCase):
+  def test_shown_with_sound_and_nothing_else_changes(self):
+    s, ref = Selfdrive(), Selfdrive()
+    for x in (s, ref):
+      x.step(EventName.buttonEnable)
+      for _ in range(400):
+        x.step()
+    s.lost = True
+    for i in range(300):
+      s.lost = i < 30
+      ss, r = s.step(), ref.step()
+      self.assertEqual(state(ss), state(r))
+      self.assertTrue(ss.enabled and ss.active)
+      if i < 30 + SHOW_FRAMES - 1:
+        self.assertEqual((ss.alertText1, ss.alertText2, str(ss.alertSound), str(ss.alertStatus)),
+                         ('Steer Now', 'Steering Assist Stopped', 'promptRepeat', 'userPrompt'))
+      else:
+        self.assertEqual(ss.alertText1, r.alertText1)
+      self.assertEqual(s.d.events.names, ref.d.events.names)
+
+  def test_not_shown_disengaged_or_without_card(self):
+    s = Selfdrive()
+    s.lost = True
+    self.assertEqual(s.step().alertText1, '')
+    s.step(EventName.buttonEnable)
+    for _ in range(25):  # the engage sound first, 0.2 s
+      ss = s.step()
+    self.assertEqual(ss.alertText1, 'Steer Now')
+    self.assertNotEqual(s.step(EventName.buttonCancel).alertText1, 'Steer Now')  # at once
+    s = Selfdrive()
+    s.lost, s.alive = True, False
+    s.step(EventName.buttonEnable)
+    for _ in range(25):
+      ss = s.step()
+    self.assertNotEqual(ss.alertText1, 'Steer Now')
+
+  def test_every_alert_that_matters_more_or_reaches_the_cluster_stays(self):
+    # controlsd passes alertHudVisual to the car port, which decides by it what the cluster gets (hide_hands_off)
+    for name, alerts in EVENTS.items():
+      for kind, alert in alerts.items():
+        if isinstance(alert, Alert):
+          shown = SteerAlert().update(True, True, alert)
+          self.assertEqual(shown.visual_alert, alert.visual_alert, name)
+          if kind in (ET.IMMEDIATE_DISABLE, ET.SOFT_DISABLE) or alert.priority > STEER_ALERT.priority:
+            self.assertIs(shown, alert, name)
+    # and a lane change or a car in the blind spot, when steering is lost, gives way
+    self.assertIs(SteerAlert().update(True, True, EVENTS[EventName.laneChange][ET.WARNING]), STEER_ALERT)
+
+  def test_texts_are_the_translated_ones(self):
+    self.assertEqual((STEER_ALERT.alert_text_1, STEER_ALERT.alert_text_2), STEER_ALERT_TEXTS)
+    self.assertEqual(STEER_ALERT.visual_alert, VisualAlert.none)
+
+
+class TestCard(unittest.TestCase):
+  def test_published_on_change_and_at_5_hz(self):
+    sent, lost = [], SimpleNamespace(alert=False)
+    CC = car.CarControl.new_message()
+    CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=lost), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
+    sm = mock.MagicMock()
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
+                        pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
+    for i in range(1, 101):
+      sm.frame, lost.alert = i, 33 <= i < 47
+      Car.controls_update(c, car.CarState.new_message(), CC)
+    got = [(f, messaging.log_from_bytes(m.to_bytes()).oniqSteering.notSteering) for s, f, m in sent if s == 'oniqSteering']
+    self.assertEqual(got, [(20, False), (33, True), (40, True), (47, False), (60, False), (80, False), (100, False)])
+
+  def test_a_car_without_it(self):
+    sent = []
+    CI = SimpleNamespace(CC=SimpleNamespace(), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
+    sm = mock.MagicMock()
+    sm.frame = 20
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
+                        pm=SimpleNamespace(send=lambda s, m: sent.append(s)))
+    Car.controls_update(c, car.CarState.new_message(), car.CarControl.new_message())
+    self.assertEqual(sent, ['sendcan'])
+
+
+if __name__ == '__main__':
+  unittest.main()

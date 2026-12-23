@@ -125,6 +125,11 @@ openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, def
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py   # CloserLeadStop radar stop buffer
 openpilot/system/ui/lib/application.py   # include the mathematical minus in the base and fallback glyph sets
 
+openpilot/cereal/custom.capnp   # steering-lost warning (1.0.25): CustomReserved10 renamed OniqSteering (id kept)
+openpilot/cereal/log.capnp   # steering-lost warning: Event customReserved10 @136 -> oniqSteering
+openpilot/cereal/services.py   # steering-lost warning: register oniqSteering from card (5 Hz, logged)
+openpilot/selfdrive/car/card.py   # steering-lost warning: publish the car controller's steer_watch (read only, no command changes)
+openpilot/selfdrive/selfdrived/selfdrived.py   # steering-lost warning: show oniq/steer_alert.py's alert over the current one; no event, so no state change
 # Reuse the installed driver monitoring alert setting.
 openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
