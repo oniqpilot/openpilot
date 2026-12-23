@@ -136,3 +136,6 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # standstill engage: �
 openpilot/selfdrive/car/card.py   # lead display smoothing (user decision 2026-12-23): sets the panda's opt-in and opendbc's LeadSmooth together; unchanged when off (oniq/tests/test_lead_smooth.py)
 openpilot/common/params_keys.h   # lead display smoothing: OniqLeadSmooth (default 0 = off until the parked test passes)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead display smoothing: 앞차 표시 안정화 (OniqLeadSmooth), locked while driving
+openpilot/selfdrive/car/card.py   # cluster lane change icons (user decision 2026-12-23): sets the panda's opt-in and the 0x161 copy's icons together; unchanged when off (oniq/tests/test_lane_change_icon.py)
+openpilot/common/params_keys.h   # cluster lane change icons: OniqLaneChangeIcon (default 0 = off until the parked and road check passes)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # cluster lane change icons: 계기판 차선 변경 아이콘 (OniqLaneChangeIcon), locked while driving

@@ -95,6 +95,12 @@ class DrivingLayoutMici(NavScroller):
                                                         "Works with cluster car icons on. Applies from the next drive."))
     lead_smooth_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lead_smooth_toggle.set_enabled(lambda: not ui_state.started)
+    lane_change_icon_toggle = BigParamControl(tr("cluster lane change icon"), "OniqLaneChangeIcon",
+                                              description=tr("Show the lane change icons on the instrument cluster while openpilot is driving. "  # noqa: ISC002
+                                                             "They mean openpilot can change lanes, not that the next lane is clear. "  # noqa: ISC002
+                                                             "Always check the lane yourself. Applies from the next drive."))
+    lane_change_icon_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    lane_change_icon_toggle.set_enabled(lambda: not ui_state.started)
     corner_radar_toggle = BigParamControl(tr("corner radar activation"), "OniqCornerRadarActivate",
                                           toggle_callback=restart_needed_callback,
                                           description=tr("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
@@ -166,6 +172,7 @@ class DrivingLayoutMici(NavScroller):
       signal_shadow_toggle,
       cluster_cars_toggle,
       lead_smooth_toggle,
+      lane_change_icon_toggle,
       corner_radar_toggle,
       standstill_engage_toggle,
       smooth_stop_toggle,
@@ -189,6 +196,7 @@ class DrivingLayoutMici(NavScroller):
       ("OniqSignalShadow", signal_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
       ("OniqLeadSmooth", lead_smooth_toggle),
+      ("OniqLaneChangeIcon", lane_change_icon_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
       ("OniqStandstillEngage", standstill_engage_toggle),
       ("SmoothStop", smooth_stop_toggle),

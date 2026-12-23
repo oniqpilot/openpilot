@@ -177,6 +177,11 @@ class Car:
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CLUSTER_CARS and self.params.get_bool("OniqLeadSmooth")):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LEAD_SMOOTH
       self.CI.CS.lead_smooth.enabled = True
+    # oniq: the cluster's lane change icons while openpilot drives; the panda's opt-in and the 0x161 copy together
+    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
+        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get_bool("OniqLaneChangeIcon")):
+      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LCA_ICON
+      self.CI.CC.lca_icon = True
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams

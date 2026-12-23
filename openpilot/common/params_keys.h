@@ -139,6 +139,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqDriverReference", {PERSISTENT | DONT_LOG, BYTES}},  // parked display, local aggregate only
     {"OniqCornerRadarActivate", {PERSISTENT, BOOL, "0"}},
     {"OniqClusterCars", {PERSISTENT, BOOL, "1"}},
+    {"OniqLaneChangeIcon", {PERSISTENT, BOOL, "0"}},
     {"OniqLeadSmooth", {PERSISTENT, BOOL, "0"}},
     {"OniqStandstillEngage", {PERSISTENT, BOOL, "0"}},
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
