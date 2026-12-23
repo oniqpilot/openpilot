@@ -11,7 +11,7 @@ from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.oniq.long import brake_feedback
 from openpilot.oniq.long.brake_feedback import CAP, BrakeFeedback
-from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 LIMITS = (-3.5, 2.0)
 
@@ -88,7 +88,9 @@ def test_uphill_adds_nothing_and_downhill_is_helped():
 def test_noise_and_one_bump_add_little():
   rng = np.random.default_rng(0)
   assert drive(ramp(-1.5), disturbance=lambda t: rng.normal(0, 0.5))[0].min() > -0.05
-  assert drive(ramp(-1.5), disturbance=lambda t: 3.0 if 2.0 < t < 2.2 else 0.0)[0].min() > -0.25
+  added, _ = drive(ramp(-1.5), disturbance=lambda t: 3.0 if 2.0 < t < 2.2 else 0.0, seconds=6)
+  assert added.min() > -0.35  # a hard 0.2 s bump
+  assert added[-1] > -0.1  # and it is given back
 
 
 def test_correction_changes_without_jerk():
@@ -126,6 +128,32 @@ def test_disengaging_clears_it():
   CS = SimpleNamespace(vEgo=10., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
   assert control.update(False, CS, -1.0, False, LIMITS) == 0.0
   assert control.brake_feedback.added == 0.0
+
+
+def test_stop_hold_clears_it_and_a_creep_starts_from_zero():
+  control = make_control()
+  drive(ramp(-2.0), control=control, gain=0.7)
+  assert control.brake_feedback.added < 0
+  CS = SimpleNamespace(vEgo=0., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
+  control.update(True, CS, -0.5, True, LIMITS)
+  assert control.long_control_state == LongCtrlState.stopping
+  assert control.brake_feedback.added == control.brake_feedback.shortfall == 0.0
+  CS.vEgo = 0.5
+  assert control.update(True, CS, 0.3, False, LIMITS) == 0.3
+
+
+def test_correction_is_given_back_once_a_late_brake_answers():
+  # Known limit: beyond WINDOW a late brake looks weak, so braking is added for a while. It must not stay.
+  added, _ = drive(ramp(-2.0), delay=1.2, seconds=7, v=30.0)
+  assert -CAP - 1e-6 <= added.min() < 0
+  assert added[-1] > 0.5 * added.min()
+
+
+def test_weak_brake_ends_near_the_plan_and_not_above_it():
+  request, gain = -2.0, 0.8
+  added, _ = drive(ramp(request), gain=gain, seconds=7, v=30.0)
+  delivered = gain * (request + added[-1])
+  assert request - 0.1 < delivered < request + 0.2
 
 
 def test_bad_measurement_leaves_the_request():
