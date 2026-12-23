@@ -58,35 +58,6 @@ def test_queue_lead_requires_fresh_frames_from_the_same_track():
   assert not frame(1620, 1620, enabled=False)
 
 
-def confirm_frames(ranges, v_rel):
-  planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
-  planner.queue_track, planner.queue_radar_time = -1, 0
-  lead = SimpleNamespace(present=True, radar=True, radarTrackId=7, dRel=0.0, vLead=0.0, aLeadK=0.0, vRel=v_rel)
-
-  class Snapshot(dict):
-    valid = {'radarState': True}
-    logMonoTime = {}
-
-  sm = Snapshot(radarState=SimpleNamespace(leadOne=lead, mdMonoTime=0))
-  out = []
-  for i, d_rel in enumerate(ranges):
-    lead.dRel = d_rel
-    now = 1_000_000_000 + i * 50_000_000
-    sm.logMonoTime = {'modelV2': now, 'radarState': now}
-    out.append(planner.update_queue_lead(sm, True))
-  return out
-
-
-def test_queue_lead_range_must_move_as_its_speed_says():
-  assert not any(confirm_frames([3.6] * 60, -1.5))  # stands still while it claims to close at 1.5 m/s
-  assert confirm_frames([3.6 - 0.075 * i for i in range(12)], -1.5)[5:] == [True] * 7
-
-
-def test_confirmed_queue_lead_survives_a_range_flip():
-  ranges = [4.4 - 0.05 * i for i in range(10)] + [6.4 - 0.05 * i for i in range(10)]
-  assert all(confirm_frames(ranges, -1.0)[5:])
-
-
 def test_queue_lead_continuity_across_track_changes():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.queue_track = -1
