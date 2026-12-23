@@ -36,6 +36,23 @@ def road_offset_text(offset: int) -> str:
 EXAMPLE_LIMIT_KPH = 50
 
 
+class WheelPanel(GuiScrollPanel2):
+  """Stock horizontal scrolling, for a strip that fills only part of the screen."""
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent, bounds: rl.Rectangle, bounds_size: float, content_size: float):
+    # Stock takes a press anywhere while coasting.
+    if mouse_event.left_pressed and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), bounds):
+      return
+    was_pressed = self._state == ScrollState.PRESSED
+    super()._handle_mouse_event(mouse_event, bounds, bounds_size, content_size)
+    # A swipe so fast that its first sample past the drag threshold is the release: stock stays in MANUAL_SCROLL
+    # with no finger down.
+    if was_pressed and mouse_event.left_released and self._state == ScrollState.MANUAL_SCROLL:
+      self.set_offset(self.get_offset() + mouse_event.pos.x - self._initial_click_event.pos.x)
+      self._state = ScrollState.STEADY
+      self._velocity = 0.0
+
+
 class RoadOffsetWheel(Widget):
   """Sideways strip of allowances in 5 km/h steps, lower values on the left.
 
@@ -53,12 +70,13 @@ class RoadOffsetWheel(Widget):
   def set_value(self, value: int):
     """Show a stored value as it is, also one that is not a multiple of 5."""
     self.value = value
-    self.panel = GuiScrollPanel2(horizontal=True)
+    self.panel = WheelPanel(horizontal=True)
     self.panel.set_offset(-self._position(value) * self.CELL)
     self._press_x: float | None = None
     self._moved = False
     self._tapped: int | None = None
     self._was_coasting = False
+    self._stopping = False
 
   @property
   def idle(self) -> bool:
@@ -90,6 +108,7 @@ class RoadOffsetWheel(Widget):
       self._press_x = x
       self._tapped = None
       self._dragged = False
+      self._stopping = self._was_coasting  # as it was when the finger landed
       return
     if self._press_x is None:
       return
@@ -97,7 +116,7 @@ class RoadOffsetWheel(Widget):
       self._moved = self._dragged = True
     if mouse_event.left_released:
       # A touch that stops a coasting strip is not a choice of the value under it.
-      if not self._dragged and not self._was_coasting:
+      if not self._dragged and not self._stopping:
         self._tapped = self._tap_index(x)
         self._moved = self._moved or self._tapped is not None
       self._press_x = None

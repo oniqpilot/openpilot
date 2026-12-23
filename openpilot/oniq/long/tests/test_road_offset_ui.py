@@ -231,3 +231,44 @@ def test_follow_off_does_not_scroll(screen):
   ui.tap(RIGHT, Y)
   assert saved(ui) == 0 and picker.writes == [] and picker._wheel.shown_value == 0
   assert picker._note.text == "제한속도 따르기가 꺼져 있습니다" and picker._example.text == ""
+
+
+def flick_from_zero(ui, open_at):
+  picker = open_at(0)
+  ui.drag(400, Y, -220, frames=6, hold=0, settle=4 / 60)  # still coasting fast
+  assert abs(picker._wheel.panel.velocity) > 300
+  return picker
+
+
+def test_touch_that_stops_a_coast_selects_nothing_beside_it(screen):
+  ui, open_at = screen
+  picker = flick_from_zero(ui, open_at)
+  ui.mouse(RIGHT, Y, pressed=True)
+  stopped_at = picker._wheel.shown_value
+  for _ in range(20):
+    ui.mouse(RIGHT, Y)
+  ui.mouse(RIGHT, Y, released=True)
+  ui.seconds(3.0)
+  assert saved(ui) == stopped_at and picker.writes == [stopped_at]
+
+
+def test_gesture_above_the_strip_leaves_a_coast_alone(screen):
+  ui, open_at = screen
+  picker = flick_from_zero(ui, open_at)
+  ui.seconds(4.0)
+  alone = saved(ui)
+  ui.app.pop_widget()
+  picker = flick_from_zero(ui, open_at)
+  ui.drag(150, 40, 300, frames=6, hold=0, settle=4.0)
+  assert saved(ui) == alone and picker.writes == [alone]
+
+
+def test_swipe_reported_only_as_press_and_release_moves_and_settles(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.mouse(400, Y, pressed=True)
+  ui.mouse(230, Y, released=True)
+  ui.seconds(2.0)
+  assert saved(ui) == 5 and picker.writes == [5]
+  ui.tap(RIGHT, Y)
+  assert saved(ui) == 10 and picker.writes == [5, 10]
