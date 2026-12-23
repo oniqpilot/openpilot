@@ -66,7 +66,8 @@ def put_parked(params: Any, setting: Setting, value: Value) -> bool:
       f.write(data.encode())
       f.flush()
       os.fsync(f.fileno())
-    with open(directory.parent / ".lock", "ab") as lock:
+    lock = os.open(directory.parent / ".lock", os.O_RDONLY | os.O_CREAT, 0o775)
+    try:
       fcntl.flock(lock, fcntl.LOCK_EX)
       if params.get("IsOffroad") is not True:
         return False
@@ -76,6 +77,8 @@ def put_parked(params: Any, setting: Setting, value: Value) -> bool:
         os.fsync(entries)
       finally:
         os.close(entries)
+    finally:
+      os.close(lock)
     return True
   finally:
     Path(temporary).unlink(missing_ok=True)

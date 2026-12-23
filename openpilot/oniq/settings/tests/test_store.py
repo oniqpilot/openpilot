@@ -1,6 +1,8 @@
 """What a phone may change: only registered settings, under the comma's rules, based on the stored value."""
+import fcntl
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -213,6 +215,23 @@ def test_the_car_turned_on_before_the_write_never_shows_a_car_off_value(params, 
   assert shown <= {before}
   assert (path.read_bytes() if path.exists() else None) == before  # not even written back
   assert not list(path.parent.parent.glob(".tmp_value_*"))
+
+
+def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
+  r, directory, answer = reader(params), Path(params.get_param_path()), []
+  phone = threading.Thread(target=lambda: answer.append(store.change(params, r.ctx, "RecordAudio", True, False)))
+  with open(directory.parent / ".lock", "rb") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    phone.start()
+    deadline = time.monotonic() + 5
+    while not list(directory.parent.glob(".tmp_value_*")) and time.monotonic() < deadline:
+      time.sleep(0.01)
+    time.sleep(0.2)  # now it waits
+    assert phone.is_alive()
+    (directory / "IsOffroad").write_bytes(b"0")  # Params would wait for the lock held here
+  phone.join(5)
+  assert answer == [CAR_OFF]
+  assert not (directory / "RecordAudio").exists()
 
 
 def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypatch):
