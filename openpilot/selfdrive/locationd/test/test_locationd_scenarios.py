@@ -68,8 +68,8 @@ def modify_logs_midway(logs, which, count, fn):
 
 @cache
 def get_logs():
-  # only keep what locationd consumes, plus carParams and can for replay setup and deviceMotion for comparison
-  services = set(get_process_config('locationd').pubs) | {'carParams', 'can', 'deviceMotion'}
+  # only keep what locationd consumes, plus carParams for replay setup and deviceMotion for comparison
+  services = set(get_process_config('locationd').pubs) | {'carParams', 'deviceMotion'}
   return [m for m in migrate_all(LogReader(TEST_ROUTE)) if m.which() in services]
 
 

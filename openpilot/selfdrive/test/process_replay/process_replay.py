@@ -377,6 +377,15 @@ def get_car_params_callback(rc, pm, msgs, fingerprint):
   params.put("CarParams", CP.to_bytes(), block=True)
 
 
+def logged_car_params_callback(rc, pm, msgs, fingerprint):
+  # locationd only needs the car's geometry: take it from the log, which may be filtered down to no CAN
+  CP = next((m.carParams for m in msgs if m.which() == "carParams"), None)
+  if fingerprint or CP is None:
+    get_car_params_callback(rc, pm, msgs, fingerprint)
+  else:
+    Params().put("CarParams", CP.as_builder().to_bytes(), block=True)
+
+
 def card_rcv_callback(msg, cfg, frame):
   # no sendcan until card is initialized
   if msg.which() != "can":
@@ -512,7 +521,7 @@ CONFIGS = [
     ],
     subs=["deviceMotion"],
     ignore=["logMonoTime"],
-    init_callback=get_car_params_callback,
+    init_callback=logged_car_params_callback,
     should_recv_callback=MessageBasedRcvCallback("cameraOdometry"),
     tolerance=NUMPY_TOLERANCE,
     processing_time=0.01,
