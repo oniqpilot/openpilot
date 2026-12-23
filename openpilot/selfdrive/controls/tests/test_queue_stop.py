@@ -99,6 +99,7 @@ def test_published_acceleration_caps_without_changing_planner_feedback():
   planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
   planner.output_a_target = -0.25
   planner.queue_brake = -0.5
+  planner.yield_a_target = None
   assert planner.published_a_target == -0.75
   assert planner.output_a_target == -0.25
 

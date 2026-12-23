@@ -29,7 +29,7 @@ def car(tmp_path):
   def apply(CC, now):  # what the car controller does with one 50 Hz frame
     c.sent.append(c.smooth_stop.update(True, c.stopping, -0.25, -0.25, 0.3, 0.3, -0.25, False, False))
     return None, []
-  c.CI = NS(apply=apply)
+  c.CI = NS(apply=apply, CC=NS())
   return c
 
 
@@ -89,5 +89,5 @@ def test_the_params_thread_only_reads(car):
 
 
 def test_a_car_without_smooth_stop(car):
-  car.smooth_stop, car.CI = None, NS(apply=lambda CC, now: (None, []))
+  car.smooth_stop, car.CI = None, NS(apply=lambda CC, now: (None, []), CC=NS())
   frame(car)
