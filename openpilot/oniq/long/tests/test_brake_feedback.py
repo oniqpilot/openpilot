@@ -115,6 +115,14 @@ def test_given_back_when_the_request_ends():
   assert added[-1] == 0.0
 
 
+def test_dropped_on_the_first_frame_without_a_braking_request():
+  for release in (0.0, 0.2):
+    control = make_control()
+    assert brake_at(control, -1.5, 15.0, -0.9, 400)[-1] < -2.1
+    assert (brake_at(control, release, 15.0, -0.9, 50) == release).all()
+    assert (brake_at(control, -0.5, 15.0, -0.5, 50) == -0.5).all()  # nothing comes back with the next light braking
+
+
 def test_driver_pedals_clear_it():
   for pedal in ('brake', 'gas'):
     added, _ = drive(ramp(-2.0), gain=0.7, seconds=3.2, **{pedal: lambda t: t >= 3.0})

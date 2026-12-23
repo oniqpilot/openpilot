@@ -64,6 +64,18 @@ def test_offset_stays_in_a_rolling_queue(mpc):
   assert approach(mpc, 0.9, [4.8] * 30, v_lead=0.9) == pytest.approx(CLOSER_STOP_OFFSET)
 
 
+@pytest.mark.parametrize("measured, planned, given_back", [(2.1, 1.4, True), (1.4, 2.1, False)])
+def test_offset_follows_the_measured_speed(mpc, measured, planned, given_back):
+  approach(mpc, 3.0, [30.0 - 0.15 * i for i in range(40)])
+  approach(mpc, 1.4, [20.0, 15.5, 11.0])
+  assert mpc.stop_offset == pytest.approx(CLOSER_STOP_OFFSET)
+  mpc.set_cur_state(planned, 0.0)
+  radar = SimpleNamespace(leadOne=make_lead(7.0, measured), leadTwo=make_lead(0.0, measured, present=False))
+  mpc.update(None, radar, personality=Personality.aggressive, v_measured=measured)
+  assert mpc.x0[1] == planned
+  assert (mpc.stop_offset < CLOSER_STOP_OFFSET) == given_back
+
+
 def test_queue_at_rest_does_not_start_a_closer_stop(mpc):
   assert approach(mpc, 0.0, [20.0] * 40) == 0.0
 
@@ -103,7 +115,13 @@ def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6
 
 
 @pytest.mark.parametrize("closer_stop", [True, False])
-@pytest.mark.parametrize("personality", [Personality.aggressive, Personality.standard, Personality.relaxed])
-def test_queue_guard_does_not_depend_on_settings(monkeypatch, personality, closer_stop):
-  published, planned = published_target(monkeypatch, personality, closer_stop)
+def test_queue_guard_does_not_depend_on_closer_lead_stop(monkeypatch, closer_stop):
+  published, planned = published_target(monkeypatch, Personality.aggressive, closer_stop)
   assert published < planned - 0.3
+
+
+@pytest.mark.parametrize("closer_stop", [True, False])
+@pytest.mark.parametrize("personality", [Personality.standard, Personality.relaxed])
+def test_queue_guard_only_with_aggressive(monkeypatch, personality, closer_stop):
+  published, planned = published_target(monkeypatch, personality, closer_stop)
+  assert published == planned

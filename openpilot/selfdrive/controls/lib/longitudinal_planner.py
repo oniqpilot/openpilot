@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
+from openpilot.cereal import log
 from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
@@ -84,7 +85,7 @@ class LongitudinalPlanner:
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
     self.closer_stop = CP.openpilotLongitudinalControl and stop_feature_enabled("CloserLeadStop")
-    # The guard only adds braking behind a close lead, so no setting turns it off.
+    # The guard only adds braking behind a close lead, so it does not depend on CloserLeadStop.
     self.queue_stop = CP.openpilotLongitudinalControl and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
     self.queue_track = -1
     self.queue_since = 0
@@ -204,14 +205,14 @@ class LongitudinalPlanner:
     self.mpc.closer_stop = self.closer_stop and prev_accel_constraint
     cs = sm['carState']
     queue_enabled = (self.queue_stop and not reset_state and not cs.gasPressed and not cs.brakePressed
-                     and not sm['controlsState'].forceDecel)
+                     and not sm['controlsState'].forceDecel and personality == log.LongitudinalPersonality.aggressive)
     # Keep observing radar during a gas override, but clear the hold and cap until control resumes.
     queue_lead = self.update_queue_lead(sm, queue_enabled or cs.gasPressed) if self.queue_stop else False
     lead = sm['radarState'].leadOne
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, v_measured=v_ego)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
       self.mpc.update(None, sm['radarState'], personality=personality)

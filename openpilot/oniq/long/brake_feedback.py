@@ -130,6 +130,8 @@ class BrakeFeedback:
         keep = self.before_easing * request / firmest
         self.shortfall = min(self.shortfall, max(keep, self.shortfall - GAIN_DOWN * (request - self.accel) * self.dt))
 
+    if request >= 0.0:  # the plan has stopped braking
+      self.shortfall = self.added = 0.0
     headroom = max(0.0, request - limit)  # nothing is learned that could not be sent
     self.shortfall = min(self.shortfall, headroom)
     fade = min(1.0, max(0.0, (v_ego - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))

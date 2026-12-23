@@ -47,7 +47,7 @@ openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-lo
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: one hook, LongPack (oniq/long/pack.py) adds a lower-only cap candidate and an accel ceiling; None unless OniqLongPack is set and openpilot longitudinal. Early lead decel: a second hook, EarlyLeadDecel (oniq/long/early_decel.py), a lower-only early light-braking candidate for a radar lead; None unless EarlyLeadDecel (default 1) and openpilot longitudinal. Smooth model stop: a third hook, SmoothModelStop (oniq/long/model_stop.py), shapes the e2e candidate of a model-planned stop with no lead; None unless SmoothModelStop (default 0) and openpilot longitudinal
 openpilot/selfdrive/controls/tests/test_queue_stop.py   # close-gap braking regression test
 openpilot/selfdrive/controls/lib/longcontrol.py   # brake feedback: one hook, BrakeFeedback (oniq/long/brake_feedback.py) adds braking the car failed to deliver; None unless Ioniq 9 openpilot longitudinal and OniqBrakeFeedback (default 1)
-openpilot/selfdrive/controls/tests/test_closer_stop.py   # CloserLeadStop only in gentle approaches; queue guard independent of settings
+openpilot/selfdrive/controls/tests/test_closer_stop.py   # CloserLeadStop only in gentle approaches; queue guard independent of CloserLeadStop
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)

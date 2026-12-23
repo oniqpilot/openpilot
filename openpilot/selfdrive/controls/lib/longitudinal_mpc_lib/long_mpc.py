@@ -346,7 +346,7 @@ class LongitudinalMpc:
 
     return radar_xv
 
-  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
+  def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard, v_measured=None):
     t_follow = get_T_FOLLOW(personality)
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
@@ -369,10 +369,12 @@ class LongitudinalMpc:
     self.last_stop_range = lead.dRel if self.closer_stop and lead.present else 0.0
     if self.closer_stop and lead.present and lead.radar and abs(lead.vLead) < 1.0:
       # Only for a gentle stop. Never initiate a closer stop in a queue at rest.
-      decel = closer_stop_decel(lead.dRel, self.x0[1], lead.vLead)
+      # Measured speed: the planned one runs ahead of a car that brakes less than asked.
+      v_ego = self.x0[1] if v_measured is None else v_measured
+      decel = closer_stop_decel(lead.dRel, v_ego, lead.vLead)
       if decel > CLOSER_STOP_FIRM:
         self.stop_offset = max(0.0, self.stop_offset - 2.0 * self.dt)
-      elif self.x0[1] > CLOSER_STOP_CREEP and lead.dRel > 15.0 and decel < CLOSER_STOP_GENTLE:
+      elif v_ego > CLOSER_STOP_CREEP and lead.dRel > 15.0 and decel < CLOSER_STOP_GENTLE:
         self.stop_offset = min(CLOSER_STOP_OFFSET, self.stop_offset + self.dt)
     else:
       self.stop_offset = 0.0
