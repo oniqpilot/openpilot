@@ -283,6 +283,24 @@ class TestReview(TestCase):
     self.assertEqual(len(review.reactions(self.drive(records, brake_at=5.))), 1)
     self.assertEqual(review.reactions(self.drive(records[1:])), [])
 
+  def test_a_decision_after_the_brake_is_no_reaction(self):
+    slow = {'would_slow': True, 'request': -1., 'rule': 'enter', 'distance': 9.}
+    drive = self.drive([record(1., 'state', state='observing'), result(10.18, capture=9.83, **slow)], brake_at=10.)
+    self.assertEqual(review.reactions(drive), [])
+    self.assertIsNone(review.brakes(drive)[0]['rule_before_brake'])
+
+  def test_a_catch_must_come_from_the_observed_approach(self):
+    old = result(7.1, rule='enter', distance=9.)
+    drive = self.drive([record(1., 'state', state='observing'), old, *[result(8.+.4*i) for i in range(5)]], brake_at=10.)
+    self.assertIsNone(review.brakes(drive)[0]['rule_before_brake'])
+
+  def test_a_hole_in_the_car_data_is_unknown_time(self):
+    slow = {'would_slow': True, 'request': -1., 'rule': 'in', 'distance': 9.}
+    drive = self.drive([record(1., 'state', state='observing'), result(9.9, **slow)])
+    drive.car = [c for c in drive.car if not 9.7 < c[0] < 10.4]
+    self.assertEqual(review.reactions(drive), [])
+    self.assertAlmostEqual(sum(review.exposure(drive).values()), 19.2, delta=.12)
+
   def test_lost_control_messages_are_not_openpilot_time(self):
     out = [event(1., 'carControl', SimpleNamespace(longActive=True))]
     out += [event(1.01+i*.05, 'carState', SimpleNamespace(vEgo=5., brakePressed=False, gasPressed=False)) for i in range(100)]

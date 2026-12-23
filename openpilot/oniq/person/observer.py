@@ -33,7 +33,7 @@ class SlowError(RuntimeError):
 class Watchdog:
   """Turns the observer off for the drive when the device cannot carry it. Reason goes to the log."""
   WINDOW, LATE_MAX = 25, 5  # results (10 s at 2.5 Hz)
-  EXTRA_MAX = 10  # camera frames past the period, over the window: 2.5 Hz has become 2.4 Hz
+  EXTRA_MAX = 24  # camera frames past the period, over the window: nine frames instead of eight every time is too slow
   SETTLE = 1.  # seconds after an inference in which a drop is still charged to it
 
   def __init__(self):
@@ -175,13 +175,16 @@ def run(log, parked=False, seconds=float('inf')):
     v = max(float(plan.speeds[0]), OBSERVE_MIN if parked else 0.) if alive else 0.
     return gate(alive, calibrated, v, float(sm['carControl'].currentCurvature), slot.taken(now))
 
+  def healthy():
+    if sm.all_alive(['modelV2', 'deviceState']) and sm.all_valid(['modelV2', 'deviceState']):
+      watchdog.device(str(sm['deviceState'].thermalStatus), float(sm['modelV2'].frameDropPerc))
+
   finish = time.monotonic() + seconds
   while time.monotonic() < finish:
     signal.alarm(5)
     sm.update(0)
     now = time.monotonic()
-    if sm.all_alive(['modelV2', 'deviceState']) and sm.all_valid(['modelV2', 'deviceState']):
-      watchdog.device(str(sm['deviceState'].thermalStatus), float(sm['modelV2'].frameDropPerc))
+    healthy()
     gap = blocked(now)
     if gap:
       log.enter(gap, now)
@@ -205,7 +208,12 @@ def run(log, parked=False, seconds=float('inf')):
       continue
     last_camera = time.monotonic()
     sm.update(0)  # the plan and the path that go with this frame, checked again: this is what the record will hold
-    if blocked(time.monotonic()):
+    healthy()
+    now = time.monotonic()
+    gap = blocked(now)
+    if gap:
+      log.enter(gap, now)
+      rule, last_camera, previous = Rule(), None, None
       continue
     record = {'capture': round(capture, 3), 'frame': frame}
     started = time.monotonic()
@@ -220,6 +228,8 @@ def run(log, parked=False, seconds=float('inf')):
       rule = Rule()
     record |= {'t': round(ended, 3), 'infer_ms': round((ended-started)*1000), 'age_ms': round((ended-capture)*1000), 'behind': extra,
                'temp': round(max(sm['deviceState'].cpuTempC, default=0.), 1)}
+    sm.update(0)
+    healthy()  # work that cost the car something leaves a reason, not a result
     log.write(**record)
     log.results += 1
     watchdog.check(ended-started, ended-capture, extra, ended)

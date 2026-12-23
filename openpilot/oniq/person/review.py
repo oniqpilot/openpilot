@@ -54,9 +54,12 @@ def read(events) -> Drive:
   return drive
 
 
-def counts(sample):
+CAR_GAP = .1  # seconds between car samples; a longer hole is unknown time
+
+
+def counts(sample, after):
   """The one definition of counted time, for the hours and for the reactions: openpilot on the pedals, in the rule's speed range."""
-  return sample[4] and V_MIN <= sample[1] <= V_MAX
+  return sample[4] and V_MIN <= sample[1] <= V_MAX and after[0]-sample[0] <= CAR_GAP
 
 
 def timeline(drive):
@@ -87,23 +90,23 @@ def exposure(drive):
   """Counted seconds: observed, or the reason for the gap."""
   marks, spans, spent = timeline(drive), coverage(drive), Counter()
   times = [t for t, _ in marks]
-  for sample, (after, *_) in zip(drive.car, drive.car[1:], strict=False):
+  for sample, after in zip(drive.car, drive.car[1:], strict=False):
     t = sample[0]
-    if not counts(sample) or after-t > .5:
+    if not counts(sample, after):
       continue
     i = bisect_right(times, t) - 1
     state = marks[i][1] if i >= 0 else 'not_running'
     # observed only when a result covers the moment; the state alone is not proof
-    spent['observed' if inside(spans, t) else 'no_result' if state == 'observing' else state] += after-t
+    spent['observed' if inside(spans, t) else 'no_result' if state == 'observing' else state] += after[0]-t
   return spent
 
 
 def reactions(drive):
-  """Requests that would have been stronger than the plan, in counted and observed time only, joined within 3 s."""
+  """Requests that would have been stronger than the plan, ready in counted time, from results that count as observed. Joined within 3 s."""
   groups, times = [], [c[0] for c in drive.car]
   for start, end, r in coverage(drive):
-    i = bisect_right(times, start) - 1
-    if not r['would_slow'] or end <= start or i < 0 or start-times[i] > .5 or not counts(drive.car[i]):
+    i = bisect_right(times, r['t']) - 1
+    if not r['would_slow'] or end <= start or not 0 <= i < len(times)-1 or not counts(drive.car[i], drive.car[i+1]):
       continue
     if groups and r['capture']-groups[-1][-1]['capture'] <= JOIN:
       groups[-1].append(r)
@@ -122,8 +125,8 @@ def brakes(drive):
     if not now[2] or before[2] or t-last_active > BRAKE_AFTER_PEDALS or not OBSERVE_MIN <= before[1] <= V_MAX:
       continue
     seen = sum(max(0., min(b, t)-max(a, t-APPROACH)) for a, b, _ in spans)/APPROACH
-    ready = [r for r in drive.results if t-3 <= r['t'] <= t]
-    later = [r for r in drive.results if t < r['t'] <= t+1.5]
+    ready = [r for _, b, r in spans if b > t-APPROACH and r['t'] < t]
+    later = [r for r in drive.results if t <= r['t'] <= t+1.5]
     people = [p for r in ready for p in r['people'] if not p['rider'] and p['score'] >= SCORE and p['z'] < 25 and abs(p['offset']) < 4]
     first, late = (next((r for r in q if r['rule']), None) for q in (ready, later))
     found.append({'t': t, 'v': before[1], 'observed': seen, 'people': len(people), 'closest_offset': min((abs(p['offset']) for p in people), default=None),
