@@ -26,6 +26,7 @@ from openpilot.oniq.long.road_speed_limit import RoadSpeedLimit  # oniq
 from openpilot.oniq.long.speed_camera import SpeedCameraSlowdown  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 from openpilot.oniq.long.ramp_boost import RampBoostGate  # oniq
+from openpilot.oniq.long.blinker_yield import BlinkerYield  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -107,6 +108,9 @@ class LongitudinalPlanner:
     self.road_speed_limit = RoadSpeedLimit.create(CP, settings=settings)  # oniq
     self.camera = SpeedCameraSlowdown.create(CP, settings=settings)  # oniq
     self.model_stop = SmoothModelStop.create(CP, settings=settings)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
+
+    self.blinker_yield = BlinkerYield.create(CP)  # oniq: None unless OniqBlinkerYield (default off) and openpilot longitudinal
+    self.yield_a_target = None
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -317,9 +321,14 @@ class LongitudinalPlanner:
     else:
       self.queue_brake = 0.0
 
+    if self.blinker_yield is not None:  # oniq: final lower-only output cap (openpilot/oniq/long/blinker_yield.py)
+      self.yield_a_target = None
+      self.yield_a_target = self.blinker_yield.update(sm, self.published_a_target, self.dt, reset_state)
+
   @property
   def published_a_target(self):
-    return max(ACCEL_MIN, self.output_a_target + self.queue_brake)
+    base = max(ACCEL_MIN, self.output_a_target + self.queue_brake)
+    return base if self.yield_a_target is None else min(base, self.yield_a_target)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

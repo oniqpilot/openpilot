@@ -223,6 +223,13 @@ SETTINGS: tuple[Setting, ...] = (
                   "What openpilot itself asks for is unchanged.\n"  # noqa: ISC002
                   "Applies from the next drive. It does not slow the car for the top of a ramp."),
           visible=has_long, phone=READ_ONLY, applies=NEXT_DRIVE),
+  Setting("OniqBlinkerYield", DRIVING, tr_noop("make room when signalling"),
+          tr_noop("With openpilot longitudinal, if a car is beside you when you signal, "  # noqa: ISC002
+                  "stop accelerating and slow down slightly for a few seconds. "  # noqa: ISC002
+                  "Below 36 km/h it only stops accelerating.\n"  # noqa: ISC002
+                  "The car cannot see what is behind you. Check behind you before signalling.\n"  # noqa: ISC002
+                  "Applies from the next drive. It can also act when you signal for a turn."),
+          visible=has_long, phone=READ_ONLY, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                   "Disable to use your car's stock driver assistance."),
