@@ -113,7 +113,8 @@
 #   deadline, and waits only if the retry after the wait still starts before it, else raises at once (27b35d27).
 msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # Uphill SmoothStop hand-off (Ioniq 9): calibrated pitch, rate-limited grade request and earlier StopReq.
-opendbc_repo	ff594844875d440ac24d472344b6a8cc26b57c8a	https://github.com/oniqpilot/opendbc.git
+# Angle steering restarts at the measured angle after a command the panda refused (angle_echo.py). opendbc/safety is unchanged.
+opendbc_repo	a38dfea3bf753678a5e68ed40e20e931c8e380b5	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
