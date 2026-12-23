@@ -1,13 +1,14 @@
 """The pedestrian study's "person coming in" rule, fed one camera result at a time. It returns what it would have asked for.
 
 Positions are metres from the camera, x to the right. The same person is followed over results by ground position.
-  in     three results in a row with the person within 1.2 m of the planned path
+  in     three results in a row, at 2.5 Hz, with the person within 1.2 m of the planned path
   enter  the distance to the path fell by 0.4 m or more within 0.55-1.05 s, and the person arrives within 1.2 m or crosses it
 Both need a pedestrian (not a rider), at most 22 m and 4 s away, 5.4-40 km/h, and a steering angle under 200 degrees."""
 FOCAL, CX, CY, CAMERA_TO_BUMPER = 1141.5, 672, 380, 1.7
 PATH_X = (0, 5, 10, 15, 20, 30, 40)
 SCORE, V_MIN, V_MAX, STEER_MAX, FAR, ARRIVE = .45, 1.5, 11., 200., 22., 4.
 SOFTEST, GAP, HOLD = 1., 2., .9  # m/s2, metres left in front of the person, seconds a request outlives its last result
+ROW = 1.1  # seconds three results in a row can span. One missing result makes it 1.2
 
 
 def ground(box, rpy, height):
@@ -42,13 +43,16 @@ def radar_match(z, x, v, tracks):
 
 class Rule:
   def __init__(self):
-    self.people = []  # per person: [(t, z, x, offset, radar), ...]
+    self.people = []  # per person: [(t, z, x, offset, counts as evidence), ...]
     self.request = 0.
     self.until = 0.
 
   def update(self, t, v, steer, path, found, tracks, rpy, height):
     """t in seconds of capture, path = planned lateral position at PATH_X (right positive)."""
     seen, best = [], None
+    acting = V_MIN <= v <= V_MAX and abs(steer) <= STEER_MAX
+    if not acting:
+      self.request = 0.
     for kind, score, box in found:
       place = ground(box, rpy, height) if kind == 'p' else None
       if place is None or not .9 < place[2] < 2.4 or place[0] > 26:
@@ -67,9 +71,9 @@ class Rule:
       track = min(same, key=lambda p: abs(p[-1][2]-x)) if same else []
       if not same:
         self.people.append(track)
-      track.append((t, z, x, offset))
+      track.append((t, z, x, offset, acting and not rider))
       del track[:-12]
-      if rider or not V_MIN <= v <= V_MAX or abs(steer) > STEER_MAX or z/v > ARRIVE or z > FAR:
+      if not acting or rider or z/v > ARRIVE or z > FAR:
         continue
       person['rule'] = self._state(track, t, z, offset, v)
       if person['rule'] and (best is None or z < best['z']):
@@ -85,9 +89,9 @@ class Rule:
 
   @staticmethod
   def _state(track, t, z, offset, v):
-    if len(track) >= 3 and all(abs(p[3]) < 1.2 for p in track[-3:]):
+    if len(track) >= 3 and t-track[-3][0] <= ROW and all(p[4] and abs(p[3]) < 1.2 for p in track[-3:]):
       return 'in'
-    old = [p for p in track if .55 <= t-p[0] <= 1.05]
+    old = [p for p in track if p[4] and .55 <= t-p[0] <= 1.05]
     if not old:
       return None
     arrive = offset + (offset-old[0][3])/(t-old[0][0])*min((z-CAMERA_TO_BUMPER)/v, 2.5)

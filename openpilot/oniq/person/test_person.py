@@ -97,6 +97,29 @@ class TestRule(TestCase):
     self.assertTrue(riding(box, [bike]))
     self.assertFalse(riding(box, [('b', .8, [box[0]+400, box[1]+60, box[2]+420, box[3]])]))
 
+  def test_rider_history_is_no_evidence(self):
+    rule = Rule()
+    for i in range(3):
+      z = 12-1.2*i
+      box = person(z, .2)[2]
+      bike = [('b', .8, [box[0]-20, box[1]+60, box[2]+20, box[3]+5])] if i < 2 else []
+      _, hit, request = rule.update(i*.4, 3., 0., STRAIGHT, [person(z, .2), *bike], [], *CAL)
+    self.assertEqual((hit, request), (None, 0))
+
+  def test_in_needs_three_in_a_row(self):
+    rule = Rule()
+    for i in (0, 1, 3):
+      _, hit, _ = rule.update(i*.4, 3., 0., STRAIGHT, [person(12-1.2*i, .2)], [], *CAL)
+    self.assertIsNone(hit)
+
+  def test_request_ends_outside_the_envelope(self):
+    for v, steer in ((1.2, 0.), (12., 0.), (3., 250.)):
+      rule = Rule()
+      for i in range(3):
+        rule.update(i*.4, 3., 0., STRAIGHT, [person(12-1.2*i, .2)], [], *CAL)
+      self.assertLess(rule.request, 0)
+      self.assertEqual(rule.update(1.2, v, steer, STRAIGHT, [], [], *CAL)[2], 0)
+
   def test_request_ends(self):
     rule = Rule()
     for i in range(3):
@@ -129,14 +152,38 @@ class TestObserver(TestCase):
                               ((True, True, 12., 0., False), 'speed'), ((True, True, 5., .07, False), 'turn'), ((True, True, 5., 0., True), 'signal_slot')):
       self.assertEqual(observer.gate(*arguments), reason)
 
+  def test_slot_is_followed_without_the_other_inputs(self):
+    model = SimpleNamespace(position=SimpleNamespace(x=[0.]), velocity=SimpleNamespace(x=[0.]))
+    slot = observer.Slot(True)
+    slot.update(model, 10., lambda m: True)
+    slot.update(model, 10.2, lambda m: False)
+    self.assertTrue(slot.taken(10.39))
+    self.assertFalse(slot.taken(10.41))
+    off = observer.Slot(False)
+    off.update(model, 10., lambda m: True)
+    self.assertFalse(off.taken(10.1))
+
+  def test_old_inputs_are_not_usable(self):
+    class Bus(dict):
+      logMonoTime = dict.fromkeys(observer.SERVICES, int(10e9))
+      all_alive = all_valid = lambda self, names: True
+    bus = Bus(modelV2=SimpleNamespace(position=SimpleNamespace(x=[0.]), velocity=SimpleNamespace(x=[0.])), longitudinalPlan=SimpleNamespace(speeds=[5.]))
+    self.assertTrue(observer.usable(bus, 10.1))
+    self.assertFalse(observer.usable(bus, 10.4))
+    self.assertFalse(observer.usable(bus, 9.9))
+
   def test_watchdog_period(self):
     dog = observer.Watchdog()
     for _ in range(200):
       dog.check(.27, .35, 0)
+    with self.assertRaisesRegex(observer.SlowError, 'frames behind'):
+      for _ in range(25):
+        dog.check(.39, .45, 1)  # nine frames instead of eight, every time
+    dog = observer.Watchdog()
     for _ in range(5):
       dog.check(.45, .5, 0)
     with self.assertRaisesRegex(observer.SlowError, 'cannot hold the period'):
-      dog.check(.27, .35, 1)
+      dog.check(.27, .35, 8)
 
   def test_watchdog_device(self):
     dog = observer.Watchdog()
@@ -144,7 +191,11 @@ class TestObserver(TestCase):
       dog.device('ok', drops)
     with self.assertRaisesRegex(observer.SlowError, 'dropped inputs'):
       dog.device('ok', .023)
-    dog.paused()
+    dog.check(.27, .35, 0, now=10.)
+    dog.paused(10.5)  # the gap began right after an inference: its drop still counts
+    with self.assertRaises(observer.SlowError):
+      dog.device('ok', .05)
+    dog.paused(11.5)
     dog.device('ok', .05)
     with self.assertRaisesRegex(observer.SlowError, 'thermal'):
       dog.device('overheated', .05)
@@ -155,6 +206,7 @@ class TestObserver(TestCase):
     module.cloudlog = SimpleNamespace(info=lines.append)
     with patch.dict(sys.modules, {'openpilot.common.swaglog': module}), patch.object(observer, 'run', side_effect=observer.SlowError('too slow')):
       observer.main()
+    self.assertEqual(len(lines), 1)
     record = json.loads(lines[0][len(observer.TAG):])
     self.assertEqual((record['kind'], record['reason']), ('off', 'SlowError: too slow'))
 
@@ -178,7 +230,7 @@ class TestObserver(TestCase):
 
 
 def event(t, which, value):
-  return SimpleNamespace(which=lambda: which, logMonoTime=round(t*1e9), **{which: value})
+  return SimpleNamespace(valid=True, which=lambda: which, logMonoTime=round(t*1e9), **{which: value})
 
 
 def record(t, kind, **values):
@@ -188,7 +240,7 @@ def record(t, kind, **values):
 def result(t, **values):
   seen = {'rider': False, 'score': .8, 'z': 12., 'offset': 1.}
   base = {'capture': t-.35, 'frame': 1, 'v': 5., 'people': [seen], 'rule': None, 'distance': None, 'radar': False, 'request': 0., 'plan': 0.,
-          'would_slow': False, 'long_active': True, 'infer_ms': 270, 'age_ms': 350, 'missed': 0}
+          'would_slow': False, 'long_active': True, 'infer_ms': 270, 'age_ms': 350, 'behind': 0}
   return record(t, 'result', **(base | values))
 
 
@@ -206,24 +258,52 @@ class TestReview(TestCase):
     records = [record(1., 'state', state='observing')] + [result(1.4+.4*i) for i in range(24)]  # captures 1.05 to 10.25
     records += [record(11., 'state', state='signal_slot'), record(16., 'off', reason='SlowError')]
     spent = review.exposure(self.drive(records))
-    self.assertAlmostEqual(spent['observed'], 9.8, delta=.15)
+    self.assertAlmostEqual(spent['observed'], 9.65, delta=.1)
+    self.assertAlmostEqual(spent['no_result'], .35, delta=.1)
     self.assertAlmostEqual(spent['signal_slot'], 5., delta=.1)
     self.assertAlmostEqual(spent['off'], 5., delta=.15)
     self.assertAlmostEqual(sum(spent.values()), 19.95, delta=.1)
+
+  def test_a_result_does_not_reach_into_a_gap(self):
+    records = [record(1., 'state', state='observing'), result(9.9, capture=9.8), record(10., 'state', state='signal_slot')]
+    spent = review.exposure(self.drive(records))
+    self.assertAlmostEqual(spent['observed'], .2, delta=.051)
+    self.assertAlmostEqual(spent['signal_slot'], 10.95, delta=.06)
 
   def test_no_observer_is_no_observation(self):
     self.assertEqual(set(review.exposure(self.drive([]))), {'not_running'})
 
   def test_reactions_join(self):
     slow = {'would_slow': True, 'request': -1., 'rule': 'in', 'distance': 9.}
-    drive = self.drive([result(3., **slow), result(3.4, **slow), result(9., **slow), result(12., **(slow | {'long_active': False}))])
-    self.assertEqual([len(g) for g in review.reactions(drive)], [2, 1])
+    on = record(1., 'state', state='observing')
+    records = [on, result(3., **slow), result(3.4, **slow), result(9., **slow)]
+    self.assertEqual([len(g) for g in review.reactions(self.drive(records))], [2, 1])
+    # the same definition as the hours: speed range, pedals, and a state that observes
+    self.assertEqual(review.reactions(self.drive(records, v=1.4)), [])
+    self.assertEqual(len(review.reactions(self.drive(records, brake_at=5.))), 1)
+    self.assertEqual(review.reactions(self.drive(records[1:])), [])
+
+  def test_lost_control_messages_are_not_openpilot_time(self):
+    out = [event(1., 'carControl', SimpleNamespace(longActive=True))]
+    out += [event(1.01+i*.05, 'carState', SimpleNamespace(vEgo=5., brakePressed=False, gasPressed=False)) for i in range(100)]
+    self.assertLess(sum(review.exposure(review.read(out)).values()), .25)
 
   def test_driver_brakes(self):
-    self.assertEqual(review.brakes(self.drive([], brake_at=10.))[0]['covered'], 0)
-    missed = review.brakes(self.drive([result(9.8)], brake_at=10.))[0]
-    self.assertEqual((missed['people'], missed['rule_before_brake']), (1, None))
-    caught = review.brakes(self.drive([result(9.5, rule='enter', distance=9.)], brake_at=10.))[0]
-    self.assertAlmostEqual(caught['rule_before_brake'], .5, delta=.06)
-    text = review.report([('a', self.drive([result(9.8)], brake_at=10., v=1.2))])
-    self.assertIn('MISSED (too slow for the rule)', text)
+    on = record(1., 'state', state='observing')
+    seen = [result(8.+.4*i) for i in range(5)]
+    self.assertEqual(review.brakes(self.drive([], brake_at=10.))[0]['observed'], 0)
+    missed = review.brakes(self.drive([on, *seen], brake_at=10.))[0]
+    self.assertGreater(missed['observed'], .8)
+    self.assertEqual((missed['people'], missed['rule_before_brake']), (5, None))
+    caught = review.brakes(self.drive([on, *seen[:-1], result(9.6, rule='enter', distance=9.)], brake_at=10.))[0]
+    self.assertAlmostEqual(caught['rule_before_brake'], .4, delta=.06)
+    after = review.brakes(self.drive([on, result(10.8, rule='enter', distance=9.)], brake_at=10.))[0]
+    self.assertEqual((after['observed'], after['people'], after['rule_before_brake']), (0, 0, None))
+    self.assertIn('NOT OBSERVED', review.report([('a', self.drive([on, result(10.8, rule='enter', distance=9.)], brake_at=10.))]))
+    self.assertIn('MISSED (too slow for the rule)', review.report([('a', self.drive([on, *seen], brake_at=10., v=1.2))]))
+
+  def test_exit_and_start_failure_are_gaps(self):
+    for text in ('persond exited with -14 (watchdog timeout); disabled until the next drive', 'persond start failed; disabled until the next drive'):
+      drive = self.drive([record(1., 'state', state='observing'), event(5., 'logMessage', json.dumps({'msg': text}))])
+      self.assertAlmostEqual(review.exposure(drive)['off'], 16., delta=.1)
+      self.assertIn(text, review.report([('a', drive)]))

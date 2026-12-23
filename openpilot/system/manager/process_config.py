@@ -1,6 +1,7 @@
 import os
 import operator
 import platform
+import signal
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -31,9 +32,12 @@ class ObserverProcess(PythonProcess):
   def start(self) -> None:
     if self._attempted:
       if self.proc is not None and self.proc.exitcode not in (None, 0) and not self._reported:
-        cloudlog.warning(f"{self.name} exited with {self.proc.exitcode}; disabled until the next drive")
+        reason = " (watchdog timeout)" if self.proc.exitcode == -signal.SIGALRM else ""
+        cloudlog.warning(f"{self.name} exited with {self.proc.exitcode}{reason}; disabled until the next drive")
         self._reported = True
       return
+    if self.shutting_down and self.proc is not None and self.proc.exitcode is None:
+      return  # the last drive's process is still ending: try again next tick instead of making the manager wait
     self._attempted = True
     try:
       super().start()
@@ -43,6 +47,8 @@ class ObserverProcess(PythonProcess):
       self.proc = None
 
   def stop(self, retry: bool = True, block: bool = True, sig=None):
+    if not block and self.shutting_down and self.proc is not None and self.proc.exitcode is None:
+      return None
     try:
       return super().stop(retry, block, sig)
     except Exception:

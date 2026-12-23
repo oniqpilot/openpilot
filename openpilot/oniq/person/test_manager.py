@@ -46,3 +46,14 @@ class TestObserverProcess(TestCase):
       process.start()
     self.assertEqual(start.call_count, 1)  # one attempt per drive
     self.assertFalse(process.get_process_state_msg().shouldBeRunning)
+
+  def test_a_quick_restart_does_not_wait_for_the_old_process(self):
+    process = pc.ObserverProcess('persond', 'openpilot.oniq.person.observer', 'OniqPersonShadow')
+    process.proc, process.shutting_down = SimpleNamespace(exitcode=None), True  # last drive's, still ending
+    with patch.object(PythonProcess, 'start') as start, patch.object(PythonProcess, 'stop') as stop:
+      process.start()
+      process.stop(block=False)
+      self.assertEqual((start.call_count, stop.call_count), (0, 0))
+      process.proc.exitcode = 0
+      process.start()
+      self.assertEqual(start.call_count, 1)

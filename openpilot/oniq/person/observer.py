@@ -21,6 +21,8 @@ FRAMES = 8  # one result per 8 camera frames, 2.5 Hz
 CURVATURE_MAX = .0176*np.radians(STEER_MAX)  # curvature per steering radian on this car, fitted on the logs
 SLOT = .4  # seconds the signal observer keeps the slot after its last stop plan
 MAX_AGE = .6  # a result older than this cannot be compared with the plan of its moment
+FRAME_AGE = .2  # a frame older than this is not worth an inference
+FRESH = {'modelV2': .25, 'longitudinalPlan': .25, 'carControl': .25, 'radarTracks': .25}  # seconds since the message was made
 SUMMARY = 10.
 
 
@@ -31,27 +33,34 @@ class SlowError(RuntimeError):
 class Watchdog:
   """Turns the observer off for the drive when the device cannot carry it. Reason goes to the log."""
   WINDOW, LATE_MAX = 25, 5  # results (10 s at 2.5 Hz)
+  EXTRA_MAX = 10  # camera frames past the period, over the window: 2.5 Hz has become 2.4 Hz
+  SETTLE = 1.  # seconds after an inference in which a drop is still charged to it
 
   def __init__(self):
-    self.late = []
-    self.drops = None
+    self.late, self.extra = [], []
+    self.drops, self.worked = None, -1e9
 
-  def check(self, infer, age, missed):
-    self.late = (self.late + [infer > FRAMES*.05 or age > MAX_AGE or missed > 0])[-self.WINDOW:]
-    if sum(self.late) > self.LATE_MAX:
-      raise SlowError(f'cannot hold the period: {sum(self.late)} of the last {len(self.late)} results late, ' +
+  def check(self, infer, age, extra, now=0.):
+    """After every inference. extra = camera frames since the last result beyond the period."""
+    self.worked = now
+    self.late = (self.late + [infer > FRAMES*.05 or age > MAX_AGE or extra > 1])[-self.WINDOW:]
+    self.extra = (self.extra + [extra])[-self.WINDOW:]
+    if sum(self.late) > self.LATE_MAX or sum(self.extra) > self.EXTRA_MAX:
+      raise SlowError(f'cannot hold the period: {sum(self.late)} of the last {len(self.late)} results late, {sum(self.extra)} frames behind, ' +
                       f'last inference {infer*1000:.0f} ms, age {age*1000:.0f} ms')
 
   def device(self, thermal, drops):
-    """drops is modeld's 10 s average. It only rises when an input was dropped, and never quite returns to zero."""
+    """On every new state, before anything decides to pause. drops is modeld's 10 s average.
+    It only rises when an input was dropped, and never quite returns to zero."""
     if thermal != 'ok':
       raise SlowError(f'thermal status {thermal}')
     if self.drops is not None and drops > self.drops:
       raise SlowError(f'driving model dropped inputs while observing ({self.drops:.3f} to {drops:.3f} %)')
     self.drops = drops
 
-  def paused(self):
-    self.drops = None
+  def paused(self, now):
+    if now-self.worked > self.SETTLE:
+      self.drops = None
 
 
 class Log:
@@ -82,6 +91,25 @@ class Log:
     return {'results': self.results, 'seconds': {k: round(v, 1) for k, v in self.spent.items()}}
 
 
+def usable(sm, now):
+  """Every input is there, valid and of this moment."""
+  return (sm.all_alive(SERVICES) and sm.all_valid(SERVICES) and all(0 <= now-sm.logMonoTime[s]/1e9 <= limit for s, limit in FRESH.items()) and
+          len(sm['modelV2'].position.x) > 0 and len(sm['modelV2'].velocity.x) > 0 and len(sm['longitudinalPlan'].speeds) > 0)
+
+
+class Slot:
+  """The signal observer's claim on the inference slot. Followed on its own, whatever the state of this observer's other inputs."""
+  def __init__(self, enabled):
+    self.enabled, self.until = enabled, 0.
+
+  def update(self, model, now, stop_planned):
+    if self.enabled and len(model.position.x) > 0 and len(model.velocity.x) > 0 and stop_planned(model):
+      self.until = now + SLOT
+
+  def taken(self, now):
+    return now < self.until
+
+
 def gate(alive, calibrated, v, curvature, slot_taken):
   """Why nothing can be observed right now, or None."""
   if not alive:
@@ -110,7 +138,8 @@ def observe(rule, found, capture, sm):
           'long_active': bool(control.longActive), 'enabled': bool(control.enabled)}
 
 
-def run(log):
+def run(log, parked=False, seconds=float('inf')):
+  """parked keeps the detector working at standstill, to measure the device. Everything else is the same loop."""
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
   from openpilot.cereal.visionipc import VisionStreamType
@@ -124,33 +153,42 @@ def run(log):
   signal.alarm(30)
   session = load_session(BUNDLE)
   outputs = [o.name for o in session.outputs_meta]
-  signal_observer = Params().get_bool('OniqSignalShadow')
+  slot = Slot(Params().get_bool('OniqSignalShadow'))
   client = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
   sm = messaging.SubMaster(SERVICES)
+  deadline = time.monotonic() + 20
   while not client.connect(False):
+    if time.monotonic() > deadline:
+      raise TimeoutError('no camera at start')
     time.sleep(.2)
   signal.alarm(0)
-  log.write(kind='start', t=round(time.monotonic(), 3), model=manifest()['model']['sha256'][:12], signal_observer=signal_observer)
+  log.write(kind='start', t=round(time.monotonic(), 3), model=manifest()['model']['sha256'][:12], signal_observer=slot.enabled)
 
   rule, watchdog = Rule(), Watchdog()
-  slot_until, next_frame, last_camera, previous = 0., 0, None, None
-  while True:
+  next_frame, last_camera, previous = 0, None, None
+
+  def blocked(now):
+    slot.update(sm['modelV2'], now, stop_planned)
+    plan, cal = sm['longitudinalPlan'], sm['extrinsicsCalibration']
+    alive = usable(sm, now)
+    calibrated = str(cal.calStatus) == 'calibrated' and len(cal.rpyCalib) == 3 and len(cal.height) == 1
+    v = max(float(plan.speeds[0]), OBSERVE_MIN if parked else 0.) if alive else 0.
+    return gate(alive, calibrated, v, float(sm['carControl'].currentCurvature), slot.taken(now))
+
+  finish = time.monotonic() + seconds
+  while time.monotonic() < finish:
     signal.alarm(5)
     sm.update(0)
     now = time.monotonic()
-    model, plan, cal = sm['modelV2'], sm['longitudinalPlan'], sm['extrinsicsCalibration']
-    alive = sm.all_alive(SERVICES) and sm.all_valid(SERVICES) and len(model.position.x) > 0 and len(model.velocity.x) > 0 and len(plan.speeds) > 0
-    if alive and signal_observer and stop_planned(model):
-      slot_until = now + SLOT
-    calibrated = str(cal.calStatus) == 'calibrated' and len(cal.rpyCalib) == 3 and len(cal.height) == 1
-    gap = gate(alive, calibrated, float(plan.speeds[0]) if alive else 0., float(sm['carControl'].currentCurvature), now < slot_until)
+    if sm.all_alive(['modelV2', 'deviceState']) and sm.all_valid(['modelV2', 'deviceState']):
+      watchdog.device(str(sm['deviceState'].thermalStatus), float(sm['modelV2'].frameDropPerc))
+    gap = blocked(now)
     if gap:
       log.enter(gap, now)
       rule, last_camera, previous = Rule(), None, None
-      watchdog.paused()
+      watchdog.paused(now)
       time.sleep(.05)
       continue
-    watchdog.device(str(sm['deviceState'].thermalStatus), float(model.frameDropPerc))
     log.enter('observing', now)
     if last_camera is None:
       last_camera = now
@@ -160,33 +198,49 @@ def run(log):
     if buf is None or client.frame_id < next_frame:
       continue
     frame, capture = int(client.frame_id), client.timestamp_sof/1e9
-    last_camera = time.monotonic()
+    if not 0 <= time.monotonic()-capture <= FRAME_AGE:
+      continue
     image = crop(buf)
     if int(buf.frame_id) != frame:
       continue
-    sm.update(0)  # the plan and the path that go with this frame
+    last_camera = time.monotonic()
+    sm.update(0)  # the plan and the path that go with this frame, checked again: this is what the record will hold
+    if blocked(time.monotonic()):
+      continue
     record = {'capture': round(capture, 3), 'frame': frame}
     started = time.monotonic()
     found = boxes(session.run(outputs, {'images': image.transpose(2, 0, 1)[None].astype(np.float32)}, None)[0][0])
     ended = time.monotonic()
-    missed = 0 if previous is None else max(0, (frame-previous)//FRAMES-1)
+    extra = 0 if previous is None else frame-previous-FRAMES
     previous, next_frame = frame, frame+FRAMES
-    record |= observe(rule, found, capture, sm)
-    record |= {'t': round(ended, 3), 'infer_ms': round((ended-started)*1000), 'age_ms': round((ended-capture)*1000), 'missed': missed,
+    if ended-capture <= MAX_AGE:
+      record |= observe(rule, found, capture, sm)
+    else:
+      record['kind'] = 'late'  # too old to be compared with anything: no evidence, only a delay
+      rule = Rule()
+    record |= {'t': round(ended, 3), 'infer_ms': round((ended-started)*1000), 'age_ms': round((ended-capture)*1000), 'behind': extra,
                'temp': round(max(sm['deviceState'].cpuTempC, default=0.), 1)}
     log.write(**record)
     log.results += 1
-    watchdog.check(ended-started, ended-capture, missed)
+    watchdog.check(ended-started, ended-capture, extra, ended)
 
 
-def main():
+def main(sink=None, **options):
   from openpilot.common.swaglog import cloudlog
-  log = Log(cloudlog)
+  log = Log(sink or cloudlog)
   try:
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    run(log)
+    run(log, **options)
+    log.write(kind='done', t=round(time.monotonic(), 3), **log.totals())
   except Exception as exc:
     now = time.monotonic()
     log.write(kind='off', t=round(now, 3), reason=f'{type(exc).__name__}: {exc!s}'[:300], **log.totals())
   finally:
     signal.alarm(0)
+
+
+if __name__ == '__main__':  # parked measurement: python -m openpilot.oniq.person.observer SECONDS > file, with the setting off
+  import logging
+  import sys
+  logging.basicConfig(stream=sys.stdout, format='%(message)s', level=logging.INFO)
+  main(logging.getLogger('persond'), parked=True, seconds=float(sys.argv[1]))
