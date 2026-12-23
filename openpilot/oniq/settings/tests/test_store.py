@@ -153,6 +153,19 @@ def test_a_restart_setting_and_its_request_are_stored_together_or_not_at_all(par
   assert params.get_bool("RecordAudio") and take_cycle_request(params, engaged=False)
 
 
+def test_a_leftover_file_that_cannot_be_removed_does_not_hide_that_the_value_is_stored(params, monkeypatch):
+  params.put_bool("RecordAudio", False, block=True)
+  driving(params)
+  unlink = Path.unlink
+  def refuse(path, missing_ok=False):
+    if path.name.endswith("_old"):
+      raise OSError("disk")
+    unlink(path, missing_ok=missing_ok)
+  monkeypatch.setattr(Path, "unlink", refuse)
+  assert change(params, "RecordAudio", True) is None
+  assert params.get_bool("RecordAudio") and take_cycle_request(params, engaged=False)
+
+
 def test_an_unchanged_value_needs_no_disk(params, monkeypatch):
   def full(**_):
     raise OSError("disk")

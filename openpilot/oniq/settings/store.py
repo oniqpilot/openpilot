@@ -139,7 +139,10 @@ def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None
     return None
   finally:
     for temporary, _ in files:
-      Path(temporary).unlink(missing_ok=True)
+      try:
+        Path(temporary).unlink(missing_ok=True)
+      except OSError:  # a file left over changes nothing: the answer is what was stored
+        cloudlog.exception(f"{setting.key}: temporary file could not be removed")
 
 
 CONTEXT_KEYS = ("IsOffroad", "IsEngaged", "CarParamsPersistent", "IsReleaseBranch", "PrimeType")
