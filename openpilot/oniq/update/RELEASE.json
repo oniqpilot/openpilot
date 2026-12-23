@@ -1,15 +1,27 @@
 {
-  "version": "1.0.24",
+  "version": "1.0.25",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "조향 명령이 하나 유실된 뒤 자동 조향이 몇 초 끊길 수 있던 문제를 고쳤습니다. 조향이 따라오지 않을 때의 화면 경고는 아직 없습니다.",
-    "알려진 위험: 핸들이 자동 조향의 최대 각도를 넘은 상태에서 명령이 6번 이상 연달아 유실되거나 거절이 겹치면 조향이 0.5초 넘게 끊기고 카메라 고장이 뜰 수 있습니다. 확인한 주행 기록에는 이렇게 길게 유실된 적이 없습니다.",
-    "기록 재현으로만 확인했고, 실제 주행 확인 전입니다."
+    "멈추는 앞차 뒤에서 차가 요청보다 덜 감속하면 제동을 더 요청합니다. 그래도 제동이 약하면 바로 직접 브레이크를 밟아야 합니다.",
+    "앞차와의 정지 간격이 조금 더 길어질 수 있습니다. 실제 기록으로 계산하면 보통 0.1m, 최대 0.5m 정도입니다. 시속 30km 이상에서 멈출 때는 모의 계산에서 최대 1.5m 정도 더 길었습니다.",
+    "openpilot의 조향이 차에 전달되지 않으면 '직접 조향하세요' 경고를 소리와 함께 표시합니다. 자동 조향 방식은 그대로입니다.",
+    "주행 설정 일부는 주행 중에 변경해도 바로 적용됩니다. 제한속도 허용 범위는 좌우로 밀어 조절합니다. 함께 나오는 새 하이오닉 앱에서는 컴마 설정을 보고 일부를 변경할 수 있습니다.",
+    "제한속도 따르기를 끄거나 허용 범위를 올리면 차가 바로 빨라질 수 있습니다. 크루즈 설정 속도는 넘지 않습니다.",
+    "새 기능 7개는 기본 꺼짐입니다: 정차 중 바로 켜기, 앞차 표시 안정화, 계기판 차선 변경 아이콘, 가파른 오르막에서 덜 가속, 깜박이 켜면 옆 차 먼저 보내기, 보행자 감속 기록, 핫스팟으로 주행 기록 보내기.",
+    "'가파른 오르막에서 덜 가속'과 '깜박이 켜면 옆 차 먼저 보내기'는 아직 함께 시험하지 않았으니 동시에 켜지 마세요.",
+    "알려진 한계: 제동이 아주 약하거나 지연되면 앞차와 충돌할 수 있습니다. 재시작이 필요한 설정을 누른 직후 주행 보조를 켜면 바로 꺼질 수 있습니다.",
+    "판다 펌웨어도 바뀝니다. 기록 재생과 모의 계산으로만 확인했고, 실제 주행 확인 전입니다."
   ],
   "notes_en": [
-    "Fixes automatic steering that could drop out for a few seconds after one lost steering command. There is still no on-screen warning when steering is not followed.",
-    "Known risk: with the wheel past automatic steering's maximum angle, 6+ lost commands in a row or overlapping refusals can stop steering for over 0.5 s and raise a camera fault. Not seen in logs.",
-    "Checked only by replaying recorded drives. Not yet confirmed in real driving."
+    "Behind a stopping car, asks for more braking when the car slows less than requested. If braking still feels weak, you must brake.",
+    "Stops may end a little farther from the car ahead: usually 0.1 m, at most about 0.5 m on recorded drives, up to about 1.5 m in simulation from 30 km/h up.",
+    "Warns with sound to steer when openpilot's steering does not reach the car. Steering control itself is unchanged.",
+    "Some driving settings now apply while driving. The matching Hioniq app can show comma settings and change some of them.",
+    "Turning off the speed limit or raising its allowance can speed the car up at once, never above your set speed.",
+    "Seven new features are off by default: engage at a stop, steady lead display, lane change icon, gentler on steep ramps, make room when signalling, pedestrian record, logs over hotspot.",
+    "Do not turn on gentler on steep ramps and make room when signalling together: not tested together yet.",
+    "Known limits: very weak or late brakes can still reach the car ahead. Engaging right after tapping a setting that restarts openpilot can disengage at once.",
+    "Panda firmware changes too. Checked only by replay and simulation. Not yet confirmed in real driving."
   ]
 }
