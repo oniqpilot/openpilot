@@ -5,12 +5,13 @@ import raylib_nb as rl
 from opendbc.car.hyundai.values import CAR as HyundaiCar
 from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
-from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph, supports_road_speed_limit
+from openpilot.oniq.long.road_speed_limit import (FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, MIN_ROAD_TARGET_KPH,
+                                                 read_offset_kph, supports_road_speed_limit)
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
-from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical, gui_app
+from openpilot.system.ui.lib.application import FontWeight, MouseEvent, MousePos, TextAlignment, TextAlignmentVertical, gui_app
 from openpilot.system.ui.widgets.button import Button
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -25,40 +26,125 @@ def road_offset_text(offset: int) -> str:
   return f"{offset:+d} km/h".replace("-", "−") if offset else "0 km/h"
 
 
+EXAMPLE_LIMIT_KPH = 50
+
+
+class HoldButton(Button):
+  """Steps once on a tap, or repeatedly while held."""
+  HOLD_DELAY = 0.5
+
+  def __init__(self, text: str, on_step: Callable[[], None], repeat_interval: float, font_size: int):
+    super().__init__(text, font_size=font_size)
+    self._on_step = on_step
+    self._repeat_interval = repeat_interval
+    self._next_repeat = 0.0
+    self._repeated = False
+
+  def _handle_mouse_press(self, mouse_pos: MousePos):
+    self._next_repeat = rl.get_time() + self.HOLD_DELAY
+    self._repeated = False
+
+  def _handle_mouse_release(self, mouse_pos: MousePos):
+    if not self._repeated:
+      self._on_step()
+
+  def _update_state(self):
+    super()._update_state()
+    if self.enabled and self.is_pressed and rl.get_time() >= self._next_repeat:
+      self._next_repeat = rl.get_time() + self._repeat_interval
+      self._repeated = True
+      self._on_step()
+
+
 class RoadOffsetPicker(BigDialogBase):
+  REFRESH_SECONDS = 0.5  # the phone app can change the setting while this is open
+
   def __init__(self, on_change: Callable[[], None]):
     super().__init__()
     self._on_change = on_change
-    self._value = self._child(UnifiedLabel("", 46, FontWeight.BOLD, alignment=TextAlignment.CENTER,
-                                           alignment_vertical=TextAlignmentVertical.MIDDLE))
-    self._decrease = self._child(Button("−1", lambda: self._step(-1)))
-    self._increase = self._child(Button("+1", lambda: self._step(1)))
-    self._decrease.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset > MIN_OFFSET_KPH)
-    self._increase.set_enabled(lambda: self.enabled and not self.is_dismissing and self._offset < MAX_OFFSET_KPH)
     self._offset = 0
+    self._follow = True
+    self._refreshed_at = 0.0
+    self._press_pos: MousePos | None = None
+
+    def label(size, weight=FontWeight.MEDIUM, color=rl.WHITE):
+      return self._child(UnifiedLabel("", size, weight, color, alignment=TextAlignment.CENTER,
+                                      alignment_vertical=TextAlignmentVertical.MIDDLE))
+
+    self._value = label(60, FontWeight.BOLD)
+    self._unit = label(22, color=rl.GRAY)
+    self._example = label(32)
+    self._note = label(24, color=rl.GRAY)
+    self._unit.set_text("km/h")
+
+    self._decrease = self._child(HoldButton("−5", lambda: self._step(-5), 0.3, 60))
+    self._increase = self._child(HoldButton("+5", lambda: self._step(5), 0.3, 60))
+    self._decrease_one = self._child(HoldButton("−1", lambda: self._step(-1), 0.15, 36))
+    self._increase_one = self._child(HoldButton("+1", lambda: self._step(1), 0.15, 36))
+    for button in (self._decrease, self._decrease_one):
+      button.set_enabled(lambda: self._editable() and self._offset > MIN_OFFSET_KPH)
+    for button in (self._increase, self._increase_one):
+      button.set_enabled(lambda: self._editable() and self._offset < MAX_OFFSET_KPH)
+
+  def _editable(self) -> bool:
+    return self.enabled and not self.is_dismissing and self._follow
 
   def show_event(self):
     super().show_event()
     self._refresh()
 
   def _refresh(self):
+    self._refreshed_at = rl.get_time()
+    self._follow = ui_state.params.get(FOLLOW_PARAM, return_default=True)
     self._offset = read_offset_kph(ui_state.params)
-    self._value.set_text(road_offset_text(self._offset))
+    self._value.set_text(f"{self._offset:+d}".replace("-", "−") if self._offset else "0")
+    applied = max(MIN_ROAD_TARGET_KPH, EXAMPLE_LIMIT_KPH + self._offset)
+    self._example.set_text(tr("Limit {} → up to {}").format(EXAMPLE_LIMIT_KPH, applied) if self._follow else "")
+    self._note.set_text(tr("Saved at once. Applies from the next drive.") if self._follow else
+                        tr("Follow road speed limit is off."))
+
+  def _update_state(self):
+    super()._update_state()
+    if rl.get_time() - self._refreshed_at >= self.REFRESH_SECONDS:
+      self._refresh()
+      self._on_change()
 
   def _step(self, step: int):
     params = ui_state.params
     if params.get(FOLLOW_PARAM, return_default=True):
-      offset = max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, read_offset_kph(params) + step))
-      params.put(OFFSET_PARAM, offset, block=True)
+      offset = read_offset_kph(params)
+      if abs(step) == 1:
+        offset += step
+      else:  # 5 km/h steps land on multiples of 5
+        offset = (offset // 5 + 1) * 5 if step > 0 else -(-offset // 5 + 1) * 5
+      params.put(OFFSET_PARAM, max(MIN_OFFSET_KPH, min(MAX_OFFSET_KPH, offset)), block=True)
     self._refresh()
     self._on_change()
 
+  def _handle_mouse_event(self, mouse_event: MouseEvent):
+    if mouse_event.left_pressed:
+      self._press_pos = mouse_event.pos
+    super()._handle_mouse_event(mouse_event)
+
+  def _back_enabled(self) -> bool:
+    # A finger sliding down while tapping or holding a button must not close the screen and drop the input.
+    if self._press_pos is None:
+      return True
+    pos = rl.Vector2(self._press_pos.x, self._press_pos.y)
+    buttons = (self._decrease, self._increase, self._decrease_one, self._increase_one)
+    return not any(rl.check_collision_point_rec(pos, button.rect) for button in buttons)
+
   def _render(self, rect: rl.Rectangle):
-    self._value.render(rl.Rectangle(rect.x, rect.y + 20, rect.width, 48))
     center = rect.x + rect.width / 2
-    width, height, gap = 200, 140, 16
-    self._decrease.render(rl.Rectangle(center - width - gap / 2, rect.y + 80, width, height))
-    self._increase.render(rl.Rectangle(center + gap / 2, rect.y + 80, width, height))
+    big_width, big_height = 164, 134
+    self._decrease.render(rl.Rectangle(rect.x + 8, rect.y + 22, big_width, big_height))
+    self._increase.render(rl.Rectangle(rect.x + rect.width - 8 - big_width, rect.y + 22, big_width, big_height))
+    self._value.render(rl.Rectangle(center - 90, rect.y + 20, 180, 50))
+    self._unit.render(rl.Rectangle(center - 90, rect.y + 68, 180, 22))
+    self._decrease_one.render(rl.Rectangle(center - 90, rect.y + 92, 86, 64))
+    self._increase_one.render(rl.Rectangle(center + 4, rect.y + 92, 86, 64))
+    self._example.render(rl.Rectangle(rect.x, rect.y + 164, rect.width, 38))
+    self._note.render(rl.Rectangle(rect.x, rect.y + 204, rect.width, 30))
 
 
 class DrivingLayoutMici(NavScroller):

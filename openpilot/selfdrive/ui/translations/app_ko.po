@@ -2853,6 +2853,18 @@ msgid "follow road speed limit"
 msgstr "제한속도 따르기"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Limit {} → up to {}"
+msgstr "제한 {} → {}까지"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Saved at once. Applies from the next drive."
+msgstr "바로 저장 · 다음 주행부터 적용"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Follow road speed limit is off."
+msgstr "제한속도 따르기가 꺼져 있습니다"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "road speed allowance"
 msgstr "제한속도 허용 범위"
 
