@@ -7,7 +7,8 @@ for 6 s, and the driver had to brake.
 The measured deceleration is compared with the weakest plan request of the last WINDOW seconds. A brake that is only late has
 reached that request by then, so a delay up to WINDOW does not wind the correction up; a brake that stays weak does. The plan's
 request is the target, not the request with the correction in it, so braking harder than the plan gives the correction back.
-The correction only adds braking, up to CAP, and fades out in the last walking-speed metres.
+The correction only adds braking, up to CAP and never more than the plan itself asks for, and fades out in the last walking-speed
+metres.
 
 The measurement is wheel speed only. When the speed jumps (the speed filter was reset) or the car brakes far harder than asked
 (its own emergency braking), the correction is cleared and a new one needs a full WINDOW of requests. A raw speed that stands
@@ -137,7 +138,7 @@ class BrakeFeedback:
     fade = min(1.0, max(0.0, (v_ego - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))
     target = -fade * self.shortfall
     self.added = min(0.0, max(self.added - APPLY_JERK * self.dt, min(self.added + RELEASE_JERK * self.dt, target)))
-    self.added = max(self.added, -headroom)
+    self.added = max(self.added, -headroom, min(0.0, request))  # never more than the plan itself asks for
     self.asked.append(request)
     self._log(request, v_ego, a_ego)
     return request + self.added

@@ -95,10 +95,20 @@ def test_noise_and_one_bump_add_little():
 
 
 def test_correction_changes_without_jerk():
-  added, _ = drive(lambda t: -2.0 if t < 3 else -0.5, gain=0.7, seconds=6)
+  request = lambda t: -2.0 if t < 3 else -0.9  # noqa: E731  still firm enough to carry the whole correction
+  added, _ = drive(request, gain=0.7, seconds=6)
   step = np.diff(added) / DT_CTRL
   assert step.min() >= -brake_feedback.APPLY_JERK - 1e-6
   assert step.max() <= brake_feedback.RELEASE_JERK + 1e-6
+
+
+def test_never_adds_more_than_the_plan_asks_for():
+  for gain, delay, firm in ((0.6, 0.1, -1.5), (0.8, 0.6, -2.5)):
+    for light in (-0.01, -0.05, -0.15, -0.3):
+      added, _ = drive(lambda t, firm=firm, light=light: firm if t < 6 else light, gain=gain, delay=delay, seconds=8, v=25.0)
+      first = int(6 / DT_CTRL)
+      assert added[first - 1] < -0.4
+      assert added[first:].min() >= light - 1e-6, (gain, light)
 
 
 def test_gone_at_the_end_of_the_stop():
@@ -194,10 +204,11 @@ def test_steady_speed_within_one_wheel_step_keeps_the_correction():
   # A 70% brake that just balances a downhill: fresh readings, but the same 0.03125 km/h step for a while
   step = 0.03125 / 3.6
   added, _ = drive(lambda t: -0.6, gain=0.7, slope=0.9, seconds=20, v=6.0, raw=lambda t, v: round(v / step) * step)
-  assert added.min() < -CAP + 1e-6
+  most = 0.6  # as much as the plan itself asks for
+  assert added.min() < -most + 1e-6
   first = int(np.argmin(added))
   assert np.diff(added).max() <= brake_feedback.RELEASE_JERK * DT_CTRL + 1e-6
-  assert added[first:].max() < -CAP + 0.3
+  assert added[first:].max() < -most + 0.3
 
 
 def test_correction_shrinks_with_an_easing_plan():
