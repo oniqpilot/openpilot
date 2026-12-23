@@ -125,7 +125,9 @@ class SettingsHub:
   async def _set(self, ws: Any, request: dict) -> None:
     client = self._clients.get(ws)
     ident = request.get("id")
-    if client is None or request.keys() != {"type", "id", "key", "value", "base"} or not isinstance(ident, (int, str)) or len(str(ident)) > MAX_ID:
+    if client is None or request.keys() != {"type", "id", "key", "value", "base"} or not isinstance(ident, str):
+      return
+    if len(ident) > MAX_ID or not ident.isascii():  # it goes back in the ack: half a surrogate pair could not be sent
       return
     async with self._lock:
       reason = await asyncio.to_thread(self._change, request)

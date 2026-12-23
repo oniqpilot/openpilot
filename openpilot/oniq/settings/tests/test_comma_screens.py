@@ -191,6 +191,38 @@ def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
     gui_app.set_show_fps(False)
 
 
+def test_a_finger_on_the_picker_keeps_its_unit_until_it_lets_go(ui):
+  ui_state, _ = ui
+  from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
+  params = ui_state.params
+  params.put_bool("IsMetric", False, block=True)
+  params.put("InitialCruiseSpeedKph", 40, block=True)
+  ui_state.update_params()
+  picker = InitialCruiseSpeedPicker(lambda: None)
+  picker.show_event()
+  scroller = picker._speed_scroller
+  scroller._locked_idx = None  # dragging
+  params.put_bool("IsMetric", True, block=True)
+  ui_state.update_params()
+  picker.settings_changed()
+  assert (picker._unit_label.text, scroller._options[0]) == ("MPH", 25)
+  scroller._lock(scroller._options.index(50))
+  assert params.get("InitialCruiseSpeedKph") == 80  # 50 mph
+  picker.settings_changed()
+  assert (picker._unit_label.text, scroller._options[scroller._locked_idx]) == ("KPH", 80)
+
+
+def test_a_tap_on_the_driving_style_is_stored_before_a_refresh_can_read_it(ui):
+  from openpilot.oniq.settings.ui import refresh
+  driving = pages()[0]
+  toggle = driving._personality_toggle
+  before = toggle.value
+  for _ in range(2):
+    toggle._handle_mouse_release(None)
+    refresh(driving)
+  assert toggle._options.index(toggle.value) == (toggle._options.index(before) + 2) % 3
+
+
 def test_a_setting_with_a_restart_is_one_the_screen_restarts_for(ui, monkeypatch):
   """The phone never restarts a drive, so each of these must be refused while the car is on."""
   from openpilot.oniq.settings.registry import OFFROAD

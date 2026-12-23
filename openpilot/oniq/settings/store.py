@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value,
+from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, NOT_SAVED, SETTINGS, STALE, Context, Setting, Value,
                                               offset_label)
 from openpilot.oniq.long.road_speed_limit import OFFSET_PARAM
 
@@ -66,6 +66,8 @@ def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | 
     return STALE
   if not same(stored, value):
     put(params, setting, value)
+    if not same(read(params, setting), value):  # Params drops a write error
+      return NOT_SAVED
   return None
 
 

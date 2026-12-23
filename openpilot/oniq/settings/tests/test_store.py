@@ -4,7 +4,7 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, OFFROAD, ON_COMMA, READ_ONLY,
+from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE, NOT_SAVED, OFFROAD, ON_COMMA, READ_ONLY,
                                               SETTINGS, STALE)
 
 OFFSET, FOLLOW, IONIQ_9 = "SpeedLimitOffsetKph", "FollowRoadSpeedLimit", "HYUNDAI_IONIQ_9"
@@ -169,3 +169,8 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
   assert reader(params).values["LongitudinalPersonality"] == 1
   assert change(params, "LongitudinalPersonality", 2) is None
   assert params.get("LongitudinalPersonality") == 2
+
+
+def test_a_write_the_disk_refused_is_not_called_stored(params, monkeypatch):
+  monkeypatch.setattr(store, "put", lambda *_: None)
+  assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) == NOT_SAVED

@@ -139,6 +139,7 @@ class TestSettingsHub(unittest.TestCase):
         base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
         self.assertFalse(phone.set(key, value, base=base)["ok"], key)
       for text in ('{"type":"setSetting"', '{"type":"setSetting","id":"9","key":"SmoothStop","value":true}', '["setSetting"]',
+                   '{"type":"setSetting","id":"\\ud800","key":"SmoothStop","value":true,"base":false}',
                    '{"type":"setSetting","id":[],"key":"SmoothStop","value":true,"base":false}'):
         phone.ws.send(text)
       self.assertTrue(phone.set(SMOOTH, True)["ok"])  # still served

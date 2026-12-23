@@ -137,5 +137,7 @@ openpilot/selfdrive/ui/layouts/settings/common.py
 
 # Settings on the phone (oniq/settings, selfdrive/hioniq/settings_hub.py)
 openpilot/selfdrive/ui/mici/layouts/main.py   # a nav stack tick (oniq/settings/ui.py SettingsTick) reloads an open page when the phone changed a setting
+openpilot/selfdrive/ui/mici/widgets/button.py   # BigMultiParamToggle stores its tap at once, like BigParamControl, so a refresh from the phone cannot undo it
+openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py   # set_initial_cruise_speed takes the unit the picker shows
 openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # the open picker follows a speed changed on the phone
 openpilot/selfdrive/ui/translations/update_translations.py   # also walk oniq/settings, so regenerating the catalog keeps the registry's entries
