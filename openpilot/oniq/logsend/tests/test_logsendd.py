@@ -55,7 +55,8 @@ def test_off_only_counts_for_a_while_after_a_seen_ignition_off():
   assert after.update(True, "P", 10.0) == "P"
   assert after.update(True, None, 11.0) is None
   assert after.update(False, None, 12.0) is None
-  assert after.update(False, "O", 13.0) == "O"
+  assert after.update(False, None, 9000.0) is None  # nothing heard for hours is not an ignition-off
+  assert after.update(False, "O", 12.0) == "O"
   assert after.update(False, "O", 12.0 + logsendd.AFTER_OFF_S) is None
   assert after.update(True, "P", 5000.0) == "P"
   assert after.update(False, "O", 5001.0) == "O"
