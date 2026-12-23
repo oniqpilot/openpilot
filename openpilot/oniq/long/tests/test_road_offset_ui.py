@@ -1,6 +1,5 @@
 """The road speed allowance screen driven like the device: real mici widgets in an offscreen window, taps as mouse events."""
-import itertools
-import time
+from pathlib import Path
 
 import pytest
 
@@ -56,35 +55,25 @@ class Driver:
   def seconds(self, s: float):
     self.frames(round(s / FRAME))
 
-  def mouse(self, x, y, pressed=False, released=False):
+  def mouse(self, x, y, pressed=False, released=False, step=True):
     from openpilot.system.ui.lib.application import MouseEvent, MousePos
-    self.app._mouse._events.append(MouseEvent(MousePos(x, y), 0, pressed, released, not released, time.monotonic()))
-    self.frames(1)
+    # t drives the fling velocity, so it follows the test clock
+    self.app._mouse._events.append(MouseEvent(MousePos(x, y), 0, pressed, released, not released, self.clock[0]))
+    if step:
+      self.frames(1)
 
-  def centre(self, widget):
-    r = widget.rect
-    return r.x + r.width / 2, r.y + r.height / 2
-
-  def tap(self, widget):
-    x, y = self.centre(widget)
+  def drag(self, x, y, dx, dy=0, frames=24, hold=12, settle=2.0):
+    """A finger moving in a straight line, resting before it lifts unless hold is 0 (a flick)."""
     self.mouse(x, y, pressed=True)
-    self.frames(2)
-    self.mouse(x, y, released=True)
-    self.frames(2)
+    for i in range(1, frames + 1):
+      self.mouse(x + dx * i / frames, y + dy * i / frames)
+    for _ in range(hold):  # a resting finger keeps reporting, which is what stops the coast
+      self.mouse(x + dx, y + dy)
+    self.mouse(x + dx, y + dy, released=True)
+    self.seconds(settle)
 
-  def hold(self, widget, seconds: float):
-    x, y = self.centre(widget)
-    self.mouse(x, y, pressed=True)
-    self.seconds(seconds)
-    self.mouse(x, y, released=True)
-    self.frames(2)
-
-  def drag(self, x, y, dy):
-    self.mouse(x, y, pressed=True)
-    for i in range(1, 9):
-      self.mouse(x, y + dy * i / 8)
-    self.mouse(x, y + dy, released=True)
-    self.seconds(1.0)
+  def tap(self, x, y, settle=2.0):
+    self.drag(x, y, 0, frames=2, hold=0, settle=settle)
 
 
 @pytest.fixture
@@ -92,11 +81,20 @@ def screen(ui):
   from openpilot.selfdrive.ui.mici.layouts.settings.driving import RoadOffsetPicker
   ui.params.put_bool("FollowRoadSpeedLimit", True, block=True)
   ui.params.put(PARAM, 0, block=True)
-  seen = []
-  picker = RoadOffsetPicker(lambda: seen.append(ui.params.get(PARAM)))
-  ui.app.push_widget(picker)
-  ui.seconds(1.0)
-  yield ui, picker
+  opened = []
+
+  def open_at(value):
+    ui.params.put(PARAM, value, block=True)
+    picker = RoadOffsetPicker(lambda: None)
+    ui.app.push_widget(picker)
+    ui.seconds(1.0)
+    picker.writes = []
+    save = picker._wheel._on_settled
+    picker._wheel._on_settled = lambda offset: (picker.writes.append(offset), save(offset))
+    opened.append(picker)
+    return picker
+
+  yield ui, open_at
   while len(ui.app._nav_stack) > 1:
     ui.app.pop_widget()
 
@@ -105,111 +103,131 @@ def saved(ui):
   return ui.params.get(PARAM)
 
 
-def test_five_step_buttons_go_through_zero_to_both_limits(screen):
-  ui, picker = screen
-  values = []
-  for _ in range(7):
-    ui.tap(picker._decrease)
-    values.append(saved(ui))
-  assert values == [-5, -10, -15, -20, -25, -30, -30]
-  assert picker._value.text == "−30" and picker._example.text == "제한 50 → 20까지"
-  assert not picker._decrease.enabled and not picker._decrease_one.enabled
-  for _ in range(13):
-    ui.tap(picker._increase)
-  assert saved(ui) == 30 and picker._value.text == "+30" and not picker._increase.enabled
+Y = 130  # on the strip
+LEFT, CENTRE, RIGHT = 98, 268, 438
 
 
-def test_one_step_buttons_and_multiple_of_five_snap(screen):
-  ui, picker = screen
-  for _ in range(3):
-    ui.tap(picker._decrease_one)
-  assert saved(ui) == -3
-  ui.tap(picker._decrease)
-  assert saved(ui) == -5
+def test_dragging_left_and_right_picks_higher_and_lower_values(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.drag(400, Y, -170)
+  assert saved(ui) == 5 and picker.writes == [5]
+  assert picker._example.text == "제한 50 → 55까지" and picker._note.text == "다음 주행부터 적용"
+  ui.drag(100, Y, 340)
+  assert saved(ui) == -5 and picker.writes == [5, -5]
+
+
+def test_nothing_is_written_until_the_strip_rests(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.mouse(450, Y, pressed=True)
+  for i in range(1, 25):
+    ui.mouse(450 - 340 * i / 24, Y)
+  for _ in range(60):  # finger still down two steps along
+    ui.mouse(110, Y)
+  assert saved(ui) == 0 and picker.writes == [] and picker._example.text == "제한 50 → 60까지"
+  ui.mouse(110, Y, released=True)
+  ui.seconds(2.0)
+  assert saved(ui) == 10 and picker.writes == [10]
+
+
+@pytest.mark.parametrize("dx", [-220, 220])
+def test_flick_travels_past_one_step_and_writes_once(screen, dx):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.drag(268, Y, dx, frames=6, hold=0, settle=3.0)
+  assert abs(saved(ui)) >= 10 and (saved(ui) > 0) == (dx < 0) and saved(ui) % 5 == 0
+  assert picker.writes == [saved(ui)]
+
+
+@pytest.mark.parametrize(("start", "dx", "end"), [(20, -500, 30), (-20, 500, -30)])
+def test_flick_stops_at_the_ends(screen, start, dx, end):
+  ui, open_at = screen
+  picker = open_at(start)
+  ui.drag(268 - dx / 2, Y, dx, frames=5, hold=0, settle=4.0)
+  assert saved(ui) == end and picker.writes == [end]
+
+
+def test_tapping_a_neighbour_selects_it(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.tap(RIGHT, Y)
+  ui.tap(RIGHT, Y)
+  ui.tap(LEFT, Y)
+  ui.tap(CENTRE, Y)
+  assert saved(ui) == 5 and picker.writes == [5, 10, 5]
+
+
+@pytest.mark.parametrize(("x", "expected"), [(LEFT, 10), (RIGHT, 15)])
+def test_value_between_steps_stays_until_the_user_moves(screen, x, expected):
+  ui, open_at = screen
+  picker = open_at(13)
+  ui.tap(CENTRE, Y)
+  ui.drag(CENTRE, Y, 8)
+  assert saved(ui) == 13 and picker.writes == [] and picker._wheel.shown_value == 13
+  assert picker._example.text == "제한 50 → 63까지"
+  ui.tap(x, Y)
+  assert saved(ui) == expected and picker.writes == [expected]
+
+
+def test_opening_writes_nothing(screen):
+  ui, open_at = screen
+  path = Path(ui.params.get_param_path(PARAM))
   ui.params.put(PARAM, 13, block=True)
+  before = path.stat().st_mtime_ns
+  picker = open_at(13)
+  ui.seconds(3.0)
+  assert picker.writes == [] and saved(ui) == 13
+  ui.params.put(PARAM, -7, block=True)  # changed elsewhere while open
+  before = path.stat().st_mtime_ns
+  ui.seconds(2.0)
+  assert picker._wheel.shown_value == -7 and picker._example.text == "제한 50 → 43까지"
+  assert picker.writes == [] and path.stat().st_mtime_ns == before
+
+
+def test_drag_that_drifts_down_scrolls_and_keeps_the_screen_open(screen):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.drag(400, 100, -170, dy=110)
+  assert ui.app.get_active_widget() is picker and saved(ui) == 5
+  ui.drag(268, 100, 0, dy=130)
+  assert ui.app.get_active_widget() is picker and picker.writes == [5]
+
+
+def test_swipe_down_above_the_strip_closes_without_writing(screen):
+  ui, open_at = screen
+  picker = open_at(13)
+  ui.drag(268, 30, 0, dy=170, hold=0)
+  assert ui.app.get_active_widget() is not picker and saved(ui) == 13 and picker.writes == []
+
+
+@pytest.mark.parametrize("after", [0, 2, 6, 12])
+def test_closing_mid_scroll_keeps_the_old_value_or_the_settled_one(screen, after):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.drag(400, Y, -300, frames=6, hold=0, settle=after / 60)
+  moving = picker._wheel.shown_value
+  ui.drag(268, 30, 0, dy=170, frames=6, hold=0)
+  assert ui.app.get_active_widget() is not picker
+  assert saved(ui) == 0 and picker.writes == [], f"passing value {moving} was kept"
+
+
+@pytest.mark.parametrize("after", [1, 10])
+def test_popped_mid_scroll_writes_nothing(screen, after):
+  ui, open_at = screen
+  picker = open_at(0)
+  ui.drag(400, Y, -300, frames=6, hold=0, settle=after / 60)
+  ui.app.pop_widget()
   ui.seconds(1.0)
-  ui.tap(picker._increase)
-  assert saved(ui) == 15 and picker._example.text == "제한 50 → 65까지"
-  ui.tap(picker._increase_one)
-  ui.tap(picker._decrease)
-  assert saved(ui) == 15
+  assert saved(ui) == 0 and picker.writes == []
 
 
-def test_hold_repeats_and_release_adds_nothing(screen):
-  ui, picker = screen
-  ui.hold(picker._decrease, 0.3)
-  assert saved(ui) == -5  # shorter than the hold delay: one tap
-  ui.params.put(PARAM, 0, block=True)
-  ui.seconds(1.0)
-  ui.hold(picker._decrease, 1.2)  # first repeat at 0.5 s, then every 0.3 s
-  assert saved(ui) == -15
-  ui.seconds(1.0)
-  assert saved(ui) == -15
-  ui.hold(picker._increase_one, 0.9)
-  assert -13 <= saved(ui) <= -11
-  ui.hold(picker._decrease, 4.0)
-  assert saved(ui) == -30
-
-
-@pytest.mark.parametrize("leave", ["release", "slide off"])
-def test_no_extra_step_when_the_finger_leaves_on_a_repeat_frame(screen, leave):
-  ui, picker = screen
-  x, y = ui.centre(picker._decrease)
-  ui.mouse(x, y, pressed=True)
-  while saved(ui) == 0:
-    ui.frames(1)
-  while ui.clock[0] < picker._decrease._next_repeat:  # the next frame is the one the second repeat is due on
-    ui.frames(1)
-  if leave == "release":
-    ui.mouse(x, y, released=True)
-  else:
-    ui.mouse(x, y + 200)
-    ui.mouse(x, y + 200, released=True)
-  ui.seconds(1.0)
-  assert saved(ui) == -5
-
-
-def test_change_from_elsewhere_shows_without_a_touch(screen):
-  ui, picker = screen
-  told = []
-  picker._on_change = lambda: told.append(saved(ui))
-  ui.params.put(PARAM, 13, block=True)
-  ui.seconds(1.0)
-  assert picker._value.text == "+13" and picker._example.text == "제한 50 → 63까지"
-  assert told and told[-1] == 13
-
-
-def test_finger_sliding_down_on_a_button_keeps_the_screen_open(screen):
-  ui, picker = screen
-  x, y = ui.centre(picker._decrease)
-  ui.drag(x, y, 45)  # ends inside the button: a tap
-  assert ui.app.get_active_widget() is picker and saved(ui) == -5
-  ui.drag(x, y, 150)  # slides off the button: neither a tap nor a swipe away
-  assert ui.app.get_active_widget() is picker and saved(ui) == -5
-
-
-def test_swipe_down_from_the_top_strip_still_closes(screen):
-  ui, picker = screen
-  ui.drag(268, 8, 170)
-  assert ui.app.get_active_widget() is not picker and saved(ui) == 0
-
-
-def test_follow_off_blocks_the_buttons_and_says_so(screen):
-  ui, picker = screen
+def test_follow_off_does_not_scroll(screen):
+  ui, open_at = screen
+  picker = open_at(0)
   ui.params.put_bool("FollowRoadSpeedLimit", False, block=True)
   ui.seconds(1.0)
-  for button in (picker._decrease, picker._increase, picker._decrease_one, picker._increase_one):
-    ui.tap(button)
-  assert saved(ui) == 0 and picker._note.text == "제한속도 따르기가 꺼져 있습니다"
-  assert picker._example.text == ""
-
-
-def test_buttons_are_large_apart_and_on_screen(screen):
-  _, picker = screen
-  big = (picker._decrease.rect, picker._increase.rect)
-  small = (picker._decrease_one.rect, picker._increase_one.rect)
-  assert big[0].width == big[1].width >= 160 and big[0].height == big[1].height >= 130
-  assert all(r.width >= 80 and r.height >= 60 for r in small)
-  rects = sorted((*big, *small), key=lambda r: r.x)
-  assert rects[0].x >= 0 and rects[-1].x + rects[-1].width <= 536
-  assert all(a.x + a.width < b.x for a, b in itertools.pairwise(rects))
+  ui.drag(400, Y, -340)
+  ui.tap(RIGHT, Y)
+  assert saved(ui) == 0 and picker.writes == [] and picker._wheel.shown_value == 0
+  assert picker._note.text == "제한속도 따르기가 꺼져 있습니다" and picker._example.text == ""

@@ -2857,8 +2857,8 @@ msgid "Limit {} → up to {}"
 msgstr "제한 {} → {}까지"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Saved at once. Applies from the next drive."
-msgstr "바로 저장 · 다음 주행부터 적용"
+msgid "Applies from the next drive."
+msgstr "다음 주행부터 적용"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Follow road speed limit is off."
@@ -2869,8 +2869,8 @@ msgid "road speed allowance"
 msgstr "제한속도 허용 범위"
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Use - or + to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
-msgstr "-와 +로 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
+msgid "Swipe sideways to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
+msgstr "좌우로 밀어 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
 
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
