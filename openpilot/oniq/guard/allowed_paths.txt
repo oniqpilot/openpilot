@@ -130,3 +130,7 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+
+openpilot/common/params_keys.h   # hotspot log upload: OniqHotspotLogs (BOOL, default 0 = off)
+openpilot/system/manager/process_config.py   # hotspot log upload: logsendd (oniq/logsend), only with OniqHotspotLogs; an OptionalProcess; publishes nothing
+openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # hotspot log upload: the switch and today's mobile data use (oniq/logsend/ui.py)

@@ -1,3 +1,4 @@
+from openpilot.oniq.logsend.ui import HotspotLogsToggle
 from openpilot.selfdrive.ui.mici.layouts.settings.network import EsimNetworkButton, WifiNetworkButton
 from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
@@ -67,6 +68,8 @@ class NetworkLayoutMici(NavScroller):
                                                               "setting."))
     self._network_metered_btn.set_enabled(False)
 
+    self._hotspot_logs_btn = HotspotLogsToggle()  # oniq
+
     self._wifi_button = WifiNetworkButton(self._wifi_manager)
     self._wifi_button.set_click_callback(lambda: gui_app.push_widget(self._wifi_ui))
 
@@ -96,6 +99,7 @@ class NetworkLayoutMici(NavScroller):
       self._wifi_button,
       self._esim_button,
       self._network_metered_btn,
+      self._hotspot_logs_btn,
       self._tethering_toggle_btn,
       self._tethering_password_btn,
       # /* Advanced settings
@@ -116,6 +120,7 @@ class NetworkLayoutMici(NavScroller):
 
   def show_event(self):
     super().show_event()
+    self._hotspot_logs_btn.refresh()
     self._wifi_manager.set_active(True)
 
     # Process wifi and esim callbacks while at any point in the nav stack

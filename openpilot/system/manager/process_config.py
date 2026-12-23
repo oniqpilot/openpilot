@@ -156,6 +156,10 @@ def hioniq_bridge(started: bool, params: Params, CP: car.CarParams) -> bool:
   except Exception:
     return False
 
+def hotspot_logs(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: opt-in; also onroad, to notice bookmarks and Park. It uploads only in Park or with the ignition off
+  return params.get_bool("OniqHotspotLogs")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -210,6 +214,7 @@ procs = [
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
+  OptionalProcess("logsendd", "openpilot.oniq.logsend.logsendd", hotspot_logs),  # oniq: drive logs over the hotspot, never required
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
