@@ -4,7 +4,7 @@ import time
 import capnp
 import numpy as np
 from enum import Enum
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from opendbc.car.structs import car
 from openpilot.cereal import log, messaging
@@ -36,7 +36,11 @@ CAM_ODO_TRANS_STD_MULT = 4
 # The filter would learn the difference as gyro bias, and paramsd the wrong yaw rate as a steering angle offset.
 TIGHT_TURN_STEER_ANGLE = 90.0  # deg at the wheel
 TIGHT_TURN_SPEED = (0.3, 10.0)  # m/s, the camera rotation is always used when stopped or faster
-TIGHT_TURN_YAWRATE_ERR = np.radians(6.0)  # rad/s, camera against the yaw rate of the wheel angle, which neither camera nor gyro can spoil
+# The camera is judged by the yaw rate of the wheel angle, which neither camera nor gyro can spoil: it must miss at least this much of it
+TIGHT_TURN_YAWRATE_SHORTFALL = np.radians(6.0)  # rad/s
+TIGHT_TURN_YAWRATE_SHORTFALL_RATIO = 0.25  # of the wheel's yaw rate, whose own error (steer ratio) grows with it
+WHEEL_YAWRATE_STD = np.radians(0.5)  # rad/s, allows a gyro 15 deg/s off (YAWRATE_CROSS_ERR_CHECK_FACTOR)
+WHEEL_MAX_TIME_DIFF = 0.1  # s, between the wheel and the camera observation
 
 
 def calculate_invalid_input_decay(invalid_limit, recovery_time, frequency):
@@ -66,8 +70,7 @@ class LocationEstimator:
 
     self.posenet_stds = np.array([POSENET_STD_INITIAL_VALUE] * (POSENET_STD_HIST_HALF * 2))
     self.car_speed = 0.0
-    self.steering_angle = 0.0
-    self.wheel_yawrate = 0.0
+    self.wheel_yawrates: deque[tuple[float, bool, float]] = deque(maxlen=100)  # time, tight turn, rad/s
     self.camodo_yawrate_distribution = np.array([0.0, 10.0])  # mean, std
     self.device_from_calib = np.eye(3)
 
@@ -106,10 +109,14 @@ class LocationEstimator:
       cloudlog.error("Non-finite values detected, kalman reset")
       self.reset(t)
 
-  def _camera_misses_tight_turn(self, camera_yawrate: float) -> bool:
-    min_speed, max_speed = TIGHT_TURN_SPEED
-    tight_turn = min_speed < self.car_speed < max_speed and self.steering_angle > TIGHT_TURN_STEER_ANGLE
-    return bool(tight_turn and abs(self.wheel_yawrate - camera_yawrate) > TIGHT_TURN_YAWRATE_ERR)
+  def _camera_misses_tight_turn(self, t: float, camera_yawrate: float) -> bool:
+    if len(self.wheel_yawrates) == 0:
+      return False
+    wheel_t, tight_turn, wheel_yawrate = min(self.wheel_yawrates, key=lambda x: abs(x[0] - t))
+    if not tight_turn or abs(wheel_t - t) > WHEEL_MAX_TIME_DIFF:
+      return False
+    shortfall = abs(wheel_yawrate) - camera_yawrate * np.sign(wheel_yawrate)
+    return bool(shortfall > max(TIGHT_TURN_YAWRATE_SHORTFALL, TIGHT_TURN_YAWRATE_SHORTFALL_RATIO * abs(wheel_yawrate)))
 
   def handle_log(self, t: float, which: str, msg: capnp._DynamicStructReader) -> HandleLogResult:
     new_x, new_P = None, None
@@ -161,10 +168,11 @@ class LocationEstimator:
 
     elif which == "carState":
       self.car_speed = abs(msg.vEgo)
-      self.steering_angle = abs(msg.steeringAngleDeg)
       # kinematic, positive to the right like the device frame; tires do not slip noticeably at tight turn speeds
+      min_speed, max_speed = TIGHT_TURN_SPEED
+      tight_turn = min_speed < self.car_speed < max_speed and abs(msg.steeringAngleDeg) > TIGHT_TURN_STEER_ANGLE
       speed = -self.car_speed if msg.gearShifter == car.CarState.GearShifter.reverse else self.car_speed
-      self.wheel_yawrate = -speed * np.tan(np.radians(msg.steeringAngleDeg) / self.steer_ratio) / self.wheelbase
+      self.wheel_yawrates.append((t, tight_turn, -speed * np.tan(np.radians(msg.steeringAngleDeg) / self.steer_ratio) / self.wheelbase))
 
     elif which == "extrinsicsCalibration":
       # Note that we use this message during calibration
@@ -209,13 +217,15 @@ class LocationEstimator:
       trans_device_noise = trans_device_std ** 2
 
       cam_odo_rot_res = None
-      camera_misses_turn = self._camera_misses_tight_turn(rot_device[2])
+      camera_misses_turn = self._camera_misses_tight_turn(t, rot_device[2])
       if not camera_misses_turn:
         cam_odo_rot_res = self.kf.predict_and_observe(t, ObservationKind.CAMERA_ODO_ROTATION, rot_device, np.array([np.diag(rot_device_noise)]))
       cam_odo_trans_res = self.kf.predict_and_observe(t, ObservationKind.CAMERA_ODO_TRANSLATION, trans_device, np.array([np.diag(trans_device_noise)]))
       # a camera that misses the turn must not reject the gyro samples that see it, the wheel is the reference then
-      yawrate_reference = self.wheel_yawrate if camera_misses_turn else rot_device[2]
-      self.camodo_yawrate_distribution = np.array([yawrate_reference, rot_device_std[2]])
+      if camera_misses_turn:
+        self.camodo_yawrate_distribution = np.array([self.wheel_yawrates[-1][2], max(rot_device_std[2], WHEEL_YAWRATE_STD)])
+      else:
+        self.camodo_yawrate_distribution = np.array([rot_device[2], rot_device_std[2]])
       if cam_odo_rot_res is not None:
         _, new_x, _, new_P, _, _, (cam_odo_rot_err,), _, _ = cam_odo_rot_res
         self.observation_errors[ObservationKind.CAMERA_ODO_ROTATION] = np.array(cam_odo_rot_err)

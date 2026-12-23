@@ -512,6 +512,7 @@ CONFIGS = [
     ],
     subs=["deviceMotion"],
     ignore=["logMonoTime"],
+    init_callback=get_car_params_callback,
     should_recv_callback=MessageBasedRcvCallback("cameraOdometry"),
     tolerance=NUMPY_TOLERANCE,
     processing_time=0.01,

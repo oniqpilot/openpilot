@@ -13,7 +13,7 @@ from openpilot.selfdrive.locationd.models.pose_kf import PoseKalman, States
 GYRO_BIAS = 2.5  # deg/s about the yaw axis, as measured on the car
 CAMERA_ROT_STD = np.radians(0.15)
 GRAVITY = 9.81
-CP = SimpleNamespace(steerRatio=17.3, wheelbase=3.13)
+CP = SimpleNamespace(steerRatio=16.02, wheelbase=3.13)  # Ioniq 9, whose learned steer ratio is 17.3
 GearShifter = car.CarState.GearShifter
 
 
@@ -122,9 +122,34 @@ class TestLocationdTightTurn(OpenpilotTestCase):
   def test_only_the_rotation_of_a_missed_turn_is_dropped(self):
     assert self.rotations_used(camera_yaw=0.0) == 0
     assert self.rotations_used(camera_yaw=13.0) == 20
+    assert self.rotations_used(camera_yaw=25.0) == 20  # more than the wheel says is not a missed turn
+
+  def test_wheel_model_error_does_not_drop_a_good_camera(self):
+    # the fastest full-lock turn: the wheel says 55.9 deg/s, the car turns 49.4
+    drive = Drive().run(10, 5.0, 0.0, 0.0).run(5, 4.8, -520.0, 49.35)
+    drive.gyro_rejected = 0
+    with patch.object(drive.est.kf, "predict_and_observe", wraps=drive.est.kf.predict_and_observe) as observe:
+      drive.run(2, 4.8, -520.0, 49.35, camera_std=np.radians(0.02))
+    assert [call.args[1] for call in observe.call_args_list].count(ObservationKind.CAMERA_ODO_ROTATION) == 40
+    assert drive.gyro_rejected == 0
+
+  def test_wheel_model_error_does_not_reject_the_gyro(self):
+    # neither the sure but wrong camera nor the error of the wheel's yaw rate may count against a healthy gyro
+    drive = Drive().run(10, 5.0, 0.0, 0.0).run(5, 4.8, -520.0, 49.35)
+    drive.gyro_rejected = 0
+    drive.run(2, 4.8, -520.0, 49.35, camera_yaw=20.0, camera_std=np.radians(0.02))
+    assert drive.gyro_rejected == 0
+
+  def test_camera_from_before_the_turn_is_used(self):
+    # the observation is 0.1 s older than the frame, the wheel must be too
+    drive = Drive().run(10, 5.0, 0.0, 0.0)
+    with patch.object(drive.est.kf, "predict_and_observe", wraps=drive.est.kf.predict_and_observe) as observe:
+      drive.run(0.05, 1.3, -520.0, 13.0, camera_yaw=0.0)
+    assert [call.args[1] for call in observe.call_args_list].count(ObservationKind.CAMERA_ODO_ROTATION) == 1
 
   def rotations_used(self, camera_yaw, gear=GearShifter.drive):
     drive = Drive().run(10, 5.0, 0.0, 0.0)
+    drive.run(1, 1.3, -520.0, -13.0 if gear == GearShifter.reverse else 13.0, gear=gear)  # past the turn-in
     with patch.object(drive.est.kf, "predict_and_observe", wraps=drive.est.kf.predict_and_observe) as observe:
       drive.run(1, 1.3, -520.0, -13.0 if gear == GearShifter.reverse else 13.0, camera_yaw=camera_yaw, gear=gear)
     kinds = [call.args[1] for call in observe.call_args_list]
