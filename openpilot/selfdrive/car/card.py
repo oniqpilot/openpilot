@@ -23,6 +23,7 @@ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
+from openpilot.oniq.settings.live import LiveSettings, parse_bool
 
 REPLAY = "REPLAY" in os.environ
 
@@ -144,9 +145,11 @@ class Car:
 
     # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
     self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
-    # oniq: smooth stop (opendbc hyundai smooth_stop.py), read once per drive; off sends exactly what stock sends
-    if controller_available and hasattr(self.CI.CC, "smooth_stop"):
-      self.CI.CC.smooth_stop.enabled = self.params.get_bool("SmoothStop")
+    # oniq: smooth stop (opendbc hyundai smooth_stop.py), re-read by params_thread; off sends exactly what stock sends
+    self.live = LiveSettings(self.params, {"SmoothStop": (lambda: self.params.get_bool("SmoothStop"), parse_bool)})
+    self.smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
+    if self.smooth_stop is not None:
+      self.smooth_stop.enabled = self.live.values["SmoothStop"]
     if controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9:
       config = self.CP.safetyConfigs[-1]
       config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
@@ -268,6 +271,8 @@ class Car:
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
       CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
+      if self.smooth_stop is not None and self.smooth_stop.phase == "idle":  # oniq: never switched during a stop
+        self.smooth_stop.enabled = self.live.values["SmoothStop"]
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 
@@ -290,6 +295,7 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+      self.live.poll()  # oniq
       time.sleep(0.1)
 
   def card_thread(self):

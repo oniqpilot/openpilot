@@ -108,6 +108,25 @@ class TestHudSign(TestCase):
       self.assertEqual(other.update(), 60)
       subscribe.assert_called_once()
 
+  def test_skip_empties_the_socket_and_forgets_the_sign(self):
+    old = event(NS, METRIC, cluster_sign(50)).as_builder().to_bytes()
+    new = event(NS + 2, METRIC, cluster_sign(60)).as_builder().to_bytes()
+    with mock.patch.object(hud_sign.messaging, "sub_sock") as subscribe, \
+         mock.patch.object(hud_sign.time, "clock_gettime_ns", return_value=NS) as clock:
+      receive = subscribe.return_value.receive
+      receive.side_effect = [old, None, old, None, None, old, new, None]
+      self.assertEqual(self.reader.update(), 50)
+      clock.return_value = NS + 1
+      self.reader.skip()  # reads old and the end of the queue
+      self.assertEqual(receive.call_count, 4)
+      self.assertIsNone(self.reader.update())
+      clock.return_value = NS + 2
+      self.assertEqual(self.reader.update(), 60)
+      receive.reset_mock()
+      receive.side_effect, receive.return_value = None, old
+      self.reader.skip()
+      self.assertEqual(receive.call_count, hud_sign.MAX_EVENTS)
+
   def test_malformed_bytes_hide_sign_without_reopening(self):
     with mock.patch.object(hud_sign.messaging, "sub_sock") as subscribe, \
          mock.patch.object(hud_sign.time, "clock_gettime_ns", return_value=NS), \

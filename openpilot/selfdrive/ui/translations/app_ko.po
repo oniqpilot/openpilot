@@ -1731,8 +1731,8 @@ msgstr "부드러운 정지"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nApplies from the next drive. Not an emergency braking function."
-msgstr "openpilot 이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n다음 주행부터 적용됩니다. 비상 제동 기능이 아닙니다."
+msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nA change in that last moment applies from the next stop. Not an emergency braking function."
+msgstr "openpilot 이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n멈추기 직전에 바꾸면 다음 정지부터 적용됩니다. 비상 제동 기능이 아닙니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -1779,8 +1779,8 @@ msgstr "앞차 보이면 미리 감속"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nApplies from the next drive. Never brakes less than openpilot would."
-msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\n다음 주행부터 적용됩니다. openpilot 보다 덜 밟는 일은 없습니다."
+msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nNever brakes less than openpilot would."
+msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\nopenpilot 보다 덜 밟는 일은 없습니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -1789,8 +1789,8 @@ msgstr "앞차 없는 정지도 부드럽게"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nApplies from the next drive. This adjustment stops when a lead is detected."
-msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n다음 주행부터 적용됩니다. 앞차가 감지되면 이 조절을 중단합니다."
+msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nTurned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."
+msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다. 앞차가 감지되면 이 조절을 중단합니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
@@ -2906,8 +2906,8 @@ msgstr "앞차 정차 간격 줄이기"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. Actual distance may vary. Applies from the next drive."
-msgstr "레이더로 감지한 앞차가 멈출 때 목표 간격을 최대 1.5m 줄입니다. 실제 간격은 달라질 수 있습니다. 다음 주행부터 적용됩니다."
+msgid "Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. Actual distance may vary. Turned off while adjusting a stop, it finishes that stop first."
+msgstr "레이더로 감지한 앞차가 멈출 때 목표 간격을 최대 1.5m 줄입니다. 실제 간격은 달라질 수 있습니다. 정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -2929,7 +2929,6 @@ msgid "Limit {} → up to {}"
 msgstr "제한 {} → {}까지"
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Applies from the next drive."
 msgstr "다음 주행부터 적용"
 
@@ -2945,8 +2944,8 @@ msgstr "제한속도 허용 범위"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Swipe sideways to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
-msgstr "좌우로 밀어 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
+msgid "Swipe sideways to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nTurning this off can speed the car up to your set speed right away. Camera slowdown has its own setting."
+msgstr "좌우로 밀어 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n주행 중에 끄면 차가 바로 설정 속도까지 빨라질 수 있습니다. 과속카메라 감속은 별도로 설정합니다."
 
 
 #: openpilot/oniq/settings/registry.py
@@ -3007,10 +3006,10 @@ msgstr "적색"
 #: openpilot/oniq/settings/registry.py
 msgid ""
 "Follow the posted road limit plus the allowance below. Cruise stays at or below your set speed.\n"
-"Camera slowdown has its own setting."
+"Turning this off can speed the car up to your set speed right away. Camera slowdown has its own setting."
 msgstr ""
 "도로 제한속도에 아래 허용 범위를 더한 속도를 따릅니다. 크루즈 설정 속도는 넘지 않습니다.\n"
-"과속카메라 감속은 별도로 설정합니다."
+"주행 중에 끄면 차가 바로 설정 속도까지 빨라질 수 있습니다. 과속카메라 감속은 별도로 설정합니다."
 
 #: openpilot/oniq/settings/registry.py
 msgid "Applies from the next update check."
@@ -3047,3 +3046,11 @@ msgstr "그 사이 설정이 바뀌어 저장하지 않았습니다. 지금 값�
 #: openpilot/oniq/settings/registry.py
 msgid "Could not be saved."
 msgstr "저장하지 못했습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Raising this while driving can speed the car up right away, but never above your set speed."
+msgstr "주행 중에 올리면 차가 바로 빨라질 수 있습니다. 설정 속도는 넘지 않습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Raising this can speed the car up at once."
+msgstr "올리면 바로 빨라질 수 있습니다."

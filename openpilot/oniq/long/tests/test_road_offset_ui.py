@@ -111,7 +111,7 @@ def test_dragging_left_and_right_picks_higher_and_lower_values(screen):
   picker = open_at(0)
   ui.drag(400, Y, -170)
   assert saved(ui) == 5 and picker.writes == [5]
-  assert picker._example.text == "제한 50 → 55까지" and picker._note.text == "다음 주행부터 적용"
+  assert picker._example.text == "제한 50 → 55까지" and picker._note.text == "올리면 바로 빨라질 수 있습니다."
   ui.drag(100, Y, 340)
   assert saved(ui) == -5 and picker.writes == [5, -5]
 

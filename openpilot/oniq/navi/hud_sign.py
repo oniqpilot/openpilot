@@ -42,6 +42,26 @@ class HudSign:
     self.since = time.clock_gettime_ns(CAN_CLOCK)
     self.samples: dict[int, tuple[int, int]] = {}
 
+  @staticmethod
+  def connect() -> None:
+    """Open the socket now rather than on the first update, for a caller whose updates must not touch files."""
+    _can_socket()
+
+  def skip(self) -> None:
+    """Instead of update() while the sign is not wanted: empties the socket undecoded, so the next update() has no
+    backlog and knows only signs from now on."""
+    self.samples.clear()
+    self.since = time.clock_gettime_ns(CAN_CLOCK)
+    sock = _can_socket()
+    if sock is None:
+      return
+    try:
+      for _ in range(MAX_EVENTS):
+        if sock.receive(non_blocking=True) is None:
+          return
+    except (messaging.IpcError, OSError):
+      report_read_failure("can")
+
   def update(self) -> int | None:
     sock = _can_socket()
     if sock is None:

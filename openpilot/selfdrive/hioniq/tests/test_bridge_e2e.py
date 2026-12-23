@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import websocket
@@ -281,6 +282,14 @@ class TestBridge(unittest.TestCase):
         for follow, offset in ((True, -31), (True, 31), (1, 0), (True, 0.0), (True, True)):
           self.assertEqual(await speed_limit("setSpeedLimit", follow=follow, offsetKph=offset),
                            {"type": "speedLimitAck", "ok": False, "follow": False, "offsetKph": -30})
+        for follow, offset, order in ((True, 10, ["SpeedLimitOffsetKph", "FollowRoadSpeedLimit"]),
+                                      (False, -30, ["FollowRoadSpeedLimit", "SpeedLimitOffsetKph"])):
+          wrote = []
+          put, put_bool = bridge.params.put, bridge.params.put_bool
+          with (patch.object(bridge.params, "put", side_effect=lambda k, *a, _w=wrote, _p=put, **kw: (_w.append(k), _p(k, *a, **kw))),
+                patch.object(bridge.params, "put_bool", side_effect=lambda k, *a, _w=wrote, _p=put_bool, **kw: (_w.append(k), _p(k, *a, **kw)))):
+            self.assertTrue((await speed_limit("setSpeedLimit", follow=follow, offsetKph=offset))["ok"])
+          self.assertEqual([k for k in wrote if k in order], order)  # never the new allowance with the old switch
         params.remove("LongitudinalPersonality")
         self.assertEqual(await personality("getPersonality"),
                          {"type": "personalityAck", "ok": True, "stored": 1})

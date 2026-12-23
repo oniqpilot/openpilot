@@ -1,6 +1,8 @@
 """Lower-only Ioniq 9 camera candidate, in SI units except for posted limits."""
 import time
 
+PARAM = "SpeedCameraSlowdown"
+
 MAX_DECEL = 1.2
 JERK = 1.0
 BUFFER_M = 85.0
@@ -32,27 +34,32 @@ def desired_accel(nav, now, speed):
 
 
 class SpeedCameraSlowdown:
-  def __init__(self, navi):
+  def __init__(self, navi, enabled: bool = True):
     self.navi = navi
+    self.enabled = enabled  # may change while driving; off releases like a camera that was passed
     self.cap = None
 
   @classmethod
-  def create(cls, CP):
+  def create(cls, CP, settings=None):
+    """settings: the values plannerd follows while driving; then built even when off, so it can be turned on."""
     if not CP.openpilotLongitudinalControl or getattr(CP, "carFingerprint", "") != "HYUNDAI_IONIQ_9":
       return None
     from openpilot.oniq.long.stop_params import stop_feature_enabled
-    if not stop_feature_enabled("SpeedCameraSlowdown"):
+    enabled = stop_feature_enabled(PARAM) if settings is None else settings[PARAM]
+    if settings is None and not enabled:
       return None
     from openpilot.cereal import messaging
-    return cls(messaging.SubMaster(["oniqNavi"]))
+    return cls(messaging.SubMaster(["oniqNavi"]), enabled)
 
   def update(self, sm, speed, previous, dt, reset):
+    if not self.enabled and self.cap is None:
+      return None
     self.navi.update(0)
     if reset or not sm.all_checks(["carControl", "carState"]) or not sm["carControl"].longActive or sm["carState"].gasPressed:
       self.cap = None
       return None
     goal = None
-    if self.navi.valid["oniqNavi"] and self.navi.alive["oniqNavi"]:
+    if self.enabled and self.navi.valid["oniqNavi"] and self.navi.alive["oniqNavi"]:
       goal = desired_accel(self.navi["oniqNavi"], time.monotonic_ns(), speed)
     return self.step(goal, previous, dt)
 
