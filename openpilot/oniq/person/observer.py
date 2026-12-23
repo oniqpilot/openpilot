@@ -85,7 +85,7 @@ class Log:
       self.last = now
     if now-self.last >= SUMMARY:
       self.last = now
-      self.write(kind='total', t=round(now, 3), **self.totals())
+      self.write(kind='total', t=round(now, 3), state=state, **self.totals())
 
   def totals(self):
     return {'results': self.results, 'seconds': {k: round(v, 1) for k, v in self.spent.items()}}

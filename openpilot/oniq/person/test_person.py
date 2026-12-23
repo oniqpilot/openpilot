@@ -215,6 +215,7 @@ class TestObserver(TestCase):
     log = observer.Log(SimpleNamespace(info=lines.append))
     for t, state in ((0., 'speed'), (4., 'observing'), (9., 'observing'), (12., 'signal_slot'), (13., 'signal_slot')):
       log.enter(state, t)
+    self.assertEqual(json.loads(lines[-1][len(observer.TAG):])['state'], 'signal_slot')
     self.assertEqual(log.totals()['seconds'], {'speed': 4., 'observing': 8., 'signal_slot': 1.})
     self.assertEqual([json.loads(x[len(observer.TAG):])['kind'] for x in lines], ['state', 'state', 'state', 'total'])
 
@@ -264,6 +265,16 @@ class TestReview(TestCase):
     self.assertAlmostEqual(spent['off'], 5., delta=.15)
     self.assertAlmostEqual(sum(spent.values()), 19.95, delta=.1)
 
+  def test_a_later_segment_or_a_lost_state_line(self):
+    results = [result(1.4+.4*i) for i in range(24)]
+    spent = review.exposure(self.drive([*results, record(11., 'state', state='signal_slot')]))
+    self.assertAlmostEqual(spent['observed'], 9.3, delta=.4)
+    self.assertAlmostEqual(spent['signal_slot'], 10., delta=.1)
+    self.assertNotIn('not_running', spent)
+    # the 10 s line restores a state whose own line was lost
+    spent = review.exposure(self.drive([*results, record(12., 'total', state='signal_slot', results=24, seconds={})]))
+    self.assertAlmostEqual(spent['signal_slot'], 9., delta=.1)
+
   def test_a_result_does_not_reach_into_a_gap(self):
     records = [record(1., 'state', state='observing'), result(9.9, capture=9.8), record(10., 'state', state='signal_slot')]
     spent = review.exposure(self.drive(records))
@@ -281,7 +292,7 @@ class TestReview(TestCase):
     # the same definition as the hours: speed range, pedals, and a state that observes
     self.assertEqual(review.reactions(self.drive(records, v=1.4)), [])
     self.assertEqual(len(review.reactions(self.drive(records, brake_at=5.))), 1)
-    self.assertEqual(review.reactions(self.drive(records[1:])), [])
+    self.assertEqual(len(review.reactions(self.drive(records[1:]))), 2)  # a lost state line loses no reaction
 
   def test_a_decision_after_the_brake_is_no_reaction(self):
     slow = {'would_slow': True, 'request': -1., 'rule': 'enter', 'distance': 9.}

@@ -63,9 +63,18 @@ def counts(sample, after):
 
 
 def timeline(drive):
-  """[(t, state)]: 'observing' or the reason for the gap."""
-  return sorted([(r['t'], r['state']) for r in drive.others if r['kind'] == 'state'] +
-                [(r['t'], 'off') for r in drive.others if r['kind'] == 'off'] + [(t, 'off') for t, _ in drive.exits])
+  """[(t, state)]: 'observing' or the reason for the gap.
+
+  A state line is written only on a change, so a later segment read alone, or a lost line, lacks it. The 10 s line and
+  each result carry the state too."""
+  changes = [(r['t'], r['state']) for r in drive.others if r['kind'] == 'state']
+  changes += [(r['t'], 'off') for r in drive.others if r['kind'] == 'off'] + [(t, 'off') for t, _ in drive.exits]
+  known = [(r['t'], r['state']) for r in drive.others if r['kind'] == 'total'] + [(r['t']-r['infer_ms']/1000, 'observing') for r in drive.results]
+  marks = []
+  for t, state in sorted(changes+known):
+    if not marks or marks[-1][1] != state:
+      marks.append((t, state))
+  return marks
 
 
 def coverage(drive):
@@ -95,7 +104,7 @@ def exposure(drive):
     if not counts(sample, after):
       continue
     i = bisect_right(times, t) - 1
-    state = marks[i][1] if i >= 0 else 'not_running'
+    state = marks[i][1] if i >= 0 else 'not_known_yet' if marks else 'not_running'
     # observed only when a result covers the moment; the state alone is not proof
     spent['observed' if inside(spans, t) else 'no_result' if state == 'observing' else state] += after[0]-t
   return spent
@@ -191,6 +200,6 @@ if __name__ == '__main__':
   from datetime import datetime
   from openpilot.tools.lib.logreader import LogReader
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  parser.add_argument('logs', nargs='+', help='one drive each: route, or rlog path')
+  parser.add_argument('logs', nargs='+', help='one drive each: a route. Give whole drives: a segment alone starts without the last state')
   print(report([(log, read(LogReader(log, sort_by_time=True))) for log in parser.parse_args().logs],
                clock=lambda t: datetime.fromtimestamp(t).strftime('%m-%d %H:%M:%S.%f')[:-5]))
