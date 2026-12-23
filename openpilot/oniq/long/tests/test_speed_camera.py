@@ -79,7 +79,9 @@ class TestPlanner(OpenpilotTestCase):
     sm = sm_of(model_msg(1000, 20, 1.), radar(), 20)
     sm["carState"].vCruise = 100.
     sm["carState"].gasPressed = False
+    sm["carState"].brakePressed = False
     sm["carControl"] = NS(longActive=True)
+    sm.logMonoTime["radarState"] = 0
     planner.update(sm)
     self.assertAlmostEqual(planner.output_a_target, -0.05)
     sm["modelV2"] = model_msg(1000, 20, -2.)

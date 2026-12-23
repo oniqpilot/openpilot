@@ -85,7 +85,8 @@ class LongitudinalPlanner:
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
     self.closer_stop = CP.openpilotLongitudinalControl and stop_feature_enabled("CloserLeadStop")
-    self.queue_stop = self.closer_stop and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
+    # The guard only adds braking behind a close lead, so it does not depend on CloserLeadStop.
+    self.queue_stop = CP.openpilotLongitudinalControl and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
     self.queue_track = -1
     self.queue_since = 0
     self.queue_radar_time = 0
@@ -211,7 +212,7 @@ class LongitudinalPlanner:
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
-      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
+      self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, v_measured=v_ego)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
       self.mpc.update(None, sm['radarState'], personality=personality)

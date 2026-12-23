@@ -79,7 +79,7 @@ class TestStopParams(OpenpilotTestCase):
     mpc.closer_stop = True
 
     def step(first):
-      mpc.set_cur_state(6., 0.)
+      mpc.set_cur_state(4., 0.)  # slow enough for a gentle stop from 30 m
       mpc.update(None, sm_of(first)['radarState'])
       return mpc.stop_offset
 
