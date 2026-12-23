@@ -177,3 +177,7 @@ openpilot/system/manager/process_config.py   # persond (oniq/person), registered
 openpilot/system/manager/manager.py   # sync_observers replaces sync_signal_shadow, same place in the loop
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqPersonShadow toggle (보행자 감속 기록) and its refresh entry
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
+
+openpilot/common/params_keys.h   # hotspot log upload: OniqHotspotLogs (BOOL, default 0 = off)
+openpilot/system/manager/process_config.py   # hotspot log upload: logsendd (oniq/logsend), only with OniqHotspotLogs; an OptionalProcess; publishes nothing
+openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # hotspot log upload: the switch and today's mobile data use (oniq/logsend/ui.py)

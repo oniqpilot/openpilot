@@ -262,6 +262,9 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Set the access point name required by your cellular carrier. Leave blank for automatic configuration."),
           kind="text", visible=own_sim),
   Setting("GsmMetered", NETWORK, tr_noop("cellular metered"), tr_noop("Prevent large uploads over the cellular connection."), visible=own_sim),
+  Setting("OniqHotspotLogs", NETWORK, tr_noop("send drive logs over hotspot"),
+          tr_noop("Sends light drive logs home over the phone hotspot while parked or right after the car is turned off. "  # noqa: ISC002
+                  "Uses mobile data up to the daily limit. Video and audio files are only sent at home.")),
 
   Setting("HioniqFrame", HIONIQ, tr_noop("Hioniq bridge"), tr_noop("Connect the Hioniq app on the same Wi-Fi network."), phone=READ_ONLY),
   Setting("HioniqRoadVideo", HIONIQ, tr_noop("Video · unencrypted"),

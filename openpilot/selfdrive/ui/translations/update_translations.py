@@ -18,7 +18,8 @@ def update_translations():
                                   os.walk(os.path.join(str(UI_DIR), "mici")),
                                   os.walk(os.path.join(BASEDIR, "openpilot", "oniq", "ko")),
                                   os.walk(os.path.join(BASEDIR, "openpilot", "oniq", "settings")),
-                                  os.walk(os.path.join(BASEDIR, "openpilot", "oniq", "update", "ui"))):
+                                  os.walk(os.path.join(BASEDIR, "openpilot", "oniq", "update", "ui")),
+                                  os.walk(os.path.join(BASEDIR, "openpilot", "oniq", "logsend"))):
     for filename in filenames:
       if filename.endswith(".py"):
         files.append(os.path.relpath(os.path.join(root, filename), BASEDIR))
