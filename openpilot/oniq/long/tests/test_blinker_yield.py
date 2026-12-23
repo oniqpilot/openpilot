@@ -1,6 +1,8 @@
 """Blinker yield (oniq/long/blinker_yield.py): built only with the param and openpilot long, acts only on a blocked lane
 change, never asks for more than the planner, and enters and leaves without a step."""
+import time
 from types import SimpleNamespace as NS
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -10,6 +12,7 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.long import blinker_yield as by
 from openpilot.oniq.long.blinker_yield import BlinkerYield
 from openpilot.oniq.long.tests.test_model_stop import CP_LONG, CP_STOCK, model_msg, radar, sm_of
+from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 
 
@@ -40,42 +43,60 @@ class TestGate(OpenpilotTestCase):
     self.assertIsInstance(BlinkerYield.create(CP_LONG), BlinkerYield)
     self.assertIsNone(BlinkerYield.create(CP_STOCK))
 
-  def test_slowing_is_off_while_the_rear_is_unknown(self):
-    self.assertFalse(by.REAR_UNKNOWN_MAY_SLOW)
-    self.assertEqual(min(drive(BlinkerYield(), 0.8, 8.)), 0.0)
-
-  def test_both_sides_hold(self):
+  def test_both_sides_slow(self):
     for side in ("left", "right"):
-      self.assertEqual(drive(BlinkerYield(), 0.8, 2., side=side)[-1], 0.0)
+      self.assertEqual(drive(BlinkerYield(), 0.8, 2., side=side)[-1], by.SLOW_ACCEL)
 
   def test_anything_else_leaves_the_plan_alone(self):
     for kw in ({"side": None}, {"occupied": False}, {"state": "off"}, {"state": "laneChangeStarting"}, {"direction": "right"},
                {"long": False}, {"gasPressed": True}, {"brakePressed": True}, {"rightBlinker": True}, {"v": by.MIN_SPEED - 0.1},
                {"v": float("nan")}, {"reset": True}, {"leftBlindspot": False, "rightBlindspot": True}):
       with self.subTest(**kw):
-        self.assertEqual(set(drive(BlinkerYield(may_slow=True), 0.8, 2., **kw)), {0.8})
+        self.assertEqual(set(drive(BlinkerYield(), 0.8, 2., **kw)), {0.8})
 
   def test_guided_turn_leaves_the_plan_alone_for_the_whole_activation(self):
     guided = [True]
-    y = BlinkerYield(lambda cs: guided[0], may_slow=True)
+    y = BlinkerYield(lambda cs: guided[0])
     self.assertEqual(set(drive(y, 0.8, 1.)), {0.8})
     guided[0] = False
     self.assertEqual(set(drive(y, 0.8, 1.)), {0.8})
     drive(y, 0.8, 0.1, side=None)
     self.assertEqual(drive(y, 0.8, 2.)[-1], -0.5)
 
-  def test_stale_inputs_release(self):
+  def test_guidance_reaches_the_built_object(self):
+    from openpilot.cereal import messaging
+    Params().put_bool(by.PARAM, True, block=True)
+    turn = NS(valid=True, distance=80., direction="left")
+    navi = NS(enabled=True, error="", guidance=NS(valid=True, state=1), ts=time.monotonic_ns(), nextTurn=turn)
+    sub = MagicMock(valid={"oniqNavi": True}, alive={"oniqNavi": True})
+    sub.__getitem__.return_value = navi
+    # The boot clock runs ahead of the monotonic one after a suspend; navid stamps with the monotonic one.
+    with patch.object(messaging, "SubMaster", return_value=sub):
+      y = BlinkerYield.create(CP_LONG)
+    self.assertTrue(y.turn_intent(scene()["carState"]))
+    self.assertFalse(y.turn_intent(scene(side="right")["carState"]))
+
+  def test_stale_inputs_ease_out(self):
     y = BlinkerYield()
     drive(y, 0.8, 2.)
     sm = scene()
     sm.ok = False
-    self.assertEqual([y.update(sm, 0.8, DT_MDL, False) for _ in range(60)][-1], 0.8)
+    out = [y.update(sm, 0.8, DT_MDL, False) for _ in range(60)]
+    self.assertAlmostEqual(out[0], by.SLOW_ACCEL + by.RELEASE_JERK * DT_MDL)
+    self.assertLessEqual(np.diff(out).max(), by.RELEASE_JERK * DT_MDL + 1e-9)
+    self.assertEqual(out[-1], 0.8)
+
+  def test_opposite_change_in_progress_does_not_end_the_new_side(self):
+    y = BlinkerYield()
+    drive(y, 0.8, 0.5, state="laneChangeStarting", direction="left")
+    drive(y, 0.8, 0.5, side="right", state="laneChangeStarting", direction="left")
+    self.assertEqual(drive(y, 0.8, 2., side="right")[-1], by.SLOW_ACCEL)
 
 
 class TestShape(OpenpilotTestCase):
   def test_never_above_the_plan_and_braking_is_untouched(self):
     rng = np.random.default_rng(0)
-    y = BlinkerYield(may_slow=True)
+    y = BlinkerYield()
     for _ in range(4000):
       planned = float(rng.uniform(-3.5, 2.0))
       sm = scene(v=float(rng.uniform(8, 25)), side=rng.choice(["left", "right"]), occupied=bool(rng.random() < 0.8))
@@ -87,7 +108,7 @@ class TestShape(OpenpilotTestCase):
   def test_enters_and_leaves_without_a_step(self):
     for kw in ({"occupied": False}, {"side": None}, {"state": "laneChangeStarting"}):
       with self.subTest(**kw):
-        y = BlinkerYield(may_slow=True)
+        y = BlinkerYield()
         out = drive(y, 1.0, 0.5, occupied=False) + drive(y, 1.0, 2.) + drive(y, 1.0, 4., **kw)
         steps = np.diff(out)
         self.assertEqual(min(out), by.SLOW_ACCEL)
@@ -97,21 +118,37 @@ class TestShape(OpenpilotTestCase):
 
   def test_gas_brake_and_disengage_end_at_once(self):
     for kw in ({"gasPressed": True}, {"brakePressed": True}, {"long": False}, {"reset": True}):
-      y = BlinkerYield(may_slow=True)
+      y = BlinkerYield()
       drive(y, 0.8, 2.)
       self.assertEqual(drive(y, 0.8, DT_MDL, **kw), [0.8])
 
-  def test_flickering_blind_spot_does_not_renew_the_budget(self):
+  def test_pedal_ends_the_whole_activation(self):
+    for pedal in ("gasPressed", "brakePressed"):
+      y = BlinkerYield()
+      drive(y, 0.8, 1.)
+      drive(y, 0.8, 0.1, **{pedal: True})
+      self.assertEqual(set(drive(y, 0.8, 2.)), {0.8})
+      drive(y, 0.8, 0.1, side=None)
+      self.assertEqual(drive(y, 0.8, 2.)[-1], by.SLOW_ACCEL)
+
+  def test_waiting_while_disengaged_spends_nothing(self):
     y = BlinkerYield()
-    for _ in range(12):
-      drive(y, 0.8, 0.9)
-      drive(y, 0.8, 0.1, occupied=False)
-    self.assertEqual(drive(y, 0.8, 4.)[-1], 0.8)
+    drive(y, 0.8, 20., long=False)
+    self.assertEqual(drive(y, 0.8, 2.)[-1], by.SLOW_ACCEL)
+
+  def test_budget_holds_however_the_blind_spot_flickers(self):
+    for lit, dark in ((1, 0), (1, 1), (1, 2), (18, 2), (3, 7)):
+      with self.subTest(lit=lit, dark=dark):
+        y = BlinkerYield()
+        out = [y.update(scene(v=20., occupied=k % (lit + dark) < lit), 0.8, DT_MDL, False) for k in range(round(20 / DT_MDL))]
+        self.assertLessEqual(sum(a < 0 for a in out) * DT_MDL, by.MAX_SLOW_TIME + 1.1)
+        limited = [k for k, a in enumerate(out) if a < 0.8]
+        self.assertLessEqual((limited[-1] - limited[0]) * DT_MDL, by.MAX_TIME + 2.7)
 
   def test_closed_loop_speed_loss_and_time_are_bounded(self):
-    for v0 in (9.2, 10., 12., 20.):
+    for v0 in (9.3, 10., 12., 20.):
       with self.subTest(v0=v0):
-        y, v, a, speeds, slow = BlinkerYield(may_slow=True), v0, 0., [], 0
+        y, v, a, speeds, slow = BlinkerYield(), v0, 0., [], 0
         for _ in range(round(15 / DT_MDL)):
           out = y.update(scene(v=v), 0., DT_MDL, False)
           a += (out - a) * DT_MDL / 0.3
@@ -119,7 +156,7 @@ class TestShape(OpenpilotTestCase):
           slow += out < 0
           speeds.append(v)
         self.assertLessEqual(v0 - min(speeds), 2.0)
-        self.assertGreaterEqual(min(speeds), min(v0, by.MIN_SPEED))
+        self.assertGreaterEqual(min(speeds), min(v0, LANE_CHANGE_SPEED_MIN))
         self.assertLessEqual(slow * DT_MDL, by.MAX_SLOW_TIME + 1.1)
 
 
@@ -135,7 +172,10 @@ def planner_outputs(y, **kw):
     # The planner reads the real model message; the cap only reads its meta.
     sm['modelV2'] = Meta(sm['modelV2'], extra['modelV2'].meta)
     p.update(sm)
-    out.append((p.published_a_target, float(p.output_a_target), p.output_should_stop))
+    pm = MagicMock()
+    sm['radarState'] = radar()
+    p.publish(sm, pm)
+    out.append((pm.send.call_args.args[1].longitudinalPlan.aTarget, float(p.output_a_target), p.output_should_stop))
   return out
 
 
@@ -149,10 +189,10 @@ class Meta:
 
 class TestPlanner(OpenpilotTestCase):
   def test_not_waiting_is_identical(self):
-    self.assertEqual(planner_outputs(BlinkerYield(may_slow=True), occupied=False), planner_outputs(None))
+    self.assertEqual(planner_outputs(BlinkerYield(), occupied=False), planner_outputs(None))
 
   def test_waiting_changes_only_the_published_target(self):
     off, on = planner_outputs(None), planner_outputs(BlinkerYield())
     self.assertGreater(off[-1][0], 0.2)
-    self.assertAlmostEqual(on[-1][0], 0.0)
+    self.assertAlmostEqual(on[-1][0], by.SLOW_ACCEL)
     self.assertEqual([x[1:] for x in off], [x[1:] for x in on])

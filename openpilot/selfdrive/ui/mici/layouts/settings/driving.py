@@ -141,8 +141,9 @@ class DrivingLayoutMici(NavScroller):
                                                        "Applies from the next drive. This adjustment stops when a lead is detected."))
     model_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     blinker_yield_toggle = BigParamControl(tr("make room when signalling"), "OniqBlinkerYield",
-                                           description=tr("With openpilot longitudinal, stop accelerating while your turn signal waits for a car beside you. "  # noqa: ISC002
-                                                          "The car cannot see what is behind you, so check yourself.\n"  # noqa: ISC002
+                                           description=tr("With openpilot longitudinal, if a car is beside you when you signal, "  # noqa: ISC002
+                                                          "stop accelerating and slow down slightly for a few seconds.\n"  # noqa: ISC002
+                                                          "The car cannot see what is behind you. Check behind you before signalling.\n"  # noqa: ISC002
                                                           "Applies from the next drive. It can also act when you signal for a turn."))
     blinker_yield_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,

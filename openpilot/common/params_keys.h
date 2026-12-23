@@ -43,7 +43,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CloserLeadStop", {PERSISTENT, BOOL, "1"}},
     {"EarlyLeadDecel", {PERSISTENT, BOOL, "1"}},  // oniq: early light braking for a radar lead with openpilot long (oniq/long/early_decel.py; default on, user request 2026-12-19)
     {"SmoothModelStop", {PERSISTENT, BOOL, "0"}},  // oniq: even, tapered braking for a model-planned stop with no lead, openpilot long (oniq/long/model_stop.py; default off)
-    {"OniqBlinkerYield", {PERSISTENT, BOOL, "0"}},  // oniq: stop accelerating while a signalled lane change waits for a car alongside, openpilot long (oniq/long/blinker_yield.py; default off)
+    {"OniqBlinkerYield", {PERSISTENT, BOOL, "0"}},  // oniq: ease off while a signalled lane change waits for a car alongside, openpilot long (oniq/long/blinker_yield.py; default off)
     {"FirmwareQueryDone", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},
     {"GitBranch", {PERSISTENT, STRING}},
