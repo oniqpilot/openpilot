@@ -19,6 +19,7 @@ from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from opendbc.car.hyundai.values import CAR as HyundaiCar, HyundaiSafetyFlags
+from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
@@ -163,6 +164,14 @@ class Car:
         if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
             and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
           config.safetyParam |= corner_radar_flag
+    # oniq: SET / RES at a full stop engages with the camera's MAIN off. The panda decides; both sides are set here, once per drive
+    self.standstill_engage = None
+    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
+        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING
+        and not self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS and self.params.get_bool("OniqStandstillEngage")):
+      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_STANDSTILL_ENGAGE
+      self.standstill_engage = self.CI.CS.standstill_engage
+      self.standstill_engage.enabled = True
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams
@@ -213,6 +222,11 @@ class Car:
       self.can_log_mono_time = messaging.log_from_bytes(can_strs[0]).logMonoTime
 
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
+    if self.standstill_engage is not None:  # oniq
+      if self.standstill_engage.started:
+        # MAIN off cleared the set speed: start one now, or RES is refused as a resume with nothing to resume
+        self.v_cruise_helper.initialize_v_cruise(CS, self.initial_cruise_speed)
+      self.standstill_engage.openpilot(self.sm['carControl'].enabled)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)

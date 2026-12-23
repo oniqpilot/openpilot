@@ -130,3 +130,6 @@ openpilot/selfdrive/monitoring/dmonitoringd.py
 openpilot/selfdrive/monitoring/policy.py
 openpilot/selfdrive/ui/layouts/settings/toggles.py
 openpilot/selfdrive/monitoring/test_monitoring.py
+openpilot/selfdrive/car/card.py   # standstill engage (user decision 2026-12-23): SET / RES at a full stop with the camera's MAIN off. Sets the panda's opt-in (alternativeExperience) and opendbc's StandstillEngage together, starts a set speed for that press and tells it when openpilot disengages; unchanged when off (oniq/tests/test_standstill_engage.py)
+openpilot/common/params_keys.h   # standstill engage: OniqStandstillEngage (default 0 = off until the parked test passes)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # standstill engage: 정차 중 바로 켜기 (OniqStandstillEngage), locked while driving

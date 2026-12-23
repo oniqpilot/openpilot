@@ -1037,7 +1037,7 @@ msgstr "편안한"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "Release Brake to Engage"
-msgstr "브레이크를 떼야 켤 수 있음"
+msgstr "브레이크를 떼면 작동"
 
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "Remote access"
@@ -2868,6 +2868,14 @@ msgstr "계기판 차 모양"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show vehicles ahead and beside you as car icons on the instrument cluster. Applies from the next drive."
 msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "engage at a stop"
+msgstr "정차 중 바로 켜기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "While stopped, one press of SET or RES engages even if cruise is off.\nThe car may set off at once if the road ahead is clear. Applies from the next drive."
+msgstr "멈춘 상태에서 크루즈가 꺼져 있어도 SET이나 RES를 한 번 누르면 켜집니다.\n앞이 비어 있으면 바로 출발할 수 있습니다. 다음 주행부터 적용됩니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "corner radar activation"
