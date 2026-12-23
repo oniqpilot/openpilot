@@ -164,6 +164,10 @@ def test_a_leftover_file_that_cannot_be_removed_does_not_hide_that_the_value_is_
   monkeypatch.setattr(Path, "unlink", refuse)
   assert change(params, "RecordAudio", True) is None
   assert params.get_bool("RecordAudio") and take_cycle_request(params, engaged=False)
+  left = list(Path(params.get_param_path()).parent.glob(".tmp_value_*_old"))
+  for path in left:
+    unlink(path)
+  assert len(left) == 1
 
 
 def test_an_unchanged_value_needs_no_disk(params, monkeypatch):
