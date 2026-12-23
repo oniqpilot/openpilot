@@ -208,7 +208,8 @@ def test_a_finger_on_the_picker_keeps_its_unit_until_it_lets_go(ui):
   assert (picker._unit_label.text, scroller._options[0]) == ("MPH", 25)
   scroller._lock(scroller._options.index(50))
   assert params.get("InitialCruiseSpeedKph") == 80  # 50 mph
-  picker.settings_changed()
+  import raylib_nb as rl
+  picker.render(rl.Rectangle(0, 0, 536, 240))  # nobody tells it again: it was told while the finger was down
   assert (picker._unit_label.text, scroller._options[scroller._locked_idx]) == ("KPH", 80)
 
 

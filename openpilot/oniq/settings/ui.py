@@ -1,7 +1,8 @@
 """Shows a setting changed elsewhere (the phone) on the comma screen that is already open, and applies what the UI itself uses.
 
-A thread watches the settings files, so a slow disk never holds a frame; the UI thread only looks at a set. A page learns
-of the change from the tick, which runs under every page:
+A thread watches the settings files and re-reads the UI's own state (ui_state has such a thread too); the UI thread only
+looks at a flag. After a change, and only then, the open pages read their own values again, as they do when shown. A page
+learns of the change from the tick, which runs under every page:
   - a page with _update_toggles() (driving, device, developer) reloads all of itself, as it does when shown;
   - any settings toggle on a page reloads its own value;
   - a dialog that needs more has settings_changed().
@@ -28,6 +29,7 @@ class SettingsTick:
     self._watch = Watch(params if params is not None else ui_state.params, KEYS)
     self._watch.poll()  # the pages read these values themselves
     self._changed = False
+    self._debug = False
     self._poll_s = poll_s
     threading.Thread(target=self._run, name="settings_watch", daemon=True).start()
 
@@ -35,18 +37,22 @@ class SettingsTick:
     drop_realtime()
     while True:
       time.sleep(self._poll_s)
-      if self._watch.poll():
-        self._changed = True
+      if not self._watch.poll():
+        continue
+      try:
+        ui_state.update_params()
+        self._debug = ui_state.params.get_bool("ShowDebugInfo")
+      except Exception:
+        cloudlog.exception("settings watch failed")
+      self._changed = True
 
   def __call__(self) -> None:
     if not self._changed:
       return
     self._changed = False  # before reading: a change from now on sets it again
     try:
-      ui_state.update_params()
-      debug = ui_state.params.get_bool("ShowDebugInfo")
-      gui_app.set_show_touches(debug)
-      gui_app.set_show_fps(debug)
+      gui_app.set_show_touches(self._debug)
+      gui_app.set_show_fps(self._debug)
       for page in list(gui_app._nav_stack):
         refresh(page)
     except Exception:

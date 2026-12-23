@@ -21,9 +21,9 @@ def _speed_conversion(metric: bool | None = None) -> float:
   return 1 if (ui_state.is_metric if metric is None else metric) else CV.KPH_TO_MPH
 
 
-def get_speed_options() -> tuple[list[int], int]:
+def get_speed_options(metric: bool | None = None) -> tuple[list[int], int]:
   """Initial cruise speeds in display units, and the index of the nearest to the saved one"""
-  conversion = _speed_conversion()
+  conversion = _speed_conversion(metric)
   options = list(range(round(V_CRUISE_INITIAL * conversion), round(V_CRUISE_MAX * conversion) + 1, SPEED_STEP))
   idx = round((ui_state.initial_cruise_speed * conversion - options[0]) / SPEED_STEP)
   return options, max(0, min(len(options) - 1, idx))
