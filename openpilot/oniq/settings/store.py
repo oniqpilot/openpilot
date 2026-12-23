@@ -4,7 +4,11 @@ change() refuses anything outside the registry, its rules, its values, or based 
 """
 from __future__ import annotations
 
+import fcntl
+import os
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from openpilot.oniq.settings.live import Watch
@@ -48,6 +52,35 @@ def put(params: Any, setting: Setting, value: Value) -> None:
     params.put_bool(key, False, block=True)
 
 
+def put_parked(params: Any, setting: Setting, value: Value) -> bool:
+  """Write a value only while the car is off; False, with nothing shown to any reader, once it is on.
+
+  Params.put (common/params.cc) with the check under its lock. The manager's IsOffroad write takes the same lock, so a
+  value stored here was stored before the drive began. No Params write inside the lock: it would wait for itself.
+  """
+  directory = Path(params.get_param_path())
+  data = params.python2cpp(type(value), params.get_type(setting.key), value, setting.key)
+  fd, temporary = tempfile.mkstemp(prefix=".tmp_value_", dir=directory.parent)
+  try:
+    with os.fdopen(fd, "wb") as f:
+      f.write(data.encode())
+      f.flush()
+      os.fsync(f.fileno())
+    with open(directory.parent / ".lock", "ab") as lock:
+      fcntl.flock(lock, fcntl.LOCK_EX)
+      if params.get("IsOffroad") is not True:
+        return False
+      os.replace(temporary, directory / setting.key)
+      entries = os.open(directory, os.O_RDONLY)
+      try:
+        os.fsync(entries)
+      finally:
+        os.close(entries)
+    return True
+  finally:
+    Path(temporary).unlink(missing_ok=True)
+
+
 def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | None:
   """A phone's change: None when stored, else the reason for the user.
 
@@ -65,10 +98,11 @@ def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | 
   if not same(stored, base):
     return STALE
   if not same(stored, value):
-    put(params, setting, value)
-    # The car may have been turned on while the file was being written. Looked at after the write, so none slips through.
-    if ctx.offroad and params.get("IsOffroad") is not True and (blocked := setting.phone_blocked(ParamsContext(CP=ctx.CP, flags=ctx.flags))) is not None:
-      put(params, setting, stored)
+    # The car may be turned on at any moment from here: what may not change then is checked again with the write.
+    blocked = setting.phone_blocked(ParamsContext(CP=ctx.CP, flags=ctx.flags))
+    if blocked is None:
+      put(params, setting, value)
+    elif not put_parked(params, setting, value):
       return blocked
     if not same(read(params, setting), value):  # Params drops a write error
       return NOT_SAVED

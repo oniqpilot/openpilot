@@ -1,4 +1,8 @@
 """What a phone may change: only registered settings, under the comma's rules, based on the stored value."""
+import os
+import threading
+from pathlib import Path
+
 import pytest
 
 from openpilot.common.params import Params
@@ -164,7 +168,6 @@ def test_a_stored_value_off_the_steps_is_shown_as_it_is(params):
 
 
 def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
-  from pathlib import Path
   Path(params.get_param_path("LongitudinalPersonality")).write_text("broken")
   assert reader(params).values["LongitudinalPersonality"] == 1
   assert change(params, "LongitudinalPersonality", 2) is None
@@ -176,13 +179,64 @@ def test_a_write_the_disk_refused_is_not_called_stored(params, monkeypatch):
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) == NOT_SAVED
 
 
-@pytest.mark.parametrize(("key", "kept"), [("RecordAudio", False), ("OpenpilotEnabledToggle", False), ("OniqSignalShadow", False), ("SmoothStop", True)])
-def test_the_car_turned_on_during_the_write_takes_a_car_off_setting_back(params, monkeypatch, key, kept):
-  before, written = reader(params).values[key], store.put
-  def put(params_, setting, value):
-    if value != before:
-      driving(params)
-    written(params_, setting, value)
-  monkeypatch.setattr(store, "put", put)
-  assert (change(params, key, not before) is None) is kept
-  assert (params.get_bool(key) is not before) is kept
+CAR_OFF_KEYS = ("RecordAudio", "RecordFront", "OpenpilotEnabledToggle", "OniqLaneChangeLamp", "OniqSignalShadow", "OniqCornerRadarActivate",
+                "HioniqRoadVideo")
+
+
+def test_the_settings_a_phone_changes_only_with_the_car_off(params):
+  r = reader(params)
+  car_off = [s for s in SETTINGS if s.phone != READ_ONLY and s.phone_blocked(r.ctx) is None
+             and s.phone_blocked(store.ParamsContext(CP=r.ctx.CP, flags=r.ctx.flags | {FOLLOW: True})) is not None]
+  assert {s.key for s in car_off} == set(CAR_OFF_KEYS)
+  assert not any(s.clears for s in car_off)  # put_parked writes one param
+
+
+@pytest.mark.parametrize("key", CAR_OFF_KEYS)
+def test_the_car_turned_on_before_the_write_never_shows_a_car_off_value(params, key):
+  r, path = reader(params), Path(params.get_param_path(key))
+  before = path.read_bytes() if path.exists() else None
+  driving(params)  # after the rules were looked at
+  shown, stop = set(), threading.Event()
+  def drive_process():
+    while not stop.is_set():
+      try:
+        shown.add(path.read_bytes())
+      except FileNotFoundError:
+        shown.add(None)
+  thread = threading.Thread(target=drive_process)
+  thread.start()
+  try:
+    assert store.change(params, r.ctx, key, not r.values[key], r.values[key]) == CAR_OFF
+  finally:
+    stop.set()
+    thread.join()
+  assert shown <= {before}
+  assert (path.read_bytes() if path.exists() else None) == before  # not even written back
+  assert not list(path.parent.parent.glob(".tmp_value_*"))
+
+
+def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypatch):
+  """The car turns on at the rename: Params must wait for the lock, so the setting is stored before IsOffroad changes."""
+  manager = threading.Thread(target=lambda: Params().put_bool("IsOffroad", False, block=True))
+  replace, seen = os.replace, []
+  def while_locked(src, dst):
+    manager.start()
+    manager.join(0.3)
+    seen.append((manager.is_alive(), params.get("IsOffroad")))
+    replace(src, dst)
+  monkeypatch.setattr(store.os, "replace", while_locked)
+  assert change(params, "RecordAudio", True) is None
+  manager.join(5)
+  assert seen == [(True, True)]
+  assert params.get("IsOffroad") is False and params.get("RecordAudio") is True
+
+
+def test_a_car_off_write_that_fails_leaves_the_old_value_and_no_file(params, monkeypatch):
+  def full(*_):
+    raise OSError("disk")
+  monkeypatch.setattr(store.os, "replace", full)
+  with pytest.raises(OSError, match="disk"):  # settings_hub.py answers NOT_SAVED
+    change(params, "RecordAudio", True)
+  assert not params.get_bool("RecordAudio")
+  assert not list(Path(params.get_param_path()).parent.glob(".tmp_value_*"))
+  params.put_bool("RecordAudio", True, block=True)  # the lock is free again
