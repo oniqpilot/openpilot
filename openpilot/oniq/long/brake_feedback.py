@@ -41,6 +41,7 @@ CAP = 0.7  # m/s^2; most braking added
 START_REQUEST = -0.35  # m/s^2; the correction grows only for requests firmer than this
 END_REQUEST = -0.15  # m/s^2; and leaks away for requests lighter than this
 LEAK = 2.0  # m/s^3
+EASED = 0.1  # m/s^2; the plan has eased when it asks for less than the firmest recent request by more than this
 FADE_SPEED = (0.0, 1.5)  # m/s; none below, full above
 APPLY_JERK = 0.8  # m/s^3
 RELEASE_JERK = 1.5  # m/s^3
@@ -83,6 +84,7 @@ class BrakeFeedback:
     self.same_raw = 0  # frames with the same raw speed
     self.accel: float | None = None  # low-passed measured acceleration
     self.shortfall = 0.0  # learned missing deceleration, positive
+    self.before_easing = 0.0  # the shortfall when the plan last began to ease
     self.added = 0.0  # added to the request, never positive
     self._log_end(episode, why)
 
@@ -110,7 +112,7 @@ class BrakeFeedback:
     elif len(self.asked) == self.asked.maxlen:
       answered = list(self.asked)[:-self.settle]
       short = self.accel - max(*answered, request) - DEAD_BAND
-      over = max(min(answered), request) - self.accel  # also when the plan has just eased
+      over = min(answered) - self.accel
       if min(*self.asked, request) - self.accel > CAR_BRAKES:
         self.reset("car brakes itself")
         return request
@@ -119,6 +121,14 @@ class BrakeFeedback:
           self.shortfall = min(CAP, self.shortfall + GAIN_UP * min(short, MAX_ERROR) * self.dt)
       elif over > 0.0:
         self.shortfall = max(0.0, self.shortfall - GAIN_DOWN * over * self.dt)
+
+      firmest = min(self.asked)
+      if request <= firmest + EASED:
+        self.before_easing = self.shortfall
+      elif self.accel < request:
+        # The brake still answers the firmer request. Give back the part that went with it, and keep the rest until it has answered.
+        keep = self.before_easing * request / firmest
+        self.shortfall = min(self.shortfall, max(keep, self.shortfall - GAIN_DOWN * (request - self.accel) * self.dt))
 
     headroom = max(0.0, request - limit)  # nothing is learned that could not be sent
     self.shortfall = min(self.shortfall, headroom)

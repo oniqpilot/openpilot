@@ -192,12 +192,30 @@ def test_steady_speed_within_one_wheel_step_keeps_the_correction():
   assert added[first:].max() < -CAP + 0.3
 
 
-def test_correction_is_released_when_the_plan_eases_below_the_measured_braking():
+def test_correction_shrinks_with_an_easing_plan():
   control = make_control()
-  assert brake_at(control, -2.8, 20.0, -2.45 + 0.6, 300)[-1] == -3.5
-  sent = brake_at(control, -1.5, 20.0, -2.45, 60)
-  assert sent[-1] > -1.7
+  assert brake_at(control, -2.8, 20.0, -1.85, 300)[-1] == -3.5
+  sent = brake_at(control, -1.5, 20.0, -2.45, 60)  # the brake still answers the old request
+  assert abs(sent[-1] - (-1.5 - CAP * 1.5 / 2.8)) < 0.02
   assert np.diff(sent).max() <= brake_feedback.RELEASE_JERK * DT_CTRL + 1e-6
+  assert brake_at(control, -1.5, 20.0, -2.45, 100)[-1] > -1.55  # and it goes once the brake has answered the new one
+
+
+def test_weak_and_late_brake_keeps_its_correction_through_an_easing_plan():
+  def request(t):
+    return -2.8 if t < 4 else max(-2.8, min(-1.5, -2.8 + 2.6 * (t - 4)))
+  added, _ = drive(request, gain=0.75, delay=0.6, seconds=7, v=30.0)
+  assert added[450:].max() < -0.2
+  assert added[-1] < -0.3
+
+
+def test_small_request_ripple_does_not_wear_the_correction_down():
+  control = make_control()
+  brake_at(control, -1.5, 20.0, -1.05, 300)
+  before = control.brake_feedback.shortfall
+  for i in range(100):
+    brake_at(control, -1.5 + 0.04 * (i % 2), 20.0, -1.42, 1)
+  assert control.brake_feedback.shortfall > before - 0.02
 
 
 def test_speed_filter_reset_clears_the_correction():

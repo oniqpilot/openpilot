@@ -133,8 +133,23 @@ def test_range_switch_does_not_delay_the_guard():
 def test_flat_range_is_trusted_no_longer_once_the_car_moves():
   speeds = [0.2] * 6 + [min(1.5, 0.2 + 0.04 * i) for i in range(60)]
   got = confirmations([3.6] * len(speeds), speeds)
-  lost = next(i for i, v in enumerate(speeds) if v > 0.6)
+  lost = next(i for i, v in enumerate(speeds) if v > 1.0)
   assert not any(got[lost:])
+
+
+def test_drifting_reflection_point_keeps_the_guard():
+  ranges = [3.4 - 0.04 * i for i in range(6)] + [3.28, 3.36] + [3.32 - 0.04 * i for i in range(10)]
+  assert all(confirmations(ranges, [0.8] * len(ranges))[5:])
+
+
+def test_range_that_settles_after_a_few_moving_samples_is_not_trusted():
+  assert not any(confirmations([4.45, 4.32] + [4.19] * 40, [4.5] * 42))
+
+
+def test_trusted_range_that_stops_moving_loses_the_guard():
+  ranges = [6.0 - 0.1 * i for i in range(20)] + [4.1] * 20
+  got = confirmations(ranges, [2.0] * 40)
+  assert all(got[5:20]) and not any(got[25:])
 
 
 def test_proven_lead_keeps_the_guard_through_later_switches():

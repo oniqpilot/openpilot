@@ -41,8 +41,10 @@ QUEUE_TRACK_RANGE_TOLERANCE = 0.20  # m from the extrapolated range
 QUEUE_TRACK_SPEED_TOLERANCE = 0.35  # m/s
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
 QUEUE_LEAD_COHERENT_NS = 150_000_000  # of those, without a range switch
-QUEUE_PROOF_RANGE = 0.40  # m the range has to move as the relative speed says before a lead is trusted for good
-QUEUE_PROOF_NS = 2_000_000_000  # restart the comparison, so that small speed errors do not add up at a crawl
+QUEUE_MISMATCH_TAU = 0.5  # s; memory of how far the range strays from what the relative speed says
+QUEUE_MISMATCH_TRUST = 0.20  # m; below this a lead is trusted
+QUEUE_MISMATCH_DOUBT = 0.25  # m; above this it no longer is, e.g. a range that stands still while the car closes at 0.6 m/s or more
+QUEUE_SWITCH_STEP = 0.10  # m; a range step off by more than the tolerance is a bumper/axle switch only if the range moved
 QUEUE_RADAR_MAX_AGE_NS = 150_000_000
 QUEUE_BRAKE_LIMIT = -1.8  # m/s²
 QUEUE_BRAKE_APPLY_JERK = 1.5  # m/s³
@@ -92,8 +94,9 @@ class LongitudinalPlanner:
     self.queue_track = -1
     self.queue_since = 0
     self.queue_radar_time = 0
-    self.queue_coherent = 0
-    self.reset_queue_proof(0)
+    self.queue_coherent = 0  # ns observed without a range switch
+    self.queue_mismatch = 0.0  # m
+    self.queue_consistent = False
     self.queue_brake = 0.0
     self.queue_previous_lead = (0.0, 0.0, 0.0)
     self.queue_hold_range = None
@@ -117,27 +120,16 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
 
-  def reset_queue_proof(self, radar_time, doubted=False):
-    self.queue_proven = False  # the range has moved as the relative speed says
-    self.queue_doubted = doubted  # it once did not, so this lead has to be proven first
-    self.queue_proof_since = radar_time
-    self.queue_expected_move = 0.0
-    self.queue_measured_move = 0.0
-
-  def check_queue_range(self, lead, radar_time, elapsed):
-    """Compare the range with the relative speed until the lead is proven. A range switch (bumper to axle) is no evidence."""
+  def check_queue_range(self, lead, elapsed):
+    """Trust the lead while its range moves as its relative speed says. A single switch between bumper and axle is left out."""
     prev_range, _, prev_relative_speed = self.queue_previous_lead
-    expected, measured = prev_relative_speed * elapsed * 1e-9, lead.dRel - prev_range
-    if abs(measured - expected) <= QUEUE_TRACK_RANGE_TOLERANCE:
+    moved = lead.dRel - prev_range
+    off = moved - prev_relative_speed * elapsed * 1e-9
+    self.queue_mismatch *= math.exp(-elapsed * 1e-9 / QUEUE_MISMATCH_TAU)
+    if abs(off) <= QUEUE_TRACK_RANGE_TOLERANCE or abs(moved) <= QUEUE_SWITCH_STEP:
       self.queue_coherent += elapsed
-      self.queue_expected_move += expected
-      self.queue_measured_move += measured
-    if abs(self.queue_measured_move - self.queue_expected_move) > QUEUE_TRACK_RANGE_TOLERANCE:
-      self.reset_queue_proof(radar_time, doubted=True)
-    elif abs(self.queue_expected_move) >= QUEUE_PROOF_RANGE:
-      self.queue_proven = True
-    elif radar_time - self.queue_proof_since >= QUEUE_PROOF_NS:
-      self.reset_queue_proof(radar_time, doubted=self.queue_doubted)
+      self.queue_mismatch += off
+    self.queue_consistent = abs(self.queue_mismatch) <= (QUEUE_MISMATCH_DOUBT if self.queue_consistent else QUEUE_MISMATCH_TRUST)
 
   def update_queue_lead(self, sm, enabled):
     if not enabled:
@@ -168,14 +160,15 @@ class LongitudinalPlanner:
       self.queue_since = radar_time
       self.queue_released_range = None
       self.queue_coherent = 0
-      self.reset_queue_proof(radar_time)
-    elif not self.queue_proven:
-      self.check_queue_range(lead, radar_time, elapsed)
+      self.queue_mismatch = 0.0
+      self.queue_consistent = False
+    else:
+      self.check_queue_range(lead, elapsed)
     self.queue_track = lead.radarTrackId
     self.queue_radar_time = radar_time
     self.queue_previous_lead = (lead.dRel, lead.vLead, lead.vRel)
-    return self.queue_proven or (not self.queue_doubted and self.queue_coherent >= QUEUE_LEAD_COHERENT_NS
-                                 and radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS)
+    return (self.queue_consistent and self.queue_coherent >= QUEUE_LEAD_COHERENT_NS
+            and radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS)
 
   def queue_hold(self, confirmed, lead, v_ego, extend_stop):
     # After release, require a closing approach before adding braking for this lead again.
