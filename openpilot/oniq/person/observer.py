@@ -226,7 +226,8 @@ def run(log, parked=False, seconds=float('inf')):
     else:
       record['kind'] = 'late'  # too old to be compared with anything: no evidence, only a delay
       rule = Rule()
-    record |= {'t': round(ended, 3), 'infer_ms': round((ended-started)*1000), 'age_ms': round((ended-capture)*1000), 'behind': extra,
+    # t is when the decision was ready, after the rule
+    record |= {'t': round(time.monotonic(), 3), 'infer_ms': round((ended-started)*1000), 'age_ms': round((ended-capture)*1000), 'behind': extra,
                'temp': round(max(sm['deviceState'].cpuTempC, default=0.), 1)}
     sm.update(0)
     healthy()  # work that cost the car something leaves a reason, not a result

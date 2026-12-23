@@ -3,7 +3,7 @@
 Prints the time really observed with openpilot on the pedals, every gap with its reason, each time the rule would have slowed the
 car (to be labelled right or wrong by eye), the scenes where the driver braked, and the delays on the device."""
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 import json
@@ -59,7 +59,7 @@ CAR_GAP = .1  # seconds between car samples; a longer hole is unknown time
 
 def counts(sample, after):
   """The one definition of counted time, for the hours and for the reactions: openpilot on the pedals, in the rule's speed range."""
-  return sample[4] and V_MIN <= sample[1] <= V_MAX and after[0]-sample[0] <= CAR_GAP
+  return sample[4] and not sample[2] and V_MIN <= sample[1] <= V_MAX and after[0]-sample[0] <= CAR_GAP
 
 
 def timeline(drive):
@@ -104,9 +104,11 @@ def exposure(drive):
 def reactions(drive):
   """Requests that would have been stronger than the plan, ready in counted time, from results that count as observed. Joined within 3 s."""
   groups, times = [], [c[0] for c in drive.car]
+  counted = [counts(a, b) for a, b in zip(drive.car, drive.car[1:], strict=False)]
   for start, end, r in coverage(drive):
     i = bisect_right(times, r['t']) - 1
-    if not r['would_slow'] or end <= start or not 0 <= i < len(times)-1 or not counts(drive.car[i], drive.car[i+1]):
+    ready = 0 <= i < len(counted) and counted[i]
+    if not r['would_slow'] or not ready or not any(counted[bisect_left(times, start):bisect_left(times, end)]):
       continue
     if groups and r['capture']-groups[-1][-1]['capture'] <= JOIN:
       groups[-1].append(r)
@@ -127,7 +129,8 @@ def brakes(drive):
     seen = sum(max(0., min(b, t)-max(a, t-APPROACH)) for a, b, _ in spans)/APPROACH
     ready = [r for _, b, r in spans if b > t-APPROACH and r['t'] < t]
     later = [r for r in drive.results if t <= r['t'] <= t+1.5]
-    people = [p for r in ready for p in r['people'] if not p['rider'] and p['score'] >= SCORE and p['z'] < 25 and abs(p['offset']) < 4]
+    approach = [r for a, b, r in spans if b > t-APPROACH and a < t]  # frames from before the brake, whenever their result was ready
+    people = [p for r in approach for p in r['people'] if not p['rider'] and p['score'] >= SCORE and p['z'] < 25 and abs(p['offset']) < 4]
     first, late = (next((r for r in q if r['rule']), None) for q in (ready, later))
     found.append({'t': t, 'v': before[1], 'observed': seen, 'people': len(people), 'closest_offset': min((abs(p['offset']) for p in people), default=None),
                   'rule_before_brake': None if first is None else t-first['t'], 'rule_after_brake': None if late is None else late['t']-t})

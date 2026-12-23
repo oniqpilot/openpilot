@@ -289,6 +289,33 @@ class TestReview(TestCase):
     self.assertEqual(review.reactions(drive), [])
     self.assertIsNone(review.brakes(drive)[0]['rule_before_brake'])
 
+  def test_brake_seen_before_openpilot_lets_go(self):
+    slow = {'would_slow': True, 'request': -1., 'rule': 'enter', 'distance': 9.}
+    out = []
+    for i in range(1200):
+      t = 1+i*.01
+      out.append(event(t, 'carControl', SimpleNamespace(longActive=t < 10.02)))
+      out.append(event(t+.001, 'carState', SimpleNamespace(vEgo=5., brakePressed=t >= 10., gasPressed=False)))
+    records = [record(1., 'state', state='observing'), result(10.015, capture=9.7, **slow)]
+    drive = review.read(sorted(out+records, key=lambda e: e.logMonoTime))
+    self.assertEqual(review.reactions(drive), [])
+    brake = review.brakes(drive)[0]
+    self.assertIsNone(brake['rule_before_brake'])
+    self.assertEqual(brake['people'], 1)  # its frame is from before the brake
+    self.assertIn('fired 0.01 s after it', review.report([('a', drive)]))
+
+  def test_a_reaction_needs_counted_time_in_its_frame(self):
+    slow = {'would_slow': True, 'request': -1., 'rule': 'in', 'distance': 9.}
+    out = []
+    for i in range(1200):
+      t = 1+i*.01
+      out.append(event(t, 'carControl', SimpleNamespace(longActive=t >= 10.12)))
+      out.append(event(t+.001, 'carState', SimpleNamespace(vEgo=5., brakePressed=False, gasPressed=False)))
+    records = [record(1., 'state', state='observing'), result(10.15, capture=9.65, **slow)]
+    drive = review.read(sorted(out+records, key=lambda e: e.logMonoTime))
+    self.assertEqual(review.exposure(drive)['observed'], 0)
+    self.assertEqual(review.reactions(drive), [])
+
   def test_a_catch_must_come_from_the_observed_approach(self):
     old = result(7.1, rule='enter', distance=9.)
     drive = self.drive([record(1., 'state', state='observing'), old, *[result(8.+.4*i) for i in range(5)]], brake_at=10.)
