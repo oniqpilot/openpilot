@@ -40,7 +40,7 @@ QUEUE_OPENING = 0.25  # m
 QUEUE_TRACK_RANGE_TOLERANCE = 0.20  # m from the extrapolated range
 QUEUE_TRACK_SPEED_TOLERANCE = 0.35  # m/s
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
-QUEUE_LEAD_COHERENT_NS = 150_000_000  # of those, without a range switch
+QUEUE_LEAD_COHERENT_NS = 150_000_000  # of those, without a range switch; also the least time between two switches
 QUEUE_MISMATCH_TAU = 0.5  # s; memory of how far the range strays from what the relative speed says
 QUEUE_MISMATCH_TRUST = 0.20  # m; below this a lead is trusted
 QUEUE_MISMATCH_DOUBT = 0.25  # m; above this it no longer is, e.g. a range that stands still while the car closes at 0.6 m/s or more
@@ -94,7 +94,9 @@ class LongitudinalPlanner:
     self.queue_track = -1
     self.queue_since = 0
     self.queue_radar_time = 0
+    self.queue_tracked = False  # the same lead as in the last report
     self.queue_coherent = 0  # ns observed without a range switch
+    self.queue_settled = 0  # ns since the last range switch
     self.queue_mismatch = 0.0  # m
     self.queue_consistent = False
     self.queue_brake = 0.0
@@ -120,7 +122,13 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
 
-  def check_queue_range(self, lead, elapsed):
+  def restart_queue_lead(self, radar_time):
+    self.queue_since = radar_time
+    self.queue_coherent = self.queue_settled = 0
+    self.queue_mismatch = 0.0
+    self.queue_consistent = False
+
+  def check_queue_range(self, lead, radar_time, elapsed):
     """Trust the lead while its range moves as its relative speed says. A single switch between bumper and axle is left out."""
     prev_range, _, prev_relative_speed = self.queue_previous_lead
     moved = lead.dRel - prev_range
@@ -128,12 +136,19 @@ class LongitudinalPlanner:
     self.queue_mismatch *= math.exp(-elapsed * 1e-9 / QUEUE_MISMATCH_TAU)
     if abs(off) <= QUEUE_TRACK_RANGE_TOLERANCE or abs(moved) <= QUEUE_SWITCH_STEP:
       self.queue_coherent += elapsed
+      self.queue_settled += elapsed
       self.queue_mismatch += off
+    elif self.queue_settled < QUEUE_LEAD_COHERENT_NS:  # jumps back and forth: no evidence of a lead there
+      self.restart_queue_lead(radar_time)
+      return
+    else:
+      self.queue_settled = 0
     self.queue_consistent = abs(self.queue_mismatch) <= (QUEUE_MISMATCH_DOUBT if self.queue_consistent else QUEUE_MISMATCH_TRUST)
 
   def update_queue_lead(self, sm, enabled):
     if not enabled:
       self.queue_track = -1
+      self.queue_tracked = False
       self.queue_released_range = None
       return False
 
@@ -146,6 +161,7 @@ class LongitudinalPlanner:
         or not all(map(math.isfinite, (lead.dRel, lead.vLead, lead.aLeadK, lead.vRel)))
         or lead.dRel <= 0):
       self.queue_track = -1
+      self.queue_tracked = False
       self.queue_released_range = None
       return False
     elapsed = radar_time - self.queue_radar_time
@@ -156,21 +172,20 @@ class LongitudinalPlanner:
       same_lead = (max(prev_range, lead.dRel) <= QUEUE_MAX_RANGE
                    and abs(lead.dRel - predicted_range) <= QUEUE_TRACK_RANGE_TOLERANCE
                    and abs(lead.vLead - prev_speed) <= QUEUE_TRACK_SPEED_TOLERANCE)
-    if not same_lead or not 0 <= elapsed <= QUEUE_RADAR_MAX_AGE_NS:
-      self.queue_since = radar_time
-      self.queue_released_range = None
-      self.queue_coherent = 0
-      self.queue_mismatch = 0.0
-      self.queue_consistent = False
+    self.queue_tracked = same_lead and 0 <= elapsed <= QUEUE_RADAR_MAX_AGE_NS
+    if self.queue_tracked:
+      self.check_queue_range(lead, radar_time, elapsed)
     else:
-      self.check_queue_range(lead, elapsed)
+      self.restart_queue_lead(radar_time)
+      self.queue_released_range = None
     self.queue_track = lead.radarTrackId
     self.queue_radar_time = radar_time
     self.queue_previous_lead = (lead.dRel, lead.vLead, lead.vRel)
     return (self.queue_consistent and self.queue_coherent >= QUEUE_LEAD_COHERENT_NS
             and radar_time - self.queue_since >= QUEUE_LEAD_CONFIRM_NS)
 
-  def queue_hold(self, confirmed, lead, v_ego, extend_stop):
+  def queue_hold(self, confirmed, lead, v_ego, extend_stop, tracked=False):
+    """A confirmed lead starts the hold; it then lasts while the same lead is tracked."""
     # After release, require a closing approach before adding braking for this lead again.
     if confirmed and self.queue_released_range is not None:
       self.queue_released_range = max(self.queue_released_range, lead.dRel)
@@ -179,7 +194,7 @@ class LongitudinalPlanner:
 
     # Never start a stop ramp at speed. Keep an existing ramp through a creep
     # rebound until the same radar target opens a gap beyond range jitter.
-    if not confirmed or not 0.0 <= v_ego <= QUEUE_CREEP_SPEED:
+    if not (confirmed or (tracked and self.queue_hold_range is not None)) or not 0.0 <= v_ego <= QUEUE_CREEP_SPEED:
       self.queue_hold_range = None
     elif self.queue_hold_range is not None:
       self.queue_hold_range = min(self.queue_hold_range, lead.dRel)
@@ -289,10 +304,11 @@ class LongitudinalPlanner:
 
     # The acceleration guard is an output cap only. Feeding it back into the MPC or cruise
     # state can make later requests weaker than the unmodified planner.
-    confirmed = queue_enabled and queue_lead and self.mpc.solution_status == 0 and not self.fcw
+    usable = queue_enabled and self.mpc.solution_status == 0 and not self.fcw
+    confirmed = usable and queue_lead
     # Extend an existing stop when the base plan clears while ego is still closing.
     extend_stop = not self.output_should_stop and sm['controlsState'].longControlState == LongCtrlState.stopping
-    if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, extend_stop):
+    if self.queue_stop and self.queue_hold(confirmed, lead, v_ego, extend_stop, usable and self.queue_tracked):
       self.output_should_stop = True
     if queue_enabled and not self.output_should_stop:
       guard_target = self.output_a_target

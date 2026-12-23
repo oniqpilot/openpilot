@@ -146,15 +146,30 @@ def test_range_that_settles_after_a_few_moving_samples_is_not_trusted():
   assert not any(confirmations([4.45, 4.32] + [4.19] * 40, [4.5] * 42))
 
 
+def test_range_that_jumps_back_and_forth_is_not_trusted():
+  ranges = [4.45, 4.275, 4.10, 3.925] + [4.425, 3.925] * 15
+  assert not any(confirmations(ranges, [3.5] * len(ranges))[5:])
+
+
+def test_switches_with_time_between_keep_the_guard():
+  ranges = [r - 0.05 * i for i, r in enumerate(([4.2] * 6 + [6.7] * 6) * 3)]
+  assert all(confirmations(ranges, [1.0] * len(ranges))[5:])
+
+
+def test_hold_outlasts_a_doubted_range_but_not_a_lost_or_departing_lead():
+  CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, radarUnavailable=False,
+                       carFingerprint=HYUNDAI.HYUNDAI_IONIQ_9)
+  for d_rel, tracked, held in ((3.38, True, True), (3.38, False, False), (3.46, True, False)):
+    planner = longitudinal_planner.LongitudinalPlanner(CP)
+    assert not planner.queue_hold(False, make_lead(3.2, 0.8), 0.8, True, tracked=True)  # only a confirmed lead starts it
+    assert planner.queue_hold(True, make_lead(3.2, 0.8), 0.8, True, tracked=True)
+    assert planner.queue_hold(False, make_lead(d_rel, 0.8), 0.8, False, tracked=tracked) == held
+
+
 def test_trusted_range_that_stops_moving_loses_the_guard():
   ranges = [6.0 - 0.1 * i for i in range(20)] + [4.1] * 20
   got = confirmations(ranges, [2.0] * 40)
   assert all(got[5:20]) and not any(got[25:])
-
-
-def test_proven_lead_keeps_the_guard_through_later_switches():
-  ranges = [4.4 - 0.05 * i for i in range(12)] + [6.2, 6.15, 3.7, 3.65, 6.0]
-  assert all(confirmations(ranges, [1.0] * len(ranges))[5:])
 
 
 def test_small_speed_error_at_a_crawl_keeps_the_guard():
