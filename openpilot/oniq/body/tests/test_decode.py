@@ -45,8 +45,10 @@ WINDOWS_45 = "df80000145303000"          # log 2026-12-13 00000011--503cfbbecf--
 WINDOWS_ALL_BITS = "31700001ff303000"    # synthesized: b4 0xFF, only the four window bits are kept
 SEAT_REAR = "1d01313230010000"           # rlog seg 10 t=652.88: b7 0x00
 SEAT_MID = "1a01313230010020"            # rlog seg 3 t=279.76: b7 0x20
-STOP_LAMP_OFF = "0000000000000000"       # synthesized
-STOP_LAMP_ON = "0000000000000400"        # synthesized: b6.2 (STOP_LAMP 50|1)
+STOP_LAMP_OFF = "aa50140000000000"       # recorded, pedal up
+STOP_LAMP_ON = "6ad01400140c0000"        # recorded, pedal down: bits 42 and 43
+STOP_LAMP_BIT_50 = "aa50140000000400"    # synthesized: the 12.16 bit, never seen lit on the car
+STOP_LAMP_ONE_BIT = "aa50140000040000"   # synthesized: bit 42 alone, never seen
 TCS_IDLE = "00" * 24
 TCS_BRAKE_LIGHT = "00" * 9 + "04" + "00" * 14  # synthesized: b9 bits 2-3 = 1 (BrakeLight 74|2)
 TCS_BRAKE_LIGHT_2 = "00" * 9 + "08" + "00" * 14  # synthesized: value 2, not the 12.16 "== 1"
@@ -119,7 +121,11 @@ class TestBodyDecoder(unittest.TestCase):
     self.assertTrue(decode((TCS, TCS_BRAKE_LIGHT)).brakeLamp)
     self.assertFalse(decode((TCS, TCS_BRAKE_LIGHT_2)).brakeLamp)  # 12.16: BrakeLight == 1
     self.assertTrue(decode((TCS, TCS_IDLE), (STOP_LAMP, STOP_LAMP_ON)).brakeLamp)
-    self.assertFalse(decode((STOP_LAMP, STOP_LAMP_OFF)).brakeLamp)
+    self.assertTrue(decode((STOP_LAMP, STOP_LAMP_ON)).brakeLamp)
+    self.assertIs(decode((STOP_LAMP, STOP_LAMP_OFF)).brakeLamp, False)
+    self.assertIs(decode((STOP_LAMP, STOP_LAMP_BIT_50)).brakeLamp, False)
+    self.assertIsNone(decode((STOP_LAMP, STOP_LAMP_ONE_BIT)).brakeLamp)
+    self.assertFalse(decode((TCS, TCS_IDLE), (STOP_LAMP, STOP_LAMP_ONE_BIT)).brakeLamp)
 
   def test_comfort_candidates_are_raw(self):
     state = decode((COMFORT, COMFORT_SET), (WHEEL_HEAT, WHEEL_SET))

@@ -38,7 +38,7 @@ SEAT = 0x388       # SEAT_POSITION_388
 TAILGATE = 0x3A6   # TAILGATE_3A6
 HEADLAMP = 0x41A   # HEADLAMP_41A
 WINDOWS = 0x442    # WINDOWS_442
-STOP_LAMP = 0x412  # BRAKE_LIGHT_412
+STOP_LAMP = 0x412  # BRAKE_LIGHT_412 (the DBC's STOP_LAMP 50|1 is not the lamp, see STOP_LAMP_LIT)
 TCS = 0x175        # TCS
 COMFORT = 0x429    # candidate: seat heat / vent (route 09)
 WHEEL_HEAT = 0x3F0  # candidate: steering wheel heat (route 09)
@@ -60,6 +60,11 @@ WATCHED: dict[int, tuple[int, int]] = {
 # through 0x4E / 0x36 / 0x46 while the tailgate travels, with byte 5 already 0x50)
 TAILGATE_CLOSED = 0x3
 TAILGATE_OPEN = 0x5
+# 0x412 bits 42 and 43: both 1 with the brake lamps lit, both 0 otherwise (28,758 frames of 7 days, 2026-12-13 to 12-23:
+# they never differ, 99.6 % lit with the pedal down, 99.8 % with TCS.BrakeLight, 0.2 % with neither while speeding up).
+# Bit 50, which 12.16 read, never came on in any of them.
+STOP_LAMP_LIT = 0x3
+STOP_LAMP_DARK = 0x0
 # 0x41A byte 5 is a bit field (logs 2026-12-12/13/17/18 show 0x00, 0x01, 0x40, 0x41, 0x45): bit 0 low beam, bit 2 high
 # beam, bit 6 the lamp stalk on AUTO. 0x01 is a low beam switched on by hand (12-17 night), 0x00 the stalk off or on the
 # position lamps (12-13). 12.16 read only 0x40 / 0x41 / 0x45, so those two read unknown there. Any bit outside these
@@ -167,8 +172,9 @@ class BodyDecoder:
     # 12.16 carState.brakeLights = brakePressed or TCS.BrakeLight == 1 or 0x412 STOP_LAMP or aEgo < -0.5
     # (carstate.py update_canfd). The two lamp inputs are here; the bridge adapter adds the other two from carState.
     tcs, stop = self._fresh(TCS, now_ns), self._fresh(STOP_LAMP, now_ns)
-    lamps = [x for x in ((tcs[9] >> 2 & 0x3) == 1 if tcs is not None else None,  # BrakeLight: 74|2
-                         _bit(stop, 50) if stop is not None else None) if x is not None]  # STOP_LAMP: 50|1
+    lamp_bits = _bits2(stop, 5, 2) if stop is not None else None
+    lamps = [x for x in (_bits2(tcs, 9, 2) == 1 if tcs is not None else None,  # BrakeLight: 74|2
+                         {STOP_LAMP_LIT: True, STOP_LAMP_DARK: False}.get(lamp_bits)) if x is not None]
     if lamps:
       out["brakeLamp"] = any(lamps)
 
