@@ -86,7 +86,7 @@ class LongitudinalPlanner:
     self.live = live  # oniq: settings followed while driving (openpilot/oniq/long/live.py); None reads them once, here
     self.settings = settings = None if live is None else live.values  # this frame's
     self.mpc = LongitudinalMpc(dt=dt)
-    self.closer_stop = CP.openpilotLongitudinalControl and stop_feature_enabled("CloserLeadStop")
+    self.closer_stop = CP.openpilotLongitudinalControl and (stop_feature_enabled("CloserLeadStop") if settings is None else settings["CloserLeadStop"])
     self.queue_stop = self.closer_stop and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
     self.queue_track = -1
     self.queue_since = 0
@@ -128,6 +128,20 @@ class LongitudinalPlanner:
       self.camera.enabled = settings["SpeedCameraSlowdown"]
     if self.early_decel is not None:
       self.early_decel.enabled = settings["EarlyLeadDecel"]
+
+  def follow_closer_stop(self, reset_state, standstill):
+    """CloserLeadStop has no release of its own, so a change waits until it is neither shaping nor holding a stop."""
+    if self.settings is None or not self.CP.openpilotLongitudinalControl:
+      return
+    enabled = self.settings["CloserLeadStop"]
+    acting = self.mpc.stop_offset > 0.0 or self.queue_brake != 0.0 or self.queue_hold_range is not None
+    if enabled == self.closer_stop or (not reset_state and (standstill or acting)):
+      return
+    self.closer_stop = enabled
+    self.queue_stop = enabled and getattr(self.CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
+    self.queue_track = -1
+    self.queue_hold_range = None
+    self.queue_released_range = None
 
   def update_queue_lead(self, sm, enabled):
     if not enabled:
@@ -219,6 +233,7 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
+    self.follow_closer_stop(reset_state, sm['carState'].standstill)  # oniq
     self.mpc.closer_stop = self.closer_stop and prev_accel_constraint
     cs = sm['carState']
     queue_enabled = (self.queue_stop and not reset_state and not cs.gasPressed and not cs.brakePressed

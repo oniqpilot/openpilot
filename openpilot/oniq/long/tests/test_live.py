@@ -19,10 +19,12 @@ from openpilot.oniq.long.tests.test_early_decel import sm_of as lead_sm
 from openpilot.oniq.long.tests.test_model_stop import model_msg, radar, stock_e2e
 from openpilot.oniq.long.tests.test_model_stop import sm_of as model_sm
 from openpilot.oniq.long.tests.test_speed_camera import message
+from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS, LongitudinalPlanner
 
 CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, carFingerprint="HYUNDAI_IONIQ_9")
-DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False}
+CLOSER = "CloserLeadStop"
+DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False}
 EPS = 1e-6
 
 
@@ -142,7 +144,7 @@ def model_drive(change_in=None, start_on=True, d0=50., v0=30 / 3.6):
   for _ in range(800):
     a_e2e, started = stock_e2e(car.v, d0 - car.x, started) if late else (-0.8, True)
     if change_in is not None and car.p.model_stop.phase == change_in:
-      car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False})
+      car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False})
       change_in = None
     car.step(model_sm(model_msg(d0 - car.x, car.v, a_e2e, 0.15 if late and car.v < 1.5 else 0.), rad, car.v, car.a))
     phases.append(car.p.model_stop.phase)
@@ -188,7 +190,7 @@ class TestSmoothModelStop(OpenpilotTestCase):
 
   def test_off_while_idle_is_stock_from_the_next_frame(self):
     car = Car(10., **{model_stop.PARAM: True})
-    car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False})
+    car.set(**{model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False})
     stock = Car(10.)
     for c in (car, stock):
       for _ in range(60):
@@ -301,7 +303,7 @@ class TestEarlyLeadDecel(OpenpilotTestCase):
     self.assertAlmostEqual(car.out[-1], car.p.early_decel.a)
     self.assertLess(car.out[-1], -0.3)
     start = len(car.out)
-    car.set(**{early_decel.PARAM: False})
+    car.set(**{early_decel.PARAM: False, CLOSER: False})
     car.approach(60)
     self.assertGreater(car.out[start], car.out[start - 1])
     self.assertGreater(min(car.speeds), 10.)
@@ -326,13 +328,150 @@ class TestEarlyLeadDecel(OpenpilotTestCase):
     car = LeadCar(True)
     car.approach(60)
     start = len(car.out)
-    car.set(**{early_decel.PARAM: False})
+    car.set(**{early_decel.PARAM: False, CLOSER: False})
     car.approach(3)
     self.assertTrue(car.p.early_decel.holding)
     car.set(**{early_decel.PARAM: True})
     car.approach(30)
     self.assertTrue(car.p.early_decel.holding)
     self.assertLessEqual(car.steps(start).max(), self.STEP)
+
+
+class QueueCar(Car):
+  """A steady radar lead that stops 60 m ahead, up to a stop close behind it."""
+
+  def __init__(self, on, v0=30 / 3.6, gap=60.):
+    super().__init__(v0, **{CLOSER: on})
+    self.gap, self.now, self.state, self.gas = gap, 1_000_000_000, LongCtrlState.pid, False
+    self.stopped = []
+
+  def frame(self, d=None):
+    self.now += 50_000_000
+    v = self.v
+    lead0 = lead(self.gap - self.x if d is None else d, 0., v)
+    lead0.radarTrackId = 7
+    sm = lead_sm(lead0, v, self.a)
+    sm.logMonoTime = {'carState': self.now, 'modelV2': self.now, 'radarState': self.now}
+    sm['radarState'].mdMonoTime = self.now
+    sm['carState'].gasPressed, sm['carState'].brakePressed = self.gas, False
+    sm['selfdriveState'].personality = log.LongitudinalPersonality.aggressive
+    sm['controlsState'].longControlState = LongCtrlState.off if self.gas else self.state
+    self.step(sm)
+    self.stopped.append(self.p.output_should_stop)
+
+  def acting(self):
+    return self.p.mpc.stop_offset > 0. or self.p.queue_brake != 0. or self.p.queue_hold_range is not None
+
+  def until(self, condition, limit=600):
+    for _ in range(limit):
+      if condition(self):
+        return
+      self.frame()
+    raise AssertionError("the scenario never got there")
+
+
+class TestCloserLeadStop(OpenpilotTestCase):
+  def test_off_during_the_approach_finishes_that_stop(self):
+    for what, reached in (("offset", lambda c: c.p.mpc.stop_offset == 1.5), ("brake", lambda c: c.p.queue_brake < -0.05)):
+      with self.subTest(what=what):
+        always, car = QueueCar(True), QueueCar(True)
+        # the queue guard needs a closer start than the plan itself ever leaves
+        if what == "brake":
+          for c in (always, car):
+            c.gap, c.v, c.p.v_desired_filter.x = 6., 2., 2.
+        car.until(reached)
+        for _ in car.out:
+          always.frame()
+        self.assertTrue(car.acting())
+        car.set(**{CLOSER: False})
+        frames = 0
+        while car.acting() and car.v > 0.01 and frames < 600:
+          self.assertTrue(car.p.closer_stop)
+          car.frame()
+          always.frame()
+          self.assertEqual((car.out[-1], car.stopped[-1]), (always.out[-1], always.stopped[-1]))
+          frames += 1
+        self.assertGreater(frames, 3)
+
+  def test_off_waits_at_a_standstill_and_applies_once_moving(self):
+    car = QueueCar(True)
+    car.gap = 4.
+    car.v = 0.
+    car.frame()
+    car.set(**{CLOSER: False})
+    for _ in range(20):
+      car.v = 0.
+      car.frame()
+      self.assertTrue(car.p.closer_stop)
+    car.v, car.gap = 3., 40.
+    car.p.queue_brake = 0.
+    car.frame()
+    self.assertFalse(car.p.closer_stop)
+    self.assertFalse(car.p.queue_stop)
+
+  def test_a_queue_hold_is_not_let_go(self):
+    car = QueueCar(True, v0=0.5, gap=3.5)
+    for _ in range(10):  # the radar lead is confirmed
+      car.v = 0.5
+      car.frame(3.5)
+    car.p.queue_hold_range = 3.5  # held, as after a stop request that the base plan dropped
+    car.p.queue_brake = 0.
+    car.set(**{CLOSER: False})
+    for _ in range(20):
+      car.v = 0.5
+      car.frame(3.5)
+      self.assertTrue(car.stopped[-1])
+      self.assertTrue(car.p.closer_stop)
+
+  def test_gas_lets_the_change_through_and_clears_the_queue(self):
+    car = QueueCar(True)
+    car.until(lambda c: c.p.mpc.stop_offset == 1.5)
+    car.set(**{CLOSER: False})
+    car.gas = True
+    car.frame()
+    self.assertFalse(car.p.closer_stop)
+    self.assertEqual((car.p.mpc.stop_offset, car.p.queue_brake, car.p.queue_track), (0., 0., -1))
+
+  def test_off_while_idle_is_stock(self):
+    car, stock = QueueCar(True, gap=120.), QueueCar(False, gap=120.)
+    car.p.mpc.stop_offset = 0.
+    car.set(**{CLOSER: False})
+    for c in (car, stock):
+      for _ in range(300):
+        c.frame()
+    self.assertEqual(car.out, stock.out)
+
+  def test_on_during_an_approach_moves_the_gap_in_slowly(self):
+    stock, car = QueueCar(False), QueueCar(False)
+    for c in (stock, car):
+      for _ in range(60):
+        c.frame()
+    start = len(car.out)
+    self.assertGreater(car.gap - car.x, 15.)
+    car.set(**{CLOSER: True})
+    for c in (stock, car):
+      for _ in range(300):
+        c.frame()
+    self.assertTrue(car.p.closer_stop)
+    self.assertLess(car.gap - car.x, stock.gap - stock.x - 0.5)  # it did stop closer
+    rest = next(i for i, v in enumerate(car.speeds) if i > start and v < 0.01)  # at rest shouldStop holds the car, not the plan
+    self.assertLessEqual(np.abs(np.diff(car.out[start - 1:rest])).max(), 0.05)
+
+
+class TestOneSnapshot(OpenpilotTestCase):
+  def test_values_replaced_inside_a_frame_wait_for_the_next(self):
+    car = QueueCar(False, v0=14., gap=200.)
+    now = car.p.settings
+
+    def replace(*args):
+      car.set(**{OFFSET_PARAM: 15, CLOSER: True})
+      return 70.
+    car.p.road_speed_limit.cap = replace
+    car.frame()
+    self.assertIs(car.p.settings, now)
+    self.assertEqual((car.p.road_speed_limit.offset_kph, car.p.closer_stop), (0, False))
+    car.frame()
+    self.assertEqual((car.p.road_speed_limit.offset_kph, car.p.closer_stop), (15, True))
 
 
 def scenario(p):
@@ -348,6 +487,13 @@ def scenario(p):
     sm['selfdriveState'].personality = log.LongitudinalPersonality.standard
     sm['carState'].gasPressed = 300 <= i < 320
     sm['carControl'] = NS(longActive=True)
+    now = 1_000_000_000 + i * 50_000_000
+    sm.logMonoTime = {'carState': now, 'modelV2': now, 'radarState': now}
+    if i < 450:
+      sm['radarState'].mdMonoTime = now
+      sm['radarState'].leadOne.radarTrackId = 7
+      sm['selfdriveState'].personality = log.LongitudinalPersonality.aggressive
+    sm['carState'].brakePressed = False
     p.update(sm)
     out.append((float(p.published_a_target), bool(p.output_should_stop), str(p.mpc.source), *p.a_desired_trajectory.tolist()))
   return out
@@ -403,6 +549,12 @@ class TestReader(OpenpilotTestCase):
         live.poll()
         p.follow_settings()
         self.assertIs(feature.enabled, on)
+    for on in (True, False):
+      params.put_bool(CLOSER, on, block=True)
+      live.poll()
+      p.follow_settings()
+      p.follow_closer_stop(False, False)
+      self.assertEqual((p.closer_stop, p.queue_stop), (on, on))
 
   def test_nothing_is_built_for_a_car_without_openpilot_longitudinal(self):
     p = LongitudinalPlanner(NS(openpilotLongitudinalControl=False, longitudinalActuatorDelay=0.5), live=long_settings(Params()))

@@ -210,8 +210,8 @@ SETTINGS: tuple[Setting, ...] = (
           visible=has_long),
   Setting("CloserLeadStop", DRIVING, tr_noop("shorter stop gap behind a car"),
           tr_noop("Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. "  # noqa: ISC002
-                  "Actual distance may vary. Applies from the next drive."),
-          visible=has_long, applies=NEXT_DRIVE),
+                  "Actual distance may vary. Turned off while adjusting a stop, it finishes that stop first."),
+          visible=has_long),
   Setting("SmoothModelStop", DRIVING, tr_noop("smooth stop with no car ahead"),
           tr_noop("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
                   "(e.g. first at a red light), adjust braking near the stop. "  # noqa: ISC002

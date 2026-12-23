@@ -142,5 +142,5 @@ openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py   # set_initial_
 openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # the open picker follows a speed changed on the phone
 openpilot/selfdrive/ui/translations/update_translations.py   # also walk oniq/settings, so regenerating the catalog keeps the registry's entries
 openpilot/selfdrive/controls/plannerd.py   # live settings (user decision 2026-12-23): builds and starts the reader (oniq/long/live.py) the planner takes its settings from
-openpilot/selfdrive/controls/lib/longitudinal_planner.py   # live settings: follow_settings() takes the current values once per frame; without a reader they are read once as before
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # live settings: follow_settings() takes the current values once per frame, follow_closer_stop() waits until no stop is shaped or held; without a reader they are read once as before
 openpilot/selfdrive/car/card.py   # live settings: SmoothStop is re-read by params_thread and switched only while no stop is being shaped

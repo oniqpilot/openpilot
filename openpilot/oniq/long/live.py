@@ -4,7 +4,7 @@ from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM, par
 from openpilot.oniq.long.stop_params import stop_feature_enabled
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
 
-STOP_FEATURES = (model_stop.PARAM, speed_camera.PARAM, early_decel.PARAM)
+STOP_FEATURES = (model_stop.PARAM, speed_camera.PARAM, early_decel.PARAM, "CloserLeadStop")
 
 
 def long_settings(params) -> LiveSettings:

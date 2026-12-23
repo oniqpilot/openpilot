@@ -309,7 +309,7 @@ class DrivingLayoutMici(NavScroller):
     early_decel_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     closer_stop_toggle = BigParamControl(tr("shorter stop gap behind a car"), "CloserLeadStop",
                                          description=tr("Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. "  # noqa: ISC002
-                                                        "Actual distance may vary. Applies from the next drive."))
+                                                        "Actual distance may vary. Turned off while adjusting a stop, it finishes that stop first."))
     closer_stop_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     model_stop_toggle = BigParamControl(tr("smooth stop with no car ahead"), "SmoothModelStop",
                                         description=tr("With openpilot longitudinal, when openpilot plans a stop with no car ahead "  # noqa: ISC002
