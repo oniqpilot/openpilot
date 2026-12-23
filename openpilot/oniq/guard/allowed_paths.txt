@@ -46,6 +46,7 @@ openpilot/oniq/navi/   # reserved for the stock navi receiver tab (feature/oniq-
 openpilot/oniq/long/   # reserved for the longitudinal pack tab (feature/oniq-long-pack)
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # longitudinal pack: one hook, LongPack (oniq/long/pack.py) adds a lower-only cap candidate and an accel ceiling; None unless OniqLongPack is set and openpilot longitudinal. Early lead decel: a second hook, EarlyLeadDecel (oniq/long/early_decel.py), a lower-only early light-braking candidate for a radar lead; None unless EarlyLeadDecel (default 1) and openpilot longitudinal. Smooth model stop: a third hook, SmoothModelStop (oniq/long/model_stop.py), shapes the e2e candidate of a model-planned stop with no lead; None unless SmoothModelStop (default 0) and openpilot longitudinal
 openpilot/selfdrive/controls/tests/test_queue_stop.py   # close-gap braking regression test
+openpilot/selfdrive/controls/lib/longcontrol.py   # brake feedback: one hook, BrakeFeedback (oniq/long/brake_feedback.py) adds braking the car failed to deliver; None unless Ioniq 9 openpilot longitudinal and OniqBrakeFeedback (default 1)
 openpilot/selfdrive/controls/tests/test_closer_stop.py   # CloserLeadStop only in gentle approaches; queue guard independent of settings
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
@@ -122,6 +123,7 @@ openpilot/cereal/services.py   # driver veto: register oniqLever from card (5 Hz
 openpilot/selfdrive/car/card.py   # driver veto: publish CRC-checked lever cancellations independently of the lamp setting
 openpilot/selfdrive/modeld/modeld.py   # driver veto: check lever and target blind spot before consuming the desire pulse
 openpilot/common/params_keys.h   # early lead decel: EarlyLeadDecel (BOOL, default 1 = on, user request 2026-12-19), read by the longitudinal planner
+openpilot/common/params_keys.h   # brake feedback: OniqBrakeFeedback (BOOL, default 1 = on, debug switch), read by controlsd
 openpilot/common/params_keys.h   # smooth model stop: SmoothModelStop (BOOL, default 0 = off), read by the longitudinal planner
 openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py   # CloserLeadStop radar stop buffer
 openpilot/system/ui/lib/application.py   # include the mathematical minus in the base and fallback glyph sets

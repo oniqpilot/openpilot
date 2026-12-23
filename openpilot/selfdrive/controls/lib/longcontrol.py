@@ -3,6 +3,7 @@ from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
+from openpilot.oniq.long.brake_feedback import BrakeFeedback  # oniq
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
@@ -42,9 +43,12 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self.brake_feedback = BrakeFeedback.create(CP)  # oniq: None unless Ioniq 9 openpilot longitudinal (OniqBrakeFeedback, default on)
 
   def reset(self):
     self.pid.reset()
+    if self.brake_feedback is not None:
+      self.brake_feedback.reset()
 
   def update(self, active, CS, a_target, should_stop, accel_limits):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
@@ -69,6 +73,11 @@ class LongControl:
       error = a_target - CS.aEgo
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
+      if self.brake_feedback is not None:  # oniq: only ever adds braking
+        if CS.brakePressed or CS.gasPressed:
+          self.brake_feedback.reset()
+        else:
+          output_accel = self.brake_feedback.update(output_accel, CS.vEgo, CS.aEgo)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

@@ -1,0 +1,150 @@
+"""Brake feedback against simple brakes: weak, late, noisy, bumpy, downhill. Checked on LongControl's output, the request sent to the car."""
+import math
+from collections import deque
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+from opendbc.car.hyundai.values import CAR as HYUNDAI
+from opendbc.car.structs import car
+from openpilot.common.realtime import DT_CTRL
+from openpilot.oniq.long import brake_feedback
+from openpilot.oniq.long.brake_feedback import CAP, BrakeFeedback
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+
+LIMITS = (-3.5, 2.0)
+
+
+def make_control(fingerprint=HYUNDAI.HYUNDAI_IONIQ_9, op_long=True, stored=True):
+  CP = car.CarParams.new_message(carFingerprint=str(fingerprint), openpilotLongitudinalControl=op_long)
+  CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV = [0.], [0.]
+  with patch.object(brake_feedback, 'Params', lambda: SimpleNamespace(get=lambda _: stored)):
+    return LongControl(CP)
+
+
+def drive(request, control=None, gain=1.0, delay=0.0, slope=0.0, disturbance=lambda t: 0.0, seconds=4.0, v=15.0, brake=lambda t: False,
+          gas=lambda t: False):
+  """Brakes from v with the plan request(t); returns the correction (sent minus plan) at every frame, and the speeds."""
+  control = control or make_control()
+  pipe = deque([0.0] * (int(delay / DT_CTRL) + 1))
+  accel, added, speeds = 0.0, [], []
+  for i in range(int(seconds / DT_CTRL)):
+    t = i * DT_CTRL
+    CS = SimpleNamespace(vEgo=v, aEgo=accel + disturbance(t), brakePressed=brake(t), gasPressed=gas(t), cruiseState=SimpleNamespace(standstill=False))
+    sent = control.update(True, CS, request(t), False, LIMITS)
+    added.append(sent - request(t))
+    speeds.append(v)
+    pipe.append(sent)
+    accel += (gain * pipe.popleft() + slope - accel) * DT_CTRL / 0.1
+    v = max(0.0, v + accel * DT_CTRL)
+  return np.array(added), np.array(speeds)
+
+
+def ramp(level, start=0.5, jerk=1.5):
+  return lambda t: max(level, -jerk * max(0.0, t - start))
+
+
+def test_normal_brake_is_left_alone():
+  added, _ = drive(ramp(-2.0))
+  assert np.abs(added).max() < 0.02
+
+
+def test_weak_brake_gets_most_of_the_missing_part():
+  added, _ = drive(ramp(-2.0), gain=0.75, seconds=5)
+  assert added.min() < -0.3
+  assert added.min() >= -CAP - 1e-6
+
+
+def test_late_brake_does_not_wind_up():
+  for delay in (0.3, 0.6):
+    added, _ = drive(ramp(-2.0), delay=delay)
+    assert added.min() > -0.1, delay
+
+
+def test_weak_and_late_brake_is_helped():
+  added, _ = drive(ramp(-2.0), gain=0.8, delay=0.6, seconds=5)
+  assert added.min() < -0.2
+
+
+def test_only_adds_braking_and_is_capped():
+  for kw in ({'gain': 0.3}, {'gain': 1.4}, {'slope': 1.0}, {'slope': -1.0}, {'delay': 1.2}):
+    added, _ = drive(ramp(-1.5), seconds=5, v=30.0, **kw)
+    assert added.max() <= 1e-6, kw
+    assert added.min() >= -CAP - 1e-6, kw
+
+
+def test_output_keeps_the_accel_limit():
+  request = ramp(-3.4)
+  added, _ = drive(request, gain=0.5, v=30.0)
+  assert min(a + request(i * DT_CTRL) for i, a in enumerate(added)) >= LIMITS[0] - 1e-6
+
+
+def test_uphill_adds_nothing_and_downhill_is_helped():
+  assert drive(ramp(-1.5), slope=-0.5)[0].min() > -0.02
+  assert drive(ramp(-1.5), slope=0.5)[0].min() < -0.2
+
+
+def test_noise_and_one_bump_add_little():
+  rng = np.random.default_rng(0)
+  assert drive(ramp(-1.5), disturbance=lambda t: rng.normal(0, 0.5))[0].min() > -0.05
+  assert drive(ramp(-1.5), disturbance=lambda t: 3.0 if 2.0 < t < 2.2 else 0.0)[0].min() > -0.25
+
+
+def test_correction_changes_without_jerk():
+  added, _ = drive(lambda t: -2.0 if t < 3 else -0.5, gain=0.7, seconds=6)
+  step = np.diff(added) / DT_CTRL
+  assert step.min() >= -brake_feedback.APPLY_JERK - 1e-6
+  assert step.max() <= brake_feedback.RELEASE_JERK + 1e-6
+
+
+def test_gone_at_the_end_of_the_stop():
+  added, speeds = drive(ramp(-1.0), gain=0.7, seconds=8, v=5.0)
+  assert added.min() < -0.1
+  crawl = (speeds < 0.1)
+  assert crawl.any() and np.abs(added[crawl]).max() < 0.15
+  assert abs(added[-1]) < 0.02
+
+
+def test_given_back_when_the_request_ends():
+  added, _ = drive(lambda t: -2.0 if t < 3 else 0.5, gain=0.7, seconds=5)
+  assert added.min() < -0.2
+  assert added[-1] == 0.0
+
+
+def test_driver_pedals_clear_it():
+  for pedal in ('brake', 'gas'):
+    added, _ = drive(ramp(-2.0), gain=0.7, seconds=3.2, **{pedal: lambda t: t >= 3.0})
+    assert added[295] < -0.1, pedal
+    assert np.abs(added[300:]).max() < 1e-6, pedal
+
+
+def test_disengaging_clears_it():
+  control = make_control()
+  drive(ramp(-2.0), control=control, gain=0.7)
+  assert control.brake_feedback.added < 0
+  CS = SimpleNamespace(vEgo=10., aEgo=0., brakePressed=False, gasPressed=False, cruiseState=SimpleNamespace(standstill=False))
+  assert control.update(False, CS, -1.0, False, LIMITS) == 0.0
+  assert control.brake_feedback.added == 0.0
+
+
+def test_bad_measurement_leaves_the_request():
+  f = BrakeFeedback()
+  assert f.update(-1.0, 10.0, math.nan) == -1.0
+  assert f.update(-1.0, 10.0, -1.0) == -1.0
+
+
+def test_on_unless_a_zero_is_stored():
+  assert make_control(stored=None).brake_feedback is not None
+  assert make_control(stored=True).brake_feedback is not None
+  assert make_control(stored=False).brake_feedback is None
+
+  def broken():
+    raise OSError("no params")
+  with patch.object(brake_feedback, 'Params', broken):
+    assert brake_feedback.feedback_enabled()
+
+
+def test_other_cars_and_stock_cruise_are_untouched():
+  assert make_control(fingerprint=HYUNDAI.HYUNDAI_IONIQ_5).brake_feedback is None
+  assert make_control(op_long=False).brake_feedback is None
