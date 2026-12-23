@@ -156,6 +156,20 @@ def test_switches_with_time_between_keep_the_guard():
   assert all(confirmations(ranges, [1.0] * len(ranges))[5:])
 
 
+def test_two_reflection_points_that_both_close_keep_the_guard():
+  for v_ego in (0.5, 1.0, 3.9):
+    ranges = [5.2 - 0.05 * v_ego * i + (0.55 if i >= 4 and i % 2 else 0.0) for i in range(24)]
+    assert all(confirmations(ranges, [v_ego] * len(ranges))[6:]), v_ego
+  ranges = [4.4 - 0.05 * i for i in range(12)] + [6.2, 6.15, 3.7, 3.65, 6.0]
+  assert all(confirmations(ranges, [1.0] * len(ranges))[5:])
+
+
+def test_two_standing_reflection_points_are_not_trusted():
+  for v_ego in (1.0, 2.0, 3.5, 4.9):
+    ranges = [4.45 - 0.05 * v_ego * i for i in range(4)] + [4.425, 3.925] * 20
+    assert not any(confirmations(ranges, [v_ego] * len(ranges))[12:]), v_ego
+
+
 def test_hold_outlasts_a_doubted_range_but_not_a_lost_or_departing_lead():
   CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, radarUnavailable=False,
                        carFingerprint=HYUNDAI.HYUNDAI_IONIQ_9)

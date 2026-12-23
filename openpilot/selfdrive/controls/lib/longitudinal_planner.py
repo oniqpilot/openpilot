@@ -40,7 +40,7 @@ QUEUE_OPENING = 0.25  # m
 QUEUE_TRACK_RANGE_TOLERANCE = 0.20  # m from the extrapolated range
 QUEUE_TRACK_SPEED_TOLERANCE = 0.35  # m/s
 QUEUE_LEAD_CONFIRM_NS = 250_000_000
-QUEUE_LEAD_COHERENT_NS = 150_000_000  # of those, without a range switch; also the least time between two switches
+QUEUE_LEAD_COHERENT_NS = 150_000_000  # of those, without a range switch; also the least time between two new reflection points
 QUEUE_MISMATCH_TAU = 0.5  # s; memory of how far the range strays from what the relative speed says
 QUEUE_MISMATCH_TRUST = 0.20  # m; below this a lead is trusted
 QUEUE_MISMATCH_DOUBT = 0.25  # m; above this it no longer is, e.g. a range that stands still while the car closes at 0.6 m/s or more
@@ -97,6 +97,7 @@ class LongitudinalPlanner:
     self.queue_tracked = False  # the same lead as in the last report
     self.queue_coherent = 0  # ns observed without a range switch
     self.queue_settled = 0  # ns since the last range switch
+    self.queue_other_range = None  # where the other reflection point should be by now
     self.queue_mismatch = 0.0  # m
     self.queue_consistent = False
     self.queue_brake = 0.0
@@ -125,24 +126,34 @@ class LongitudinalPlanner:
   def restart_queue_lead(self, radar_time):
     self.queue_since = radar_time
     self.queue_coherent = self.queue_settled = 0
+    self.queue_other_range = None
     self.queue_mismatch = 0.0
     self.queue_consistent = False
 
   def check_queue_range(self, lead, radar_time, elapsed):
-    """Trust the lead while its range moves as its relative speed says. A single switch between bumper and axle is left out."""
+    """Trust the lead while its range moves as its relative speed says. A real one can switch between two reflection points
+    (bumper, axle), but both close at that speed, so a return to the other point is checked against where it should be by now."""
     prev_range, _, prev_relative_speed = self.queue_previous_lead
-    moved = lead.dRel - prev_range
-    off = moved - prev_relative_speed * elapsed * 1e-9
+    closing = prev_relative_speed * elapsed * 1e-9
+    expected = prev_range + closing
+    other = None if self.queue_other_range is None else self.queue_other_range + closing
+    off = lead.dRel - expected
+    if abs(off) > QUEUE_TRACK_RANGE_TOLERANCE and abs(lead.dRel - prev_range) > QUEUE_SWITCH_STEP:
+      if other is not None and abs(lead.dRel - other) <= QUEUE_TRACK_RANGE_TOLERANCE:
+        off = lead.dRel - other
+      elif other is None or self.queue_settled >= QUEUE_LEAD_COHERENT_NS:
+        off = None  # a new reflection point: nothing to compare with yet
+        self.queue_settled = 0
+      else:
+        self.restart_queue_lead(radar_time)
+        return
+      other = expected
+    self.queue_other_range = other
     self.queue_mismatch *= math.exp(-elapsed * 1e-9 / QUEUE_MISMATCH_TAU)
-    if abs(off) <= QUEUE_TRACK_RANGE_TOLERANCE or abs(moved) <= QUEUE_SWITCH_STEP:
+    if off is not None:
+      self.queue_mismatch += off
       self.queue_coherent += elapsed
       self.queue_settled += elapsed
-      self.queue_mismatch += off
-    elif self.queue_settled < QUEUE_LEAD_COHERENT_NS:  # jumps back and forth: no evidence of a lead there
-      self.restart_queue_lead(radar_time)
-      return
-    else:
-      self.queue_settled = 0
     self.queue_consistent = abs(self.queue_mismatch) <= (QUEUE_MISMATCH_DOUBT if self.queue_consistent else QUEUE_MISMATCH_TRUST)
 
   def update_queue_lead(self, sm, enabled):
