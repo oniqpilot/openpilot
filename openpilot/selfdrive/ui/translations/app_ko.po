@@ -68,6 +68,7 @@ msgstr "APN 설정"
 msgid "Above 20 mph (32 km/h), signal and nudge the wheel to initiate."
 msgstr "시속 32km(20mph) 이상에서 방향지시등을 켜고 핸들을 살짝 밀면 시작합니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Access the device remotely using your SSH keys."
 msgstr "SSH 키로 기기에 원격 접속합니다."
@@ -96,6 +97,7 @@ msgstr "공격적"
 msgid "Agree"
 msgstr "동의"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "Allow cellular data roaming."
 msgstr "셀룰러 데이터 로밍을 허용합니다."
@@ -326,6 +328,7 @@ msgstr "인터넷에 연결하세요. 인터넷에 연결해 업데이트를 확
 msgid "Contact comma.ai/support"
 msgstr "comma.ai/support에 문의하세요"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Control the car with a joystick for debugging."
 msgstr "디버깅용으로 조이스틱으로 차를 제어합니다."
@@ -523,6 +526,7 @@ msgstr "테더링 사용"
 msgid "Enable openpilot"
 msgstr "openpilot 사용"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Enable to use openpilot driver assistance.\n"
@@ -768,6 +772,7 @@ msgstr "mph"
 msgid "Map frames"
 msgstr "지도 화면"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid ""
 "Max speed when engaging openpilot.\n"
@@ -953,6 +958,7 @@ msgstr "종량제 Wi‑Fi 연결 시 대용량 업로드 방지"
 msgid "Prevent large data uploads when on a metered cellular connection"
 msgstr "종량제 셀룰러 연결 시 대용량 업로드 방지"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "Prevent large uploads over the cellular connection."
 msgstr "셀룰러 연결에서는 대용량 업로드를 하지 않습니다."
@@ -1019,6 +1025,7 @@ msgstr "마이크 오디오 기록 및 업로드"
 msgid "Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."
 msgstr "주행 중 마이크 오디오를 기록하고 저장합니다. 오디오는 comma connect의 대시캠 영상에 포함됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid ""
 "Record microphone audio while driving.\n"
@@ -1115,10 +1122,12 @@ msgstr "충돌 위험"
 msgid "Route"
 msgstr "경로"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Run lateral maneuvers for testing steering control."
 msgstr "조향 제어를 시험하는 조향 동작을 실행합니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Run longitudinal maneuvers for testing gas and brake control."
 msgstr "가속과 제동 제어를 시험하는 가감속 동작을 실행합니다."
@@ -1179,6 +1188,7 @@ msgstr "센서 데이터 오류"
 msgid "Serial"
 msgstr "시리얼"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "Set the access point name required by your cellular carrier. Leave blank for automatic configuration."
 msgstr "통신사가 요구하는 APN을 설정합니다. 비워 두면 자동으로 설정합니다."
@@ -1191,10 +1201,12 @@ msgstr "기기의 인터넷 연결을 Wi‑Fi 핫스팟으로 공유합니다."
 msgid "Sharing your data with comma helps improve openpilot for everyone."
 msgstr "데이터를 comma와 공유하면 모두를 위한 openpilot 개선에 도움이 됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\nDisplay only. Does not change how the car drives."
 msgstr "주행 화면에 시계, 앞차와의 거리, 사각지대 경고를 표시합니다.\n표시만 하며 차의 주행에는 영향을 주지 않습니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Show touch locations and the UI frame rate."
 msgstr "터치 위치와 화면 프레임 수를 표시합니다."
@@ -1227,6 +1239,7 @@ msgstr "속도가 너무 낮음"
 msgid "Standard"
 msgstr "표준"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Standard is recommended.\n"
@@ -1340,6 +1353,7 @@ msgstr "화"
 msgid "Turn Exceeds Steering Limit"
 msgstr "조향 한계를 넘는 회전"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Turn-by-turn navigation with a route map. Set a destination from comma connect."
 msgstr "경로 지도와 함께 길 안내를 합니다. 목적지는 comma connect에서 정하세요."
@@ -1384,6 +1398,7 @@ msgstr "업데이트는 차량 전원이 꺼져 있을 때만 다운로드됩니
 msgid "Upgrade Now"
 msgstr "지금 업그레이드"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "Upload cabin camera data to help improve driver monitoring."
 msgstr "실내 카메라 영상을 올려 운전자 감시 개선을 돕습니다."
@@ -1396,6 +1411,7 @@ msgstr ""
 msgid "Uploads ignored. Uploads are being ignored due to a potential safety policy violation. Contact comma.ai/support if you believe this was made in error."
 msgstr "업로드 무시됨. 안전 정책 위반 가능성 때문에 업로드가 무시되고 있습니다. 잘못된 조치라고 생각되면 comma.ai/support에 문의하세요."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Use Android Debug Bridge (ADB) over USB or the network."
 msgstr "USB나 네트워크로 ADB(Android Debug Bridge)를 사용합니다."
@@ -1404,6 +1420,7 @@ msgstr "USB나 네트워크로 ADB(Android Debug Bridge)를 사용합니다."
 msgid "Use Metric System"
 msgstr "미터법 사용"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "Use alpha openpilot longitudinal control instead of stock ACC. This may disable Automatic Emergency Braking (AEB)."
 msgstr "순정 ACC 대신 알파 단계의 openpilot 가감속 제어를 씁니다. 자동 긴급 제동(AEB)이 꺼질 수 있습니다."
@@ -1428,6 +1445,7 @@ msgstr "차량 센서 오류"
 msgid "Vehicle Steering Time Limit"
 msgstr "차량 조향 시간 제한"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "WARNING: alpha longitudinal control may disable Automatic Emergency Braking (AEB)"
 msgstr "경고: 알파 가감속 제어를 켜면 자동 긴급 제동(AEB)이 꺼질 수 있습니다"
@@ -1440,6 +1458,7 @@ msgstr "경로 기다리는 중"
 msgid "Waiting to start"
 msgstr "시작 대기 중"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Warn when you drift across a detected lane line.\n"
@@ -1510,6 +1529,7 @@ msgstr "작동 중"
 msgid "add profile"
 msgstr "프로필 추가"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "aggressive"
 msgstr "적극적"
@@ -1518,10 +1538,12 @@ msgstr "적극적"
 msgid "allow data uploading"
 msgstr "데이터 업로드 허용"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "alpha longitudinal"
 msgstr "알파 가감속 제어"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "apn settings"
 msgstr "APN 설정"
@@ -1549,6 +1571,7 @@ msgstr "단속 카메라"
 msgid "camera starting"
 msgstr "카메라 시작 중"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "cellular metered"
 msgstr "종량제 셀룰러"
@@ -1631,10 +1654,12 @@ msgstr "커브"
 msgid "default"
 msgstr "기본값"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "developer"
 msgstr "개발자"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "device"
 msgstr "기기"
@@ -1683,39 +1708,48 @@ msgstr ""
 "운전자 모니터링\n"
 "확인"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "driving"
 msgstr "주행"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 #: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 msgid "driving personality"
 msgstr "주행 성향"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "driving screen extras"
 msgstr "주행 화면 추가 표시"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "smooth stop"
 msgstr "부드러운 정지"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nApplies from the next drive. Not an emergency braking function."
 msgstr "openpilot 이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n다음 주행부터 적용됩니다. 비상 제동 기능이 아닙니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "lane centring"
 msgstr "차선 가운데 보정"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Slowly nudge the car toward the middle of the lane, up to about 20 cm.\nPauses in curves, while signalling or changing lanes, near a line and when you steer."
 msgstr "차가 차선 가운데로 가도록 천천히 바로잡습니다(최대 약 20 cm).\n굽은 길, 깜박이 · 차선 변경 중, 선에 가까울 때, 핸들을 잡으면 쉽니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "lane change by turn signal"
 msgstr "깜박이만으로 차선 변경"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Turn on the signal and openpilot changes lanes once that side is clear, with no steering nudge.\n"
@@ -1724,10 +1758,12 @@ msgstr ""
 "깜박이를 켜면 그쪽이 비었을 때 핸들을 밀지 않아도 openpilot이 차선을 바꿉니다.\n"
 "최저 속도 기본값은 20 km/h입니다. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "keep turn signal on"
 msgstr "차선 변경 중 깜박이 유지"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid ""
 "Keeps the turn signal flashing until openpilot's lane change is done.\n"
@@ -1736,18 +1772,22 @@ msgstr ""
 "openpilot이 차선을 다 바꿀 때까지 깜박이를 켜 둡니다.\n"
 "직접 레버를 조작하면 늘 그쪽이 우선입니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "early slowdown for the car ahead"
 msgstr "앞차 보이면 미리 감속"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nApplies from the next drive. Never brakes less than openpilot would."
 msgstr "openpilot 이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\n다음 주행부터 적용됩니다. openpilot 보다 덜 밟는 일은 없습니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "smooth stop with no car ahead"
 msgstr "앞차 없는 정지도 부드럽게"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nApplies from the next drive. This adjustment stops when a lead is detected."
 msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n다음 주행부터 적용됩니다. 앞차가 감지되면 이 조절을 중단합니다."
@@ -1756,10 +1796,12 @@ msgstr "openpilot 이 가감속할 때, 앞차 없이 멈추려 하면(빨간불
 msgid "edit"
 msgstr "수정"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "enable ADB"
 msgstr "ADB 켜기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "enable SSH"
 msgstr "SSH 켜기"
@@ -1772,10 +1814,12 @@ msgstr ""
 "알파 가감속\n"
 "켜기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "enable openpilot"
 msgstr "openpilot 사용"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "enable roaming"
 msgstr "로밍 사용"
@@ -1861,6 +1905,7 @@ msgstr "ft"
 msgid "hold QR code to camera"
 msgstr "QR 코드를 카메라에 비추세요"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid "initial max speed"
 msgstr "시작 최고 속도"
@@ -1873,6 +1918,7 @@ msgstr "지금 설치"
 msgid "installing profile"
 msgstr "프로필 설치 중"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid ""
 "joystick debug\n"
@@ -1895,6 +1941,7 @@ msgstr "km/h"
 msgid "kph"
 msgstr "km/h"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "lane departure warnings"
 msgstr "차로 이탈 경고"
@@ -1903,6 +1950,7 @@ msgstr "차로 이탈 경고"
 msgid "lateral"
 msgstr "조향"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "lateral maneuver mode"
 msgstr "조향 테스트"
@@ -1928,6 +1976,7 @@ msgstr "locationd 일시 오류"
 msgid "longitudinal"
 msgstr "가감속"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "longitudinal maneuver mode"
 msgstr "가감속 테스트"
@@ -1966,10 +2015,12 @@ msgstr "종량제"
 msgid "mph"
 msgstr "mph"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "navigation (alpha)"
 msgstr "내비게이션(알파)"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "network"
 msgstr "네트워크"
@@ -2155,10 +2206,12 @@ msgstr "openpilot의 한계 자세히 보기"
 msgid "reboot"
 msgstr "재부팅"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "record & upload cabin camera"
 msgstr "실내 카메라 기록·전송"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "record & upload mic audio"
 msgstr "음성 기록·전송"
@@ -2167,6 +2220,7 @@ msgstr "음성 기록·전송"
 msgid "regulatory info"
 msgstr "인증 정보"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "relaxed"
 msgstr "여유롭게"
@@ -2275,6 +2329,7 @@ msgstr "밀어서 삭제"
 msgid "slide to forget"
 msgstr "밀어서 삭제"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "software"
 msgstr "소프트웨어"
@@ -2291,6 +2346,7 @@ msgstr "방지턱"
 msgid "ssh keys"
 msgstr "SSH 키"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "standard"
 msgstr "표준"
@@ -2364,6 +2420,7 @@ msgstr ""
 msgid "turn exceeds limit"
 msgstr "조향 한계 초과"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
 msgid "ui debug mode"
 msgstr "화면 디버그"
@@ -2430,6 +2487,7 @@ msgstr "prime 가입"
 msgid "uploaded segments:"
 msgstr "올린 구간:"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
 msgid "use metric units"
 msgstr "미터법 사용"
@@ -2622,6 +2680,7 @@ msgstr "업데이트 준비됐어요"
 msgid "check now"
 msgstr "지금 확인"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/update/ui/model.py
 msgid "check, then download"
 msgstr "확인 후 받기"
@@ -2630,6 +2689,7 @@ msgstr "확인 후 받기"
 msgid "current channel"
 msgstr "지금 채널"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/update/ui/screen.py
 msgid "don't download automatically on mobile data (hotspot)"
 msgstr ""
@@ -2641,6 +2701,7 @@ msgstr ""
 msgid "download"
 msgstr "받기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/update/ui/model.py
 msgid "download automatically"
 msgstr "자동으로 받아 두기"
@@ -2653,6 +2714,7 @@ msgstr "나중에"
 msgid "update channel"
 msgstr "업데이트 채널"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/update/ui/screen.py
 msgid "update method"
 msgstr "업데이트 방식"
@@ -2671,6 +2733,7 @@ msgid "{} -> {}"
 msgstr "{} → {}"
 
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "Connect Hioniq"
 msgstr "하이오닉 연결"
@@ -2716,18 +2779,22 @@ msgstr "시작 중"
 msgid "Connect to Wi-Fi to show the QR code"
 msgstr "QR 코드를 보려면 와이파이에 연결하세요"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Video · unencrypted"
 msgstr "전방 영상 · 암호화 안 됨"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Share the full front view with a paired phone until switched off. Use trusted Wi-Fi only."
 msgstr "끄기 전까지 연결한 폰으로 전방 영상 전체를 보냅니다. 믿을 수 있는 와이파이에서만 사용하세요."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Hioniq bridge"
 msgstr "하이오닉 연결"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py
 msgid "Connect the Hioniq app on the same Wi-Fi network."
 msgstr "같은 와이파이에서 하이오닉 앱을 연결하세요."
@@ -2832,22 +2899,27 @@ msgstr "직접 운전에서 측정한 값 보기"
 msgid "Lane position not measured"
 msgstr "차로 안의 위치 측정 없음"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "shorter stop gap behind a car"
 msgstr "앞차 정차 간격 줄이기"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. Actual distance may vary. Applies from the next drive."
 msgstr "레이더로 감지한 앞차가 멈출 때 목표 간격을 최대 1.5m 줄입니다. 실제 간격은 달라질 수 있습니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "speed camera slowdown"
 msgstr "과속카메라 감속"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\nKeep watching the road and control speed when needed."
 msgstr "openpilot이 가감속할 때 순정 내비게이션이 알려 주는 과속카메라에 맞춰 부드럽게 감속합니다.\n도로를 계속 살피고 필요하면 직접 속도를 조절하세요."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "follow road speed limit"
 msgstr "제한속도 따르기"
@@ -2856,43 +2928,53 @@ msgstr "제한속도 따르기"
 msgid "Limit {} → up to {}"
 msgstr "제한 {} → {}까지"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Applies from the next drive."
 msgstr "다음 주행부터 적용"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Follow road speed limit is off."
 msgstr "제한속도 따르기가 꺼져 있습니다"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "road speed allowance"
 msgstr "제한속도 허용 범위"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Swipe sideways to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nApplies from the next drive. Camera slowdown has its own setting."
 msgstr "좌우로 밀어 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n다음 주행부터 적용됩니다. 과속카메라 감속은 별도로 설정합니다."
 
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "cluster car icons"
 msgstr "계기판 차 모양"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show vehicles ahead and beside you as car icons on the instrument cluster. Applies from the next drive."
 msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "corner radar activation"
 msgstr "코너 레이더 활성화"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Request stock corner radar display data. Applies from the next drive. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
 msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 다음 주행부터 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Driver Monitoring Alerts"
 msgstr "운전자 감시 경고"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. Turning this off also disables driver-monitoring slowdown and disengagement."
 msgstr "켜면 openpilot 작동 여부와 관계없이 주의 분산과 무반응을 경고합니다. 끄면 운전자 감시 경고와 이에 따른 감속 및 해제가 모두 꺼집니다."
@@ -2904,10 +2986,12 @@ msgstr "지도"
 msgid "camera detection"
 msgstr "카메라"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "traffic light observation"
 msgstr "신호등 관측"
 
+#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies from the next drive."
 msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 다음 주행부터 적용됩니다."
@@ -2919,3 +3003,47 @@ msgstr "관측"
 #: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
 msgid "red light"
 msgstr "적색"
+
+#: openpilot/oniq/settings/registry.py
+msgid ""
+"Follow the posted road limit plus the allowance below. Cruise stays at or below your set speed.\n"
+"Camera slowdown has its own setting."
+msgstr ""
+"도로 제한속도에 아래 허용 폭을 더한 속도를 따릅니다. 설정 속도보다 빨라지지 않습니다.\n"
+"카메라 감속은 따로 설정합니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Applies from the next update check."
+msgstr "다음 업데이트 확인부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Can be changed with the car off."
+msgstr "시동을 끄면 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Disengage openpilot to change this."
+msgstr "openpilot 주행 보조를 끄면 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Locked on this device."
+msgstr "이 기기에서 잠긴 설정입니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Can be changed only on the comma."
+msgstr "컴마 화면에서만 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Not available on this car."
+msgstr "이 차에서는 쓸 수 없습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "This value cannot be used."
+msgstr "쓸 수 없는 값입니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "The setting had already changed. Now showing the current value."
+msgstr "그 사이 설정이 바뀌어 저장하지 않았습니다. 지금 값을 표시합니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Could not be saved."
+msgstr "저장하지 못했습니다."

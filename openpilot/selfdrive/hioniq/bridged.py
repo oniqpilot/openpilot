@@ -6,7 +6,9 @@ vendored hioniq_bridge package (never edited here, see sync_bridge.sh):
 LiveSource reads the cereal bus, Broadcaster serves every client that sends ?token=. The daemon adds what the
 package's serve() can't: it binds wlan0's IPv4 address and follows it, counts clients for the screen, and guards its
 own CPU. It writes Hioniq* params and frame logs, and saves validated road speed and driving personality settings from authenticated
-clients. An authenticated client's exact bookmark request becomes HioniqBookmarkRequest, rate-limited, and the UI sends the userBookmark
+clients; every other setting goes through settings_hub.py, which writes only what
+oniq/settings/registry.py lets a phone change. An authenticated client's exact bookmark request becomes HioniqBookmarkRequest,
+rate-limited, and the UI sends the userBookmark
 (bookmark.py says why the bridge does not publish it). While wlan0 has no address it still reads the bus for the frame log, with no listening
 socket.
 
@@ -43,6 +45,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph
 from openpilot.selfdrive.hioniq.bookmark import BookmarkRequests
+from openpilot.selfdrive.hioniq.settings_hub import SettingsHub
 
 PORT = 8765
 IFACE = "wlan0"
@@ -213,13 +216,14 @@ class Session:
   stoppable from outside and with the client count in reach."""
 
   def __init__(self, host: str | None, port: int, token: str, source: Source | None, on_stuck: Callable[[], None] | None = None,
-               recorder: Any = None, on_message: Callable[[str], Any] | None = None) -> None:
+               recorder: Any = None, on_message: Callable[[str], Any] | None = None, settings: Any = None) -> None:
     """host None: no listening socket, the frames only go to the recorder (no Wi-Fi address). on_message: every
-    client's authenticated requests, or None to drop them."""
+    client's authenticated requests, or None to drop them. settings: the bridge's SettingsHub."""
     self.host, self.port, self.token, self.source = host, port, token, source
     self.on_stuck = on_stuck
     self.recorder = recorder
     self.on_message = on_message
+    self.settings = settings
     self.allow_road = False
     self.offroad = False
     self._out: Any = None
@@ -230,7 +234,7 @@ class Session:
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticBroadcaster
     from openpilot.selfdrive.hioniq.ws import WsServer, play_live
 
-    self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message)
+    self._out = DiagnosticBroadcaster(self.token, self.recorder, self.on_message, self.settings)
     from openpilot.selfdrive.hioniq.diagnostics import DiagnosticSource
     from openpilot.selfdrive.hioniq.road import RoadHub
     if isinstance(self.source, DiagnosticSource):
@@ -306,7 +310,7 @@ def road_video_allowed(params_dir: Path) -> bool:
 
 def live_session(params_dir: Path, bus: SharedBus | None = None, get_recorder: Callable[[], Any] = lambda: None,
                  on_message: Callable[[str], Any] | None = None,
-                 offroad: Callable[[], bool] = lambda: False) -> Callable[[str | None, int, str], Session]:
+                 offroad: Callable[[], bool] = lambda: False, settings: Any = None) -> Callable[[str | None, int, str], Session]:
   shared = bus or SharedBus()
 
   def make(host: str | None, port: int, token: str) -> Session:
@@ -318,7 +322,7 @@ def live_session(params_dir: Path, bus: SharedBus | None = None, get_recorder: C
     # Offroad the socket accepts settings requests, and reads scenes only when video is enabled.
     source = DiagnosticSource(params_dir=params_dir, bus=shared) if not parked or allow_road else None
     session = Session(host, port, token, source, on_stuck=shared.discard,
-                      recorder=None if parked else get_recorder(), on_message=on_message)
+                      recorder=None if parked else get_recorder(), on_message=on_message, settings=settings)
     session.allow_road = allow_road
     session.offroad = parked
     return session
@@ -349,7 +353,7 @@ class Bridge:
     self.bookmarks = BookmarkRequests(params)  # one rate limit for every client of every session
     self.params_dir = Path(params.get_param_path())
     self.make_session = session or live_session(self.params_dir, SharedBus(on_open=lambda: count_start(params)), lambda: self.recorder,
-                                                self.on_message, self.is_offroad)
+                                                self.on_message, self.is_offroad, SettingsHub(params))
     self.guard = guard or CpuGuard()
     self.check_s = check_s
     self.status = StatusWriter(params, port, clock())

@@ -57,6 +57,11 @@ class SpeedScroller(Widget):
 
     self._scroll_panel.set_offset(-self._locked_idx * ITEM_DRAG_DISTANCE)
 
+  def settings_changed(self):
+    """oniq: the saved speed changed elsewhere (oniq/settings/ui.py); a finger on the picker wins."""
+    if self._locked_idx is not None and self._scroll_panel.state != ScrollState.PRESSED and get_speed_options() != (self._options, self._locked_idx):
+      self.show_event()
+
   def _clamp_index(self, idx: int) -> int:
     return max(0, min(len(self._options) - 1, idx))
 
@@ -137,6 +142,10 @@ class InitialCruiseSpeedPicker(BigDialogBase):
   def show_event(self):
     super().show_event()
     self._unit_label.set_text(tr("KPH") if ui_state.is_metric else tr("MPH"))
+
+  def settings_changed(self):
+    self._unit_label.set_text(tr("KPH") if ui_state.is_metric else tr("MPH"))
+    self._speed_scroller.settings_changed()
 
   def _render(self, _):
     self._speed_scroller.render(self._rect)

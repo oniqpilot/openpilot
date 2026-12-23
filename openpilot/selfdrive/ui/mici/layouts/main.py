@@ -4,6 +4,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
+from openpilot.oniq.settings.ui import SettingsTick
 from openpilot.oniq.update.ui.prompt import PromptTick
 from openpilot.selfdrive.hioniq.bookmark import BookmarkTick
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
@@ -60,6 +61,7 @@ class MiciMainLayout(Scroller):
     gui_app.add_nav_stack_tick(self._handle_transitions)
     gui_app.add_nav_stack_tick(PromptTick(self))  # oniqpilot update stack: 「지금 업데이트할까요?」 when parked with a ready build
     gui_app.add_nav_stack_tick(BookmarkTick(self._on_bookmark_clicked, lambda: ui_state.started))  # oniq: Hioniq car screen bookmark
+    gui_app.add_nav_stack_tick(SettingsTick())  # oniq: settings changed on the phone show on an open page
     gui_app.push_widget(self)
 
     # Start onboarding if terms or training not completed, make sure to push after self

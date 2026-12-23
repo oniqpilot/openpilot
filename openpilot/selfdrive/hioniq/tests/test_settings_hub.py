@@ -1,0 +1,183 @@
+"""The settings sync over a real socket: what a phone sees, how fast, who wins, and that old phones notice nothing."""
+import asyncio
+import json
+import time
+import unittest
+
+from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.oniq.settings.registry import READ_ONLY, SETTINGS
+from openpilot.oniq.settings.tests.test_store import car_params
+from openpilot.selfdrive.hioniq import bridged
+from openpilot.selfdrive.hioniq.bridged import Bridge, ensure_token
+from openpilot.selfdrive.hioniq.settings_hub import SettingsHub
+from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import FreshBus, connect, free_port
+
+SMOOTH = "SmoothStop"
+
+
+class Phone:
+  """The app's side: one connection, the list as the messages build it."""
+
+  def __init__(self, url, subscribe=True):
+    self.ws = connect(url)
+    self.capabilities = self.ws.getheaders().get("hioniq-capabilities", "")
+    self.items, self.acks, self.messages = {}, {}, []
+    if subscribe:
+      self.send({"type": "subscribeSettings"})
+      self.until(lambda: self.items)
+
+  def send(self, message):
+    self.ws.send(json.dumps(message))
+
+  def set(self, key, value, base=..., ident="1"):
+    self.acks.pop(ident, None)
+    self.send({"type": "setSetting", "id": ident, "key": key, "value": value, "base": self.items[key]["value"] if base is ... else base})
+    self.until(lambda: ident in self.acks)
+    return self.acks[ident]
+
+  def until(self, done, limit_s=3.0):
+    start = time.monotonic()
+    while not done():
+      assert time.monotonic() - start < limit_s, "nothing came"
+      self.receive()
+    return time.monotonic() - start
+
+  def receive(self):
+    message = json.loads(self.ws.recv())
+    if message.get("type") != "settings":
+      return
+    self.messages.append(message)
+    if message["full"]:
+      self.items = {}
+    self.items.update({item["key"]: item for item in message["items"]})
+    self.acks.update({ack["id"]: ack for ack in message["acks"]})
+
+  def close(self):
+    self.ws.close()
+
+
+class TestSettingsHub(unittest.TestCase):
+  def setUp(self):
+    self.enterContext(OpenpilotPrefix())
+    self.params = Params()
+    self.token = ensure_token(self.params)
+    self.params.put("CarParamsPersistent", car_params(), block=True)
+    self.params.put_bool("HioniqFrame", True, block=True)
+    self.params.put_bool("IsEngaged", False, block=True)
+    self.params.put_bool("IsOffroad", True, block=True)
+    port = free_port()
+    self.url = f"ws://127.0.0.1:{port}/?token={self.token}"
+    self.bridge = Bridge(self.params, self.token, lookup=lambda _: "127.0.0.1", port=port)
+    self.hub = SettingsHub(self.params)
+    self.bridge.make_session = bridged.live_session(self.bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
+                                                    on_message=self.bridge.on_message, offroad=self.bridge.is_offroad, settings=self.hub)
+
+  def run_with(self, phone_side):
+    """The bridge on this loop, the phone's blocking code in a thread. phone_side may return a coroutine function's work through `step`."""
+    async def scenario():
+      loop = asyncio.get_running_loop()
+      await self.bridge.step()
+      try:
+        await asyncio.to_thread(phone_side, lambda: asyncio.run_coroutine_threadsafe(self.bridge.step(), loop).result(5))
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.hub._clients, {})
+        self.assertIsNone(self.hub._watching)  # nobody listens: nothing runs
+      finally:
+        await self.bridge.session.stop()
+    asyncio.run(scenario())
+
+  def test_the_list_carries_everything_the_app_draws_in_korean(self):
+    def side(_step):
+      phone = Phone(self.url)
+      self.assertIn("settings.v1", phone.capabilities)
+      self.assertTrue(phone.messages[0]["full"])
+      shown = [s for s in SETTINGS if s.visible(self.hub._reader.ctx)]
+      self.assertEqual(list(phone.items), [s.key for s in shown])
+      for setting in shown:
+        item = phone.items[setting.key]
+        self.assertRegex(item["title"] + item["description"], "[가-힣]", setting.key)
+        self.assertEqual("blocked" in item, setting.phone == READ_ONLY or setting.blocked(self.hub._reader.ctx) is not None, setting.key)
+      self.assertNotIn(self.token, json.dumps(phone.messages))
+      phone.close()
+    self.run_with(side)
+
+  def test_changes_go_both_ways_within_a_second(self):
+    def side(_step):
+      one, two = Phone(self.url), Phone(self.url)
+      slowest = 0.0
+      for value in (True, False, True, False):
+        self.params.put_bool(SMOOTH, value, block=True)  # the comma
+        slowest = max(slowest, one.until(lambda value=value: one.items[SMOOTH]["value"] is value))
+      self.assertLess(slowest, 0.6)
+      two.until(lambda: two.items[SMOOTH]["value"] is False)
+      self.assertEqual(one.set(SMOOTH, True), {"id": "1", "ok": True, "reason": ""})
+      self.assertTrue(self.params.get_bool(SMOOTH))
+      self.assertIs(one.items[SMOOTH]["value"], True)  # the ack never comes before the value
+      self.assertLess(two.until(lambda: two.items[SMOOTH]["value"] is True), 0.6)
+      one.close()
+      two.close()
+    self.run_with(side)
+
+  def test_a_change_from_an_old_value_is_refused_and_brings_the_current_one(self):
+    def side(_step):
+      phone = Phone(self.url)
+      self.params.put("LongitudinalPersonality", 2, block=True)
+      ack = phone.set("LongitudinalPersonality", 0, base=1)
+      self.assertFalse(ack["ok"])
+      self.assertTrue(ack["reason"])
+      self.assertEqual(phone.items["LongitudinalPersonality"]["value"], 2)
+      self.assertEqual(self.params.get("LongitudinalPersonality"), 2)
+      phone.close()
+    self.run_with(side)
+
+  def test_what_is_not_allowed_is_refused_and_bad_messages_are_dropped(self):
+    def side(_step):
+      phone = Phone(self.url)
+      for key, value in (("SshEnabled", True), ("HioniqFrame", False), ("AlwaysOnDM", False), ("GithubSshKeys", "x"), ("DoReboot", True),
+                         ("HioniqBridgeToken", "x"), (SMOOTH, 1), ([], True)):
+        base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
+        self.assertFalse(phone.set(key, value, base=base)["ok"], key)
+      for text in ('{"type":"setSetting"', '{"type":"setSetting","id":"9","key":"SmoothStop","value":true}', '["setSetting"]',
+                   '{"type":"setSetting","id":[],"key":"SmoothStop","value":true,"base":false}'):
+        phone.ws.send(text)
+      self.assertTrue(phone.set(SMOOTH, True)["ok"])  # still served
+      self.params.put_bool("HioniqFrame", False, block=True)
+      self.assertFalse(phone.set(SMOOTH, False)["ok"])
+      self.assertFalse(self.params.get_bool("SshEnabled"))
+      self.assertIsNone(self.params.get("DoReboot"))
+      phone.close()
+    self.run_with(side)
+
+  def test_starting_the_car_locks_settings_and_a_reconnect_gets_everything_again(self):
+    def side(step):
+      phone = Phone(self.url)
+      self.assertNotIn("blocked", phone.items["RecordFront"])
+      self.params.put_bool("IsOffroad", False, block=True)
+      step()  # the session is rebuilt with every drive, so the phone is cut off
+      self.params.put_bool(SMOOTH, True, block=True)
+      phone.close()
+      phone = Phone(self.url)
+      self.assertIs(phone.items[SMOOTH]["value"], True)
+      self.assertTrue(phone.items["RecordFront"]["blocked"])
+      self.assertFalse(phone.set("RecordFront", True)["ok"])
+      self.assertTrue(phone.set(SMOOTH, False)["ok"])
+      phone.close()
+    self.run_with(side)
+
+  def test_an_app_that_does_not_ask_gets_nothing_new_and_its_own_requests_still_work(self):
+    def side(_step):
+      phone, new = Phone(self.url, subscribe=False), Phone(self.url)
+      self.assertTrue(new.set("LongitudinalPersonality", 0)["ok"])
+      phone.send({"type": "setSetting", "id": "1", "key": SMOOTH, "value": True, "base": False})  # not subscribed: dropped
+      phone.send({"type": "setPersonality", "value": 2})
+      self.assertEqual(json.loads(phone.ws.recv()), {"type": "personalityAck", "ok": True, "stored": 2})
+      self.assertFalse(self.params.get_bool(SMOOTH))
+      new.until(lambda: new.items["LongitudinalPersonality"]["value"] == 2)  # the old message too
+      phone.close()
+      new.close()
+    self.run_with(side)
+
+
+if __name__ == "__main__":
+  unittest.main()

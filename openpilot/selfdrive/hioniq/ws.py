@@ -392,6 +392,7 @@ class Broadcaster:
     self.on_sent: Callable[[Any, str], None] | None = None  # sees each payload after its send completed (frame log tap)
     self.on_message: Callable[[str], Any] | None = None  # a client's text frames (bookmark.BookmarkRequests): a str it returns
     # goes back to that client; None drops them
+    self.settings: Any = None  # settings_hub.SettingsHub, for the clients that may use it
 
   @property
   def count(self) -> int:
@@ -460,8 +461,10 @@ class Broadcaster:
     self.add(ws)
     log.info("client connected %s (%d total)", ws.remote, self.count)
     try:
-      await ws.run(self.on_message)
+      await ws.run(self.on_message if self.settings is None else self.settings.messages(ws, self.on_message))
     finally:
+      if self.settings is not None:
+        self.settings.leave(ws)
       self.remove(ws)
       log.info("client left %s (%d total)", ws.remote, self.count)
 
