@@ -273,7 +273,14 @@ class TestReview(TestCase):
     self.assertNotIn('not_running', spent)
     # the 10 s line restores a state whose own line was lost
     spent = review.exposure(self.drive([*results, record(12., 'total', state='signal_slot', results=24, seconds={})]))
-    self.assertAlmostEqual(spent['signal_slot'], 9., delta=.1)
+    self.assertAlmostEqual(spent['signal_slot'], 10.4, delta=.1)  # from the last result on, not credited as observed
+
+  def test_lost_lines_never_add_observed_time(self):
+    one = result(10.25, capture=10., infer_ms=200)
+    begin, slot, total = record(9.5, 'state', state='observing'), record(10.3, 'state', state='signal_slot'), record(11., 'total', state='signal_slot')
+    whole, alone, lost = (review.exposure(self.drive(r))['observed'] for r in ([begin, one], [one], [begin, one, total]))
+    self.assertAlmostEqual(alone, whole, delta=.001)
+    self.assertLessEqual(lost, review.exposure(self.drive([begin, one, slot, total]))['observed'])
 
   def test_a_result_does_not_reach_into_a_gap(self):
     records = [record(1., 'state', state='observing'), result(9.9, capture=9.8), record(10., 'state', state='signal_slot')]

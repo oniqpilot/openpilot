@@ -66,14 +66,20 @@ def timeline(drive):
   """[(t, state)]: 'observing' or the reason for the gap.
 
   A state line is written only on a change, so a later segment read alone, or a lost line, lacks it. The 10 s line and
-  each result carry the state too."""
-  changes = [(r['t'], r['state']) for r in drive.others if r['kind'] == 'state']
-  changes += [(r['t'], 'off') for r in drive.others if r['kind'] == 'off'] + [(t, 'off') for t, _ in drive.exits]
-  known = [(r['t'], r['state']) for r in drive.others if r['kind'] == 'total'] + [(r['t']-r['infer_ms']/1000, 'observing') for r in drive.results]
-  marks = []
-  for t, state in sorted(changes+known):
+  each result show the state too, but not when it began: a gap found that way starts right after the last sure moment."""
+  lines = [(r['t'], 0, r['state'], None) for r in drive.others if r['kind'] == 'state']
+  lines += [(r['t'], 0, 'off', None) for r in drive.others if r['kind'] == 'off'] + [(t, 0, 'off', None) for t, _ in drive.exits]
+  lines += [(r['t'], 1, r['state'], None) for r in drive.others if r['kind'] == 'total']
+  lines += [(r['t'], 2, 'observing', r) for r in drive.results]
+  marks, sure = [], None
+  for t, kind, state, r in sorted(lines, key=lambda x: x[:2]):
     if not marks or marks[-1][1] != state:
-      marks.append((t, state))
+      if kind == 2:  # nothing known before it: its whole frame counts. After a gap: from the start of its inference
+        begin = r['capture'] if not marks else max(marks[-1][0], t-r['infer_ms']/1000)
+      else:
+        begin = sure if kind == 1 and sure is not None else t
+      marks.append((begin, state))
+    sure = t
   return marks
 
 
