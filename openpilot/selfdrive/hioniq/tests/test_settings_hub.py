@@ -69,10 +69,10 @@ class TestSettingsHub(unittest.TestCase):
     self.params.put_bool("IsOffroad", True, block=True)
     port = free_port()
     self.url = f"ws://127.0.0.1:{port}/?token={self.token}"
-    self.bridge = Bridge(self.params, self.token, lookup=lambda _: "127.0.0.1", port=port)
+    bus = bridged.SharedBus(lambda _: FreshBus())
+    with patch.object(bridged, "SharedBus", lambda on_open: bus):  # all else as the bridge builds it
+      self.bridge = Bridge(self.params, self.token, lookup=lambda _: "127.0.0.1", port=port)
     self.hub = self.bridge.settings
-    self.bridge.make_session = bridged.live_session(self.bridge.params_dir, bridged.SharedBus(lambda _: FreshBus()),
-                                                    on_message=self.bridge.on_message, offroad=self.bridge.is_offroad, settings=self.hub)
 
   def run_with(self, phone_side):
     """The bridge on this loop, the phone's blocking code in a thread. phone_side may return a coroutine function's work through `step`."""
@@ -205,6 +205,15 @@ class TestSettingsHub(unittest.TestCase):
         self.assertEqual(ask(0), {"type": "roadVideoAck", "ok": True, "value": 0})  # off works while driving
       with patch.object(self.hub, "_refresh", side_effect=OSError("disk")):
         self.assertEqual(ask(1), {"type": "roadVideoAck", "ok": False, "value": 0})  # an answer all the same
+      self.params.put_bool("HioniqRoadVideo", True, block=True)
+      refresh, calls = self.hub._refresh, []
+      def second_fails():
+        calls.append(1)
+        if len(calls) == 2:  # the one after the write
+          raise OSError("disk")
+        return refresh()
+      with patch.object(self.hub, "_refresh", second_fails):
+        self.assertEqual(ask(0), {"type": "roadVideoAck", "ok": True, "value": 0})  # it is stored
       old.close()
       new.close()
     self.run_with(side)

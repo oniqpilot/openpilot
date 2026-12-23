@@ -7,7 +7,7 @@ from __future__ import annotations
 import fcntl
 import os
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -48,32 +48,43 @@ def drive_state(params: Any) -> tuple[bool, bool]:
   return offroad, not offroad and params.get("IsEngaged") is not False
 
 
-def change(params: Any, ctx: ParamsContext, key: Any, value: Any, base: Any) -> str | None:
+def refused(setting: Setting, ctx: Context, value: Any) -> str | None:
+  """Why a phone may not store this value, None when it may."""
+  if not setting.visible(ctx):
+    return NOT_AVAILABLE
+  if (blocked := setting.phone_blocked(ctx)) is not None:
+    return blocked
+  return None if valid(setting, ctx, value) else BAD_VALUE
+
+
+def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | None:
   """A phone's change: None when stored, else the reason for the user. Raises OSError when the disk refused it.
 
   base is the value the phone last got from the car.
   """
   setting = BY_KEY.get(key) if isinstance(key, str) else None
-  if setting is None or not setting.visible(ctx):
+  if setting is None:
     return NOT_AVAILABLE
-  if (blocked := setting.phone_blocked(ctx)) is not None:
-    return blocked
-  if not valid(setting, ctx, value):
-    return BAD_VALUE
-  return commit(params, setting, ctx, value, base)
+  if (reason := refused(setting, ctx, value)) is not None:
+    return reason
+  if same(value, base) and same(read(params, setting), value):
+    return None  # nothing to write
+  return commit(params, setting, value, base)
 
 
-def commit(params: Any, setting: Setting, ctx: ParamsContext, value: Value, base: Any) -> str | None:
-  """Store the value, what it clears and the restart it asks for, if the rule and the base still hold now.
+def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None:
+  """Store the value, what it clears and the restart it asks for, if the rules and the base hold now.
 
-  Params.put (common/params.cc) with those checks under its lock. Every Params write takes the same lock, so neither the
-  car turning on, openpilot engaging nor a tap on the comma can come in between. No Params write inside the lock: it
-  would wait for itself. The value goes after what it clears, so a failure in between never leaves two modes on.
+  Params.put (common/params.cc) with those checks under its lock, on values read again there. Every Params write takes the
+  same lock, so neither the car turning on, openpilot engaging nor a tap on the comma can come in between. No Params write
+  inside the lock: it would wait for itself. The value goes last: a failure before it never leaves two modes on, nor a
+  stored value whose restart was not asked for.
   """
   directory = Path(params.get_param_path())
-  writes: list[tuple[str, Value]] = [*((key, False) for key in setting.clears), (setting.key, value)]
-  if setting.restart:  # as the comma page does; hardwared drops it when openpilot has engaged meanwhile
+  writes: list[tuple[str, Value]] = [(key, False) for key in setting.clears]
+  if setting.restart:  # as the comma page does. hardwared takes it with a write, so after this lock; it drops it when engaged
     writes.append(("OnroadCycleRequested", True))
+  writes.append((setting.key, value))
   files: list[tuple[str, str]] = []  # temporary file, key
   try:
     for key, new in writes:
@@ -86,11 +97,11 @@ def commit(params: Any, setting: Setting, ctx: ParamsContext, value: Value, base
     lock = os.open(directory.parent / ".lock", os.O_RDONLY | os.O_CREAT, 0o775)
     try:
       fcntl.flock(lock, fcntl.LOCK_EX)
-      stored = read(params, setting)
-      offroad, engaged = drive_state(params)
-      flags = ctx.flags | {setting.key: stored} if type(stored) is bool else ctx.flags
-      if (blocked := setting.phone_blocked(replace(ctx, offroad=offroad, engaged=engaged, flags=flags))) is not None:
-        return blocked
+      now = ParamsReader(params)
+      now.refresh()
+      if (reason := refused(setting, now.ctx, value)) is not None:
+        return reason
+      stored = now.values[setting.key]
       if not same(stored, base):
         return STALE
       if same(stored, value):

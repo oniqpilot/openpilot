@@ -125,6 +125,46 @@ def test_only_a_stored_change_of_a_restart_setting_asks_for_a_restart(params, mo
   assert not params.get_bool("RecordAudio") and not params.get_bool("OnroadCycleRequested")  # all or nothing
 
 
+def test_a_stored_restart_setting_always_has_its_request(params, monkeypatch):
+  """Else the retry finds the value stored and says it worked, with no restart."""
+  driving(params)
+  replace = os.replace
+  def refuse(name):
+    def fail(source, target):
+      if Path(target).name == name:
+        raise OSError("disk")
+      replace(source, target)
+    monkeypatch.setattr(store.os, "replace", fail)
+  for name in ("OnroadCycleRequested", "RecordAudio"):
+    refuse(name)
+    with pytest.raises(OSError, match="disk"):
+      change(params, "RecordAudio", True)
+    assert not params.get_bool("RecordAudio"), name
+  monkeypatch.setattr(store.os, "replace", replace)
+  params.put_bool("OnroadCycleRequested", False, block=True)
+  assert change(params, "RecordAudio", True) is None
+  assert params.get_bool("RecordAudio") and params.get_bool("OnroadCycleRequested")
+
+
+def test_an_unchanged_value_needs_no_disk(params, monkeypatch):
+  def full(**_):
+    raise OSError("disk")
+  monkeypatch.setattr(store.tempfile, "mkstemp", full)
+  assert change(params, "SmoothStop", reader(params).values["SmoothStop"]) is None
+
+
+@pytest.mark.parametrize("key, needs, value, reason", [("LongitudinalManeuverMode", "AlphaLongitudinalEnabled", True, NOT_AVAILABLE),
+                                                       (OFFSET, FOLLOW, 5, FOLLOW_OFF), ("SmoothStop", "AlphaLongitudinalEnabled", None, NOT_AVAILABLE)])
+def test_what_a_setting_needs_was_switched_off_on_the_comma_before_the_write(params, key, needs, value, reason):
+  params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
+  params.put_bool("AlphaLongitudinalEnabled", True, block=True)
+  params.put_bool(FOLLOW, True, block=True)
+  r = reader(params)
+  value = not r.values[key] if value is None else value
+  assert while_waiting(params, r, key, value, {needs: b"0"}) == reason
+  assert store.same(reader(params).values[key], r.values[key])
+
+
 def test_car_off_settings_are_refused_with_the_car_on(params):
   driving(params)
   assert change(params, "OniqSignalShadow", True) == CAR_OFF

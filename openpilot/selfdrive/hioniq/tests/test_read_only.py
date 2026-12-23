@@ -105,7 +105,7 @@ CAUGHT = [
   "p = Params()",
   "use(Params())",
   "def f(p: Params): pass",
-  "store.commit(params, setting, ctx, True, False)",
+  "store.commit(params, setting, True, False)",
   "from openpilot.oniq.settings.store import commit",
 ]
 
