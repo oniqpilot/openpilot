@@ -248,6 +248,44 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(reply, {"type": "speedLimitAck", "ok": False, "follow": stored, "offsetKph": 0})
         self.assertEqual((params.get("FollowRoadSpeedLimit"), params.get("SpeedLimitOffsetKph")), (stored, 0))
 
+  def test_a_first_speed_limit_write_that_cannot_be_read_back_stops_the_second(self):
+    """The default (follow on, allowance 0) or a normalised value must not pass for the value the first write stored."""
+    params = self.params
+    params.put_bool("HioniqFrame", True, block=True)
+    bridge = Bridge(params, "test")
+    follow_file, offset_file = (Path(params.get_param_path(k)) for k in ("FollowRoadSpeedLimit", "SpeedLimitOffsetKph"))
+    def lose(path, how):
+      if how == "missing":
+        path.unlink()
+      elif how == "unreadable":
+        path.chmod(0)
+      else:
+        path.write_bytes(b"99" if path == offset_file else b"broken")
+    for how in ("missing", "unreadable", "invalid"):
+      for stored, follow, offset, failing in ((True, False, -30, "put_bool"), (False, True, 0, "put")):
+        with self.subTest(how=how, failing=failing):
+          for path in (follow_file, offset_file):
+            path.unlink(missing_ok=True)
+          params.put_bool("FollowRoadSpeedLimit", stored, block=True)
+          params.put("SpeedLimitOffsetKph", 10, block=True)
+          first, second = (follow_file, offset_file) if stored else (offset_file, follow_file)
+          before = second.read_bytes()
+          with patch.object(params, failing, side_effect=lambda *_, _first=first, _how=how, **kw: lose(_first, _how)) as lost:
+            bridge._speed_limit_reply("setSpeedLimit", {"type": "setSpeedLimit", "follow": follow, "offsetKph": offset})
+          lost.assert_called_once()
+          self.assertEqual(second.read_bytes(), before)
+
+  def test_speed_limit_settings_never_stored_before_can_be_set(self):
+    params = self.params
+    params.put_bool("HioniqFrame", True, block=True)
+    bridge = Bridge(params, "test")
+    for follow in (True, False):
+      with self.subTest(follow=follow):
+        for key in ("FollowRoadSpeedLimit", "SpeedLimitOffsetKph"):
+          params.remove(key)
+        reply = json.loads(bridge._speed_limit_reply("setSpeedLimit", {"type": "setSpeedLimit", "follow": follow, "offsetKph": 0}))
+        self.assertEqual(reply, {"type": "speedLimitAck", "ok": True, "follow": follow, "offsetKph": 0})
+
   def test_authenticated_app_video_setting_and_session_rebuild_on_same_wifi(self):
     params = self.params
     token = ensure_token(params)

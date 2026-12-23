@@ -43,7 +43,7 @@ from typing import Any, Protocol
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, read_offset_kph
+from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, OFFSET_PARAM, read_offset_kph
 from openpilot.selfdrive.hioniq.bookmark import BookmarkRequests
 from openpilot.selfdrive.hioniq.settings_hub import SettingsHub
 
@@ -405,6 +405,12 @@ class Bridge:
       ok = ok and value == stored
     return json.dumps({"type": "personalityAck", "ok": ok, "stored": stored})
 
+  def _stored(self, key: str) -> bytes | None:
+    try:
+      return Path(self.params.get_param_path(key)).read_bytes()
+    except OSError:
+      return None
+
   def _speed_limit_reply(self, kind: str, request: dict) -> str:
     ok = kind == "getSpeedLimit" and request.keys() == {"type"}
     follow = request.get("follow")
@@ -414,13 +420,14 @@ class Bridge:
         and self.params.get_bool("HioniqFrame")):
       try:
         # The planner follows each write while driving. Off goes first and on goes last, so it never uses the new
-        # allowance with the old switch. Params drops a write error, so each is read back before the next.
-        if not follow and self.params.get(FOLLOW_PARAM, return_default=True):
+        # allowance with the old switch. Params drops a write error, so the first is confirmed from its file
+        # before the second: a default or a normalised value is no proof.
+        wanted = str(offset).encode()
+        if not follow and self._stored(FOLLOW_PARAM) != b"0":
           self.params.put_bool("FollowRoadSpeedLimit", False, block=True)
-        off = self.params.get(FOLLOW_PARAM, return_default=True) is False
-        if (follow or off) and offset != read_offset_kph(self.params):
+        if (follow or self._stored(FOLLOW_PARAM) == b"0") and self._stored(OFFSET_PARAM) != wanted:
           self.params.put("SpeedLimitOffsetKph", offset, block=True)
-        if follow and off and offset == read_offset_kph(self.params):
+        if follow and self._stored(FOLLOW_PARAM) != b"1" and self._stored(OFFSET_PARAM) == wanted:
           self.params.put_bool("FollowRoadSpeedLimit", True, block=True)
         ok = True
       except (OSError, RuntimeError):

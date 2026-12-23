@@ -1,6 +1,7 @@
 """What a phone may change: only registered settings, under the comma's rules, based on the stored value."""
 import fcntl
 import os
+import stat
 import threading
 import time
 from pathlib import Path
@@ -248,6 +249,19 @@ def test_the_car_cannot_turn_on_between_the_check_and_the_write(params, monkeypa
   manager.join(5)
   assert seen == [(True, True)]
   assert params.get("IsOffroad") is False and params.get("RecordAudio") is True
+
+
+def test_a_value_already_shown_counts_as_stored_when_the_directory_sync_fails(params, monkeypatch):
+  fsync, failed = os.fsync, []
+  def failing(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+      failed.append(fd)
+      raise OSError("disk")
+    fsync(fd)
+  monkeypatch.setattr(store.os, "fsync", failing)
+  assert change(params, "RecordAudio", True) is None
+  assert len(failed) == 1  # and not written a second time
+  assert params.get("RecordAudio") is True
 
 
 def test_a_car_off_write_that_fails_leaves_the_old_value_and_no_file(params, monkeypatch):

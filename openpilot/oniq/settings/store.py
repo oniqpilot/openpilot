@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings.live import Watch
 from openpilot.oniq.settings.registry import (BAD_VALUE, BY_KEY, FLAGS, NOT_AVAILABLE, NOT_SAVED, SETTINGS, STALE, Context, Setting, Value,
                                               offset_label)
@@ -72,11 +73,14 @@ def put_parked(params: Any, setting: Setting, value: Value) -> bool:
       if params.get("IsOffroad") is not True:
         return False
       os.replace(temporary, directory / setting.key)
-      entries = os.open(directory, os.O_RDONLY)
-      try:
-        os.fsync(entries)
-      finally:
-        os.close(entries)
+      try:  # every reader has the value now: a failure here may lose it at a power cut, but does not take it back
+        entries = os.open(directory, os.O_RDONLY)
+        try:
+          os.fsync(entries)
+        finally:
+          os.close(entries)
+      except OSError:
+        cloudlog.exception(f"{setting.key}: stored, but the directory could not be synced")
     finally:
       os.close(lock)
     return True
