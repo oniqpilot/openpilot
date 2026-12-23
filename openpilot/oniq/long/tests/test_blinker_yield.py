@@ -40,7 +40,7 @@ class TestGate(OpenpilotTestCase):
     self.assertIsNone(BlinkerYield.create(CP_LONG))
     self.assertIsNone(LongitudinalPlanner(CP_LONG).blinker_yield)
     Params().put_bool(by.PARAM, True, block=True)
-    self.assertIsInstance(BlinkerYield.create(CP_LONG), BlinkerYield)
+    self.assertIsInstance(LongitudinalPlanner(CP_LONG).blinker_yield, BlinkerYield)
     self.assertIsNone(BlinkerYield.create(CP_STOCK))
 
   def test_both_sides_slow(self):
@@ -49,7 +49,7 @@ class TestGate(OpenpilotTestCase):
 
   def test_anything_else_leaves_the_plan_alone(self):
     for kw in ({"side": None}, {"occupied": False}, {"state": "off"}, {"state": "laneChangeStarting"}, {"direction": "right"},
-               {"long": False}, {"gasPressed": True}, {"brakePressed": True}, {"rightBlinker": True}, {"v": by.MIN_SPEED - 0.1},
+               {"long": False}, {"gasPressed": True}, {"brakePressed": True}, {"rightBlinker": True}, {"v": BlinkerYield().min_speed - 0.1},
                {"v": float("nan")}, {"reset": True}, {"leftBlindspot": False, "rightBlindspot": True}):
       with self.subTest(**kw):
         self.assertEqual(set(drive(BlinkerYield(), 0.8, 2., **kw)), {0.8})
@@ -144,6 +144,27 @@ class TestShape(OpenpilotTestCase):
         self.assertLessEqual(sum(a < 0 for a in out) * DT_MDL, by.MAX_SLOW_TIME + 1.1)
         limited = [k for k, a in enumerate(out) if a < 0.8]
         self.assertLessEqual((limited[-1] - limited[0]) * DT_MDL, by.MAX_TIME + 2.7)
+
+  def test_failing_input_checks_do_not_stretch_the_budget(self):
+    y, out = BlinkerYield(), []
+    for k in range(round(20 / DT_MDL)):
+      sm = scene(v=20.)
+      sm.ok = k % 2 == 0
+      out.append(y.update(sm, 0.8, DT_MDL, False))
+    self.assertLessEqual(sum(a < 0 for a in out) * DT_MDL, by.MAX_SLOW_TIME + 1.1)
+    self.assertLessEqual(sum(a < 0.8 for a in out) * DT_MDL, by.MAX_TIME + 2.7)
+
+  def test_switching_sides_shares_one_budget(self):
+    y, out = BlinkerYield(), []
+    for k in range(6):
+      out += drive(y, 0.8, 3., v=20., side=("left", "right")[k % 2])
+    self.assertLessEqual(sum(a < 0 for a in out) * DT_MDL, by.MAX_SLOW_TIME + 1.1)
+    self.assertEqual(out[-1], 0.8)
+
+  def test_higher_lever_minimum_is_respected(self):
+    Params().put_bool(by.PARAM, True, block=True)
+    Params().put("LaneChangeLeverMinKph", 50, block=True)
+    self.assertEqual(set(drive(BlinkerYield.create(CP_LONG), 0.8, 2., v=49 / 3.6)), {0.8})
 
   def test_closed_loop_speed_loss_and_time_are_bounded(self):
     for v0 in (9.3, 10., 12., 20.):

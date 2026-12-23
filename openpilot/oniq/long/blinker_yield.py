@@ -15,6 +15,7 @@ end it. A turn without fresh navigation guidance cannot be told apart from a lan
 """
 import math
 
+from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
@@ -27,15 +28,15 @@ RELEASE_JERK = 0.5      # m/s3, also keeps the car from surging back beside the 
 MAX_SLOW_TIME = 4.0     # s with the cap below zero, then it eases back to zero within 1 s
 MAX_SPEED_LOSS = 1.6    # m/s; easing back to zero adds up to 0.25 and actuator lag a little more, under 2 in all
 MAX_TIME = 10.0         # s from the first action, blind spot lit or not
-# A waiting change needs LANE_CHANGE_SPEED_MIN to start, so let go before the car reaches it.
-MIN_SPEED = LANE_CHANGE_SPEED_MIN + 0.3
-MIN_SLOW_SPEED = LANE_CHANGE_SPEED_MIN + 1.0
 SERVICES = ["carControl", "carState", "modelV2"]
 
 
 class BlinkerYield:
-  def __init__(self, turn_intent=lambda cs: False):
+  def __init__(self, turn_intent=lambda cs: False, change_min_speed=LANE_CHANGE_SPEED_MIN):
     self.turn_intent = turn_intent  # carState -> True when navigation guides a turn to the signalled side
+    # Below change_min_speed the waiting change is cancelled, so let go before the car reaches it.
+    self.min_speed = change_min_speed + 0.3
+    self.min_slow_speed = change_min_speed + 1.0
     self.cap: float | None = None
     self.last_output = 0.0
     self.side: str | None = None
@@ -48,16 +49,20 @@ class BlinkerYield:
     import time
 
     from openpilot.cereal import messaging
-    from openpilot.oniq.lanechange.lever import navigation_turn_intent
+    from openpilot.oniq.lanechange.lever import PARAM_MIN_KPH, navigation_turn_intent
     navi = messaging.SubMaster(["oniqNavi"])
 
     def turn_intent(cs):
       navi.update(0)
       fresh = navi.valid["oniqNavi"] and navi.alive["oniqNavi"]
       return navigation_turn_intent(cs, navi["oniqNavi"] if fresh else None, time.monotonic_ns())  # navid's clock
-    return cls(turn_intent)
+    try:
+      lever_min = float(Params().get(PARAM_MIN_KPH)) * CV.KPH_TO_MS
+    except (TypeError, ValueError, OSError):
+      lever_min = 0.0  # the lever start falls back to the stock minimum as well
+    return cls(turn_intent, max(LANE_CHANGE_SPEED_MIN, lever_min))
 
-  def new_activation(self):
+  def new_activation(self):  # blinker off
     self.time = 0.0  # since the first action
     self.slow_time = 0.0
     self.entry_speed: float | None = None
@@ -67,36 +72,38 @@ class BlinkerYield:
   def goal(self, cs, meta, dt: float, engaged: bool) -> float | None:
     """The acceleration to ease toward, or None when there is nothing to wait for."""
     side = None if cs.leftBlinker == cs.rightBlinker else "left" if cs.leftBlinker else "right"
-    if side != self.side:
-      self.side = side
+    if side is None:
       self.new_activation()
+    elif side != self.side:
+      self.finished = False  # a straight switch may act for the new side, on what is left of the same budget
+    self.side = side
     if side is None:
       return None
 
-    # Spend the budget on every frame, so a flickering blind spot cannot stretch it.
-    if self.entry_speed is not None:
-      self.time += dt
-    if self.cap is not None and self.cap < 0.0:
-      self.slow_time += dt
-
     state, toward_side = str(meta.laneChangeState), str(meta.laneChangeDirection) == side
-    self.finished |= (self.time >= MAX_TIME or cs.gasPressed or cs.brakePressed or self.turn_intent(cs)
+    self.finished |= (self.time >= MAX_TIME or self.turn_intent(cs)
                       or (toward_side and state in ("laneChangeStarting", "laneChangeFinishing")))
     occupied = cs.leftBlindspot if side == "left" else cs.rightBlindspot
     if (not engaged or self.finished or state != "preLaneChange" or not toward_side or not occupied
-        or not math.isfinite(cs.vEgo) or cs.vEgo < MIN_SPEED):
+        or not math.isfinite(cs.vEgo) or cs.vEgo < self.min_speed):
       return None
 
     if self.entry_speed is None:
       self.entry_speed = cs.vEgo
     self.slow_done |= (self.slow_time >= MAX_SLOW_TIME or self.entry_speed - cs.vEgo >= MAX_SPEED_LOSS
-                       or cs.vEgo <= MIN_SLOW_SPEED)
+                       or cs.vEgo <= self.min_slow_speed)
     return 0.0 if self.slow_done else SLOW_ACCEL
 
   def update(self, sm, planned: float, dt: float, reset: bool) -> float:
     was_active = self.cap is not None
     cs = sm["carState"]
     engaged = not reset and sm["carControl"].longActive and not cs.gasPressed and not cs.brakePressed
+    # Spend the budget on every frame, so flickering inputs cannot stretch it.
+    if self.entry_speed is not None:
+      self.time += dt
+    if self.cap is not None and self.cap < 0.0:
+      self.slow_time += dt
+    self.finished |= cs.gasPressed or cs.brakePressed
     goal = self.goal(cs, sm["modelV2"].meta, dt, engaged) if sm.all_checks(SERVICES) else None
     if not engaged:
       self.cap = None  # nothing of ours to ease out
