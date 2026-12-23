@@ -174,3 +174,15 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
 def test_a_write_the_disk_refused_is_not_called_stored(params, monkeypatch):
   monkeypatch.setattr(store, "put", lambda *_: None)
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) == NOT_SAVED
+
+
+@pytest.mark.parametrize(("key", "kept"), [("RecordAudio", False), ("OpenpilotEnabledToggle", False), ("OniqSignalShadow", False), ("SmoothStop", True)])
+def test_the_car_turned_on_during_the_write_takes_a_car_off_setting_back(params, monkeypatch, key, kept):
+  before, written = reader(params).values[key], store.put
+  def put(params_, setting, value):
+    if value != before:
+      driving(params)
+    written(params_, setting, value)
+  monkeypatch.setattr(store, "put", put)
+  assert (change(params, key, not before) is None) is kept
+  assert (params.get_bool(key) is not before) is kept

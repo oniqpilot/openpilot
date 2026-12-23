@@ -66,6 +66,10 @@ def change(params: Any, ctx: Context, key: Any, value: Any, base: Any) -> str | 
     return STALE
   if not same(stored, value):
     put(params, setting, value)
+    # The car may have been turned on while the file was being written. Looked at after the write, so none slips through.
+    if ctx.offroad and params.get("IsOffroad") is not True and (blocked := setting.phone_blocked(ParamsContext(CP=ctx.CP, flags=ctx.flags))) is not None:
+      put(params, setting, stored)
+      return blocked
     if not same(read(params, setting), value):  # Params drops a write error
       return NOT_SAVED
   return None

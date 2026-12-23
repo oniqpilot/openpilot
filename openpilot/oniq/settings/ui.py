@@ -43,7 +43,7 @@ class SettingsTick:
         ui_state.update_params()
         self._debug = ui_state.params.get_bool("ShowDebugInfo")
       except Exception:
-        cloudlog.exception("settings watch failed")
+        cloudlog.exception("settings re-read failed")
       self._changed = True
 
   def __call__(self) -> None:
