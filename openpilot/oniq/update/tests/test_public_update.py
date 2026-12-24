@@ -192,10 +192,13 @@ def test_a_public_install_gets_the_next_release(world, monkeypatch, auto):
   assert device.tap_reboot() == ["1.0.30"]
 
 
-def test_a_submodule_commit_that_was_never_published_in_between_does_not_stop_the_download(world, monkeypatch):
-  """1.0.27's history pins an opendbc commit that is not on GitHub, between two that are."""
+@pytest.mark.parametrize("shallow", [True, False], ids=["comma's installer", "full clone"])
+def test_a_submodule_commit_that_was_never_published_in_between_does_not_stop_the_download(world, monkeypatch, shallow):
+  """1.0.27's history pins an opendbc commit that is not on GitHub, between two that are. Only a full clone gets that history."""
   world.publish("1.0.28")
   world.clone()
+  if not shallow:
+    git(world.install, "fetch", "-q", "--unshallow")
   device = Device(world, monkeypatch)
   (world.part / "version").write_text("private")
   git(world.part, "commit", "-q", "-a", "-m", "private")
