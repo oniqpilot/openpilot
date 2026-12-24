@@ -114,7 +114,7 @@ class LongitudinalPlanner:
 
     self.blinker_yield = BlinkerYield.create(CP)  # oniq: None unless OniqBlinkerYield (default off) and openpilot longitudinal
     self.yield_a_target = None
-    self.close_up = CloseUp.create(CP)  # oniq: None unless OniqCloseUp (default on), Ioniq 9 and openpilot longitudinal
+    self.close_up = CloseUp.create(CP)  # oniq: None unless OniqCloseUp, Ioniq 9 and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a

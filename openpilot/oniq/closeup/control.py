@@ -1,4 +1,4 @@
-"""Close up behind a standing car (param OniqCloseUp, default on, experimental).
+"""Close up behind a standing car (param OniqCloseUp, experimental; its default is in params_keys.h).
 
 Stage 1 is openpilot's own stop, untouched. Stage 2, here, starts after the car has rested behind a car that also stands: it rolls the
 remaining distance at CRAWL_SPEED and stops about TARGET metres behind. While it rolls, its request replaces the plan's, which would

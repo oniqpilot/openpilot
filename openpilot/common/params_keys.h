@@ -45,7 +45,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqBrakeFeedback", {PERSISTENT, BOOL, "1"}},  // oniq: ask for the braking the car failed to deliver, openpilot long (oniq/long/brake_feedback.py; debug switch, default on)
     {"SmoothModelStop", {PERSISTENT, BOOL, "0"}},  // oniq: even, tapered braking for a model-planned stop with no lead, openpilot long (oniq/long/model_stop.py; default off)
     {"OniqRampBoostGate", {PERSISTENT, BOOL, "0"}},  // oniq: fade our accel boost on steep uphill ramps, openpilot long (oniq/long/ramp_boost.py; default off)
-    {"OniqCloseUp", {PERSISTENT, BOOL, "1"}},  // oniq: close up at a crawl behind a standing car, openpilot long (oniq/closeup; experimental, default on, user decision 2026-12-24)
+    {"OniqCloseUp", {PERSISTENT, BOOL, "1"}},  // oniq: close up at a crawl behind a standing car, openpilot long (oniq/closeup; experimental, the default is the user's decision)
     {"OniqBlinkerYield", {PERSISTENT, BOOL, "0"}},  // oniq: ease off while a signalled lane change waits for a car alongside, openpilot long (oniq/long/blinker_yield.py; default off)
     {"FirmwareQueryDone", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},

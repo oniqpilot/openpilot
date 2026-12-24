@@ -369,7 +369,7 @@ class DrivingLayoutMici(NavScroller):
                                                      "Use it by day with nobody around, and keep your foot over the brake.\n"  # noqa: ISC002
                                                      "When the device is too slow or too hot, it switches off for the rest of the drive. "  # noqa: ISC002
                                                      "Then the car just stays where it stopped.\n"  # noqa: ISC002
-                                                     "Pressing the brake or accelerator ends it at once. On by default. Changes apply from the next drive."))
+                                                     "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."))
     close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                 ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
