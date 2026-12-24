@@ -249,6 +249,8 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Experimental. If the next lane is not clear when you signal, keep the signal on, "  # noqa: ISC002
                   "slow down slightly and change lanes once the lane stays clear. "  # noqa: ISC002
                   "It goes by itself only between 30 and 70 km/h; otherwise signal again.\n"  # noqa: ISC002
+                  "It waits up to 10 seconds. If it has not changed lanes by then, the request ends: signal again.\n"  # noqa: ISC002
+                  "If only the blind-spot light was on, it changes by itself only when that light goes out early.\n"  # noqa: ISC002
                   "Tap the other side, brake or steer the other way to cancel.\n"  # noqa: ISC002
                   "The car cannot see what is behind you. Check behind you.\n"  # noqa: ISC002
                   "Needs lane change by turn signal and keep turn signal on. Applies from the next drive."),
