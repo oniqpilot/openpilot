@@ -120,6 +120,10 @@ def lane_center_shadow(started: bool, params: Params, CP: car.CarParams) -> bool
 def lane_change_yield_shadow(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and CP.carFingerprint == "HYUNDAI_IONIQ_9"
 
+def oniq_place(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: crossings and the car's own position (oniq/place), a log only; the Ioniq 9 sends it on CAN 0x374
+  return started and getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9" and params.get_bool("OniqPlaceLog")
+
 def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and (params.get_bool("OniqNavi") or
                       (getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9" and CP.openpilotLongitudinalControl and
@@ -214,6 +218,7 @@ procs = [
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   OptionalProcess("lanechangeyieldd", "openpilot.oniq.lanechange.yield_shadow", lane_change_yield_shadow),
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
+  OptionalProcess("placed", "openpilot.oniq.place.placed", oniq_place),  # oniq: crossing log, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required

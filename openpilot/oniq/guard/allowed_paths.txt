@@ -224,3 +224,10 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # six toggles ask oniq
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # ADB asks the same; joystick and the maneuver modes stay locked while the car is on
 openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py   # turning the road video on asks the same
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for "Can be changed in Park." and "Applies after the car is turned off and on."
+
+# Crossing log with the car's own position (PM decision 2026-12-24, log only): oniq/place. Nothing steers by it.
+openpilot/cereal/custom.capnp   # OniqPlace in reserved slot 14
+openpilot/cereal/log.capnp   # oniqPlace (was customReserved14)
+openpilot/cereal/services.py   # oniqPlace, rlog only: no qlog share, because qlogs leave the car
+openpilot/common/params_keys.h   # OniqPlaceLog (BOOL, default 1 = on)
+openpilot/system/manager/process_config.py   # placed (oniq/place/placed.py), an OptionalProcess on the Ioniq 9 only
