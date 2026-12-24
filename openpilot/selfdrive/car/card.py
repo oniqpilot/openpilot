@@ -149,10 +149,12 @@ class Car:
     # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
     self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
     # oniq: smooth stop (opendbc hyundai smooth_stop.py), re-read by params_thread; off sends exactly what stock sends
+    # and a hand told from the wheel's shaking (opendbc hyundai steady_hand.py); off, steeringPressed decides as before
     self.live = LiveSettings(self.params, {**{key: (lambda key=key: self.params.get_bool(key), parse_bool)
-                                              for key in ("SmoothStop", "StandstillSteerTest")},
+                                              for key in ("SmoothStop", "OniqSteadyHand", "StandstillSteerTest")},
                                            REQUEST: (lambda: None, parse_request), STOP: (lambda: None, int)},
                              absent={"StandstillSteerTest": False, REQUEST: None, STOP: None})
+    self.steady_hand = getattr(self.CI.CC, "steady_hand", None) if controller_available else None
     self.smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
     if self.smooth_stop is not None:
       self.smooth_stop.enabled = self.live.values["SmoothStop"]
@@ -318,6 +320,8 @@ class Car:
       CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
       if self.smooth_stop is not None and self.smooth_stop.phase == "idle":  # oniq: never switched during a stop
         self.smooth_stop.enabled = self.live.values["SmoothStop"]
+      if self.steady_hand is not None:  # oniq
+        self.steady_hand.enabled = self.live.values["OniqSteadyHand"]
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 

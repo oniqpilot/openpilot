@@ -1816,6 +1816,26 @@ msgstr "openpilot이 가감속할 때, 가파른 오르막을 저속으로 올�
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "smoother steering"
+msgstr "조향 떨림 줄이기"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Take the small back-and-forth jumps out of the steering request, so the wheel shakes less in turns.\nSteering follows about 0.1 seconds later."
+msgstr "조향 요청이 앞뒤로 조금씩 튀는 것을 다듬어, 회전할 때 핸들이 덜 떨리게 합니다.\n조향이 약 0.1초 늦게 따라갑니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "keep steering when the wheel shakes"
+msgstr "핸들이 떨려도 조향 유지"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Tell the wheel's own shaking from your hand, so openpilot does not let go in the middle of a turn.\nIt still gives way when you push the wheel one way."
+msgstr "핸들이 스스로 떨리는 것과 손으로 돌리는 것을 구별해, 회전 중에 openpilot이 조향을 놓지 않게 합니다.\n핸들을 한쪽으로 밀면 지금처럼 양보합니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "lead departure alert"
 msgstr "앞차 출발 알림"
 

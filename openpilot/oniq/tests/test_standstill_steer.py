@@ -282,7 +282,8 @@ class TestSentAngle(unittest.TestCase):
     # card's settings on a car that never uses the test: no failed reads in the log
     with patch("openpilot.oniq.settings.live.cloudlog") as told:
       device = Device(armed=False)
-      device.params.put_bool("SmoothStop", True, block=True)
+      for key in ("SmoothStop", "OniqSteadyHand"):  # the manager writes every default at start
+        device.params.put_bool(key, True, block=True)
       device.sleep(1.)
     told.warning.assert_not_called()
     assert device.rig.test.status is None and not device.path.exists()

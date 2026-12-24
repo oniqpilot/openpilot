@@ -20,6 +20,7 @@ def car(tmp_path):
   c.live = LiveSettings(params, {"SmoothStop": (lambda: params.get_bool("SmoothStop"), parse_bool)})
   c.smooth_stop = SmoothStop()
   c.standstill_steer = None
+  c.steady_hand = None
   c.initialized_prev = True
   c.sm = Mock(all_alive=lambda names: True)
   c.pm = Mock()
