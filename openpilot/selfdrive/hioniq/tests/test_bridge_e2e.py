@@ -5,6 +5,8 @@ import asyncio
 import json
 import random
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -31,15 +33,43 @@ class TestCpuGuard(unittest.TestCase):
         self.assertEqual(guard.over(30, cpu_seconds), expected)
 
 
+_held: list[socket.socket] = []  # until this process ends
+
+
 def free_port() -> int:
-  for port in random.sample(range(8851, 9000), 149):
-    with socket.socket() as s:
-      try:
+  """A TCP port nobody else gets: not a second call here, nor another test process on this computer. The UDP socket of the
+  same number, kept open, is the reservation; TCP itself stays free for the bridge, which closes and opens it as it likes.
+  Below the ports Linux (32768) and macOS (49152) give to outgoing connections."""
+  for port in random.sample(range(20000, 30000), 1000):
+    held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+      held.bind(("127.0.0.1", port))
+      with socket.socket() as s:
         s.bind(("127.0.0.1", port))
-      except OSError:
-        continue
-      return port
-  raise RuntimeError("no free port in 8851..8999")
+    except OSError:
+      held.close()
+      continue
+    _held.append(held)
+    return port
+  raise RuntimeError("no free port in 1000 tries")
+
+
+class TestFreePort(unittest.TestCase):
+  """The seed makes both draw the same candidates in the same order."""
+
+  def setUp(self):
+    self.addCleanup(random.setstate, random.getstate())
+    random.seed(1)
+    self.first = free_port()
+
+  def test_a_second_call_gets_another_one(self):
+    random.seed(1)
+    self.assertNotEqual(free_port(), self.first)
+
+  def test_another_process_gets_another_one_before_anything_listens(self):
+    code = f"import random; from {__name__} import free_port; random.seed(1); print(free_port())"
+    other = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True)
+    self.assertNotEqual(int(other.stdout.split()[-1]), self.first)
 
 
 class IdleSource:
