@@ -24,6 +24,7 @@ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
+from openpilot.oniq.lanechange.corner import CornerReader
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
 
 REPLAY = "REPLAY" in os.environ
@@ -71,7 +72,7 @@ class Car:
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks', 'oniqLever', 'oniqSteering'])
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks', 'oniqLever', 'oniqSteering', 'oniqSide'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -187,6 +188,7 @@ class Car:
       self.CI.CC.lca_icon = True
     self.not_steering = False  # oniq: the last oniqSteering sent
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
+    self.corner_reader = CornerReader() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
     # Write previous route's CarParams
     prev_cp = self.params.get("CarParamsPersistent")
@@ -219,6 +221,10 @@ class Car:
       msg = messaging.new_message("oniqLever", valid=True)
       msg.oniqLever = self.lever_veto.state
       self.pm.send("oniqLever", msg)
+    if self.corner_reader is not None and self.corner_reader.observe(can_list):
+      msg = messaging.new_message("oniqSide", valid=True)
+      msg.oniqSide = self.corner_reader.state
+      self.pm.send("oniqSide", msg)
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)

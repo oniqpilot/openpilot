@@ -2665,8 +2665,8 @@ struct Event {
     oniqBlinker @115 :Custom.OniqBlinker;  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd) (was customReserved8)
     oniqLever @116 :Custom.OniqLever;  # oniq: driver cancellation (was customReserved9)
     oniqSteering @136 :Custom.OniqSteering;  # oniq: openpilot's steering doesn't reach the car (was customReserved10)
-    customReserved11 @137 :Custom.CustomReserved11;
-    customReserved12 @138 :Custom.CustomReserved12;
+    oniqSide @137 :Custom.OniqSide;  # oniq: corner-radar objects (was customReserved11)
+    oniqLaneGate @138 :Custom.OniqLaneGate;  # oniq: why a lane change may not start (was customReserved12)
     customReserved13 @139 :Custom.CustomReserved13;
     customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;
