@@ -4,8 +4,8 @@ It only informs. The alert is no event, so openpilot's state machine never sees 
 does not start by itself. It knows nothing about traffic lights, so it also speaks up when only the lead leaves on a red light.
 
 A departure needs three things: the lead stood in front of us while we stood, radar shows it leaving (speed and opened range),
-and the camera shows the same car leaving. It is told once, WAIT_S later, and only while the plan still holds us: the plan
-usually lets go within that time, and our car then follows by itself.
+and the camera shows the same car leaving. It is logged once, WAIT_S later, and only while the plan still holds us. The driver
+hears of it LATER_S after that, if we still stand and the lead has not stopped again: most often our car has set off by itself by then.
 """
 import math
 from dataclasses import dataclass
@@ -40,6 +40,7 @@ WAIT_S = 0.5  # the signs hold this long before it is told
 WATCH_S = 20.0  # a told departure is followed this long for the log
 STOPPED_S = 0.5  # the lead stands again
 
+LATER_S = 1.5  # from the departure to the notice: in 5 of 18 recorded ones our car set off by itself within 2.5 s, none of them is told now
 SHOW_S = 3.0
 QUIET_S = 1.1  # after any other sound: soundd would cut off a chime (1.01 s) that is still playing
 
@@ -173,7 +174,7 @@ class LeadDepartAlert:
     """The alert to show: the current one, or ours in place of none."""
     if sm.updated['radarState'] and (told := self.rule.update(Sample.read(sm, CS))) is not None:
       if told["phase"] == "depart":
-        self.frames_left, self.shown = int(SHOW_S / DT_CTRL), False
+        self.frames_left, self.shown = round((LATER_S + SHOW_S) / DT_CTRL), False
         model, plan = sm['modelV2'], sm['longitudinalPlan']
         told |= {"setting": on, "plan_stop": plan.shouldStop, "plan_source": str(plan.longitudinalPlanSource), "a_target": plan.aTarget,
                  "model_stop": model.action.shouldStop, "force_decel": sm['controlsState'].forceDecel, "red_seen": visible_red(),
@@ -188,8 +189,12 @@ class LeadDepartAlert:
     self.frames_left -= 1
     if not on or CS.gasPressed or CS.vEgo > REST_V or not sm['carControl'].longActive:
       self.frames_left = 0
-    elif not self.shown and (self.rule.departure is None or not sm['longitudinalPlan'].shouldStop):
-      self.frames_left = 0  # out of date before it could be shown
+    elif not self.shown and self.rule.departure is None:
+      self.frames_left = 0  # the lead stopped again
+    elif self.frames_left >= round(SHOW_S / DT_CTRL):
+      pass  # not yet
+    elif not self.shown and not sm['longitudinalPlan'].shouldStop:
+      self.frames_left = 0  # we are about to set off
     elif not self.shown and self.rule.departure.still_since is not None:
       pass  # one slow radar frame, or the lead stands again: the rule knows after STOPPED_S
     elif current is EmptyAlert and self.quiet_frames > QUIET_S / DT_CTRL:
