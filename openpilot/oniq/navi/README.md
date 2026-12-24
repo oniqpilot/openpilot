@@ -11,11 +11,12 @@ nothing in control reads it. Off unless `Params OniqNavi` is set; then it starts
 | `oniq_navi.dbc` | the 12.16 `BO_` blocks for 0x1FA, 0x380, 0x4A3, 0x4B4, 0x4B9, 0x4BA, 0x4BE, 0x4BF, unchanged. Loaded by path into stock `CANParser`s (one per bus), so the car's own parsers and canValid are untouched |
 | `decoders.py` | the 12.16 carstate decoders (segment, profile, camera/bump/school classification, curve, curvature), cited per function |
 | `receiver.py` | the 12.16 navi update cut to the Ioniq 9's legacy-id frames, without the control policy |
+| `turn_preview.py` | the next turn for the driving screen and the Hioniq app (`turnPreview`, shown by `turn_display.py`), from 30 degrees up and with a corrected distance. Display and log only; `nextTurn` keeps Carrot's rules because the lever, the lamp and the blinker yield act on it |
 | `messages.py`, `navid.py` | the message and the daemon |
 | `replay.py` | `python -m openpilot.oniq.navi.replay ROUTE_PREFIX...`: the receiver over recorded drives, as navid runs it |
 
 `oniqNavi` parts (each with its own `valid`): `hda` (0x4A3 limit, MapSource, link class), `guidance` (0x4B9 state),
-`nextTurn` (left/right + m), `clusterSign` (0x1FA), `statusSign` (0x380 bus 1), `camera`, `bump`, `schoolZone`
+`nextTurn` (left/right + m), `turnPreview` (the same for the screen), `clusterSign` (0x1FA), `statusSign` (0x380 bus 1), `camera`, `bump`, `schoolZone`
 (0x4BE), `curve` (0x4BA).
 
 ## Checked on recorded drives (2026-12-18)
@@ -46,6 +47,33 @@ Scripts outside this repo (they read fork field names, which the name guard forb
   and any of it against what the cluster showed. 0x4A3's MapSource 2 meaning and why limits are absent 60-70 % of the
   time are still open (factory-navi report section 4 has the guided-drive plan).
 - The fork's `carState.speedLimit` is not comparable: 12.16 overwrote it with the camera speed ahead.
+
+## Turn preview (2026-12-25)
+
+`turnPreview` differs from `nextTurn` in its limit (30 degrees, not 45) and in its corrected distance. Rules were fixed
+before scoring; the limit and the merging of points come from one drive with two videos of the car's screen, which is
+left out of the first table. The 16 other guided drives since 12-06, 104 km guided (every third minute of all drives was
+searched for guidance, so a very short one may be missing):
+
+| Limit | Points reached | Car turned that way | Driver left the route | Drove straight on, still guided | Missed, of 45 real turns |
+|---|---|---|---|---|---|
+| 45 | 63 | 53 | 9 | 1 | 12 |
+| 30 | 73 | 59 | 12 | 2 | 11 |
+| 20 | 89 | 72 | 13 | 4 | 7 |
+
+- **The 30 degree limit is not proven.** Between 30 and 45 degrees only 7 points count (6 followed, 1 not); the rule
+  asked for 10. The one that was not is 26 m from a 53 degree point that was not followed either.
+- **Missed turns**: 7 of the 11 were followed by a route reset within 9 s. The other 4 are 73 to 85 degree turns, sent as points of
+  22 to 32 degrees.
+- **Hidden on purpose**: points to both sides at one place, and two sharp points to one side within 60 m (a U-turn).
+- **Distance**: a point's place is fixed when it is announced. Against the middle of the real turn it lies 8 m + 4 m per
+  km of announcement too far (43 turns; 90 % of resamples: 6 to 10 m and 2 to 7 m per km). The middle of the turn is
+  about 12 m past the screen's zero (videos). Together 20 m + 4 per km; `ZERO_M` 20 and `PER_M` 0.005 were set from
+  the videos before that and stay.
+- **What is left**: printed against the car's screen in the videos, below 300 m, 72 % within 10 m (22 % without the
+  correction), 90 % between -20 and +30 m; from 300 m up, 89 % the same number. A few points lie 50 to 65 m too far and nothing in
+  the frames tells them apart.
+- The screen itself was seen only in the two videos. In the other drives only the car's own path is the witness.
 
 ## What 12.16 did that this does not
 

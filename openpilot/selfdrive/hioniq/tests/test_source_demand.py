@@ -22,7 +22,7 @@ class TestSourceDemand(unittest.TestCase):
     discarded = threading.Event()
     bus = SimpleNamespace(discard_pending=discarded.set)
     diag = SimpleNamespace(bus=bus, signal=lambda _: None, calibration=lambda _: None,
-                           intent=lambda _: None, speed_bump=lambda _: None, inputs=lambda _: {})
+                           intent=lambda _: None, speed_bump=lambda _: None, with_next_turn=lambda nav, _: nav, inputs=lambda _: {})
 
     def live_frames(source):
       source.diagnostics = diag
@@ -59,7 +59,7 @@ class TestSourceDemand(unittest.TestCase):
       source = DiagnosticSource(bus=Mock(), params_dir=Path(directory))
       self.assertTrue(source.active())
       source.diagnostics = SimpleNamespace(signal=lambda _: None, calibration=lambda _: None,
-                                           intent=lambda _: None, speed_bump=lambda _: None, inputs=lambda _: {})
+                                           intent=lambda _: None, speed_bump=lambda _: None, with_next_turn=lambda nav, _: nav, inputs=lambda _: {})
       frame = SceneFrame(t=0, vEgo=0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=())
       with patch.object(LiveSource, "ticks", return_value=iter([(frame, 1), (frame, 2)])):
         self.assertEqual([stamp for _, stamp in source.ticks()], [1, 2])

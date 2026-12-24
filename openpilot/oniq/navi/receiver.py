@@ -26,8 +26,10 @@ from pathlib import Path
 
 from opendbc.can.parser import CANParser
 from openpilot.common.realtime import DT_CTRL
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi import decoders as d
 from openpilot.oniq.navi.navi_turn import NaviTurn, accepted_navigation_batch
+from openpilot.oniq.navi.turn_preview import TurnPreview, TurnPreviewer
 
 DBC_PATH = str(Path(__file__).with_name("oniq_navi.dbc"))
 BUS_PT, BUS_STATUS = 0, 1
@@ -69,6 +71,7 @@ class NaviOutput:
   segment_state: int = 3
   path_index: int = 0
   turn: tuple[int, float] | None = None  # (1 left / 2 right, m), navi_turn.py's own return value
+  turn_preview: TurnPreview | None = None  # display only
   cluster_kph: int | None = None
   status_kph: int | None = None
   section_kph: int = 0
@@ -102,6 +105,8 @@ class NaviReceiver:
     self.cp = CANParser(DBC_PATH, [(name, math.nan) for name in PT_MESSAGES], BUS_PT)
     self.cp_status = CANParser(DBC_PATH, [(name, math.nan) for name in STATUS_MESSAGES], BUS_STATUS)
     self.navi_turn = NaviTurn(False)
+    self.turn_previewer = TurnPreviewer()
+    self.turn_preview_failed = False
     self.total_distance = 0.0
     # 12.16 :295-304, :390, :412-415
     self.segment_timestamp = 0
@@ -241,6 +246,17 @@ class NaviReceiver:
     kph = int(cp.vl[name][signal])
     return kph if 0 < kph < 255 else None
 
+  def _turn_preview(self, hda_fresh: bool, link_class: int) -> TurnPreview | None:
+    """A display must not take the camera slowdown down with it: navid starts a fresh receiver on any error."""
+    try:
+      return self.turn_previewer.update(self.cp, self.total_distance, hda_fresh=hda_fresh, link_class=link_class)
+    except Exception:
+      if not self.turn_preview_failed:
+        cloudlog.exception("navid: turn preview failed")
+      self.turn_preview_failed = True
+      self.turn_previewer = TurnPreviewer()
+      return None
+
   def _update(self) -> NaviOutput:
     self._segments()
     self._proshort()
@@ -249,7 +265,7 @@ class NaviReceiver:
     turn = self.navi_turn.update(self.cp, self.total_distance, hda_fresh=hda_fresh, link_class=link_class,
                                  tbt_present=False)  # 0x2A3 TBT never reaches the Ioniq 9's buses
 
-    out = NaviOutput(odometer=self.total_distance, turn=turn)
+    out = NaviOutput(odometer=self.total_distance, turn=turn, turn_preview=self._turn_preview(hda_fresh, link_class))
     if hda_fresh:
       hda = self.cp.vl["HDA_INFO_4A3"]
       out.hda_valid, out.link_class, out.frw_info = True, link_class, frw_info

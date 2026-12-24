@@ -15,11 +15,14 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.compat.view import AbsentField
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay, navi_bump
+from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS, preview_turn
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
 from openpilot.selfdrive.hioniq.hioniq_bridge.live import LIMITS_NS, LiveSource
+from openpilot.selfdrive.hioniq.hioniq_bridge.nav import Nav
 from openpilot.selfdrive.hioniq.road import RoadHub
 from openpilot.selfdrive.hioniq.stock import StockBus
 from openpilot.selfdrive.hioniq.ws import Broadcaster, Reject, Request, Upgrade, WebSocket
@@ -365,14 +368,27 @@ class Diagnostics:
     return {"tick_ns": tick_ns, "events": dict(self.latest), "display": self.display._raw,
             "params": {"signalMode": self._signal_mode, "stopGapM": self._stop_params[0], "stopAdjustM": self._stop_params[1]}}
 
-  def speed_bump(self, tick_ns: int) -> tuple[int, BumpDisplay] | None:
+  def _navi(self, tick_ns: int, max_age_ns: int) -> Any | None:
     event = self.samples.get("oniqNavi")
-    if event is None or not event.valid or not 0 < event.logMonoTime <= tick_ns:
+    if event is None or not event.valid or not 0 < event.logMonoTime <= tick_ns or tick_ns - event.logMonoTime > max_age_ns:
       return None
-    if tick_ns - event.logMonoTime > BUMP_MAX_AGE_NS:
-      return None
-    bump = navi_bump(event.stock.oniqNavi)
+    return event
+
+  def speed_bump(self, tick_ns: int) -> tuple[int, BumpDisplay] | None:
+    event = self._navi(tick_ns, BUMP_MAX_AGE_NS)
+    bump = navi_bump(event.stock.oniqNavi) if event is not None else None
     return (event.logMonoTime, bump) if bump is not None else None
+
+  def with_next_turn(self, nav: Nav | None, tick_ns: int) -> Nav | None:
+    """The frame's nav with the stock navigation's next turn (oniqNavi.turnPreview) when no other source has a maneuver.
+
+    Display only. Independent of OniqNextTurn, which is the Comma's own screen. The distance is known to some tens of
+    metres and goes out unrounded: the app moves its road arrow with it, and rounds the figure it prints."""
+    if nav is not None and nav.maneuver is not None:
+      return nav
+    event = self._navi(tick_ns, TURN_MAX_AGE_NS)
+    turn = preview_turn(event.stock.oniqNavi) if event is not None else None
+    return nav if turn is None else replace(nav or Nav(), maneuver=turn[0], distance=round(turn[1], 1))
 
   def calibration(self, tick_ns: int) -> CameraCalibration | None:
     event = self.samples.get("liveCalibration")
@@ -427,6 +443,7 @@ class DiagnosticSource(LiveSource):
     self.active: Callable[[], bool] = lambda: True
     self.road_hub: RoadHub | None = None
     self.voice_indicator = VoiceIndicator()
+    self.next_turn_failed = False
 
     def make_bus(addr):
       reader = bus(addr)
@@ -436,6 +453,16 @@ class DiagnosticSource(LiveSource):
       return self.diagnostics
 
     super().__init__(bus=make_bus, params_dir=params_dir)
+
+  def _nav(self, nav: Nav | None, tick_ns: int) -> Nav | None:
+    """An error in the next turn costs that value only: raised out of ticks() it would drop every phone."""
+    try:
+      return self.diagnostics.with_next_turn(nav, tick_ns)
+    except Exception:
+      if not self.next_turn_failed:
+        cloudlog.exception("hioniq bridge: next turn failed")
+      self.next_turn_failed = True
+      return nav
 
   def ticks(self):
     frames = super().ticks()
@@ -452,6 +479,7 @@ class DiagnosticSource(LiveSource):
       except StopIteration:
         return
       voice_relay, pulse = self.voice_indicator.status()
+      frame = replace(frame, nav=self._nav(frame.nav, tick_ns))
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),

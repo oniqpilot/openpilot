@@ -1,9 +1,12 @@
 """NaviOutput -> the oniqNavi message. A part that is absent stays valid = False with its values at zero."""
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi.receiver import NaviOutput, Spot
+from openpilot.oniq.navi.turn_preview import TurnPreview
 
 SERVICE = "oniqNavi"
 VERSION = 1
 DIRECTIONS = {1: "left", 2: "right"}  # navi_turn.py sides
+_preview_failed = False  # logged once per process
 
 
 def _spot(msg, spot: Spot | None) -> None:
@@ -14,6 +17,24 @@ def _spot(msg, spot: Spot | None) -> None:
   msg.kph = spot.kph
   msg.kind = spot.kind
   msg.onPath = spot.on_path
+
+
+def _turn_preview(msg, preview: TurnPreview | None) -> None:
+  """Display only: an error here must not cost the message its camera, which the slowdown reads. valid is written last."""
+  global _preview_failed
+  if preview is None:
+    return
+  try:
+    msg.direction = DIRECTIONS[preview.side]
+    msg.distance = float(preview.distance)
+    msg.rawDistance = float(preview.raw_distance)
+    msg.angle = float(preview.angle)
+    msg.announcedAt = float(preview.announced_at)
+    msg.valid = True
+  except Exception:
+    if not _preview_failed:
+      cloudlog.exception("navid: turn preview could not be written")
+    _preview_failed = True
 
 
 def fill(msg, out: NaviOutput, ts: int, error: str = "") -> None:
@@ -59,3 +80,5 @@ def fill(msg, out: NaviOutput, ts: int, error: str = "") -> None:
     msg.curve.curvature = float(out.curve.curvature)
     msg.curve.refKph = float(out.curve.ref_kph)
     msg.curve.roadAllowed = out.curve.road_allowed
+
+  _turn_preview(msg.turnPreview, out.turn_preview)

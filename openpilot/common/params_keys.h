@@ -159,6 +159,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqPersonShadow", {PERSISTENT, BOOL, "0"}},  // oniq: record where a gentle slowdown for people would have acted; log only, default off
     {"OniqPlaceLog", {PERSISTENT, BOOL, "1"}},  // oniq: record crossings and the car's position on the Ioniq 9 (oniq/place), a log only, default on
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)
+    {"OniqNextTurn", {PERSISTENT, BOOL, "0"}},  // oniq: show the next turn of the stock navigation on the driving screen, display only, default off
     {"OniqAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // oniq update: updated's automatic download is in progress (the update screen does not keep it alive)
     {"OniqNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {branch, commit, version, notes, notes_en} of the pending remote release
     {"OniqNoAutoOnMetered", {PERSISTENT, BOOL, "1"}},  // oniq update: no automatic download on a metered network (phone hotspot), default on

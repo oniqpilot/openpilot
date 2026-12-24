@@ -5,16 +5,17 @@ parts whose own `valid` flag is true: an absent part is not a zero. Display only
 OniqNavi field names, so it is tested on plain namespaces. Carrot did this from its own navi message (hud_renderer
 `_draw_set_speed` speed-limit sign and turn box); here the source is the factory navi.
 """
+import math
 from dataclasses import dataclass
 from itertools import pairwise
 
 import raylib_nb as rl
 from openpilot.oniq.navi.bump_display import BY_CAMERA, BumpDisplay, navi_bump
+from openpilot.oniq.navi.turn_display import TURN_SHOW_M, direction_name
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
-TURN_SHOW_M = 1000.0
 SPOT_SHOW_M = 1000.0
 CURVE_SHOW_M = 500.0
 
@@ -41,16 +42,11 @@ def _limit(navi) -> int | None:
   return None
 
 
-def _direction(direction) -> str:
-  """"left" or "right". A capnp Direction enum is not an int or a str, but compares equal to its ordinal and its name; plain test objects use the ordinal."""
-  return "left" if direction in (0, "left") else "right"
-
-
 def _turn(navi) -> tuple[str, float] | None:
   turn = navi.nextTurn
   if not (navi.guidance.valid and turn.valid and 0.0 <= turn.distance <= TURN_SHOW_M):
     return None
-  return (_direction(turn.direction), float(turn.distance))
+  return (direction_name(turn.direction), float(turn.distance))
 
 
 def _spot(navi) -> tuple[str, float, int] | None:
@@ -87,6 +83,13 @@ def distance_text(metres: float) -> str:
   return f"{round(metres / 10) * 10 if metres >= 100 else round(metres)}{tr('m')}"
 
 
+def turn_distance_text(metres: float) -> str:
+  """In the steps of the stock navigation, 100 m and then 10 m: the place is not known better than that.
+  Halves go up, as in the Hioniq app (scene/Nav.kt turnDistanceStep)."""
+  step = 100 if metres >= 300 else 10
+  return distance_text(math.floor(metres / step + 0.5) * step)
+
+
 class OniqNaviHud:
   """Draws a NaviView over the camera: limit sign top right, turn and spot rows along the bottom."""
 
@@ -104,7 +107,7 @@ class OniqNaviHud:
       self._draw_limit(rect.x + rect.width - 52, rect.y + 46, view.limit_kph)
     y = rect.y + rect.height - 44
     if view.turn is not None:
-      self._draw_turn(rect.x + 18, y, *view.turn)
+      self._draw_turn(rect.x + 18, y - 28, *view.turn)  # above the steering effort bar, which grows to both sides
     if view.spot is not None:
       self._draw_spot(rect.x + rect.width - 18, y, *view.spot)
     if view.bump is not None:
@@ -120,14 +123,14 @@ class OniqNaviHud:
 
   def _draw_turn(self, x: float, y: float, direction: str, metres: float) -> None:
     sign = -1 if direction == "left" else 1
-    cx = x + 18
+    cx = x + (42 if direction == "left" else 18)  # the arrow takes the same width on both sides
     # an arrow bent toward the turn, drawn from lines so it needs no glyph
     rl.draw_line_ex(rl.Vector2(cx, y + 34), rl.Vector2(cx, y + 14), 6, WHITE)
     rl.draw_line_ex(rl.Vector2(cx, y + 14), rl.Vector2(cx + sign * 16, y + 14), 6, WHITE)
     tip = rl.Vector2(cx + sign * 24, y + 14)
     rl.draw_line_ex(tip, rl.Vector2(tip.x - sign * 12, y + 2), 6, WHITE)
     rl.draw_line_ex(tip, rl.Vector2(tip.x - sign * 12, y + 26), 6, WHITE)
-    self._text(self._font, distance_text(metres), 30, x + 52, y + 2, WHITE)
+    self._text(self._font, turn_distance_text(metres), 30, x + 52, y + 2, WHITE)
 
   def _draw_spot(self, right: float, y: float, kind: str, metres: float, kph: int) -> None:
     label = {SPOT_CAMERA: tr("camera"), SPOT_SCHOOL: tr("school zone")}[kind]

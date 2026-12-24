@@ -95,10 +95,11 @@ class TestNaviSubscription(OpenpilotTestCase):
 
   def test_turn_arrow_points_to_the_turn_side(self):
     out = probe("navi-live")
-    cx = 18 + 18  # the arrow's stem x: the row starts at 18 px, the stem is 18 px in
-    for name, sign in (("turn_left", -1), ("turn_right", 1)):
+    # the arrow's stem x: the row starts at 18 px, the stem is on the side away from the turn
+    for name, sign, cx in (("turn_left", -1, 18 + 42), ("turn_right", 1, 18 + 18)):
       self.assertEqual(out[name]["texts"], ["230m"], name)
       xs = out[name]["line_xs"]
       self.assertTrue(xs, name)
       far = max(xs, key=lambda x: abs(x - cx))
       self.assertEqual(1 if far > cx else -1, sign, name)
+      self.assertEqual((min(xs), max(xs)), (36, 60), name)  # clear of the text at 70 px on both sides

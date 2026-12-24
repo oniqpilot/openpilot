@@ -2,7 +2,8 @@
 from types import SimpleNamespace as NS
 
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view
+from openpilot.oniq.navi.turn_display import preview_turn
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view, turn_distance_text
 
 
 def spot(valid=False, distance=0.0, kph=0, onPath=True):
@@ -15,6 +16,7 @@ def navi(**over):
     "hda": NS(valid=False, limitKph=0, linkClass=0, frwInfo=0, mapSource=0, tunnel=False),
     "guidance": NS(valid=False, state=0, pathIndex=0),
     "nextTurn": NS(valid=False, direction=0, distance=0.0),
+    "turnPreview": NS(valid=False, direction=0, distance=0.0),
     "clusterSign": NS(valid=False, kph=0), "statusSign": NS(valid=False, kph=0),
     "camera": spot(), "bump": spot(), "schoolZone": spot(),
     "curve": NS(valid=False, distance=0.0, curvature=0.0, refKph=0.0, roadAllowed=False),
@@ -76,13 +78,61 @@ class TestNaviView(OpenpilotTestCase):
     self.assertEqual(distance_text(1250.0), "1.2km")
 
 
+  def test_turn_distance_steps_like_the_navigation(self):
+    self.assertEqual([turn_distance_text(m) for m in (4.0, 37.0, 234.0, 296.0, 340.0, 960.0)], ["0m", "40m", "230m", "300m", "300m", "1.0km"])
+    # Halves go up, as in the app.
+    self.assertEqual([turn_distance_text(m) for m in (5.0, 45.0, 295.0, 350.0, 450.0, 950.0)], ["10m", "50m", "300m", "400m", "500m", "1.0km"])
+
+  def test_preview_turn(self):
+    def turn(distance, direction=1, valid=True):
+      return NS(valid=valid, direction=direction, distance=distance)
+    self.assertEqual(preview_turn(navi(turnPreview=turn(230.0))), ("right", 230.0))
+    self.assertEqual(preview_turn(navi(turnPreview=turn(230.0, 0))), ("left", 230.0))
+    self.assertEqual(preview_turn(navi(turnPreview=turn(-8.0))), ("right", 0.0))  # in the crossing
+    for hidden in (navi(turnPreview=turn(-12.0)), navi(turnPreview=turn(1200.0)), navi(turnPreview=turn(230.0, valid=False)),
+                   navi(turnPreview=turn(230.0), enabled=False), navi(turnPreview=turn(230.0), error="boom"), None):
+      self.assertIsNone(preview_turn(hidden))
+
+  def test_preview_turn_reads_the_real_message(self):
+    from openpilot.cereal import messaging
+    for side in ("left", "right"):
+      msg = messaging.new_message("oniqNavi")
+      msg.oniqNavi.enabled = True
+      self.assertIsNone(preview_turn(msg.oniqNavi.as_reader()))
+      turn = msg.oniqNavi.turnPreview
+      turn.valid, turn.direction, turn.distance = True, side, 230.0
+      self.assertEqual(preview_turn(msg.oniqNavi.as_reader()), (side, 230.0))
+
+
 class TestHudFallback(OpenpilotTestCase):
+  def test_next_turn_has_its_own_setting(self):
+    from unittest.mock import Mock, patch
+    from openpilot.selfdrive.ui.mici.onroad import oniq_hud
+
+    guided = NS(valid=True, state=1, pathIndex=0)
+    published = navi(turnPreview=NS(valid=True, direction=1, distance=230.0), nextTurn=NS(valid=True, direction=1, distance=260.0), guidance=guided)
+    shown = {}
+    with patch.object(oniq_hud, "ui_state") as ui:
+      ui.started = True
+      ui.is_metric = False
+      for setting in (True, False):
+        for extras in (True, False):
+          for full_navi in (True, False):
+            hud = Mock(on=extras, next_turn_on=setting, _show_navi=full_navi, _navi=Mock(return_value=published))
+            oniq_hud.OniqHudExtras.render_navi(hud, Mock())
+            call = hud._navi_hud.render.call_args
+            shown[setting, extras, full_navi] = call.args[1].turn if call else None
+    for key, turn in shown.items():
+      # on: the corrected one, once; off: only the extras with full navigation draw nextTurn, as before
+      expected = ("right", 230.0) if key[0] else ("right", 260.0) if key == (False, True, True) else None
+      self.assertEqual(turn, expected, key)
+
   def test_only_metric_ioniq9_and_missing_service(self):
     from unittest.mock import Mock, patch
     from openpilot.selfdrive.ui.mici.onroad import oniq_hud
 
     cp = NS(carFingerprint="HYUNDAI_IONIQ_9")
-    hud = Mock(on=True, _navi=Mock(return_value=None), _sign=None)
+    hud = Mock(on=True, next_turn_on=False, _navi=Mock(return_value=None), _sign=None)
     with patch.object(oniq_hud, "ui_state") as ui, patch.object(oniq_hud, "HudSign") as reader:
       ui.started = ui.is_metric = True
       ui.sm.__getitem__.return_value = cp
@@ -111,7 +161,7 @@ class TestHudFallback(OpenpilotTestCase):
     from openpilot.selfdrive.ui.mici.onroad import oniq_hud
 
     published = navi(bump=spot(True, 28.0), camera=spot(True, 18.0, 50))
-    hud = Mock(on=False, _show_navi=False, _navi=Mock(return_value=published))
+    hud = Mock(on=False, next_turn_on=False, _show_navi=False, _navi=Mock(return_value=published))
     with patch.object(oniq_hud, "ui_state") as ui:
       ui.started = True
       oniq_hud.OniqHudExtras.render_navi(hud, Mock())
@@ -149,7 +199,7 @@ class TestHudFallback(OpenpilotTestCase):
       subscribe.return_value.receive.return_value = None
       for i in range(40):
         ui.started_time = float(i)
-        hud = Mock(on=True, _navi=Mock(return_value=None), _sign=None)
+        hud = Mock(on=True, next_turn_on=False, _navi=Mock(return_value=None), _sign=None)
         for on, started, service in ((True, True, None), (True, True, navi()), (True, True, None),
                                      (False, True, None), (True, True, None), (True, False, None), (True, True, None)):
           hud.on, ui.started, hud._navi.return_value = on, started, service

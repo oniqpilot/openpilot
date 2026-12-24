@@ -94,6 +94,7 @@ struct OniqNavi @0x80ae746ee2596b11 {
   controlStamp @15 :UInt64;   # newest valid POSITION receipt in monotonic ns
 
   controlCamera @16 :Spot;    # guided path or corroborated unguided warning
+  turnPreview @17 :TurnPreview;  # the next turn from 30 degrees up, distance corrected: display and log only (oniq/navi/turn_preview.py)
 
   struct Hda {
     valid @0 :Bool;           # a 0x4A3 frame in the last 2 s
@@ -119,6 +120,15 @@ struct OniqNavi @0x80ae746ee2596b11 {
     valid @0 :Bool;
     direction @1 :Direction;
     distance @2 :Float32;     # m to the turn point; can go a little negative just after it
+  }
+
+  struct TurnPreview {
+    valid @0 :Bool;
+    direction @1 :Direction;
+    distance @2 :Float32;     # m to the navigation's own zero, corrected
+    rawDistance @3 :Float32;  # m to the place as announced
+    angle @4 :Float32;        # degrees, + right
+    announcedAt @5 :Float32;  # m ahead when the point first came
   }
 
   struct Sign {
