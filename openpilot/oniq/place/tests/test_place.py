@@ -1,8 +1,6 @@
 """The place log without a car. The positions are round made-up numbers; never put a real one here, this repository is public."""
-import json
 import math
 import re
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +14,6 @@ from openpilot.oniq.can_table import CanBatch
 from openpilot.oniq.can_table import Frame as CanFrame
 from openpilot.oniq.place import recorder
 from openpilot.oniq.place.crossing import LEFT, RIGHT, Crossing, CrossingWatch, Frame
-from openpilot.oniq.place.memory import Memory
 from openpilot.oniq.place.position import LAG_S, Point, VehiclePosition, decode, moved, offset
 
 S = 1_000_000_000
@@ -139,33 +136,33 @@ class TestCrossing(unittest.TestCase):
 
   def test_fine(self):
     c = self.one()
-    self.assertEqual((c.outcome, c.side, c.blinker), ("fine", 0, 0))
+    self.assertEqual((c.outcome, c.nearest_side, c.blinker), ("fine", 0, 0))
     self.assertAlmostEqual(c.length, 40, delta=1)
     self.assertAlmostEqual(c.offset, 0, places=5)
     self.assertIsNone(c.lead_offset)
 
-  def test_on_the_line_names_the_other_side(self):
+  def test_on_the_line_says_where_the_nearest_lane_is(self):
     c = self.one(exit_offset=0.8)
-    self.assertEqual((c.outcome, c.side), ("onLine", LEFT))
+    self.assertEqual((c.outcome, c.nearest_side), ("onLine", LEFT))
     self.assertAlmostEqual(c.offset, 0.8)
-    self.assertEqual(self.one(exit_offset=-0.8).side, RIGHT)
+    self.assertEqual(self.one(exit_offset=-0.8).nearest_side, RIGHT)
 
   def test_a_little_off_in_a_narrow_lane_is_fine(self):
     narrow = [f._replace(left=f.left + 0.3, right=f.right - 0.3) for f in frames(exit_offset=0.4)]
-    self.assertEqual([(c.outcome, c.side) for c in run(narrow)[1:]], [("fine", 0)])
+    self.assertEqual([(c.outcome, c.nearest_side) for c in run(narrow)[1:]], [("fine", 0)])
 
   def test_the_lead_is_measured_against_the_exit_lane(self):
     self.assertAlmostEqual(self.one(exit_offset=0.6, lead=0.3).lead_offset, 0.9, places=2)
 
-  def test_driver_correction_and_a_plain_blinker(self):
+  def test_the_blinker_is_told_apart_from_the_outcome(self):
     left = {"at": {60: {"blinker": LEFT}}}
-    self.assertEqual((self.one(exit_offset=0.9, **left).outcome, self.one(exit_offset=0.9, **left).side), ("corrected", LEFT))
-    self.assertEqual((self.one(exit_offset=0.1, **left).outcome, self.one(exit_offset=0.1, **left).side), ("blinker", 0))
-    self.assertEqual(self.one(exit_offset=-0.9, **left).outcome, "blinker")
+    for off, want in ((0.9, ("onLine", LEFT, LEFT)), (-0.9, ("onLine", RIGHT, LEFT)), (0.1, ("fine", 0, LEFT))):
+      c = self.one(exit_offset=off, **left)
+      self.assertEqual((c.outcome, c.nearest_side, c.blinker), want)
 
   def test_steering_lost_inside(self):
     c = self.one(at={30: {"active": False}})
-    self.assertEqual((c.outcome, c.side), ("lost", 0))
+    self.assertEqual((c.outcome, c.nearest_side), ("lost", 0))
     self.assertTrue(math.isnan(c.offset))
 
   def test_not_a_crossing(self):
@@ -188,71 +185,13 @@ class TestCrossing(unittest.TestCase):
     self.assertAlmostEqual(self.one(at=back).length, 40, delta=1)
 
 
-class TestMemory(unittest.TestCase):
-  def setUp(self):
-    self.dir = tempfile.TemporaryDirectory()
-    self.addCleanup(self.dir.cleanup)
-    self.path = Path(self.dir.name) / "place" / "crossings.json"
-
-  def test_round_trip_and_matching(self):
-    m = Memory(self.path)
-    m.load()
-    self.assertFalse(m.note(HOME, 0.0, "fine", 0))
-    self.assertTrue(m.note(HOME, 0.0, "onLine", LEFT))
-    m.save()
-    back = Memory(self.path)
-    back.load()
-    self.assertEqual(back.places, m.places)
-    self.assertEqual(back.find(moved(HOME, 0.0, 30), 0.3).side, LEFT)
-    self.assertIsNone(back.find(moved(HOME, 0.0, 50), 0.0))
-    self.assertIsNone(back.find(HOME, math.pi))    # the other way
-
-  def test_counts(self):
-    m = Memory(self.path)
-    for outcome, side in (("onLine", LEFT), ("corrected", LEFT), ("fine", 0), ("blinker", 0), ("lost", 0)):
-      m.note(HOME, 0.0, outcome, side)
-    self.assertEqual([(p.side, p.bad, p.good) for p in m.places], [(LEFT, 2, 1)])
-    m.note(HOME, 0.0, "onLine", RIGHT)
-    self.assertEqual([(p.side, p.bad, p.good) for p in m.places], [(RIGHT, 1, 0)])
-
-  def test_a_damaged_file_raises_and_is_kept(self):
-    self.path.parent.mkdir()
-    for text in ("", "[]", '{"version": 2}', json.dumps({"version": 1, "places": [{"latitude": 1}]})):
-      self.path.write_text(text)
-      with self.assertRaises((ValueError, TypeError, KeyError)):
-        Memory(self.path).load()
-      self.assertEqual(self.path.read_text(), text)
-
-
 class TestRecorder(unittest.TestCase):
-  def test_second_pass_says_what_it_would_have_asked(self):
-    with tempfile.TemporaryDirectory() as d:
-      memory = Memory(Path(d) / "crossings.json")
-      for go, (outcome, would) in enumerate((("onLine", 0), ("fine", LEFT))):
-        log = recorder.PlaceLog(memory)
-        done = None
-        for k, f in enumerate(frames(exit_offset=0.8 if go == 0 else 0.0)):
-          t = int(f.t * 1e9)
-          log.drive(t, f.v)
-          if k % 20 == 0:
-            dat = raw(moved(HOME, 0.0, k * 0.5))
-            batch = CanBatch(t, True, [CanFrame(0x374, bytes(8), 130), CanFrame(0x374, dat, 0)])
-            self.assertTrue(log.can([batch]))
-          done = log.frame(f) or done
-        event = recorder.build(log, t, done)
-        msg = messaging.log_from_bytes(event.to_bytes()).oniqPlace
-        self.assertTrue(msg.valid and msg.headingKnown and msg.crossing.placed)
-        self.assertEqual((msg.crossing.outcome, msg.crossing.wouldAsk), (outcome, would))
-        self.assertAlmostEqual(msg.odometer, (len(frames()) - 1) * 0.5, delta=1)
-      self.assertEqual([(p.bad, p.good) for p in memory.places], [(1, 1)])
-      self.assertTrue(log.changed)
-
-  def test_works_without_memory_and_without_position(self):
-    log = recorder.PlaceLog(None)
+  def test_without_a_position(self):
+    log = recorder.PlaceLog()
     done = [d for d in map(log.frame, frames(exit_offset=0.8)) if d]
     msg = recorder.build(log, 5 * S, done[0]).oniqPlace
     self.assertFalse(msg.available or msg.valid or msg.crossing.placed)
-    self.assertEqual((msg.crossing.outcome, msg.crossing.wouldAsk), ("onLine", 0))
+    self.assertEqual((msg.crossing.outcome, msg.crossing.nearestSide), ("onLine", LEFT))
 
   def test_stamped_just_after_the_model_counts_and_old_does_not(self):
     ms = 1_000_000
@@ -281,67 +220,60 @@ class TestRecorder(unittest.TestCase):
     self.assertTrue(recorder.to_frame(sm_at(S, latActive=False, vEgo=0.3), S).active)
     self.assertEqual(recorder.forward_speed(sm_at(S, gearShifter="reverse"), S), -7.0)
 
-  def test_a_signalled_crossing_at_25_kmh_keeps_the_drivers_side(self):
+  def test_a_signalled_crossing_at_25_kmh_logs_the_lamp(self):
     """Review r1: the lane-change state is off below 32 km/h, the lamp is not. Every input stamped 4 ms after the model."""
-    for lamp, outcome, side in ((True, "corrected", LEFT), (False, "onLine", LEFT)):
-      with tempfile.TemporaryDirectory() as d:
-        rec, pm = self.recorder(d)
-        for k, f in enumerate(frames(exit_offset=0.9, v=7.0)):
-          t = round(f.t * S)
-          rec.tick(sm_at(t, late=4_000_000, f=f, leftBlinker=lamp and 80 <= k < 150), [])
-        got = [m.oniqPlace.crossing for m in pm.sent if m.oniqPlace.crossing.outcome]
-        self.assertEqual([(c.outcome, c.side) for c in got], [(outcome, side)])
+    for lamp in (True, False):
+      rec, pm = self.recorder()
+      for k, f in enumerate(frames(exit_offset=0.9, v=7.0)):
+        rec.tick(sm_at(round(f.t * S), late=4_000_000, f=f, leftBlinker=lamp and 80 <= k < 150), [])
+      got = [m.oniqPlace.crossing for m in pm.sent if m.oniqPlace.crossing.outcome]
+      self.assertEqual([(c.outcome, c.nearestSide, c.blinker) for c in got], [("onLine", LEFT, LEFT if lamp else 0)])
 
-  def recorder(self, d, fingerprint="HYUNDAI_IONIQ_9", on=True):
+  def recorder(self, fingerprint="HYUNDAI_IONIQ_9", on=True):
     pm = SimpleNamespace(sent=[])
     pm.send = lambda service, msg: pm.sent.append(messaging.log_from_bytes(msg.to_bytes()))
     cp = car.CarParams.new_message(carFingerprint=fingerprint).to_bytes()
     params = SimpleNamespace(get_bool=lambda key: key == "OniqPlaceLog" and on, get=lambda key: cp)
-    return recorder.Recorder(pm, params, Memory(Path(d) / "crossings.json")), pm
+    return recorder.Recorder(pm, params), pm
 
   def drive(self, rec, exit_offset=0.8):
-    """One crossing with the position frames, 4 ms after the model."""
+    """One crossing with the position frames, 4 ms after the model. The copy of the frame on another bus is not read."""
     for k, f in enumerate(frames(exit_offset=exit_offset)):
       t = round(f.t * S)
-      can = [CanBatch(t + 4_000_000, True, [CanFrame(0x374, raw(moved(HOME, 0.0, k * 0.5)), 0)])] if k % 20 == 0 else []
-      rec.tick(sm_at(t, late=4_000_000, f=f), can)
+      can = [CanFrame(0x374, bytes(8), 130), CanFrame(0x374, raw(moved(HOME, 0.0, k * 0.5)), 0)]
+      rec.tick(sm_at(t, late=4_000_000, f=f), [CanBatch(t + 4_000_000, True, can)] if k % 20 == 0 else [])
 
-  def test_records_and_remembers_on_disk(self):
-    with tempfile.TemporaryDirectory() as d:
-      rec, pm = self.recorder(d)
-      self.drive(rec)
-      rec.writer.join(5)
-      again = Memory(Path(d) / "crossings.json")
-      again.load()
-      self.assertEqual([(p.side, p.bad) for p in again.places], [(LEFT, 1)])
-      self.assertTrue(pm.sent[-1].oniqPlace.valid)
-      self.assertEqual(sum(bool(m.oniqPlace.crossing.placed) for m in pm.sent), 1)
+  def test_records_a_crossing_with_its_place(self):
+    rec, pm = self.recorder()
+    self.drive(rec)
+    last = pm.sent[-1].oniqPlace
+    self.assertTrue(last.valid and last.headingKnown)
+    self.assertAlmostEqual(last.odometer, 200 * 0.5, delta=1)   # the last position frame came at step 200
+    got = [m.oniqPlace.crossing for m in pm.sent if m.oniqPlace.crossing.outcome]
+    self.assertEqual([(c.outcome, c.nearestSide, c.placed) for c in got], [("onLine", LEFT, True)])
+    north, east = offset(HOME, Point(got[0].latitude, got[0].longitude))
+    self.assertAlmostEqual(north, 70 * 0.5 + LAG_S * 10, delta=2)   # where the lines went, 3.5 s in at 10 m/s, and the lag
+    self.assertAlmostEqual(east, 0, delta=1)
 
   def test_other_cars_and_the_switch(self):
-    with tempfile.TemporaryDirectory() as d:
-      for kw in ({"fingerprint": "HYUNDAI_IONIQ_5"}, {"on": False}):
-        rec, pm = self.recorder(d, **kw)
-        self.drive(rec)
-        self.assertEqual((pm.sent, rec.off), ([], True))
+    for kw in ({"fingerprint": "HYUNDAI_IONIQ_5"}, {"on": False}):
+      rec, pm = self.recorder(**kw)
+      self.drive(rec)
+      self.assertEqual((pm.sent, rec.off), ([], True))
 
   def test_a_fault_is_logged_once_and_ends_the_log(self):
-    with tempfile.TemporaryDirectory() as d, mock.patch.object(recorder.cloudlog, "exception") as logged:
-      rec, pm = self.recorder(d)
+    with mock.patch.object(recorder.cloudlog, "exception") as logged:
+      rec, pm = self.recorder()
       with mock.patch.object(recorder.PlaceLog, "frame", side_effect=RuntimeError("bug")):
         self.drive(rec)
       sent = len(pm.sent)
       self.drive(rec)
       self.assertEqual((logged.call_count, rec.off, len(pm.sent)), (1, True, sent))
 
-  def test_a_full_disk_still_publishes(self):
-    with tempfile.TemporaryDirectory() as d, mock.patch.object(recorder.cloudlog, "exception") as logged, \
-         mock.patch.object(Memory, "write", side_effect=OSError("full")):
-      rec, pm = self.recorder(d)
-      self.drive(rec)
-      rec.writer.join(5)
-      rec._save()
-      self.assertEqual([m.oniqPlace.crossing.outcome for m in pm.sent if m.oniqPlace.crossing.outcome], ["onLine"])
-      self.assertEqual((logged.call_count, rec.off), (1, False))
+  def test_keeps_no_file(self):
+    """The position lives in the rlog only."""
+    for path in Path(recorder.__file__).parent.glob("*.py"):
+      self.assertNotRegex(path.read_text(), r"\bopen\(|write_text|write_bytes|os\.replace|\.put\w*\(", path.name)
 
   def test_no_process_of_its_own(self):
     from openpilot.system.manager.process_config import managed_processes

@@ -1,9 +1,11 @@
 """Watches the car cross a gap in the lane lines (an intersection) and says how it came out. It measures, never steers.
 
 A crossing starts when both inner lane lines drop below LINE while openpilot steers and no blinker was on in the last
-3 s. It ends when both are back, and is then judged in the lane found there: how far the car is from its centre, and
-how far the car ahead had been when it passed the same spot (study 2026-12-24: in the four crossings where we came out
-on a line, that car had been 0.5 to 1.2 m off on the same side).
+3 s. It ends when both are back, and is then measured in the lane the car is nearest to there: how far the car is from
+its centre, and how far the car ahead had been when it passed the same spot.
+
+The nearest lane is not always the one our lane leads to: on 2026-12-24 the car left a crossing on the line and settled
+in the neighbouring lane, and a clean exit into a wrong lane is "fine" here. Do not steer by nearest_side.
 
 Signs: metres, + right. Heading: rad, + right.
 """
@@ -28,7 +30,7 @@ GIVE_UP_S = 30.0       # standing at a light inside the gap
 MAX_STEP_S = 0.25      # a longer hole in the input drops the crossing
 LEAD_X = (4.0, 45.0)
 LEAD_NEAR = 4.0        # m along the road, a lead point counts for the exit
-OFF_CENTRE = 0.5       # m, less than this also shows up in crossings that were fine
+OFF_CENTRE = 0.5       # m, "on the line" needs more than this: less also shows up in crossings that were fine
 
 LEFT, NONE, RIGHT = -1, 0, 1
 
@@ -65,8 +67,8 @@ class Crossing:
   lead_offset: float | None   # the car ahead from the same centre, when it passed the same spot
   blinker: int                # first one shown from the start to the end of the judging
   override: bool
-  outcome: str                # fine, onLine, corrected, blinker, lost
-  side: int                   # the side that would have been right, NONE when nothing was wrong
+  outcome: str                # fine, onLine, lost: the car against the nearest lane, whatever the blinker did
+  nearest_side: int           # on the line: where the centre of the nearest lane is, else NONE
 
 
 class CrossingWatch:
@@ -166,14 +168,8 @@ class CrossingWatch:
         lead = median(near) - centre
     side = NONE
     if outcome is None:
-      toward = LEFT if offset > 0 else RIGHT
-      if self.blinker != NONE:
-        fixed = self.blinker == toward and abs(offset) > OFF_CENTRE
-        outcome, side = ("corrected", toward) if fixed else ("blinker", NONE)
-      elif abs(offset) > OFF_CENTRE and abs(offset) + HALF_BODY > width / 2:
-        outcome, side = "onLine", toward
-      else:
-        outcome = "fine"
+      on_line = abs(offset) > OFF_CENTRE and abs(offset) + HALF_BODY > width / 2
+      outcome, side = ("onLine", LEFT if offset > 0 else RIGHT) if on_line else ("fine", NONE)
     done = Crossing(self.gap.t, self.length, (self.end or f.t) - self.gap.t, offset, width, lead, self.blinker, self.override, outcome, side)
     self._idle()
     return done

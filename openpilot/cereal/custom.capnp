@@ -311,10 +311,10 @@ struct OniqPlace @0xb057204d7deadf3f {
     startNs @0 :UInt64;     # the model frame where both lane lines went
     length @1 :Float32;     # m
     duration @2 :Float32;   # s
-    outcome @3 :Text;       # fine, onLine, corrected, blinker, lost
-    side @4 :Int8;          # the side that would have been right: -1 left, 1 right, 0 nothing was wrong
-    offset @5 :Float32;     # m, the car from the exit lane's centre
-    width @6 :Float32;      # m, the exit lane
+    outcome @3 :Text;       # fine, onLine, lost: against the lane nearest to the car, which may not be ours
+    nearestSide @4 :Int8;   # on the line, where the nearest lane's centre is: -1 left, 1 right. Not where we should have gone
+    offset @5 :Float32;     # m, the car from the centre of the nearest lane at the exit
+    width @6 :Float32;      # m, that lane
     leadKnown @7 :Bool;
     leadOffset @8 :Float32; # m, the car ahead from the same centre when it passed the same spot
     blinker @9 :Int8;       # first one shown during the crossing: -1 left, 1 right
@@ -323,9 +323,6 @@ struct OniqPlace @0xb057204d7deadf3f {
     latitude @12 :Float64;
     longitude @13 :Float64;
     heading @14 :Float32;
-    wouldAsk @15 :Int8;     # what a place memory would have asked for at the start: -1 left, 1 right, 0 nothing
-    badBefore @16 :UInt16;  # passes behind that
-    goodBefore @17 :UInt16;
   }
 }
 

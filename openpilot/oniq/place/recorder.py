@@ -1,8 +1,8 @@
 """Where the car is (CAN 0x374), and how it came through each crossing. A log only: nothing steers by it.
 
 Publishes oniqPlace, one message per position sample (1 Hz) and one per finished crossing. It is the one reader of the
-car's position: whoever wants a place memory (the speed bumps too) subscribes to oniqPlace, or uses position.py and
-memory.py. Ioniq 9 only, unless Params OniqPlaceLog is 0.
+car's position: whoever wants a place memory (the speed bumps too) subscribes to oniqPlace, or uses position.py. Ioniq 9
+only, while lanecenterd runs (Params LaneCenterShadow), unless Params OniqPlaceLog is 0.
 
 It has no process of its own: lanecenterd calls Recorder.tick() for each modelV2 and hands over the 0x374 frames it
 read, so the only new subscription is radarState. Each msgq subscriber is signalled on every message, which on the
@@ -13,14 +13,12 @@ The position is private. oniqPlace goes to the rlog only (services.py gives it n
 never has it), and the app bridge does not subscribe to it. The rlog already held the raw frame.
 """
 import math
-import threading
 from collections.abc import Iterable
 
 from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.place.crossing import LEFT, NONE, RIGHT, Crossing, CrossingWatch, Frame
-from openpilot.oniq.place.memory import Memory, Place
 from openpilot.oniq.place.position import ADDRESS, BUS, Point, VehiclePosition
 
 SERVICE = "oniqPlace"
@@ -34,18 +32,15 @@ RADAR_TO_CAMERA = 1.52  # m, radard.py RADAR_TO_CAMERA
 
 
 class PlaceLog:
-  """Position, crossings and memory together, without messages or disk, so a log can be played through it."""
+  """Position and crossings together, without messages, so a log can be played through it."""
 
-  def __init__(self, memory: Memory | None) -> None:
-    self.memory = memory       # None: unreadable, nothing is remembered and nothing is overwritten
+  def __init__(self) -> None:
     self.position = VehiclePosition()
     self.crossings = CrossingWatch()
     self.odometer = 0.0
     self.last_ns: int | None = None
     self.speed = math.nan
     self.start: tuple[Point, float] | None = None
-    self.known: Place | None = None
-    self.changed = False       # the memory has something that is not on disk yet
 
   def can(self, batches) -> bool:
     """`can` messages, oldest first. True when a new position came in."""
@@ -63,20 +58,12 @@ class PlaceLog:
     self.last_ns, self.speed = now_ns, speed
     self.position.drive(now_ns, speed)
 
-  def frame(self, f: Frame) -> "tuple[Crossing, tuple[Point, float] | None, Place | None] | None":
-    """One model frame. At the end of a crossing: the crossing, where it began, and what the memory held before it."""
+  def frame(self, f: Frame) -> "tuple[Crossing, tuple[Point, float] | None] | None":
+    """One model frame. At the end of a crossing: the crossing and where it began."""
     out = self.crossings.step(f)
     if out == "start":
       self.start = self.position.ahead(int(f.t * 1e9), f.v)
-      self.known = self.memory.find(*self.start) if self.memory is not None and self.start is not None else None
-      if self.known is not None:
-        self.known = Place(**vars(self.known))   # as it was: note() changes the entry
-      return None
-    if not isinstance(out, Crossing):
-      return None
-    if self.memory is not None and self.start is not None and self.memory.note(*self.start, out.outcome, out.side):
-      self.changed = True
-    return out, self.start, self.known
+    return (out, self.start) if isinstance(out, Crossing) else None
 
 
 def fresh(sm, name: str, now_ns: int) -> bool:
@@ -127,28 +114,17 @@ def build(log: PlaceLog, now_ns: int, done=None):
     msg.headingKnown, msg.heading = True, fix.heading
   if done is None:
     return event
-  crossing, start, known = done
+  crossing, start = done
   c = msg.init("crossing")
   c.startNs, c.length, c.duration = int(crossing.start * 1e9), crossing.length, crossing.duration
-  c.outcome, c.side, c.blinker, c.override = crossing.outcome, crossing.side, crossing.blinker, crossing.override
+  c.outcome, c.nearestSide, c.blinker, c.override = crossing.outcome, crossing.nearest_side, crossing.blinker, crossing.override
   c.offset, c.width = crossing.offset, crossing.width
   c.leadKnown = crossing.lead_offset is not None
   c.leadOffset = crossing.lead_offset if crossing.lead_offset is not None else 0.0
   if start is not None:
     c.placed = True
     (c.latitude, c.longitude), c.heading = start
-  if known is not None:
-    c.wouldAsk, c.badBefore, c.goodBefore = known.side, known.bad, known.good
   return event
-
-
-def read_memory(memory: Memory) -> Memory | None:
-  try:
-    memory.load()
-    return memory
-  except Exception:
-    cloudlog.exception("place log: memory unreadable, left as it is; not remembering this drive")
-    return None
 
 
 def is_our_car(params) -> bool:
@@ -159,12 +135,10 @@ def is_our_car(params) -> bool:
 class Recorder:
   """What lanecenterd holds. Setup happens at the first tick, when the car is known."""
 
-  def __init__(self, pm, params, memory: Memory | None = None) -> None:
-    self.pm, self.params, self.memory = pm, params, memory
+  def __init__(self, pm, params) -> None:
+    self.pm, self.params = pm, params
     self.log: PlaceLog | None = None
     self.off = False
-    self.save_failed = False
-    self.writer: threading.Thread | None = None
 
   def tick(self, sm, batches: Iterable) -> None:
     """One modelV2 frame and the `can` messages read with it. Never raises an Exception."""
@@ -181,7 +155,7 @@ class Recorder:
       if not self.params.get_bool(PARAM_ON) or not is_our_car(self.params):
         self.off = True
         return
-      self.log = PlaceLog(read_memory(self.memory if self.memory is not None else Memory()))
+      self.log = PlaceLog()
     now_ns = sm.logMonoTime["modelV2"]
     self.log.drive(now_ns, forward_speed(sm, now_ns))
     if self.log.can(batches):
@@ -189,20 +163,3 @@ class Recorder:
     done = self.log.frame(to_frame(sm, now_ns))
     if done is not None:
       self.pm.send(SERVICE, build(self.log, now_ns, done))
-    self._save()
-
-  def _save(self) -> None:
-    """On a thread: lanecenterd's 20 Hz loop does not wait for the disk. A busy one is tried again at the next frame."""
-    assert self.log is not None
-    if self.log.memory is None or not self.log.changed or self.save_failed or (self.writer is not None and self.writer.is_alive()):
-      return
-    self.log.changed = False
-    self.writer = threading.Thread(target=self._write, args=(self.log.memory, self.log.memory.text()), name="place-memory", daemon=True)
-    self.writer.start()
-
-  def _write(self, memory: Memory, text: str) -> None:
-    try:
-      memory.write(text)
-    except Exception:
-      self.save_failed = True   # crossings are still logged, and remembered until the car is switched off
-      cloudlog.exception("place log: memory not saved, no more tries this drive")
