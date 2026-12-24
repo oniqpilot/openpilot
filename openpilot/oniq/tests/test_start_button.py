@@ -1,15 +1,21 @@
 """RES at a standstill: the presses card counts, and the start in the real planner."""
 import itertools
+import math
 import time
 from types import SimpleNamespace as NS
 import unittest
+from unittest import mock
 
 from opendbc.car.hyundai.values import CAR
+from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.structs import car
+from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.oniq import start_button
 from openpilot.oniq.closeup.test_planner import CP, DT, frame
 from openpilot.oniq.start_button import Around, ButtonType, Crossing, Phase, StartButton, StartPress, is_attentive
+from openpilot.selfdrive.car import card
+from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
@@ -274,6 +280,238 @@ class TestStartButton(unittest.TestCase):
         r.press(3.0)
         self.assertGreater(r.way, way + 0.5)
 
+  def disabling(self, sm):
+    sm['controlsState'].forceDecel = True
+
+  def test_a_soft_disable_that_clears_does_not_end_the_hold(self):
+    for seconds in (DT, 1.0, 2.5):
+      with self.subTest(seconds):
+        r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+        r.around['points'] = ((9, 5.0, 0.5),)
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+        way = r.way
+        r.scene = self.disabling
+        r.step(seconds)
+        r.around['points'] = ()
+        r.press()  # not while it may switch off
+        r.scene = lambda sm: None
+        r.step(4.0)
+        self.assertEqual((r.way, r.phase, r.on.published_should_stop), (way, Phase.hold, True))
+        r.press(3.0)
+        self.assertGreater(r.way, way + 0.5)
+
+  def test_a_soft_disable_ends_the_start(self):
+    """It may clear before openpilot is off. Then the car stands and waits, wherever the start was."""
+    for radar_lost in (False, True):
+      for phase in (Phase.crawl, Phase.go, Phase.hand):
+        with self.subTest(phase=phase, radar_lost=radar_lost):
+          r = Road(lambda road: 1.5 if road.way > 0.1 else -0.1).step(1.0)
+          r.press()
+          while r.phase != phase or r.v < 0.1:
+            r.step()
+          way = r.way
+          if radar_lost:
+            r.around['points'] = None
+            r.step()
+          r.scene = self.disabling
+          r.step()
+          self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, start_button.GENTLE if phase == Phase.crawl else start_button.SOFT))
+          r.step(1.5)
+          r.scene = lambda sm: None
+          r.around['points'] = ()
+          r.step(6.0)
+          self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+          self.assertLess(r.way - way, 2.0)
+
+  def test_a_soft_disable_refuses_a_press(self):
+    r = Road(goes).step(1.0)
+    r.scene = self.disabling
+    r.press(1.0)
+    r.scene = lambda sm: None
+    r.step(3.0)
+    self.assertEqual((r.way, r.phase), (0.0, Phase.wait))
+
+  def test_doubtful_inputs(self):
+    def old(service):
+      return lambda sm: setattr(sm, 'logMonoTime', {**sm.logMonoTime, service: sm.logMonoTime['modelV2'] - int(0.4e9)})
+
+    def invalid(service):
+      return lambda sm: setattr(sm, 'valid', {**sm.valid, service: False})
+    cases = {f'{how.__name__} {s}': (how(s), {}) for how in (old, invalid) for s in start_button.INPUTS}
+    cases['no corner radar'] = (lambda sm: None, {'corners': None})
+    for name, (scene, around) in cases.items():
+      with self.subTest(name):
+        r = Road(goes).step(1.0)
+        r.scene = scene
+        r.around.update(around)
+        r.press(1.0)
+        self.assertEqual((r.way, r.phase), (0.0, Phase.wait))
+        r = self.crawling(goes)
+        r.scene = scene
+        r.around.update(around)
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+
+  def test_a_press_while_the_messages_are_missing_is_lost(self):
+    r = Road(goes).step(1.0)
+    r.around['presses'] = None
+    r.step(0.5)
+    r.around['presses'] = 1
+    r.step(3.0)
+    self.assertEqual(r.way, 0.0)
+
+  def lead(self, r, gap, camera=True):
+    """As the car gives it: the lead is one of several radar points of that car, and the corner radars see it too."""
+    r.gap, r.lead_v = gap, 0.0
+
+    def scene(sm):
+      r.gap += (r.lead_v - r.v)*DT
+      if r.gap < 60.0:
+        sm['radarState'].leadOne = NS(**{**vars(sm['radarState'].leadOne), 'present': True, 'status': True, 'radar': True, 'radarTrackId': 7, 'dRel': r.gap,
+                                         'vLead': r.lead_v, 'vLeadK': r.lead_v, 'vRel': r.lead_v - r.v, 'modelProb': 1.0})
+        sm['modelV2'].leadsV3[0].prob, sm['modelV2'].leadsV3[0].x = 0.95 if camera else 0.0, [r.gap + 2.5]*6
+      r.around['points'] = ((7, r.gap, 0.1), (8, r.gap + 0.7, -0.8), (9, r.gap - 0.4, 1.2)) if r.gap < 60.0 else ()
+      r.around['corners'] = ((r.gap + 0.5, 0.6),) if r.gap < 12.0 else ()
+    r.scene = scene
+
+  def test_a_near_lead_is_followed_as_without_the_setting(self):
+    for gap, late in ((8.0, False), (4.0, False), (8.0, True)):
+      with self.subTest(gap=gap, late=late):
+        r = self.crawling()
+        if late:  # radard takes a moment to make it the lead
+          r.around['points'] = ((7, gap, 0.1),)
+          r.step(0.3)
+          self.assertEqual(r.on.start_button.why, start_button.OBJECT)
+        self.lead(r, gap)
+        r.step(6.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
+        way = r.way
+        r.model, r.lead_v = lambda road: 0.8, 4.0
+        for _ in range(100):
+          r.step()
+          self.assertEqual((r.on.published_a_target, r.on.published_should_stop), (r.off.published_a_target, r.off.published_should_stop))
+        self.assertGreater(r.way, way + 5.0)
+
+  def test_something_in_front_of_the_lead_is_not_the_lead(self):
+    for name, change in (('radar', {'points': ((3, 5.0, 1.3), (7, 9.0, 0.0))}), ('corner', {'corners': ((3.0, 1.0), (9.3, 0.5))})):
+      with self.subTest(name):
+        r = self.crawling()
+        self.lead(r, 9.0)
+        scene = r.scene
+
+        def both(sm, r=r, scene=scene, change=change):
+          scene(sm)
+          r.around.update(change)
+        r.scene = both
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+
+  def test_a_radar_lead_the_model_does_not_see_is_an_object(self):
+    """radard makes any point near the middle the lead at this speed, a person too. When it steps aside nobody is followed."""
+    r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+    self.lead(r, 6.0, camera=False)
+    r.step(5.0)
+    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+    way = r.way
+    r.scene = lambda sm: None
+    for points in (((7, 5.0, 1.3),), ()):
+      r.around.update(points=points, corners=())
+      r.step(3.0)
+      self.assertEqual((r.way, r.phase), (way, Phase.hold))
+
+  def test_a_car_the_model_sees_farther_on_does_not_explain_a_near_radar_lead(self):
+    r = self.crawling()
+    self.lead(r, 6.0)
+    scene = r.scene
+    r.scene = lambda sm: (scene(sm), setattr(sm['modelV2'].leadsV3[0], 'x', [20.0]*6))
+    r.step(5.0)
+    self.assertEqual((r.v, r.phase, r.on.start_button.why), (0.0, Phase.hold, start_button.OBJECT))
+
+  def test_a_soft_disable_of_one_frame_counts(self):
+    for first in ('lead', 'nothing'):
+      with self.subTest(first):
+        r = self.crawling()
+        self.lead(r, 8.0)
+        scene = r.scene
+        r.scene = (lambda sm, scene=scene: (scene(sm), self.disabling(sm))) if first == 'lead' else self.disabling
+        r.step()
+        r.scene = lambda sm: None
+        r.around['points'] = ((7, 8.0, 0.1),)  # then an object, which then is a car
+        r.step(0.2)
+        r.scene = scene
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase, r.on.start_button.why), (0.0, Phase.hold, start_button.DISABLING))
+
+  def test_something_comes_up_during_a_soft_disable(self):
+    r = self.crawling()
+    r.scene = self.disabling
+    r.step()
+    self.assertEqual(r.on.start_button.stop, start_button.GENTLE)
+    r.around['points'] = ((9, 5.0, 0.5),)
+    r.step()
+    self.assertEqual((r.on.published_a_target, r.on.start_button.stop), (start_button.FIRM.accel, start_button.FIRM))
+
+  def test_a_soft_disable_behind_a_near_lead_holds(self):
+    r = self.crawling()
+    self.lead(r, 8.0)
+    scene = r.scene
+    r.scene = lambda sm: (scene(sm), self.disabling(sm))
+    r.step(1.0)
+    self.assertEqual(r.on.start_button.stop, start_button.FIRM)
+    r.scene = scene
+    r.step(4.0)
+    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+    r.press()
+    self.assertEqual((r.phase, r.on.start_plan), (Phase.wait, None))  # behind the lead, openpilot has the car
+
+  def test_a_lead_does_not_undo_another_reason_to_hold(self):
+    for name in ('soft disable', 'object beside the way', 'object after the lead'):
+      with self.subTest(name):
+        r = self.crawling()
+        if name == 'soft disable':
+          r.around['points'] = ((7, 8.0, 0.1),)
+          r.step()
+          r.scene = self.disabling
+          r.step(0.1)
+          self.lead(r, 8.0)
+        elif name == 'object beside the way':
+          r.around['points'] = ((3, 4.0, 1.3),)
+          r.step(0.1)
+          self.lead(r, 20.0)
+        else:
+          self.lead(r, 8.0)
+          r.step()
+          scene = r.scene
+          r.scene = lambda sm, r=r, scene=scene: (scene(sm), r.around.update(points=((3, 4.0, 1.3),)))
+          r.step()
+          r.scene = scene
+        r.step(6.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+        way = r.way
+        r.model, r.lead_v = lambda road: 0.8, 4.0
+        r.step(5.0)
+        self.assertEqual(r.way, way)
+
+  def test_a_crossing_car_that_was_the_lead_for_a_moment(self):
+    """It passes; the next one may come. The hold stays."""
+    r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+    for k in range(80):
+      y = 6.0 - 3.0*k*DT
+      r.around['points'] = ((4, 7.0, y),) if y > -8.0 else ()
+      self.lead(r, 7.0)
+      scene = r.scene
+      points = r.around['points']
+      if abs(y) < 1.0:
+        r.scene = lambda sm, scene=scene, points=points: (scene(sm), r.around.update(points=points, corners=()))
+      else:
+        r.scene = lambda sm: None
+      r.step()
+    r.scene = lambda sm: None
+    r.around.update(points=(), corners=())
+    r.step(3.0)
+    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+
   def test_a_pedal_or_switching_off_ends_the_hold(self):
     for change in (lambda sm: setattr(sm['carState'], 'gasPressed', True), lambda sm: setattr(sm['carState'], 'brakePressed', True),
                    lambda sm: setattr(sm['controlsState'], 'longControlState', LongCtrlState.off)):
@@ -465,6 +703,10 @@ class TestStartButton(unittest.TestCase):
     self.assertEqual(r.step(1.0).way, 0.0)
     r.around['presses'] = 0
     self.assertEqual(r.step(3.0).way, 0.0)
+    r.on.start_button.presses = 7
+    r.around['presses'] = 0  # restarted between two looks
+    r.step()
+    self.assertEqual(r.phase, Phase.wait)
 
 
 class TestCrossing(unittest.TestCase):
@@ -473,7 +715,7 @@ class TestCrossing(unittest.TestCase):
       with self.subTest(y0=y0, speed=speed):
         c, near = Crossing(), None
         for k in range(12):
-          near = c.update(((1, 9.0, y0 + speed*k*DT),), k*DT)
+          near = c.update(((1, 9.0, y0 + speed*k*DT),), k*DT, math.inf)
         self.assertEqual(near is not None, hit)
 
 
@@ -493,7 +735,6 @@ class TestSetting(unittest.TestCase):
     self.assertIsNone(StartPress.create(NS(**{**vars(CP), 'carFingerprint': CAR.HYUNDAI_IONIQ_5})))
 
   def test_the_messages(self):
-    from openpilot.cereal import messaging
     steering, monitoring = messaging.new_message('oniqSteering', valid=True), messaging.new_message('driverMonitoringState', valid=True)
     steering.oniqSteering.startPress = 3
     self.assertEqual(steering.as_reader().oniqSteering.startPress, 3)
@@ -511,7 +752,6 @@ class TestSetting(unittest.TestCase):
     self.assertIsNone(start_button.around_reader()().presses)
 
   def test_the_reader_hears_the_real_messages(self):
-    from openpilot.cereal import messaging
     services = ['oniqSteering', 'driverMonitoringState', 'radarTracks', 'oniqSide']
     read, pm = start_button.around_reader(), messaging.PubMaster(services)
     got = Around()
@@ -530,3 +770,82 @@ class TestSetting(unittest.TestCase):
       if got.presses is not None and got.points is not None and got.corners and got.attentive:
         break
     self.assertEqual(got, Around(3, True, ((7, 6.0, -1.0),), ((2.0, 1.0),)))
+
+
+class TestFromTheButtonToThePlanner(unittest.TestCase):
+  """The real Car and a planner built with the setting on, with the real messages between them."""
+  def setUp(self):
+    params = Params()
+    params.put_bool(start_button.PARAM, True, block=True)
+    self.addCleanup(params.remove, start_button.PARAM)
+    before = {k: params.get(k) for k in ("CarParams", "CarParamsPersistent", "CarParamsCache", "CarParamsPrevRoute")}
+    self.addCleanup(lambda: [params.remove(k) if v is None else params.put(k, v, block=True) for k, v in before.items()])
+    real = CarInterface.get_non_essential_params(CAR.HYUNDAI_IONIQ_9)
+    real.openpilotLongitudinalControl, real.pcmCruise = True, False
+    self.CS = car.CarState.new_message(standstill=True)
+    self.CS.cruiseState.available = True
+    lost = NS(alert=False)
+    ci = NS(CP=real, CS=NS(), CC=NS(steer_watch=lost, standstill_steer=None), update=lambda can: self.CS,
+            apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
+    self.car = Car(CI=ci, RI=NS(update=lambda can: None))
+    self.assertIsNotNone(self.car.start_press)
+    self.car.sm = FakeSM()
+    self.cycle()  # openpilot comes on
+    self.car.v_cruise_helper.v_cruise_kph = self.car.v_cruise_helper.v_cruise_cluster_kph = 70.0
+
+  def cycle(self, buttons=()):
+    self.CS.buttonEvents = [car.CarState.ButtonEvent.new_message(type=b, pressed=p) for b, p in buttons]
+    with mock.patch.object(card.messaging, 'drain_sock_raw', return_value=[messaging.new_message('can', 0).to_bytes()]):
+      self.car.state_update()
+    self.car.initialized_prev = True
+    self.car.controls_update(self.CS, self.car.sm['carControl'])
+    self.car.sm.frame += 1
+
+  def test_a_press_moves_the_car(self):
+    planner = LongitudinalPlanner(CP)
+    self.assertIsNotNone(planner.start_button)
+    planner.close_up = None
+    others = messaging.PubMaster(['driverMonitoringState', 'radarTracks', 'oniqSide'])
+    button = planner.start_button
+    k = 0
+
+    def until(done, press=None):
+      """One planner frame for every five of card, until the messages have come through. The machine may be slow."""
+      nonlocal k
+      for n in range(400):
+        for i in range(5):
+          self.cycle(press if press and (n, i) == (0, 0) else ())
+        for service in ('driverMonitoringState', 'radarTracks', 'oniqSide'):
+          msg = messaging.new_message(service, valid=True)
+          if service == 'driverMonitoringState':
+            msg.driverMonitoringState.activePolicy = 'wheeltouch'
+          others.send(service, msg)
+        time.sleep(0.005)
+        sm = frame(k, 0.0, 100.0)
+        sm['radarState'].leadOne = sm['radarState'].leadTwo
+        sm['modelV2'].leadsV3[0].prob = 0.0
+        planner.update(sm)
+        k += 1
+        if done():
+          return
+      self.fail("nothing came through")
+    until(lambda: button.presses == 0 and button.away == 0.0 and button.read().corners is not None)
+    until(lambda: True, [(RES, True)])
+    self.assertEqual((button.phase, planner.published_should_stop), (Phase.wait, True))
+    until(lambda: button.active, [(RES, False)])
+    until(lambda: planner.published_a_target >= start_button.SET_OFF - 1e-6)
+    self.assertFalse(planner.published_should_stop)
+    self.assertEqual(self.car.v_cruise_helper.v_cruise_kph, 70.0)
+
+
+class FakeSM(dict):
+  """card's inputs: openpilot on."""
+  def __init__(self):
+    super().__init__(carControl=car.CarControl.new_message(enabled=True), pandaStates=[], onroadEvents=[])
+    self.frame, self.updated, self.logMonoTime = 1, dict.fromkeys(self, False), dict.fromkeys(self, 0)
+
+  def update(self, timeout):
+    pass
+
+  def all_alive(self, services):
+    return True

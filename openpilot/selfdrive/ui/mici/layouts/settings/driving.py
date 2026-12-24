@@ -419,6 +419,7 @@ class DrivingLayoutMici(NavScroller):
                                                          "It can miss people and bikes and may drive toward them. Press only after you have "  # noqa: ISC002
                                                          "seen that the light and the way are clear, "  # noqa: ISC002
                                                          "and keep your foot over the brake; pressing it ends the start at once.\n"  # noqa: ISC002
+                                                         "If something stops it on the way, it stands until you press RES again or use a pedal.\n"  # noqa: ISC002
                                                          "If openpilot changes its mind while pulling away, the car stops after about 3 m. "  # noqa: ISC002
                                                          "Press again or use the accelerator.\n"  # noqa: ISC002
                                                          "While this is on, a short RES press at a standstill does not raise the set speed. "  # noqa: ISC002

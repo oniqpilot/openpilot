@@ -51,12 +51,18 @@ RADAR_TO_CAMERA = 1.52  # m, as in radard
 WAY_AHEAD, WAY_SIDE = 12.0, 1.6  # m from the bumper and to each side of the middle
 CROSS_AHEAD, CROSS_TIME = 15.0, 3.0  # m, s until something that moves sideways is in the way
 CROSS_SPEED, CROSS_SEEN = 0.8, 0.4  # m/s sideways, s it has been followed
+LEAD_DEPTH = 1.0  # m; what lies no nearer than this in front of the lead is the lead: it has several radar points, and the corner radars see it too
+CAMERA_MATCH = 3.0  # m; radard makes any radar point near the middle the lead at this speed, a person too. A car is one the driving model sees
+# there as well: true of 98.8 % of 2156 recorded moments behind a car
+SAME_PLACE, FOLLOWED_TIME = 1.5, 1.5  # m, s; an object that has been the lead there for so long is openpilot's to follow. A crossing car is not
+INPUTS = ('carState', 'radarState', 'controlsState')
+FRESH = 0.25  # s they may be older than the model; a stopped sender leaves its last message looking valid
 GLANCE = 1.0  # s the driver may look away before the press, at the buttons for one
 SIDE_AHEAD = 0.5  # m; corner radar objects at 0 are beside or behind us
 
 
-NO_RADAR, OBJECT, LOOKS_AWAY, ALERT = "radar missing", "something in the way", "driver looks away", "alert"
-UNSEEN = (NO_RADAR, OBJECT, LOOKS_AWAY, ALERT)  # openpilot's own plan does not know of these and would drive on
+NO_INPUT, OBJECT, LOOKS_AWAY, ALERT, DISABLING = "input missing", "something in the way", "driver looks away", "alert", "soft disable"
+UNSEEN = (NO_INPUT, OBJECT, LOOKS_AWAY, ALERT, DISABLING)  # openpilot's own plan does not know of these and would drive on
 
 
 class StartPress:
@@ -128,7 +134,7 @@ class Around:
   presses: int | None = None  # StartPress.count, None before the first message
   attentive: bool = False
   points: tuple[tuple[int, float, float], ...] | None = None  # radar (track, m ahead, m to the left); None when missing or old
-  corners: tuple[tuple[float, float], ...] = ()  # corner radars (m ahead, m to the left)
+  corners: tuple[tuple[float, float], ...] | None = None  # corner radars (m ahead, m to the left); None the same
 
 
 class Crossing:
@@ -136,11 +142,13 @@ class Crossing:
   def __init__(self):
     self.seen: dict[int, tuple[float, float, float]] = {}  # track: first time, first and last y
 
-  def update(self, points, now: float) -> float | None:
-    """Distance of the nearest track in our way, or in it within CROSS_TIME."""
+  def update(self, points, now: float, lead: float) -> float | None:
+    """Distance of the nearest track in our way, or in it within CROSS_TIME, that is not the lead or behind it."""
     self.seen = {i: (*self.seen[i][:2], y) if i in self.seen else (now, y, y) for i, _, y in points}
     hits = []
     for i, x, y in points:
+      if x >= lead - LEAD_DEPTH:
+        continue
       since, first, _ = self.seen[i]
       speed = (y - first)/(now - since) if now - since >= CROSS_SEEN else 0.0
       if 0.0 < x < WAY_AHEAD and abs(y) < WAY_SIDE:
@@ -156,6 +164,8 @@ class StartButton:
     self.phase = Phase.wait
     self.presses: int | None = None
     self.lead = math.inf  # m to the nearest car ahead
+    self.object = math.inf  # m to the last object in the way
+    self.followed = 0.0  # s a lead has been where the object was
     self.crossing = Crossing()
     self.away = math.inf  # s since the driver last looked ahead
 
@@ -163,29 +173,36 @@ class StartButton:
   def create(cls, CP) -> 'StartButton | None':
     return cls(around_reader()) if applies(CP) else None
 
+  @property
+  def active(self) -> bool:
+    return self.phase != Phase.wait
+
   def update(self, sm, dt: float, reset: bool, fcw: bool, plan: Plan, closing_up: bool) -> Plan | None:
     """plan: what the planner would publish now."""
     around, cs = self.read(), sm['carState']
     pressed = self.presses is not None and around.presses is not None and around.presses > self.presses
-    self.presses = around.presses if around.presses is not None else self.presses
+    self.presses = around.presses  # a press while the messages are missing is lost
     self.away = 0.0 if around.attentive else self.away + dt
-    if around.points is not None:
-      near = self.crossing.update(around.points, sm.logMonoTime['modelV2']*1e-9)
-    else:
-      near = None
-      self.crossing.seen = {}
-    if reset or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel:
+    way = self.in_the_way(sm, around, dt)
+    disabling = sm['controlsState'].forceDecel  # openpilot is about to switch off, but may yet go on
+    unseen = way if way in UNSEEN else ALERT if fcw else DISABLING if disabling else None
+    if reset or cs.gasPressed or cs.brakePressed:
       self.end("pedal" if cs.gasPressed or cs.brakePressed else "off")
       return None
-    way = self.in_the_way(sm, around, near)
+    reason = DISABLING if disabling else unseen  # to hold for. Only a hold for an object can end by following it, so nothing may turn into one
+    if self.phase in (Phase.halt, Phase.hold) and reason and (self.why == OBJECT or self.why not in UNSEEN):
+      self.why = reason
     if self.phase == Phase.hold:
-      if not pressed or fcw or way in UNSEEN or self.away > GLANCE:
+      why = unseen or (LOOKS_AWAY if self.away > GLANCE else None)
+      if pressed and why:
+        cloudlog.event("oniq_start_button", state="refused", why=why)
+      if why or not (pressed or (self.why == OBJECT and self.followed >= FOLLOWED_TIME)):
         return Plan(HOLD, True)
-      self.end("pressed")  # a new press: another start, or behind a car ahead what openpilot does by itself
+      self.end("openpilot follows it" if not pressed else "pressed")  # a new press: another start, or behind a car ahead what openpilot does by itself
     if self.phase == Phase.wait:
       if not pressed:
         return None
-      why = ("closing up" if closing_up else "moving" if cs.vEgo > REST else ALERT if fcw else way or
+      why = ("closing up" if closing_up else "moving" if cs.vEgo > REST else unseen or way or
              (LOOKS_AWAY if self.away > GLANCE else None))
       cloudlog.event("oniq_start_button", state="refused" if why else "start", why=why, model=round(sm['modelV2'].action.desiredAcceleration, 2))
       if why:
@@ -199,17 +216,17 @@ class StartButton:
     self.way += v*dt
     self.top = max(self.top, v)
     action = sm['modelV2'].action
-    trouble = way or (ALERT if fcw else "model brakes" if v > REST and action.desiredAcceleration < MODEL_BRAKE else None)
+    trouble = way or unseen or ("model brakes" if v > REST and action.desiredAcceleration < MODEL_BRAKE else None)
     if trouble and v <= REST:  # it stands, or has not moved yet: the brake just stays closed
-      return self.stand(trouble)
+      return self.stand(self.why if self.phase == Phase.halt and self.why in UNSEEN else reason or trouble)
     far = trouble == "car ahead" and self.lead > WAY_AHEAD
-    if trouble == NO_RADAR or (far and self.phase == Phase.crawl):
+    if trouble in (NO_INPUT, DISABLING) or (far and self.phase == Phase.crawl):
       if self.phase != Phase.halt:
-        self.halt(trouble, GENTLE if self.phase == Phase.crawl else SOFT)
+        self.halt(reason or trouble, GENTLE if self.phase == Phase.crawl else SOFT)
     elif far:  # openpilot follows it
       self.phase = Phase.hand if self.phase == Phase.go else self.phase
     elif trouble and self.stop is not FIRM:
-      self.halt(trouble, FIRM)
+      self.halt(reason or trouble, FIRM)
 
     if self.phase in (Phase.crawl, Phase.go):
       slowest = CRAWL_ASK_SPEED if self.phase == Phase.crawl else ASK_SPEED
@@ -260,24 +277,35 @@ class StartButton:
       return Plan(self.accel, v < self.stop.speed)
     return Plan(self.accel, False)
 
-  def in_the_way(self, sm, around: Around, near: float | None) -> str | None:
-    if around.points is None or not all(sm.valid[s] for s in ('radarState', 'modelV2', 'carState')):
-      return NO_RADAR
-    if near is not None or any(SIDE_AHEAD < x < WAY_AHEAD and abs(y) < WAY_SIDE for x, y in around.corners):
-      return OBJECT
-    seen = sm['modelV2'].leadsV3
-    camera = seen[0].x[0] - RADAR_TO_CAMERA if len(seen) and seen[0].prob >= LEAD_PROB else math.inf
-    self.lead = min([camera] + [lead.dRel for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present])
-    return "car ahead" if self.lead < LEAD_RANGE else None
+  def in_the_way(self, sm, around: Around, dt: float) -> str | None:
+    now = sm.logMonoTime['modelV2']
+    fresh = sm.valid['modelV2'] and all(sm.valid[s] and now - sm.logMonoTime[s] <= FRESH*1e9 for s in INPUTS)
+    if not fresh or around.points is None or around.corners is None:
+      self.crossing.seen = {}
+      self.followed = 0.0
+      return NO_INPUT
+    leads = [lead.dRel for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo) if lead.present]
+    cars = [lead.x[0] - RADAR_TO_CAMERA for lead in sm['modelV2'].leadsV3 if lead.prob >= LEAD_PROB]
+    known = min((x for x in leads if any(abs(x - car) <= CAMERA_MATCH for car in cars)), default=math.inf)
+    corners = [x for x, y in around.corners if SIDE_AHEAD < x < min(WAY_AHEAD, known - LEAD_DEPTH) and abs(y) < WAY_SIDE]
+    near = self.crossing.update(around.points, now*1e-9, known)
+    self.lead = min([*leads, *cars], default=math.inf)
+    if near is not None or corners:
+      self.object = min([*corners, math.inf if near is None else near])
+      self.followed = 0.0
+    else:
+      self.followed = self.followed + dt if abs(known - self.object) <= SAME_PLACE else 0.0
+    return OBJECT if near is not None or corners else "car ahead" if self.lead < LEAD_RANGE else None
 
   def halt(self, why: str, stop: Stop):
-    self.why = why
+    if self.phase != Phase.halt or self.why == OBJECT or self.why not in UNSEEN:  # a harder stop on the way keeps the reason to hold
+      self.why = why
     self.phase, self.stop, self.brake, self.halting = Phase.halt, stop, stop.accel, 0.0
     cloudlog.event("oniq_start_button", state="stops", why=why, speed=round(self.top, 2), way=round(self.way, 2))
 
   def stand(self, why: str) -> Plan | None:
     if why in UNSEEN:
-      self.phase = Phase.hold
+      self.phase, self.why = Phase.hold, why
       cloudlog.event("oniq_start_button", state="holds", why=why, way=round(self.way, 2))
       return Plan(HOLD, True)
     self.end(why)
@@ -314,5 +342,5 @@ def around_reader() -> Callable[[], Around]:
       presses=sm['oniqSteering'].startPress if good('oniqSteering') else None,
       attentive=good('driverMonitoringState') and is_attentive(sm['driverMonitoringState']),
       points=tuple((p.trackId, p.dRel, p.yRel) for p in sm['radarTracks'].points) if good('radarTracks') else None,
-      corners=tuple((o.x, o.y) for o in sm['oniqSide'].objects) if good('oniqSide') else ())
+      corners=tuple((o.x, o.y) for o in sm['oniqSide'].objects) if good('oniqSide') else None)
   return read
