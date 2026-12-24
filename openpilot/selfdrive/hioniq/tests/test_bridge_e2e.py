@@ -67,7 +67,7 @@ class TestFreePort(unittest.TestCase):
     self.assertNotEqual(free_port(), self.first)
 
   def test_another_process_gets_another_one_before_anything_listens(self):
-    code = f"import random; from {__name__} import free_port; random.seed(1); print(free_port())"
+    code = "import random; from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import free_port; random.seed(1); print(free_port())"
     other = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True)
     self.assertNotEqual(int(other.stdout.split()[-1]), self.first)
 
