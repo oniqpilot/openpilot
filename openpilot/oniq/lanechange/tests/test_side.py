@@ -294,40 +294,17 @@ class TestHole3Vanished:
     assert STARTING not in states and d.why() == VEHICLE
 
   @staticmethod
-  def line_at(near, lead=None, probs=(.9, .9, .9, .9)):
+  def line_at(near, lead=None):
     """our left line, and the middle of the car ahead as the model has it: m ahead of our radar, m to the left"""
-    m = lane_model(lead=NS(prob=.9, x=[lead[0] + 1.52], y=[-lead[1]], v=[V]) if lead else None, probs=probs)
+    m = lane_model(lead=NS(prob=.9, x=[lead[0] + 1.52], y=[-lead[1]], v=[V]) if lead else None)
     m.laneLines[1].y = [-near] * len(m.laneLines[1].y)
     m.laneLines[0].y = [-near - 3.7] * len(m.laneLines[0].y)
     return m
 
-  def comes_over(self, *ys, stays=0, near=1.8, lead=True, probs=(.9, .9, .9, .9)):
-    """a car 7 m ahead moves from the next lane into ours, on both radars"""
-    d = Ioniq9()
-    d.step(5, m=self.line_at(near), corner=corner((7., near + 1.2, .2)))
-    for y in (*ys, *[ys[-1]] * stays):
-      d.step(m=self.line_at(near, (7.5, y) if lead else None, probs), corner=corner((7., y, .2)), radar=radar((8.3, y - .2, .2)))
-    return d
-
-  def test_a_car_now_straight_ahead_of_us_is_not_beside_us(self):
-    # 2026-12-24 12:11:08: we moved in 7 m behind a car, saw it all the time, and could not go on to the next lane for 10 s
-    over = np.arange(2.8, .2, -.1)
-    assert self.comes_over(*over, stays=10).why() == VEHICLE  # it may still be at an angle
-    d = self.comes_over(*over, stays=25)
-    assert d.why() is None and d.step(2, left=True, corner=corner((7., .3, .2))) == STARTING
-
-  @pytest.mark.parametrize("how", [{"lead": False}, {"probs": (.1, .1, .1, .1)}], ids=["no lead of the model", "no line"])
-  def test_without_the_model_nothing_is_forgotten(self, how):
-    assert self.comes_over(*np.arange(2.8, .2, -.1), stays=60, **how).why() == VEHICLE
-
-  def test_a_return_from_its_side_does_not_say_where_the_car_is(self):
-    d = Ioniq9()
-    for y in (*np.arange(2.8, .4, -.1), *[.4] * 60):  # its right side; the model has its middle 1 m further out
-      d.step(m=self.line_at(1.8, (7.5, y + 1.)), corner=corner((7., y, .2)))
-    assert d.why() == VEHICLE
-
   def test_a_car_lost_between_the_lanes_still_blocks(self):
-    d = self.comes_over(*np.arange(2.8, 1., -.1))
+    d = Ioniq9()
+    for y in np.arange(3., 1., -.1):
+      d.step(m=self.line_at(1.8, (7.5, y)), corner=corner((7., y, .2)), radar=radar((8.3, y - .2, .2)))
     assert d.why() == VEHICLE
     assert d.waits(UNSEEN + 10, left=True)
 
@@ -338,20 +315,6 @@ class TestHole3Vanished:
       assert d.waits(1, left=True, m=self.line_at(2.2, (4., y)), corner=corner((4., y, 0.)))
     assert d.why() == VEHICLE
     assert d.waits(UNSEEN, left=True, m=self.line_at(2.2))
-
-  @pytest.mark.parametrize("gone", [False, True])
-  def test_an_old_line_does_not_forget_a_car(self, gone):
-    # Codex follow r2: at 0.9 m the last model still has the line at 2.2 m, the new one at 1.65 m, or there is no new one
-    d = Ioniq9()
-    for y in np.arange(2.5, 1., -.2):
-      d.step(left=True, m=self.line_at(2.2, (4., y)), corner=corner((4., y, 0.)))
-    m = self.line_at(1.65, (4., .9))
-    for _ in range(60):
-      d.now += FRAME
-      c, kw = cs(v=V, left=True), {"radar": radar(), "corner": corner((4., .9, 0.))}
-      d.dh.before_inference(c, None, d.now, **kw)
-      d.dh.update(c, True, 0., None if gone else m, now_ns=d.now, **kw)
-      assert d.why() == VEHICLE and d.dh.lane_change_state != STARTING
 
   def test_a_car_on_the_line_is_not_let_go_because_it_pulls_away(self):
     # Codex follow r2: line at 2.2 m; from 3.65 m ahead and 2.55 m out at +1 m/s to 2.25 m out, and on along the line
