@@ -61,7 +61,7 @@ class Drive:
 
   def crawling(self):
     self.run(3.0)
-    assert self.v > 0.3
+    assert self.v > 0.25
     return self
 
 
@@ -80,11 +80,11 @@ class TestCloseUp(unittest.TestCase):
       self.events.clear()
       d = Drive(gap)
       speeds = []
-      for _ in range(round(32 / DT)):
+      for _ in range(round(42 / DT)):
         d.step()
         speeds.append(d.v)
       self.assertTrue(2.9 < d.gap < 3.4, (gap, d.gap))
-      self.assertLess(max(speeds), 0.45)
+      self.assertLess(max(speeds), 0.35)
       self.assertEqual(self.why(), ['arrived'])
       self.assertIsNone(d.plans[-1])
 
