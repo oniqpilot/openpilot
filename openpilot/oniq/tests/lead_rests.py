@@ -10,7 +10,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.oniq.lead_depart import LeadDepartAlert
-from openpilot.oniq.steer_alert import SteerAlert
+from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import Events
@@ -25,11 +25,11 @@ LEAD = ("present", "dRel", "yRel", "vRel", "vLead", "vLeadK", "aLeadK", "aLeadTa
 
 class Sm(dict):
   def __init__(self):
-    super().__init__(oniqSteering=NS(notSteering=False))
+    super().__init__(oniqSteering=NS(notSteering=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False))
     self.frame = 0
     self.updated = {"radarState": False}
-    self.alive = {"oniqSteering": True}
-    self.valid = dict.fromkeys(("carState", "modelV2", "radarState"), True)
+    self.alive = {"oniqSteering": True, "oniqLaneGate": True}
+    self.valid = dict.fromkeys(("carState", "modelV2", "radarState", "oniqLaneGate"), True)
     self.logMonoTime: dict[str, int] = {}
 
   def all_checks(self, *_):
@@ -72,7 +72,7 @@ class Selfdrive:
   def __init__(self, setting: bool):
     self.sm, self.sent = Sm(), {}
     self.d = NS(sm=self.sm, pm=NS(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(), steer_alert=SteerAlert(),
-                lead_depart=LeadDepartAlert(), lead_depart_on=setting, events=Events(), events_prev=[],
+                hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=setting, events=Events(), events_prev=[],
                 personality=log.LongitudinalPersonality.standard, CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
 
   def step(self, *events, radar=False):
