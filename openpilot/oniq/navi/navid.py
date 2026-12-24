@@ -14,11 +14,13 @@ import traceback
 
 from openpilot.cereal import messaging
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.can_table import CanTable
 from openpilot.oniq.navi.messages import SERVICE, fill
 from openpilot.oniq.navi.receiver import ADDRESSES, NaviOutput, NaviReceiver
 
 PUBLISH_PERIOD_NS = 95_000_000  # 10 Hz on carState time; the 5 ms slack keeps a 100 Hz stream at every 10th frame
 WANTED = {(address, bus) for bus, addresses in ADDRESSES.items() for address in addresses}
+TABLE = CanTable(address for address, _ in WANTED)
 
 
 def can_strings(events) -> list:
@@ -46,7 +48,7 @@ class Daemon:
     try:
       dt = (t - self.last_t) * 1e-9 if self.last_t is not None else 0.0
       self.last_t = t
-      self.receiver.feed(can_strings(messaging.drain_sock(self.can_sock)))
+      self.receiver.feed(can_strings([TABLE.read(raw) for raw in messaging.drain_sock_raw(self.can_sock)]))
       out = self.receiver.step(self.sm["carState"].vEgo, dt)
     except Exception as e:
       self.errors += 1

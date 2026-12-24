@@ -64,7 +64,7 @@ class TestDaemon(OpenpilotTestCase):
 
   def tick(self, d, sm, t, frames=()):
     sm.logMonoTime["carState"] = t + 5_000_000  # card publishes carState a few ms after the CAN it read
-    with mock.patch.object(navid.messaging, "drain_sock", return_value=[can_event(t, list(frames))]):
+    with mock.patch.object(navid.messaging, "drain_sock_raw", return_value=[can_event(t, list(frames)).as_builder().to_bytes()]):
       d.tick()
 
   def test_publishes_every_tenth_frame_with_the_turn(self):
@@ -109,7 +109,7 @@ class TestDaemon(OpenpilotTestCase):
 
   def test_a_failing_frame_publishes_the_error_and_starts_clean(self):
     d, sm, pm = self.make()
-    with mock.patch.object(navid.messaging, "drain_sock", side_effect=RuntimeError("boom")):
+    with mock.patch.object(navid.messaging, "drain_sock_raw", side_effect=RuntimeError("boom")):
       d.tick()
     assert d.errors == 1 and len(pm.sent) == 1
     m = pm.sent[0]

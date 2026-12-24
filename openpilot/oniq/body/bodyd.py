@@ -12,7 +12,8 @@ import time
 
 from openpilot.cereal import messaging
 from openpilot.common.swaglog import cloudlog
-from openpilot.oniq.body.decode import BodyDecoder, BodyReading
+from openpilot.oniq.body.decode import WATCHED, BodyDecoder, BodyReading
+from openpilot.oniq.can_table import CanTable
 
 SERVICE = "hioniqBody"
 VERSION = 1
@@ -60,12 +61,13 @@ def main() -> None:
       time.sleep(60)
 
   decoder = BodyDecoder()
+  table = CanTable(WATCHED)
   period_ns = 1_000_000_000 // PUBLISH_HZ
   next_ns = time.monotonic_ns()
   while True:
     try:
       for raw in messaging.drain_sock_raw(can):
-        event = messaging.log_from_bytes(raw)
+        event = table.read(raw)
         decoder.feed(event.can, event.logMonoTime)
       now_ns = time.monotonic_ns()
       if now_ns >= next_ns:

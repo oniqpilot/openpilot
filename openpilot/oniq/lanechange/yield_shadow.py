@@ -120,12 +120,14 @@ def main():
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   from openpilot.oniq.blinker.monitor import now_ns as boot_now_ns
+  from openpilot.oniq.can_table import CanTable
   from openpilot.oniq.lanechange.lever import DEFAULT_MIN_KPH, PARAM_MIN_KPH
   from openpilot.selfdrive.hioniq.hioniq_bridge.can import ADRV_ADDRESS, CCNC_ADDRESS, keep_latest
   from openpilot.selfdrive.hioniq.hioniq_bridge.zones import side_zones
 
   sm = messaging.SubMaster(list(SERVICES), poll="modelV2")
   can = messaging.sub_sock("can")
+  table = CanTable((CCNC_ADDRESS, ADRV_ADDRESS))
   params = Params()
   shadow = YieldShadow()
   zone_samples = {}
@@ -155,10 +157,9 @@ def main():
       data = can.receive(non_blocking=True)
       if data is None:
         break
-      with messaging.log.Event.from_bytes(data) as event:
-        if event.valid:
-          frames = (frame for frame in event.can if frame.address in (CCNC_ADDRESS, ADRV_ADDRESS))
-          zone_samples = keep_latest(frames, event.logMonoTime, zone_samples)
+      event = table.read(data)
+      if event.valid:
+        zone_samples = keep_latest(event.can, event.logMonoTime, zone_samples)
     # Python envelopes use monotonic time. Raw CAN and lever payload stamps use boot time.
     boot_ns = boot_now_ns()
     rear = side_zones(zone_samples, boot_ns, "rear")
