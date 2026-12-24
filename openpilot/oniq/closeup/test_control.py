@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from openpilot.oniq.closeup import control
-from openpilot.oniq.closeup.control import CloseUp, View
+from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 
 DT = 0.05
@@ -20,7 +20,12 @@ class Drive:
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
     self.radar, self.prob, self.model_accel, self.curvature = True, 0.99, -0.3, 0.0
     self.stopped, self.invalid = {}, ()  # inputs that no longer arrive: when their last message was made
-    self.close_up = CloseUp(lambda: self.view and View(*self.view), clock=lambda: self.t)
+    self.jump = 0.0  # m/s^2 the car gains when its brake lets go
+    self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
+    self.let_go, self.released, self.heard = 0.0, 0.0, True  # s from the first request until the brake lets go
+    self.sensor_error, self.sensor_on = 0.0, True
+    self.close_up = CloseUp(lambda: self.view and View(*self.view), lambda: Motion(self.a + self.sensor_error, self.t) if self.sensor_on else None,
+                            clock=lambda: self.t)
     self.plans = []
     if approach:
       self.v = 1.0
@@ -43,13 +48,22 @@ class Drive:
     class SM(dict):
       valid = {s: s not in self.invalid for s in control.INPUTS}
       logMonoTime = {s: self.stopped.get(s, self.t)*1e9 for s in control.INPUTS}
-    sm = SM(carState=NS(vEgo=self.v, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
+    self.heard = self.v > self.silent or (self.heard and self.v > 0.0)
+    wheels = self.v if self.heard else 0.01
+    sm = SM(carState=NS(vEgo=wheels, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
             radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature))
     plan = self.close_up.update(sm, DT, self.reset, self.fcw)
     self.plans.append(plan)
     a = accel if accel is not None else 0.0 if plan is None else plan.accel
     v = self.v
-    self.v = max(0.0, v + (a + (self.creep if v > 0.0 else 0.0)) * DT) if plan is not None or accel is not None else 0.0
+    if v == 0.0 and accel is None:
+      self.released = self.released + DT if a > 0.0 else 0.0
+    held = v == 0.0 and accel is None and self.released < self.let_go
+    extra = self.creep if v > 0.0 else 0.0
+    if self.jump and self.released:
+      extra += self.jump * min(1.0, max(0.0, 2.0 - (self.released - self.let_go)))  # it fades a second after the brake let go
+      self.released += DT if v > 0.0 else 0.0
+    self.v = max(0.0, v + (a + extra) * DT) if not held and (plan is not None or accel is not None) else 0.0
     self.a = (self.v - v) / DT
     self.x += self.v * DT
     self.lead_x += self.lead_v * DT
@@ -87,6 +101,89 @@ class TestCloseUp(unittest.TestCase):
       self.assertLess(max(speeds), 0.35)
       self.assertEqual(self.why(), ['arrived'])
       self.assertIsNone(d.plans[-1])
+
+  def jumpy(self, gap, jump=0.6, let_go=0.45, late=3, silent=0.25):
+    """A car as recorded on 2026-12-24: the brake lets go late, then it gains more than asked and the wheels are silent at first."""
+    d = Drive(gap)
+    d.jump, d.let_go, d.late, d.silent, d.creep = jump, let_go, late, silent, 0.05
+    speeds = []
+    for _ in range(round(45 / DT)):
+      d.step()
+      speeds.append(d.v)
+    return d, max(speeds), [p.accel for p in d.plans if p]
+
+  def test_a_car_that_jumps_as_its_brake_lets_go_is_caught(self):
+    for gap in (4.4, 6.0, 10.0):
+      for jump in (0.4, 0.6, 0.7):
+        for let_go in (0.35, 0.45, 0.75):
+          with self.subTest(gap=gap, jump=jump, let_go=let_go):
+            self.events.clear()
+            d, top, asked = self.jumpy(gap, jump, let_go)
+            self.assertEqual(self.why(), ['arrived'])
+            self.assertLessEqual(top, 0.45)
+            self.assertGreaterEqual(min(asked), control.ACCEL_MIN)
+            self.assertTrue(2.8 < d.gap < 3.5, d.gap)
+
+  def test_wheels_that_stay_silent_end_it_quietly(self):
+    d, top, asked = self.jumpy(8.0, silent=0.6)
+    self.assertEqual(self.why(), ['no progress'])
+    self.assertLessEqual(top, 0.45)
+    self.assertLessEqual(max(asked), control.SET_OFF)
+    self.assertGreater(d.gap, 7.0)
+
+  def test_a_jump_too_hard_to_catch_ends_it_without_the_firm_brake(self):
+    d, top, asked = self.jumpy(8.0, jump=0.9)
+    self.assertEqual(self.why(), ['jumped'])
+    self.assertGreaterEqual(min(asked), control.SOFT)
+    self.assertLess(top, control.OVERSPEED)
+    self.assertGreater(d.gap, 6.5)
+
+  def test_the_wheels_alone_still_stop_a_jump_the_sensor_does_not_show(self):
+    d = Drive(8.0)
+    d.jump, d.let_go, d.late, d.silent = 0.6, 0.45, 3, 0.25
+    d.close_up.read_motion = lambda: Motion(0.0, d.t)
+    d.run(12.0)
+    self.assertEqual(self.why(), ['jumped'])
+    self.assertEqual(d.v, 0.0)
+    self.assertGreater(d.gap, 2.8)
+
+  def test_a_brake_that_does_not_let_go_is_not_asked_for_more(self):
+    d = Drive(6.0)
+    d.let_go = 99.0
+    d.silent = 0.3
+    plans = [p for p in d.run(20.0) if p]
+    self.assertEqual(self.why(), ['no progress'])
+    self.assertEqual(max(p.accel for p in plans), control.SET_OFF)
+    self.assertLess(len(plans) * DT, control.SILENT_TIME + 0.2)
+    self.assertEqual(d.v, 0.0)
+
+  def test_a_bump_at_rest_does_not_raise_the_request(self):
+    d = Drive(6.0)
+    d.let_go, d.silent = 99.0, 0.3
+    while d.close_up.phase != control.Phase.crawl:
+      d.step()
+    d.run(0.2)
+    d.sensor_error = 0.4
+    d.run(0.1)
+    d.sensor_error = 0.0
+    d.run(4.0)
+    self.assertLessEqual(max(p.accel for p in d.plans if p), control.SET_OFF)
+    self.assertEqual(self.why(), ['no progress'])
+
+  def test_it_needs_the_sensor(self):
+    d = Drive(6.0)
+    d.sensor_on = False
+    self.assertEqual(set(d.run(5.0)), {None})
+    d = Drive(8.0).crawling()
+    d.sensor_on = False
+    d.run(3.0)
+    self.assertEqual(self.why(), ['old input'])
+    self.assertEqual(d.v, 0.0)
+    d = Drive(8.0).crawling()
+    d.close_up.read_motion = lambda t=d.t: Motion(0.0, t)  # its last message stays
+    self.events.clear()
+    d.run(3.0)
+    self.assertEqual(self.why(), ['old input'])
 
   def test_does_not_start(self):
     cases = {
@@ -338,10 +435,11 @@ class TestCloseUp(unittest.TestCase):
     d = Drive(6.0).crawling()
     d.lead_x = d.x + 3.34
     d.close_up.start_gap, d.close_up.accel, d.v = d.close_up.travel + 3.34, 0.05, 0.25
-    plans = [d.step() for _ in range(20)]
-    self.assertFalse(plans[0].should_stop)
-    self.assertTrue(any(p.should_stop for p in plans if p))
-    self.assertTrue(all(p.accel <= control.ARRIVE for p in plans if p and p.should_stop))
+    plans = d.run(3.0)
+    self.assertGreater(plans[0].accel, control.ARRIVE)  # it eases in
+    self.assertFalse(any(p.should_stop for p in plans if p))
+    self.assertIsNone(plans[-1])  # at rest openpilot's own stop request holds the car
+    self.assertEqual(self.why(), ['arrived'])
 
   def test_a_hazard_does_not_wait_for_the_easing(self):
     for when in ('pause', 'arrival'):
@@ -520,3 +618,18 @@ class TestCloseUp(unittest.TestCase):
       read = control.view_reader()
       first, second = View(1.0, 1, True), View(2.0, 2, False)
       self.assertEqual([read() for _ in range(4)], [first, first, second, second])
+
+  def test_a_sensor_message_that_is_not_valid_is_as_good_as_none(self):
+    messages = [(True, True, 0.5), (False, True, 0.6), (True, False, 0.7), (True, True, float('nan')), (True, True, 0.8)]
+
+    class SubMaster(dict):
+      def __init__(self, services):
+        self.updated, self.valid, self.logMonoTime = {}, {}, {}
+
+      def update(self, timeout):
+        valid, good, x = messages.pop(0)
+        self.updated[control.MOTION], self.valid[control.MOTION], self.logMonoTime[control.MOTION] = True, valid, 2*10**9
+        self[control.MOTION] = NS(accelerationDevice=NS(valid=good, x=x))
+    with patch('openpilot.cereal.messaging.SubMaster', SubMaster):
+      read = control.motion_reader()
+      self.assertEqual([read() for _ in range(5)], [Motion(0.5, 2.0), None, None, None, Motion(0.8, 2.0)])

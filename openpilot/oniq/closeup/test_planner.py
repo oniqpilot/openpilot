@@ -8,7 +8,7 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.oniq.closeup import control
-from openpilot.oniq.closeup.control import CloseUp, View
+from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -56,7 +56,8 @@ class TestPlanner(unittest.TestCase):
   def test_on_without_a_camera_result_publishes_the_plan_unchanged(self):
     self.params.put_bool(control.PARAM, True, block=True)
     for view in (None, View(1.0, 1, True)):  # no watcher at all, and one whose newest result is too old
-      with self.subTest(view=view), patch.object(control, 'view_reader', return_value=lambda view=view: view):
+      with self.subTest(view=view), patch.object(control, 'view_reader', return_value=lambda view=view: view), \
+           patch.object(control, 'motion_reader', return_value=lambda: None):
         off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
         off.close_up, gap = None, 8.0
         self.assertIsNotNone(on.close_up)
@@ -70,7 +71,7 @@ class TestPlanner(unittest.TestCase):
 
   def test_on_only_for_this_car_with_openpilot_longitudinal(self):
     self.params.put_bool(control.PARAM, True, block=True)
-    with patch.object(control, 'view_reader', return_value=lambda: None):
+    with patch.object(control, 'view_reader', return_value=lambda: None), patch.object(control, 'motion_reader', return_value=lambda: None):
       self.assertIsNotNone(LongitudinalPlanner(CP).close_up)
       self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'openpilotLongitudinalControl': False})))
       self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'carFingerprint': CAR.HYUNDAI_IONIQ_5})))
@@ -78,7 +79,7 @@ class TestPlanner(unittest.TestCase):
   def test_only_the_published_request_changes_and_only_while_creeping(self):
     clock = [0]
     off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
-    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), clock=lambda: 1 + clock[0] * DT)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), lambda: Motion(0.0, 1 + clock[0] * DT), clock=lambda: 1 + clock[0] * DT)
     crept, gap = 0, 8.0
     for k in range(160):
       clock[0] = k
@@ -99,3 +100,4 @@ class TestPlanner(unittest.TestCase):
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
     self.assertIn(control.SERVICE, SERVICE_LIST)
+    self.assertIn(control.MOTION, SERVICE_LIST)
