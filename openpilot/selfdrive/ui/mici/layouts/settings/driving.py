@@ -278,7 +278,8 @@ class DrivingLayoutMici(NavScroller):
     lead_smooth_toggle.set_enabled(changeable_in_park)
     lane_change_icon_toggle = BigParamControl(tr("cluster lane change icon"), "OniqLaneChangeIcon",
                                               description=tr("Show the lane change icons on the instrument cluster. "  # noqa: ISC002
-                                                             "Green while openpilot is driving, gray on the side with a car in the blind spot. "  # noqa: ISC002
+                                                             "Green while openpilot is steering, gray on the side with a car in the blind spot, "  # noqa: ISC002
+                                                             "off while stopped. "  # noqa: ISC002
                                                              "Green does not mean that the next lane is clear. Always check the lane yourself. "  # noqa: ISC002
                                                              "On by default. Changes apply after the car is turned off and on."))
     lane_change_icon_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)

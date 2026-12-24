@@ -3120,8 +3120,8 @@ msgstr "계기판 차선 변경 아이콘"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show the lane change icons on the instrument cluster. Green while openpilot is driving, gray on the side with a car in the blind spot. Green does not mean that the next lane is clear. Always check the lane yourself. On by default. Changes apply after the car is turned off and on."
-msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 주행하는 동안 초록이고, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 직접 확인하세요. 기본으로 켜져 있습니다. 바꾼 값은 시동을 껐다 켜면 적용됩니다."
+msgid "Show the lane change icons on the instrument cluster. Green while openpilot is steering, gray on the side with a car in the blind spot, off while stopped. Green does not mean that the next lane is clear. Always check the lane yourself. On by default. Changes apply after the car is turned off and on."
+msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 조향하는 동안 초록이고, 사각지대에 차가 있으면 그쪽이 회색이며, 멈춰 있을 때는 꺼집니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 직접 확인하세요. 기본으로 켜져 있습니다. 바꾼 값은 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
