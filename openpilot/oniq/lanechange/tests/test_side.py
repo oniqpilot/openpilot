@@ -194,13 +194,35 @@ class TestHole3Vanished:
     d.step(UNSEEN)
     assert d.step(2, left=True) == STARTING
 
-  def test_goes_by_itself_once_seen_driving_off_ahead(self):
-    d = Ioniq9()
-    d.step(10, left=True, lbsd=True)
+  def drives_off(self, d):
     for x in (0., 1., 2.5, 4., 5.5):
       assert d.waits(3, left=True, corner=corner((x, 3., 4.)))
     assert d.waits(4, left=True, corner=corner((6.5, 3., 4.)))  # LEFT_HOLD
+
+  def test_goes_by_itself_once_seen_driving_off_ahead(self):
+    d = Ioniq9()
+    self.drives_off(d)
     assert d.step(5, left=True, corner=corner((8., 3., 4.))) == STARTING
+
+  def test_after_the_blind_spot_bit_only_a_new_request_goes(self):
+    # the bit does not say which car it was, so the one seen driving off proves nothing
+    d = Ioniq9()
+    d.step(10, left=True, lbsd=True)
+    self.drives_off(d)
+    assert d.waits(UNSEEN + 40, left=True)
+    d.step()
+    assert d.step(2, left=True) == STARTING
+
+  @pytest.mark.parametrize("both", [True, False])
+  @pytest.mark.parametrize("lamp", [82, 400])
+  @pytest.mark.parametrize("bit", [20, 40, 100])
+  def test_another_car_driving_off_does_not_stand_for_the_one_beside_us(self, bit, lamp, both):
+    # Codex wait r1: the bit goes off with its car still beside us, and at that moment a second car appears 3.5 m ahead
+    # and leaves at 3 m/s. 1.0.27 started 0.9 s later by itself, 1.0.26 did not.
+    d = Ioniq9()
+    states = [d.step(v=43 / 3.6, left=i < lamp, lbsd=i < bit, corner=corner(*car), radar=radar(*car if both else ()))
+              for i in range(300) for car in [((3.5 + .15 * (i - bit), 3., 3.),) if i >= bit else ()]]
+    assert STARTING not in states
 
   def test_goes_by_itself_once_it_fell_far_enough_behind(self):
     # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s, 1.8 s with the error of the reckoning
