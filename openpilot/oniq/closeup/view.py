@@ -15,7 +15,7 @@ BONNET_ROW = 640  # a box that reaches this row is cut off by the bonnet, so its
 BONNET_RANGE = 5.  # metres from the camera; whoever is cut off by the bonnet is nearer than this
 BODY = 1.75  # metres; tall, so that the distance taken from the height of a box is not too short
 SIDE = 1.8  # metres to each side of our centre line: half the car and 0.8 m
-BEHIND = 1.  # metres past the lead's rear that still count, for the error of the distance
+BEHIND = 1.  # metres past the back of the car ahead that still count, for the error of the distance
 
 
 def crop(buf):
