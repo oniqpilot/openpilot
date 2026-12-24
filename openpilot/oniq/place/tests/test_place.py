@@ -206,6 +206,16 @@ class TestLane(unittest.TestCase):
       self.log.paint(self.t, paint(left, right, sure))
       self.log.drive(self.t, 0.05, 10.0, 0.0, *lines, prob, view)
 
+  def change(self, side, speed, sideways=0.8, wide=3.5):
+    """One lane change on white lines, then two seconds in the new lane."""
+    n = round(wide / sideways * 20)
+    for k in range(n + 40):
+      y = min(k / n, 1.0) * wide
+      y = side * (y if y < wide / 2 else y - wide)
+      self.t += 0.05
+      self.log.paint(self.t, paint(W, W))
+      self.log.drive(self.t, 0.05, speed, 0.0, -wide / 2 - y, wide / 2 - y, 0.9, None)
+
   def shift(self, side):
     """Into the next lane: the lines slide by and the one crossed becomes the other side's."""
     for k in range(20):
@@ -238,6 +248,18 @@ class TestLane(unittest.TestCase):
     self.assertEqual(self.lane(), (3, False))
     self.shift(LEFT)
     self.assertEqual(self.lane(), (2, False))
+
+  def test_one_lane_change_counts_once_at_any_speed(self):
+    for speed in (3.0, 10.0, 20.0, 28.0, 40.0):
+      for sideways in (0.5, 0.8, 1.2):
+        with self.subTest(speed=speed, sideways=sideways):
+          self.setUp()
+          self.go(14, left=Y)
+          got = []
+          for side in (RIGHT, RIGHT, LEFT):
+            self.change(side, speed, sideways)
+            got.append(self.lane())
+          self.assertEqual(got, [(2, False), (3, False), (2, False)])
 
   def test_beside_the_kerb_is_two_or_more(self):
     self.go(14, right=Y)
@@ -272,6 +294,21 @@ class TestLane(unittest.TestCase):
       self.assertAlmostEqual(d, want, places=2)
       self.assertEqual(std, 0.3)
 
+  def test_exit_from_the_left_edge_in_a_bend(self):
+    """A path along the bend we drive and an edge 4 m to its left are 4 m apart at the exit, seen from anywhere before."""
+    for curvature in (0.008, -0.008):       # right, left
+      with self.subTest(curvature=curvature):
+        self.setUp()
+        angles = [curvature * 0.5 * k for k in range(121)]
+        arc = [(math.sin(a) / curvature, (1 - math.cos(a)) / curvature, a) for a in angles]
+        view = View([x for x, _, _ in arc], [y for _, y, _ in arc],
+                    [x + 4 * math.sin(a) for x, _, a in arc], [y - 4 * math.cos(a) for _, y, a in arc], 0.3)
+        for _ in range(100):
+          self.t += 0.05
+          self.log.drive(self.t, 0.05, 10.0, 10.0 * curvature, -1.5, 1.5, 0.9, view)
+        for d, _ in self.log.finish(self.t - 1.0).exit:
+          self.assertAlmostEqual(d, 4.0, delta=0.05)
+
   def test_exit_not_reached_or_not_seen_is_nan(self):
     short = View([0.0, 15.0], [0.0, 0.0], [0.0, 15.0], [-5.0, -5.0], 0.3)
     self.go(20, view=short)
@@ -303,6 +340,31 @@ class TestLane(unittest.TestCase):
 
 
 class TestRecorder(unittest.TestCase):
+  def test_a_hole_or_a_bad_frame_voids_the_lane_and_the_way(self):
+    good = Frame(0.0, 10.0, 0.0, True, 0, False, -1.5, 1.5, 0.9, 0.9)
+    for name, step, bad in (("none", 0.05, False), ("hole", 0.4, False), ("bad frame", 0.05, True)):
+      with self.subTest(name):
+        log = recorder.PlaceLog()
+        for k in range(60):
+          t = 1.0 + k * 0.05
+          log.can([CanBatch(round(t * S), True, [CanFrame(PAINT_ADDRESS, paint(Y, W), PAINT_BUS)])])
+          log.frame(good._replace(t=t))
+        self.assertEqual(log.lanes.entry.lane, 1)
+        log.frame(good._replace(t=t + step, v=math.nan if bad else 10.0))
+        self.assertEqual(log.lanes.entry.lane, 1 if name == "none" else None)
+        self.assertEqual(len(log.lanes.exit.seen), {"none": 61, "hole": 1, "bad frame": 0}[name])
+
+  def test_steering_lost_inside_logs_no_exit(self):
+    log, xs = recorder.PlaceLog(), [0.0, 50.0]
+    view, done = View(xs, [0.0, 0.0], xs, [-3.5, -3.5], 0.3), None
+    for f in frames(at={60: {"active": False}}):
+      log.can([CanBatch(round(f.t * S), True, [CanFrame(PAINT_ADDRESS, paint(Y, W), PAINT_BUS)])])
+      done = done or log.frame(f._replace(view=view))
+    c = recorder.build(log, 5 * S, done).oniqPlace.crossing
+    self.assertEqual((c.outcome, c.entryLane), ("lost", 1))
+    self.assertTrue(all(map(math.isnan, [*c.exitFromLeftEdge, *c.exitEdgeStd, c.leftYellow])))
+    self.assertEqual((len(c.exitFromLeftEdge), c.leftSureCount, c.leftYellowCount), (4, 0, 0))
+
   def test_the_lanes_reach_the_log(self):
     """In beside the kerb, out beside the centre line."""
     rec, pm = self.recorder()

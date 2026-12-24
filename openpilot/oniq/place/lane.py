@@ -19,7 +19,7 @@ CELL = 2.0             # m, colours are voted over this
 RUN = 5                # cells with the same colours in a row before they count
 LOST, LOST_M = 0.35, 8.0       # both inner lines below this for this far: a turn or a crossing, the count is void
 SHIFT_FRAMES = 12      # a lane change is a line that jumps from one side to the other within these model frames
-SHIFT_MPS, SHIFT_M = 1.5, 15.0   # moving, and this far from the last one
+SHIFT_MPS = 1.5        # and only while moving
 
 AHEAD_S = (0.5, 1.0, 2.0, 3.0) # the exit is measured from this long before it
 KEEP_S = 6.0           # the longest of those, the judging after the exit, and room
@@ -58,8 +58,7 @@ class EntryLane:
 
   def reset(self) -> None:
     self.forget()
-    self.lines: deque[tuple[float, float, float, float]] = deque(maxlen=SHIFT_FRAMES + 1)   # left, right, speed, odometer
-    self.shifted_at = -math.inf
+    self.lines: deque[tuple[float, float, float]] = deque(maxlen=SHIFT_FRAMES + 1)   # left, right, speed
     self.lost_since: float | None = None
 
   def forget(self) -> None:
@@ -101,18 +100,18 @@ class EntryLane:
     if self.lost_since is not None and self.odometer - self.lost_since >= LOST_M:
       self.forget()
       self._clear_votes()
-    self.lines.append((left, right, speed, self.odometer))
+    self.lines.append((left, right, speed))
     if len(self.lines) > SHIFT_FRAMES:
       self._shift()
 
   def _shift(self) -> None:
-    left0, right0, speed0, at = self.lines[0]
-    left, right, _, _ = self.lines[-1]
+    left0, right0, speed0 = self.lines[0]
+    left, right, _ = self.lines[-1]
     to_right = right0 < 0.95 and right > 1.5 and right - right0 > 1.0 and left > -1.0
     to_left = left0 > -0.95 and left < -1.5 and left0 - left > 1.0 and right < 1.0
-    if not (to_right or to_left) or speed0 <= SHIFT_MPS or at - self.shifted_at <= SHIFT_M:
+    if not (to_right or to_left) or speed0 <= SHIFT_MPS:
       return
-    self.shifted_at = at
+    self.lines.clear()                     # the same jump must not be seen again, at any speed
     self._clear_votes()                    # they belong to the lane we left
     self.yellow_run = self.kerb_run = 0
     if self.lane is None:
