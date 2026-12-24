@@ -9,7 +9,7 @@ from openpilot.cereal import custom, log, messaging
 from openpilot.oniq.lanechange.corner import FIRST, SLOTS, CornerReader, parse_corner
 from openpilot.oniq.lanechange.lever import LeverDesireHelper
 from openpilot.oniq.lanechange.side import (
-  BLINDSPOT, DATA_FRESH_NS, MISSING, STANDING, VANISH_HOLD, VEHICLE, SideGate, fresh_corner, fresh_radar, unsafe_gap,
+  BLINDSPOT, DATA_FRESH_NS, MISSING, STANDING, VANISH_HOLD, VEHICLE, UNSEEN_MAX, SideGate, fresh_corner, fresh_radar, unsafe_gap,
 )
 from openpilot.oniq.lanechange.tests.test_lever import OFF, PRE, STARTING, UNSEEN, cs, model
 from openpilot.selfdrive.selfdrived.events import Events
@@ -46,10 +46,10 @@ class Ioniq9:
     self.now = 1_000_000_000
     self.step(20)
 
-  def step(self, n=1, *, radar=radar(), corner=corner(), m=None, prob=0., valid=True, **state):  # noqa: B008
+  def step(self, n=1, *, radar=radar(), corner=corner(), m=None, prob=0., valid=True, v=V, **state):  # noqa: B008
     for _ in range(n):
       self.now += FRAME
-      c = cs(v=V, **state)
+      c = cs(v=v, **state)
       kw = {"carstate_valid": valid, "radar": radar, "corner": corner}
       self.dh.before_inference(c, None, self.now, **kw)
       self.dh.update(c, True, prob, lane_model() if m is None else m, now_ns=self.now, **kw)
@@ -203,17 +203,62 @@ class TestHole3Vanished:
     assert d.step(5, left=True, corner=corner((8., 3., 4.))) == STARTING
 
   def test_goes_by_itself_once_it_fell_far_enough_behind(self):
-    # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s
+    # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s, 1.8 s with the error of the reckoning
     d = Ioniq9()
     assert d.waits(3, left=True, corner=corner((2., 3., -8.)))
     assert d.waits(3, left=True, corner=corner((0., 3., -8.)))
     assert d.waits(28, left=True)
-    assert d.step(6, left=True) == STARTING
+    assert d.step(10, left=True) == STARTING
 
   def test_slow_drop_back_is_not_a_way_out(self):
     d = Ioniq9()
     d.step(5, left=True, corner=corner((0., 3., -1.)))
     assert d.waits(UNSEEN + 10, left=True)
+
+  def drive_beside(self, tap=None):
+    # 2026-12-24 11:16:47.5 to 11:16:53.1: last seen 1.9 m ahead, slower than us; we slow from 55 to 50 km/h and it comes out
+    # again. The black car 10 to 16 m ahead is seen all the time.
+    d = Ioniq9()
+    d.step(5, v=15.3, corner=corner((9.5, 2.8, -.4)), radar=radar((1.9, 2.6, -.6)))
+    states = []
+    for i in range(112):
+      asked = tap is not None and tap <= i < tap + 80
+      ahead = corner((9.5 + 7. * (i / 112) ** 2, 3.2, -.4 + 2.8 * i / 112))
+      states.append(d.step(v=15.3 - 1.4 * i / 112, left=asked, corner=ahead))
+    return d, states
+
+  @pytest.mark.parametrize("tap", range(0, 112, 2))
+  def test_car_level_with_us_that_no_sensor_sees(self, tap):
+    d, states = self.drive_beside(tap)
+    assert STARTING not in states and d.why() == VEHICLE
+
+  def test_it_comes_out_again_and_leaves(self):
+    d, _ = self.drive_beside()
+    x = 0.
+    while x < 9.:
+      d.step(v=14., corner=corner((x, 3.6, 2.)))
+      x += .1
+    d.step(10, v=14.)
+    assert d.why() is None  # seen leaving, so its old sighting is explained too
+    assert d.step(2, v=14., left=True) == STARTING
+
+  @pytest.mark.parametrize("v, why", [(V, None), (V - 5., VEHICLE)])
+  def test_our_braking_brings_a_slower_car_back(self, v, why):
+    d = Ioniq9()
+    d.step(5, corner=corner((0., 3., -4.)))
+    d.step(20)
+    assert d.why() == VEHICLE
+    d.step(80, v=v)
+    assert d.why() == why
+
+  def test_unseen_ends_by_itself(self):
+    d = Ioniq9()
+    d.step(5, corner=corner((1., 3., 0.)))
+    d.step(round(UNSEEN_MAX * 20) - 1)
+    assert d.why() == VEHICLE
+    assert d.waits(40, left=True)  # ended under a waiting request: the driver asks again
+    d.step(5)
+    assert d.step(2, left=True) == STARTING
 
   def test_another_car_leaving_ahead_does_not_clear_the_one_beside_us(self):
     # 2026-12-20 21:44:08: one car 11 m ahead and leaving, another beside us
