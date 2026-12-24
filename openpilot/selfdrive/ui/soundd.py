@@ -49,7 +49,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
 
   AudibleAlert.preAlert: ("pre_alert.wav", 1, MAX_VOLUME),
   # oniq: the lead departure alert's own id, so a warning always starts its own sound over it
-  AudibleAlert.complete: ("pre_alert.wav", 1, MAX_VOLUME),
+  AudibleAlert.complete: ("lead_depart.wav", 1, MAX_VOLUME),
 
   AudibleAlert.warningSoft: ("critical.wav", None, MAX_VOLUME),
   AudibleAlert.warningImmediateSystem: ("critical.wav", None, MAX_VOLUME),
