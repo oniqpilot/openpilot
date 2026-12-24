@@ -1,0 +1,83 @@
+"""The real planner with and without OniqCloseUp: off is None, on changes only what is published, and only while it creeps."""
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import patch
+
+from opendbc.car.hyundai.values import CAR
+from openpilot.cereal import log
+from openpilot.cereal.services import SERVICE_LIST
+from openpilot.common.params import Params
+from openpilot.oniq.closeup import control
+from openpilot.oniq.closeup.control import CloseUp, View
+from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.system.manager import process_config
+
+DT = 0.05
+CP = NS(openpilotLongitudinalControl=True, carFingerprint=CAR.HYUNDAI_IONIQ_9, longitudinalActuatorDelay=0.5, radarUnavailable=False)
+
+
+def frame(k, v, gap):
+  """Rolling toward a standing car, or standing behind it; the driving model wants to stop here."""
+  now = 10**9 + int(k * DT * 1e9)
+  lead = NS(present=True, status=True, radar=True, radarTrackId=5, dRel=gap, yRel=0.0, vLead=0.0, vLeadK=0.0, vRel=-v, aLeadK=0.0, aLeadTau=1.5, modelProb=1.0)
+  away = NS(present=False, status=False, radar=False, radarTrackId=-1, dRel=0.0, yRel=0.0,
+            vLead=0.0, vLeadK=0.0, vRel=0.0, aLeadK=0.0, aLeadTau=1.5, modelProb=0.0)
+  n = len(ModelConstants.LEAD_T_IDXS)
+  model = NS(action=NS(desiredAcceleration=-0.3, shouldStop=v < 0.3), position=NS(x=[0.0]*33, y=[0.0]*33, t=ModelConstants.T_IDXS), velocity=NS(x=[v]*33),
+             orientationRate=NS(z=[]), leadsV3=[NS(prob=0.99, x=[gap + 1.5]*n, v=[0.0]*n, a=[0.0]*n), NS(prob=0.0, x=[0.0]*n, v=[0.0]*n, a=[0.0]*n)])
+
+  class SM(dict):
+    valid = dict.fromkeys(('carState', 'modelV2', 'radarState'), True)
+    logMonoTime = dict.fromkeys(('carState', 'modelV2', 'radarState'), now)
+
+    def all_checks(self, services=None):
+      return True
+  cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, vEgoCluster=v, vCruise=60.0, standstill=v < 0.01, gasPressed=False, brakePressed=False, steeringAngleDeg=0.0)
+  state = LongCtrlState.pid if v > 0.3 else LongCtrlState.stopping
+  return SM(carState=cs, modelV2=model, radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
+            controlsState=NS(forceDecel=False, longControlState=state), selfdriveState=NS(personality=log.LongitudinalPersonality.aggressive, enabled=True))
+
+
+class TestPlanner(unittest.TestCase):
+  def setUp(self):
+    self.params = Params()
+    self.params.put_bool(control.PARAM, False, block=True)
+    self.addCleanup(self.params.remove, control.PARAM)
+
+  def test_default_is_off_and_builds_nothing(self):
+    self.assertEqual(self.params.get_default_value(control.PARAM), False)
+    self.assertIsNone(LongitudinalPlanner(CP).close_up)
+
+  def test_on_only_for_this_car_with_openpilot_longitudinal(self):
+    self.params.put_bool(control.PARAM, True, block=True)
+    with patch.object(control, 'view_reader', return_value=lambda: None):
+      self.assertIsNotNone(LongitudinalPlanner(CP).close_up)
+      self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'openpilotLongitudinalControl': False})))
+      self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'carFingerprint': CAR.HYUNDAI_IONIQ_5})))
+
+  def test_only_the_published_request_changes_and_only_while_creeping(self):
+    clock = [0]
+    off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
+    on.close_up = CloseUp(lambda: View(0.3, clock[0] // 8, True))
+    crept, gap = 0, 8.0
+    for k in range(160):
+      clock[0] = k
+      v = 1.0 if k < 40 else 0.0
+      gap -= v * DT
+      sm = frame(k, v, gap)
+      off.update(sm)
+      on.update(sm)
+      self.assertEqual((off.output_a_target, off.output_should_stop, off.mpc.source), (on.output_a_target, on.output_should_stop, on.mpc.source))
+      if on.close_up_plan is None:
+        self.assertEqual((off.published_a_target, off.published_should_stop), (on.published_a_target, on.published_should_stop))
+      else:
+        crept += 1
+        self.assertFalse(on.published_should_stop)
+        self.assertGreater(on.published_a_target, off.published_a_target)
+    self.assertGreater(crept, 10)
+
+  def test_the_watcher_runs_only_with_the_setting(self):
+    self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
+    self.assertIn(control.SERVICE, SERVICE_LIST)

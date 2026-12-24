@@ -239,9 +239,10 @@ procs = [
 managed_processes = {p.name: p for p in procs}
 
 
-OBSERVERS = {  # oniq: record or display only, never required
+OBSERVERS = {  # oniq: never required
   "signal6d": ("openpilot.oniq.signal6.observer", "OniqSignalShadow"),
   "persond": ("openpilot.oniq.person.observer", "OniqPersonShadow"),
+  "gapviewd": ("openpilot.oniq.closeup.watcher", "OniqCloseUp"),  # without its result the planner does not close up
 }
 
 
