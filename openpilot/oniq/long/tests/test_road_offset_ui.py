@@ -207,7 +207,7 @@ def test_closing_mid_scroll_keeps_the_old_value_or_the_settled_one(screen, after
   moving = picker._wheel.shown_value
   ui.drag(268, 30, 0, dy=170, frames=6, hold=0)
   assert ui.app.get_active_widget() is not picker
-  assert saved(ui) == 0 and picker.writes == [], f"passing value {moving} was kept"
+  assert saved(ui) == 0 and picker.writes == [], f"value {moving} on the way was kept"
 
 
 @pytest.mark.parametrize("after", [1, 10])

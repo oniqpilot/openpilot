@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 import raylib_nb as rl
-from openpilot.oniq.navi.bump_display import BumpDisplay, navi_bump
+from openpilot.oniq.navi.bump_display import BY_CAMERA, BumpDisplay, navi_bump
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -136,7 +136,7 @@ class OniqNaviHud:
     self._text(self._font, text, 24, right - w, y + 6, AMBER)
 
   def _draw_bump(self, right: float, y: float, bump: BumpDisplay) -> None:
-    source = tr("camera detection") if bump.source == "camera" else tr("map")
+    source = tr("camera detection") if bump.source == BY_CAMERA else tr("map")
     label = f"{tr('speed bump')} ({source})"
     if bump.slowing:
       label = f"{label} - {tr('slowing down')}"

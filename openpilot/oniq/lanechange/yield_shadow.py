@@ -1,5 +1,6 @@
 """Observe lamp requests and log counterfactual slowing in a separate optional process."""
 from math import isfinite
+from typing import get_args
 import time
 
 FRESH_NS = 250_000_000
@@ -37,7 +38,7 @@ class YieldShadow:
 
     def record(side, phase, reason):
       occupied = (cs.leftBlindspot if side == "left" else cs.rightBlindspot) if cs is not None else None
-      rear = getattr(rear_zones, side) if rear_zones is not None else None
+      behind = getattr(rear_zones, side) if rear_zones is not None else None
       decel = dropback = travel = None
       if speed is not None and reason == "target_bsm_occupied":
         decel = min(MAX_DECEL_MPS2, (speed - min_speed) / HORIZON_S)
@@ -50,9 +51,9 @@ class YieldShadow:
         "desire_state": [v if isfinite(v) else None for v in model.meta.desireState] if model is not None else None,
         "lever_sample_ns": lever.sampleNs if lever is not None else None,
         "lever_cancel_ns": lever_cancel(side),
-        "rear_zone_observed": rear_zones is not None, "rear_zone_detected": rear is not None,
-        "rear_range_present": rear is not None and rear.d is not None,
-        "rear_zone_d_rel_m": rear.d if rear is not None else None,
+        "rear_zone_observed": rear_zones is not None, "rear_zone_detected": behind is not None,
+        "rear_range_present": behind is not None and behind.d is not None,
+        "rear_zone_d_rel_m": behind.d if behind is not None else None,
         "would_yield": decel is not None, "target_accel_mps2": -decel if decel is not None else None,
         "projection_s": HORIZON_S if decel is not None else None,
         "projected_ego_travel_m": travel, "projected_dropback_m": dropback,
@@ -106,8 +107,8 @@ class YieldShadow:
     else:
       reason = "target_bsm_occupied"
 
-    rear = getattr(rear_zones, self.side) if rear_zones is not None else None
-    judgment = (reason, rear_zones is not None, rear is not None, rear is not None and rear.d is not None)
+    behind = getattr(rear_zones, self.side) if rear_zones is not None else None
+    judgment = (reason, rear_zones is not None, behind is not None, behind is not None and behind.d is not None)
     if judgment != self.last_judgment:
       yield record(self.side, "request" if self.last_judgment is None else "update", reason)
       self.last_judgment = judgment
@@ -123,7 +124,7 @@ def main():
   from openpilot.oniq.can_table import CanTable
   from openpilot.oniq.lanechange.lever import DEFAULT_MIN_KPH, PARAM_MIN_KPH
   from openpilot.selfdrive.hioniq.hioniq_bridge.can import ADRV_ADDRESS, CCNC_ADDRESS, keep_latest
-  from openpilot.selfdrive.hioniq.hioniq_bridge.zones import side_zones
+  from openpilot.selfdrive.hioniq.hioniq_bridge.zones import End, side_zones
 
   sm = messaging.SubMaster(list(SERVICES), poll="modelV2")
   can = messaging.sub_sock("can")
@@ -162,9 +163,9 @@ def main():
         zone_samples = keep_latest(event.can, event.logMonoTime, zone_samples)
     # Python envelopes use monotonic time. Raw CAN and lever payload stamps use boot time.
     boot_ns = boot_now_ns()
-    rear = side_zones(zone_samples, boot_ns, "rear")
+    behind = side_zones(zone_samples, boot_ns, get_args(End)[0])  # the zones behind us
     control, model, lever = (fresh(service, now_ns) for service in SERVICES[1:])
-    for fields in shadow.step(boot_ns, cs, control, model, lever, rear, min_speed):
+    for fields in shadow.step(boot_ns, cs, control, model, lever, behind, min_speed):
       cloudlog.event(EVENT, **fields)
 
 

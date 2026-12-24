@@ -89,7 +89,7 @@ class TestNaviSubscription(OpenpilotTestCase):
     self.assertTrue(out["before_publish"])  # no service up: nothing drawn, no crash
     self.assertEqual(out["limit_kph"], 70)
     self.assertIn("camera 80 300m", out["camera"]["texts"])
-    self.assertIn("speed bump 120m", out["bump"]["texts"])
+    self.assertIn("speed bump (map) 120m", out["bump"]["texts"])
     self.assertIn("school zone 30 250m", out["school"]["texts"])
     self.assertIn("curve 75 200m", out["curve"]["texts"])
 

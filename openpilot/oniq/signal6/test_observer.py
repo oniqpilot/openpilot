@@ -28,11 +28,11 @@ class TestObserver(TestCase):
 
       def update(self, timeout):
         pass
-    watch = GapWatch(True, SimpleNamespace(SubMaster=SubMaster))
-    self.assertFalse(watch.looking(.5))
-    watch.sm.seen[SERVICE], watch.sm.logMonoTime[SERVICE] = True, 10*10**9
-    self.assertTrue(watch.looking(11.1))  # the slowest spacing of results on 2026-12-24 was 1.0 s
-    self.assertFalse(watch.looking(12.1))
+    gap_watch = GapWatch(True, SimpleNamespace(SubMaster=SubMaster))
+    self.assertFalse(gap_watch.looking(.5))
+    gap_watch.sm.seen[SERVICE], gap_watch.sm.logMonoTime[SERVICE] = True, 10*10**9
+    self.assertTrue(gap_watch.looking(11.1))  # the slowest spacing of results on 2026-12-24 was 1.0 s
+    self.assertFalse(gap_watch.looking(12.1))
     self.assertFalse(GapWatch(False, None).looking(10.))
 
   def test_the_loop_takes_no_picture_while_the_gap_is_watched(self):

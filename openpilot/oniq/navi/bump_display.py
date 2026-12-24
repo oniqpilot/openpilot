@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 BUMP_SHOW_M = 300.0
 BUMP_MAX_AGE_NS = 1_000_000_000
+BY_CAMERA = "camera"  # BumpDisplay.source
 
 
 @dataclass(frozen=True)

@@ -62,7 +62,7 @@ class WheelPanel(GuiScrollPanel2):
 class RoadOffsetWheel(Widget):
   """Sideways strip of allowances in 5 km/h steps, lower values on the left.
 
-  on_settled gets a value only after the user moved the strip and it came to rest, never one it is passing.
+  on_settled gets a value only after the user moved the strip and it came to rest, never one on the way.
   """
   VALUES = tuple(range(MIN_OFFSET_KPH, MAX_OFFSET_KPH + 1, 5))
   CELL = 170

@@ -6,11 +6,11 @@ from openpilot.oniq.lanechange.yield_shadow import YieldShadow
 
 
 def step(shadow, *, now=1, left=True, right=False, bsm=True, speed=20., state="preLaneChange", direction="left",
-         cancel=0, active=True, rear=None):
+         cancel=0, active=True, behind=None):
   cs = NS(leftBlinker=left, rightBlinker=right, leftBlindspot=bsm, rightBlindspot=False, vEgo=speed)
   model = NS(meta=NS(laneChangeState=state, laneChangeDirection=direction, desireState=[]))
   lever = NS(sampleNs=now, cancelLeftNs=cancel, cancelRightNs=0)
-  return list(shadow.step(now, cs, NS(latActive=active), model, lever, rear, 20 / 3.6))
+  return list(shadow.step(now, cs, NS(latActive=active), model, lever, behind, 20 / 3.6))
 
 
 def test_occupied_alongside_projection_without_rear_range():
@@ -40,8 +40,8 @@ def test_no_yield(kwargs, reason):
 
 
 def test_stays_above_minimum_and_logs_range_as_evidence():
-  rear = NS(left=NS(d=-2.5), right=None)
-  row, = step(YieldShadow(), speed=6, rear=rear)
+  behind = NS(left=NS(d=-2.5), right=None)
+  row, = step(YieldShadow(), speed=6, behind=behind)
   assert row["rear_range_present"] and row["rear_zone_d_rel_m"] == -2.5
   assert 6 + row["target_accel_mps2"] * row["projection_s"] == pytest.approx(20 / 3.6)
 
@@ -89,7 +89,7 @@ def test_late_rear_range_updates_occupied_judgment():
   shadow = YieldShadow()
   row, = step(shadow)
   assert row["would_yield"] and not row["rear_range_present"]
-  row, = step(shadow, now=2, rear=NS(left=NS(d=-4.), right=None))
+  row, = step(shadow, now=2, behind=NS(left=NS(d=-4.), right=None))
   assert row["phase"] == "update"
   assert row["would_yield"] and row["rear_range_present"] and row["rear_zone_d_rel_m"] == -4.
-  assert not step(shadow, now=3, rear=NS(left=NS(d=-5.), right=None))
+  assert not step(shadow, now=3, behind=NS(left=NS(d=-5.), right=None))
