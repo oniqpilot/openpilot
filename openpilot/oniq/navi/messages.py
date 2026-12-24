@@ -43,6 +43,15 @@ def fill(msg, out: NaviOutput, ts: int, error: str = "") -> None:
     msg.nextTurn.direction = DIRECTIONS[out.turn[0]]
     msg.nextTurn.distance = float(out.turn[1])
 
+  if out.turn_preview is not None:
+    preview = msg.turnPreview
+    preview.valid = True
+    preview.direction = DIRECTIONS[out.turn_preview.side]
+    preview.distance = float(out.turn_preview.distance)
+    preview.rawDistance = float(out.turn_preview.raw_distance)
+    preview.angle = float(out.turn_preview.angle)
+    preview.announcedAt = float(out.turn_preview.announced_at)
+
   for sign, kph in ((msg.clusterSign, out.cluster_kph), (msg.statusSign, out.status_kph)):
     if kph is not None:
       sign.valid = True

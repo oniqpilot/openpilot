@@ -172,6 +172,13 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqHudExtras", DRIVING, tr_noop("driving screen extras"),
           tr_noop("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                   "Display only. Does not change how the car drives.")),
+  Setting("OniqNextTurn", DRIVING, tr_noop("next turn display"),
+          tr_noop("Show the next left or right turn and the distance to it "  # noqa: ISC002
+                  "on the driving screen while the stock navigation guides you.\n"  # noqa: ISC002
+                  "Display only. Does not change how the car drives. The distance can differ from the navigation by about 20 m. "  # noqa: ISC002
+                  "Slight turns, U-turns and highway exits are not shown.\n"  # noqa: ISC002
+                  "Needs speed camera slowdown to be on."),
+          visible=ioniq_9_long),
   Setting("OniqSignalShadow", DRIVING, tr_noop("traffic light observation"),
           tr_noop("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                   "Does not control braking. Applies after the car is turned off and on."),

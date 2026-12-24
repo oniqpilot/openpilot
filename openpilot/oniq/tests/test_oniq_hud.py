@@ -66,10 +66,12 @@ class TestOniqHud(OpenpilotTestCase):
       body = re.search(rf"  def {name}\(.*?\n(.*?)(?=\n  def |\Z)", src, re.S).group(1)
       code = [line.strip() for line in body.split("\n") if line.strip() and not line.strip().startswith(('"""', '#'))]
       self.assertTrue(code[0].startswith("if not self.on"), name)
-    # a speed bump shows without the extras since 1.0.21 (test_oniq_navi_hud test_bump_visible_without_full_navigation_or_extras), and nothing else does
+    # a speed bump shows without the extras since 1.0.21 (test_oniq_navi_hud test_bump_visible_without_full_navigation_or_extras), and the next turn
+    # with its own setting (test_next_turn_has_its_own_setting); nothing else does
     navi = re.search(r"  def render_navi\(.*?\n(.*?)(?=\n  def |\Z)", src, re.S).group(1)
     off = re.search(r"    if not self\.on:\n(.*?\n      return)\n", navi, re.S).group(1)
     self.assertEqual([line.strip() for line in off.split("\n")],
-                     ["self._sign = None", "if bump is not None:", "self._navi_hud.render(rect, NaviView(bump=bump))", "return"])
+                     ["self._sign = None", "if bump is not None or turn is not None:",
+                      "self._navi_hud.render(rect, NaviView(bump=bump, turn=turn))", "return"])
     self.assertNotIn(".render(", navi[:navi.index("if not self.on:")])
     self.assertFalse(Params().get_bool("OniqHudExtras"))

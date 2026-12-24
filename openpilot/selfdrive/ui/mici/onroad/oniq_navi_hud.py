@@ -15,6 +15,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 TURN_SHOW_M = 1000.0
+TURN_PAST_M = 10.0  # the navigation counts to the near side of the junction, the car turns a little later
 SPOT_SHOW_M = 1000.0
 CURVE_SHOW_M = 500.0
 
@@ -53,6 +54,16 @@ def _turn(navi) -> tuple[str, float] | None:
   return (_direction(turn.direction), float(turn.distance))
 
 
+def preview_turn(navi) -> tuple[str, float] | None:
+  """The next turn for the setting OniqNextTurn: from 30 degrees up, distance corrected (oniq/navi/turn_preview.py)."""
+  if navi is None or not navi.enabled or navi.error:
+    return None
+  turn = navi.turnPreview
+  if not (turn.valid and -TURN_PAST_M <= turn.distance <= TURN_SHOW_M):
+    return None
+  return (_direction(turn.direction), max(float(turn.distance), 0.0))
+
+
 def _spot(navi) -> tuple[str, float, int] | None:
   """The nearest camera or school zone that is still ahead (and on the guided path when guidance is on)."""
   found = []
@@ -87,6 +98,11 @@ def distance_text(metres: float) -> str:
   return f"{round(metres / 10) * 10 if metres >= 100 else round(metres)}{tr('m')}"
 
 
+def turn_distance_text(metres: float) -> str:
+  """In the steps of the stock navigation, 100 m and then 10 m: the place is not known better than that."""
+  return distance_text(round(metres, -2) if metres >= 300 else round(metres, -1))
+
+
 class OniqNaviHud:
   """Draws a NaviView over the camera: limit sign top right, turn and spot rows along the bottom."""
 
@@ -104,7 +120,7 @@ class OniqNaviHud:
       self._draw_limit(rect.x + rect.width - 52, rect.y + 46, view.limit_kph)
     y = rect.y + rect.height - 44
     if view.turn is not None:
-      self._draw_turn(rect.x + 18, y, *view.turn)
+      self._draw_turn(rect.x + 18, y - 28, *view.turn)  # above the steering effort bar, which grows to both sides
     if view.spot is not None:
       self._draw_spot(rect.x + rect.width - 18, y, *view.spot)
     if view.bump is not None:
@@ -120,14 +136,14 @@ class OniqNaviHud:
 
   def _draw_turn(self, x: float, y: float, direction: str, metres: float) -> None:
     sign = -1 if direction == "left" else 1
-    cx = x + 18
+    cx = x + (42 if direction == "left" else 18)  # the arrow takes the same width on both sides
     # an arrow bent toward the turn, drawn from lines so it needs no glyph
     rl.draw_line_ex(rl.Vector2(cx, y + 34), rl.Vector2(cx, y + 14), 6, WHITE)
     rl.draw_line_ex(rl.Vector2(cx, y + 14), rl.Vector2(cx + sign * 16, y + 14), 6, WHITE)
     tip = rl.Vector2(cx + sign * 24, y + 14)
     rl.draw_line_ex(tip, rl.Vector2(tip.x - sign * 12, y + 2), 6, WHITE)
     rl.draw_line_ex(tip, rl.Vector2(tip.x - sign * 12, y + 26), 6, WHITE)
-    self._text(self._font, distance_text(metres), 30, x + 52, y + 2, WHITE)
+    self._text(self._font, turn_distance_text(metres), 30, x + 52, y + 2, WHITE)
 
   def _draw_spot(self, right: float, y: float, kind: str, metres: float, kph: int) -> None:
     label = {SPOT_CAMERA: tr("camera"), SPOT_SCHOOL: tr("school zone")}[kind]

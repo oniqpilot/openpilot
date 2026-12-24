@@ -5,6 +5,7 @@ Shows what cereal already carries, in the empty right side panel and on the came
   - lead car distance and closing speed (radarState.leadOne)
   - blind-spot warning bars (carState.leftBlindspot / rightBlindspot, Carrot BSD display)
   - device temperature, a small debug line (Carrot show_debug_ui)
+  - the next turn of the stock navigation (its own setting OniqNextTurn, also without the extras)
   - navigation, with a display-only sign reader when the optional navigation service is absent.
 """
 import math
@@ -21,7 +22,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi.bump_display import navi_bump
 from openpilot.oniq.navi.hud_sign import HudSign, MAX_AGE_NS, report_read_failure
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view, preview_turn
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -97,6 +98,7 @@ class OniqHudExtras(Widget):
     self._enabled_until = 0.0
     self._on = False
     self._show_navi = False
+    self._show_next_turn = False
     self._signal_shadow_on = False
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
@@ -113,6 +115,7 @@ class OniqHudExtras(Widget):
       self._enabled_until = now + PARAM_REFRESH_S
       self._on = self._params.get_bool(PARAM)
       self._show_navi = self._params.get_bool("OniqNavi")
+      self._show_next_turn = self._params.get_bool("OniqNextTurn")
       self._signal_shadow_on = self._params.get_bool("OniqSignalShadow")
     return self._on
 
@@ -120,6 +123,11 @@ class OniqHudExtras(Widget):
   def signal_shadow_on(self) -> bool:
     _ = self.on  # Refresh the shared parameter cache independently of OniqHudExtras.
     return self._signal_shadow_on
+
+  @property
+  def next_turn_on(self) -> bool:
+    _ = self.on  # as signal_shadow_on
+    return self._show_next_turn
 
   def _text_center(self, font: rl.Font, text: str, size: int, cx: float, y: float, color: rl.Color) -> None:
     w = measure_text_cached(font, text, size)
@@ -175,13 +183,16 @@ class OniqHudExtras(Widget):
       return
     published = self._navi()
     bump = navi_bump(published)
+    turn = preview_turn(published) if self.next_turn_on else None
     if not self.on:
       self._sign = None
-      if bump is not None:
-        self._navi_hud.render(rect, NaviView(bump=bump))
+      if bump is not None or turn is not None:
+        self._navi_hud.render(rect, NaviView(bump=bump, turn=turn))
       return
     navi = published if self._show_navi else None
     view = replace(navi_view(navi), bump=bump)
+    if self.next_turn_on:
+      view = replace(view, turn=turn)
     sm = ui_state.sm
     if (navi is None and ui_state.is_metric and ui_state.received_since_started("carParams") and
         sm.valid["carParams"] and sm["carParams"].carFingerprint == "HYUNDAI_IONIQ_9"):

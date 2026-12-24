@@ -259,6 +259,15 @@ class DrivingLayoutMici(NavScroller):
     hud_extras_toggle = BigParamControl(tr("driving screen extras"), "OniqHudExtras",
                                         description=tr("Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\n"  # noqa: ISC002
                                                        "Display only. Does not change how the car drives."))
+    next_turn_toggle = BigParamControl(tr("next turn display"), "OniqNextTurn",
+                                       description=tr("Show the next left or right turn and the distance to it "  # noqa: ISC002
+                                                       "on the driving screen while the stock navigation guides you.\n"  # noqa: ISC002
+                                                       "Display only. Does not change how the car drives. "  # noqa: ISC002
+                                                       "The distance can differ from the navigation by about 20 m. "  # noqa: ISC002
+                                                       "Slight turns, U-turns and highway exits are not shown.\n"  # noqa: ISC002
+                                                       "Needs speed camera slowdown to be on."))
+    next_turn_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
+                                 ui_state.has_longitudinal_control)
     signal_shadow_toggle = BigParamControl(tr("traffic light observation"), "OniqSignalShadow",
                                            description=tr("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                                                           "Does not control braking. Applies after the car is turned off and on."))
@@ -422,6 +431,7 @@ class DrivingLayoutMici(NavScroller):
       dm_alerts_toggle,
       ldw_toggle,
       hud_extras_toggle,
+      next_turn_toggle,
       signal_shadow_toggle,
       person_shadow_toggle,
       cluster_cars_toggle,
@@ -456,6 +466,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", dm_alerts_toggle),
       ("OniqHudExtras", hud_extras_toggle),
+      ("OniqNextTurn", next_turn_toggle),
       ("OniqSignalShadow", signal_shadow_toggle),
       ("OniqPersonShadow", person_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
