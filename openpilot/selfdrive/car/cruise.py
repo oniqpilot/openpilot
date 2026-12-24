@@ -64,6 +64,10 @@ class VCruiseHelper:
       self.v_cruise_kph = V_CRUISE_UNSET
       self.v_cruise_cluster_kph = V_CRUISE_UNSET
 
+    # oniq: the release of a held button may go unseen here, and its timer would then change the set speed by itself once enabled
+    if not (enabled and CS.cruiseState.available):
+      self.button_timers = dict.fromkeys(self.button_timers, 0)
+
   def _update_v_cruise_non_pcm(self, CS, enabled, is_metric):
     # handle button presses. TODO: this should be in state_control, but a decelCruise press
     # would have the effect of both enabling and changing speed is checked after the state transition

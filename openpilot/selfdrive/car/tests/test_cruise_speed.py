@@ -98,6 +98,31 @@ class TestVCruiseHelper(OpenpilotTestCase):
       # Expected diff on enabling. Speed should not change on falling edge of pressed
       assert (not pressed) == (self.v_cruise_helper.v_cruise_kph == self.v_cruise_helper.v_cruise_kph_last)
 
+  def test_held_button_ends_with_openpilot(self):
+    """
+    A button held while cruise goes off (MAIN), or while openpilot disengages (brake), and let go meanwhile:
+    the set speed doesn't change by itself after the next engagement.
+    """
+
+    def update(events=(), enabled=True, available=True):
+      CS = car.CarState(cruiseState={"available": available})
+      CS.buttonEvents = list(events)
+      self.v_cruise_helper.update_v_cruise(CS, enabled=enabled, is_metric=True)
+      return self.v_cruise_helper.v_cruise_kph
+
+    for btn, sign in ((ButtonType.accelCruise, 1), (ButtonType.decelCruise, -1)):
+      for available, seen in itertools.product((True, False), repeat=2):
+        self.reset_cruise_speed_state()
+        self.enable(60 * CV.KPH_TO_MS)
+        update([ButtonEvent(type=btn, pressed=True)])
+        held = [update() for _ in range(110)]
+        assert held[-1] == 60 + 10 * sign  # held: two steps of 5
+        update(enabled=False, available=available)
+        update([ButtonEvent(type=btn, pressed=False)] if seen else [], enabled=False, available=available)
+        update(enabled=False)
+        self.enable(60 * CV.KPH_TO_MS)
+        assert {update() for _ in range(500)} == {60}, (btn, available, seen)
+
   def test_resume_in_standstill(self):
     """
     Asserts we don't increment set speed if user presses resume/accel to exit cruise standstill.
