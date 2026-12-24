@@ -229,6 +229,14 @@ def get_display_speed(speed_ms: float, metric: bool) -> str:
 AlertCallbackType = Callable[[car.CarParams, car.CarState, messaging.SubMaster, bool, int, log.ControlsState], Alert]
 
 
+def lane_change_blocked_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  # oniq: the car keeps the request until there is a gap, or sees one it may not take by itself (OniqLaneChangeWait)
+  gate = sm['oniqLaneGate']
+  waiting = sm.alive['oniqLaneGate'] and sm.valid['oniqLaneGate'] and gate.waitSide
+  text = "Next Lane Not Clear" if not waiting else "Signal Again to Go" if gate.askAgain else "Waiting for a Gap"
+  return Alert(text, "", AlertStatus.userPrompt, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1)
+
+
 def soft_disable_alert(alert_text_2: str) -> AlertCallbackType:
   def func(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
     if soft_disable_time < int(0.5 / DT_CTRL):
@@ -618,11 +626,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.laneChangeBlocked: {
-    ET.WARNING: Alert(
-      "Next Lane Not Clear",
-      "",
-      AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+    ET.WARNING: lane_change_blocked_alert,
   },
 
   EventName.laneChange: {
@@ -1064,13 +1068,6 @@ if HARDWARE.get_device_type() == 'mici':
         "Confirm Lane Change",
         AlertStatus.normal, AlertSize.mid,
         Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
-    },
-    EventName.laneChangeBlocked: {
-      ET.WARNING: Alert(
-        "Next Lane Not Clear",
-        "",
-        AlertStatus.userPrompt, AlertSize.small,
-        Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
     },
     EventName.steerSaturated: {
       ET.WARNING: Alert(

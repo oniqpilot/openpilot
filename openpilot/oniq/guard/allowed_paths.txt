@@ -210,3 +210,12 @@ openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its
 
 # Log compression (1.0.27): less work for loggerd on the comma, files grow by 7 to 8 %.
 openpilot/system/loggerd/logger.h   # LOG_COMPRESSION_LEVEL 10 -> 3
+
+# Keep a blocked lane change until its gap (OniqLaneChangeWait, default off; user 2026-12-24, oniq/lanechange/lever.py)
+openpilot/cereal/custom.capnp   # OniqLever.heldLamp, OniqLaneGate.waitSide / makeRoom / askAgain
+openpilot/common/params_keys.h   # OniqLaneChangeWait (BOOL, default 0)
+openpilot/selfdrive/car/card.py   # tell modeld which lamp card keeps lit; oniqLever goes out after the lamp mask
+openpilot/selfdrive/modeld/modeld.py   # publish the kept request in oniqLaneGate
+openpilot/selfdrive/selfdrived/events.py   # laneChangeBlocked says waiting, signal again or not clear
+openpilot/selfdrive/selfdrived/selfdrived.py   # show it for as long as a request is kept
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # its toggle

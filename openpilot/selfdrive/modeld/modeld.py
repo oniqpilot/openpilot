@@ -498,6 +498,9 @@ def main(demo=False):
       gate_send.oniqLaneGate.blueLine = DH.blue_line
       gate_send.oniqLaneGate.noLeftLane = DH.no_lane(True, now_ns)
       gate_send.oniqLaneGate.noRightLane = DH.no_lane(False, now_ns)
+      gate_send.oniqLaneGate.waitSide = DH.wait_side
+      gate_send.oniqLaneGate.makeRoom = DH.make_room
+      gate_send.oniqLaneGate.askAgain = DH.ask_again
       pm.send('oniqLaneGate', gate_send)
     last_vipc_frame_id = meta_main.frame_id
 

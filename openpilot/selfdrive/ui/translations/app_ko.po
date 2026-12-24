@@ -1249,6 +1249,14 @@ msgstr ""
 "지원 차량은 핸들의 차간 거리 버튼으로 바꿀 수 있습니다."
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Signal Again to Go"
+msgstr "깜박이를 다시 켜면 변경"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Waiting for a Gap"
+msgstr "옆 차로 비기를 기다리는 중"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Hold Your Lane"
 msgstr "차로를 유지하세요"
 
@@ -1777,6 +1785,24 @@ msgid ""
 msgstr ""
 "깜박이를 켜면 그쪽이 비었을 때 핸들을 밀지 않아도 openpilot이 차선을 바꿉니다.\n"
 "최저 속도 기본값은 20 km/h입니다. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "wait for a gap to change lanes"
+msgstr "옆 차로 빌 때까지 기다렸다 변경"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid ""
+"Experimental. If the next lane is not clear when you signal, keep the signal on, slow down slightly and change lanes once the lane stays clear. It goes by itself only between 30 and 70 km/h; otherwise signal again.\n"
+"Tap the other side, brake or steer the other way to cancel.\n"
+"The car cannot see what is behind you. Check behind you.\n"
+"Needs lane change by turn signal and keep turn signal on. Applies from the next drive."
+msgstr ""
+"실험 기능. 깜박이를 켰을 때 옆 차로가 비어 있지 않으면 깜박이를 유지한 채 속도를 조금 줄이고, 옆 차로가 계속 비어 있으면 차선을 바꿉니다. 시속 30~70km에서만 스스로 바꾸고, 그 밖에는 깜박이를 다시 켜야 합니다.\n"
+"취소하려면 반대쪽 깜박이를 켜거나, 브레이크를 밟거나, 핸들을 반대로 돌리세요.\n"
+"차는 뒤쪽을 볼 수 없습니다. 뒤를 직접 확인하세요.\n"
+"「깜박이만으로 차선 변경」과 「차선 변경 중 깜박이 유지」가 켜져 있어야 합니다. 다음 주행부터 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py

@@ -1,4 +1,5 @@
-"""Ioniq 9 lever vetoes. Only negative evidence: these samples can never request a lane change."""
+"""Ioniq 9 lever vetoes. Only negative evidence: these samples can never request a lane change. heldLamp only keeps a request
+that is already waiting (lever.py)."""
 from openpilot.cereal import custom
 from openpilot.oniq.blinker.drive import LEVER_ADDR, parse_lever
 
@@ -38,3 +39,9 @@ class LeverVeto:
         self.state.sampleNs = ns
         updated = True
     return updated
+
+  def hold_lamp(self, side: int) -> bool:
+    """The lamp card keeps lit for a lane change (BlinkerPiggyback.held); True when it changed."""
+    changed = self.state.heldLamp != side
+    self.state.heldLamp = side
+    return changed

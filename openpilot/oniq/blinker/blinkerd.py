@@ -13,7 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.cereal import custom
 from openpilot.oniq.blinker.piggyback import PARAM_LANE_CHANGE_LAMP
-from openpilot.oniq.blinker.triggers import SOURCES, Frame, Reason, Triggers, avoid_offset, navi_distance, turn_probs
+from openpilot.oniq.blinker.triggers import NONE, SOURCES, Frame, Reason, Triggers, avoid_offset, navi_distance, turn_probs
 
 SERVICE = "oniqBlinker"
 VERSION = 1
@@ -63,7 +63,9 @@ class Daemon:
     navi = None
     if self.sm.seen["oniqNavi"] and self.sm.logMonoTime["modelV2"] - self.sm.logMonoTime["oniqNavi"] <= NAVI_FRESH_NS:
       navi = self.sm["oniqNavi"]
-    return Frame(self.sm["modelV2"], self.sm["carState"].vEgo, self.sm["carControl"].enabled, navi)
+    known = self.sm.alive["oniqLaneGate"] and self.sm.valid["oniqLaneGate"]
+    return Frame(self.sm["modelV2"], self.sm["carState"].vEgo, self.sm["carControl"].enabled, navi,
+                 self.sm["oniqLaneGate"].waitSide if known else NONE)
 
   def tick(self) -> None:
     if time.monotonic() - self.params_t > PARAMS_PERIOD_S:
@@ -96,7 +98,7 @@ class Daemon:
 
 
 def main() -> None:
-  sm = messaging.SubMaster(["modelV2", "carState", "carControl", "oniqNavi"], poll="modelV2", ignore_alive=["oniqNavi"],
+  sm = messaging.SubMaster(["modelV2", "carState", "carControl", "oniqNavi", "oniqLaneGate"], poll="modelV2", ignore_alive=["oniqNavi"],
                            ignore_valid=["oniqNavi"], ignore_avg_freq=["oniqNavi"])
   Daemon(sm, messaging.PubMaster([SERVICE]), Params()).run()
 

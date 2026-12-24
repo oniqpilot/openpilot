@@ -197,6 +197,7 @@ class SideWatch:
     self._lost_ns = 0  # when the last one stopped counting
     self._driven = 0.
     self._now_ns = 0
+    self.keeping_pace = False  # someone is too near now and not on the way out behind us
 
   def _hold(self, now_ns: int, seconds: float, why: str) -> None:
     until = now_ns + round(seconds * 1e9)
@@ -238,6 +239,7 @@ class SideWatch:
       self._hold(now_ns, back, STANDING if standing_back else VEHICLE)
     if missing:
       self._hold(now_ns, MISSING_HOLD, MISSING)
+    self.keeping_pace = bool(seen) and not back
     if blindspot:
       self._unexplained = [s for s in self._unexplained if s.x is not None]
     over = [s for s in self._unexplained if not s.blocks(now_ns, self._driven)]

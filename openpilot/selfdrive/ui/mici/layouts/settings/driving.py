@@ -324,6 +324,13 @@ class DrivingLayoutMici(NavScroller):
     lane_change_lamp_toggle = BigParamControl(tr("keep turn signal on"), "OniqLaneChangeLamp", toggle_callback=restart_needed_callback,
                                               description=tr("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
                                                              "Your own lever always wins. Applies from the next drive."))
+    lane_change_wait_toggle = BigParamControl(tr("wait for a gap to change lanes"), "OniqLaneChangeWait",
+                                              description=tr("Experimental. If the next lane is not clear when you signal, keep the signal on, "  # noqa: ISC002
+                                                             "slow down slightly and change lanes once the lane stays clear. "  # noqa: ISC002
+                                                             "It goes by itself only between 30 and 70 km/h; otherwise signal again.\n"  # noqa: ISC002
+                                                             "Tap the other side, brake or steer the other way to cancel.\n"  # noqa: ISC002
+                                                             "The car cannot see what is behind you. Check behind you.\n"  # noqa: ISC002
+                                                             "Needs lane change by turn signal and keep turn signal on. Applies from the next drive."))
     early_decel_toggle = BigParamControl(tr("early slowdown for the car ahead"), "EarlyLeadDecel",
                                          description=tr("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
                                                         "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002
@@ -396,6 +403,7 @@ class DrivingLayoutMici(NavScroller):
       lane_center_toggle,
       lever_lane_change_toggle,
       lane_change_lamp_toggle,
+      lane_change_wait_toggle,
       early_decel_toggle,
       closer_stop_toggle,
       model_stop_toggle,
@@ -423,6 +431,7 @@ class DrivingLayoutMici(NavScroller):
       ("OniqLaneCenterBias", lane_center_toggle),
       ("LaneChangeLeverOnly", lever_lane_change_toggle),
       ("OniqLaneChangeLamp", lane_change_lamp_toggle),
+      ("OniqLaneChangeWait", lane_change_wait_toggle),
       ("EarlyLeadDecel", early_decel_toggle),
       ("CloserLeadStop", closer_stop_toggle),
       ("SmoothModelStop", model_stop_toggle),

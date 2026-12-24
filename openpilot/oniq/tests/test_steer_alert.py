@@ -30,7 +30,7 @@ class Selfdrive:
     self.lost, self.hold_lane, self.blue_line, self.alive = False, False, False, True
     self.no_left, self.no_right = False, False
     self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line,
-                                                                 noLeftLane=self.no_left, noRightLane=self.no_right)
+                                                                 noLeftLane=self.no_left, noRightLane=self.no_right, waitSide=0)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
                              steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,

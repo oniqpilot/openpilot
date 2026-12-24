@@ -252,6 +252,7 @@ struct OniqLever @0xa1680744031fdb2d {
   leftPaintColor @4 :UInt8;  # 0 unknown, 1 white, 2 yellow, 3 blue
   rightPaintColor @5 :UInt8;
   leftDashed @6 :Bool;       # the camera is sure of a colour and calls the line dashed, single or double
+  heldLamp @7 :UInt8;        # 1 left, 2 right: the turn lamp card keeps flashing after the driver's one-touch, hidden from carState
 }
 
 # Ioniq 9 card -> selfdrived: tell the driver to steer (opendbc hyundai steer_watch.py). Nothing steers by it.
@@ -279,6 +280,9 @@ struct OniqLaneGate @0x9ccdc8676701b412 {
   blueLine @3 :Bool;      # the request does not start because of a blue line
   noLeftLane @4 :Bool;    # a lane change to the left was asked for, and there is no room for a lane there
   noRightLane @5 :Bool;
+  waitSide @6 :UInt8;     # 1 left, 2 right: a blocked request is kept until there is a gap (OniqLaneChangeWait)
+  makeRoom @7 :Bool;      # someone keeps pace with us in that lane: slowing down opens the gap
+  askAgain @8 :Bool;      # that lane is clear, but only the driver may start the change
 }
 
 # oniq: gapviewd (oniq/closeup) -> planner: is the space up to the car ahead empty. Reserved slot 13

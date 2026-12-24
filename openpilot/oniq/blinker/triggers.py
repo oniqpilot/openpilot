@@ -12,7 +12,8 @@ adds its own Source here with its own Params toggle; nothing else changes.
 Every source is gated on carControl.enabled: the lamp tells others what openpilot is about to do (enabled, not
 latActive: latActive drops at standstill, and a turn lamp should stay on while waiting to turn).
 
-  laneChange  modelV2.meta.laneChangeState laneChangeStarting, its direction. In stock v1.0 a change starts only from the
+  laneChange  modelV2.meta.laneChangeState laneChangeStarting, its direction, or a request that waits for its gap
+              (oniqLaneGate.waitSide, OniqLaneChangeWait). In stock v1.0 a change starts only from the
               driver's own blinker, so the lamp is already the driver's when this fires and the owner yields to it (the
               lever was used); it adds a lamp only after a one-touch runs out mid-change, and is the hook for a
               system-initiated change later.
@@ -80,13 +81,14 @@ class Frame:
   v_ego: float
   engaged: bool
   navi: object | None = None  # oniqNavi, None when navid is not running or its message is stale
+  wait_side: int = NONE       # oniqLaneGate.waitSide, NONE when stale
 
 
 def lane_change(f: Frame) -> int:
   if f.model is None:
     return NONE
   meta = f.model.meta
-  return DIRECTIONS.get(meta.laneChangeDirection.raw, NONE) if meta.laneChangeState.raw == LANE_CHANGE_STARTING else NONE
+  return DIRECTIONS.get(meta.laneChangeDirection.raw, NONE) if meta.laneChangeState.raw == LANE_CHANGE_STARTING else f.wait_side
 
 
 def turn_probs(model) -> tuple[float, float]:

@@ -1,4 +1,5 @@
-"""Make room while a signalled lane change waits for a car alongside (param OniqBlinkerYield, default off).
+"""Make room while a signalled lane change waits for a car alongside (params OniqBlinkerYield and OniqLaneChangeWait, both
+default off).
 
 A cap on the planner's published acceleration, applied last: the output is min(planner, cap), so braking for a lead, a
 stop or a speed limit is never weakened, and the planner's own state never sees the cap.
@@ -6,6 +7,10 @@ stop or a speed limit is never weakened, and the planner's own state never sees 
 It acts while openpilot controls the speed, one blinker is on, modelV2 reports preLaneChange toward that side and the
 blind-spot monitor of that side is lit: it removes positive acceleration and slows by up to 0.5 m/s2, for at most 4 s
 and 1.6 m/s, then only holds back acceleration. 10 s after it first acted it lets go, lit or not.
+
+With OniqLaneChangeWait it also acts, with the same limits, for a request modeld keeps (oniqLaneGate.waitSide: card hides
+that lamp from carState) while someone in that lane keeps pace with us (makeRoom: seen by any sensor, not only the
+blind-spot one). With OniqLaneChangeWait alone it acts for such a request only.
 
 The car has no signal for a vehicle behind in our own lane, so nothing here checks for one. The user accepted that on
 2026-12-23 ("slow anyway"); the setting's description tells the driver to check behind before signalling.
@@ -21,6 +26,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 
 PARAM = "OniqBlinkerYield"
+PARAM_WAIT = "OniqLaneChangeWait"
 
 SLOW_ACCEL = -0.5       # m/s2
 APPLY_JERK = 1.0        # m/s3
@@ -32,7 +38,10 @@ SERVICES = ["carControl", "carState", "modelV2"]
 
 
 class BlinkerYield:
-  def __init__(self, turn_intent=lambda cs: False, change_min_speed=LANE_CHANGE_SPEED_MIN):
+  def __init__(self, turn_intent=lambda cs: False, change_min_speed=LANE_CHANGE_SPEED_MIN, *, by_lamp=True, gate=lambda: None):
+    self.by_lamp = by_lamp  # OniqBlinkerYield
+    self.gate = gate  # -> oniqLaneGate, None when it is stale or OniqLaneChangeWait is off
+    self.make_room: bool | None = None  # what the gate says about a kept request, None without one
     self.turn_intent = turn_intent  # carState -> True when navigation guides a turn to the signalled side
     # Below change_min_speed the waiting change is cancelled, so let go before the car reaches it.
     self.min_speed = change_min_speed + 0.3
@@ -44,13 +53,21 @@ class BlinkerYield:
 
   @classmethod
   def create(cls, CP) -> 'BlinkerYield | None':
-    if not CP.openpilotLongitudinalControl or not Params().get_bool(PARAM):  # a missing or corrupt value reads off
+    by_lamp, wait = Params().get_bool(PARAM), Params().get_bool(PARAM_WAIT)  # a missing or corrupt value reads off
+    if not CP.openpilotLongitudinalControl or not (by_lamp or wait):
       return None
     import time
 
     from openpilot.cereal import messaging
     from openpilot.oniq.lanechange.lever import PARAM_MIN_KPH, navigation_turn_intent
     navi = messaging.SubMaster(["oniqNavi"])
+    gate_sm = messaging.SubMaster(["oniqLaneGate"]) if wait else None
+
+    def gate():
+      if gate_sm is None:
+        return None
+      gate_sm.update(0)
+      return gate_sm["oniqLaneGate"] if gate_sm.valid["oniqLaneGate"] and gate_sm.alive["oniqLaneGate"] else None
 
     def turn_intent(cs):
       navi.update(0)
@@ -60,7 +77,7 @@ class BlinkerYield:
       lever_min = float(Params().get(PARAM_MIN_KPH)) * CV.KPH_TO_MS
     except (TypeError, ValueError, OSError):
       lever_min = 0.0  # the lever start falls back to the stock minimum as well
-    return cls(turn_intent, max(LANE_CHANGE_SPEED_MIN, lever_min))
+    return cls(turn_intent, max(LANE_CHANGE_SPEED_MIN, lever_min), by_lamp=by_lamp, gate=gate)
 
   def new_activation(self):  # blinker off
     self.time = 0.0  # since the first action
@@ -70,9 +87,13 @@ class BlinkerYield:
     self.finished = False
 
   def follow_side(self, cs):
-    """Needs only carState: if a frame on which another input fails skipped this, a pedal on it would be lost, as the next
+    """Needs only carState and the gate: if a frame on which another input fails skipped this, a pedal on it would be lost, as the next
     frame would start this side anew."""
-    side = None if cs.leftBlinker == cs.rightBlinker else "left" if cs.leftBlinker else "right"
+    side = None if cs.leftBlinker == cs.rightBlinker or not self.by_lamp else "left" if cs.leftBlinker else "right"
+    gate = self.gate()
+    self.make_room = None
+    if gate is not None and gate.waitSide:
+      side, self.make_room = "left" if gate.waitSide == 1 else "right", gate.makeRoom
     if side is None:
       self.new_activation()
     elif side != self.side:
@@ -90,6 +111,8 @@ class BlinkerYield:
     self.finished |= (self.time >= MAX_TIME or self.turn_intent(cs)
                       or (toward_side and state in ("laneChangeStarting", "laneChangeFinishing")))
     occupied = cs.leftBlindspot if side == "left" else cs.rightBlindspot
+    if self.make_room is not None:
+      occupied = self.make_room
     if (not engaged or self.finished or state != "preLaneChange" or not toward_side or not occupied
         or not math.isfinite(cs.vEgo) or cs.vEgo < self.min_speed):
       return None
