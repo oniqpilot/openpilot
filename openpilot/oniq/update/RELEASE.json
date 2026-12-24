@@ -11,7 +11,7 @@
     "새 설정 '주차장에서 천천히'가 기본으로 켜져 있습니다. openpilot이 가감속할 때 지하 주차장에서는 시속 20 km를 넘지 않고, 내리막 경사로 끝까지 약 12 km로 줄입니다. 이번 주행에서 경사로를 내려온 뒤에만 작동합니다. 사람이나 기둥은 보지 못합니다. 가속 페달이 우선입니다.",
     "'앞차 출발' 알림이 1.5초 늦게 울립니다. 그 사이 내 차가 출발하거나 앞차가 다시 서면 울리지 않습니다. 빨간불에도 울릴 수 있으니 신호를 직접 확인하세요.",
     "신호등 관측을 켜 두면, 서 있을 때도 우리 쪽 빨간불을 더 잘 알아보고 표시가 덜 끊깁니다. 관측은 기본으로 꺼져 있고 제동에는 쓰지 않습니다.",
-    "주행하는 동안 차 위치를 약 1초마다, 사거리를 통과할 때는 차선도 Comma의 주행 기록에 저장합니다. 기록만 하고 조향에는 쓰지 않습니다. 차 위치가 들어 있으니 기록을 다른 사람에게 줄 때 주의하세요.",
+    "Comma의 주행 기록에 차 위치(약 1초마다), 사거리를 통과할 때의 차선, 왼쪽 노란 선의 위치를 저장합니다. 신호등 관측을 켜면 앞차가 떠나고 초록불인데 멈춰 있는 순간도 저장합니다. 모두 기록만 하고 운전에는 쓰지 않습니다. 차 위치가 들어 있으니 기록을 다른 사람에게 줄 때 주의하세요.",
     "판다 펌웨어는 1.0.27과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다. 굽은 길에서 안쪽으로 붙는 것과 사거리에서 차로를 잘못 잡는 것은 이번에 고치지 않았습니다."
   ],
   "notes_en": [
@@ -23,7 +23,7 @@
     "New setting 'slower in car parks', on by default: at most 20 km/h, about 12 by the foot of a down ramp. Works only after a down ramp in this drive. It sees no people or pillars. The accelerator wins.",
     "The lead departure notice comes 1.5 s later, and not at all if your car sets off or the lead stops again by then. It can sound on a red light too.",
     "Traffic light observation, off by default, recognises our red light better while standing. It never brakes.",
-    "The car's position, about once a second, and how it comes through crossings are kept in the drive log on the Comma. A log only, nothing steers by it.",
+    "The drive log on the Comma now keeps the car's position, the lane at crossings, the yellow line on the left and, with light observation on, waits on green. Log only. Mind the position when sharing it.",
     "The panda firmware is that of 1.0.27. Checked on recordings and in simulation only. Bends driven too far inside and wrong lanes at crossings are not addressed."
   ]
 }
