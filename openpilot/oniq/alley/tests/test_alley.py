@@ -13,6 +13,7 @@ from openpilot.oniq.long.tests.test_live import DEFAULTS, Car, lead, lead_sm
 
 CP = NS(openpilotLongitudinalControl=True, carFingerprint="HYUNDAI_IONIQ_9")
 ALLEY = {'left': 2.6, 'right': 2.7, 'lines': (.02, .4, .3, .02)}
+RAMP = {'left': 4.5, 'right': 3., 'lines': (.02, .6, .5, .02)}
 ROAD = {'left': 6., 'right': 5., 'lines': (.8, .95, .95, .7)}
 
 
@@ -50,6 +51,14 @@ class TestAlley(OpenpilotTestCase):
         w.go(100, **ROAD)
         self.assertFalse(any(w.go(kph/3.6*DT_MDL, kph=kph, **how) for _ in range(600)))  # at no moment
 
+  def test_painted_lanes_end_it_though_the_way_stays_narrow(self):
+    for name, lines in (("a lane beside ours", (.02, .4, .3, .6)), ("our own lane", (.02, .95, .95, .02))):
+      for shape_, pitch in ((ALLEY, 0.), (RAMP, -8.)):
+        with self.subTest(name, pitch=pitch):
+          w = Way()
+          self.assertTrue(w.go(60, pitch=pitch, **shape_))
+          self.assertFalse(w.go(20, pitch=pitch, **{**shape_, 'lines': lines}))
+
   def test_speeding_up_far_beyond_ends_it(self):
     w = Way()
     self.assertTrue(w.go(60, **ALLEY))
@@ -66,7 +75,7 @@ class TestAlley(OpenpilotTestCase):
       self.assertEqual(w.alley.inside, before)
 
   def test_a_steep_narrow_way_down_at_once_and_a_little_beyond(self):
-    ramp = {'left': 4.5, 'right': 3., 'lines': (.02, .8, .5, .02)}
+    ramp = RAMP
     w = Way()
     w.go(50, **ramp)
     self.assertFalse(w.alley.inside)
@@ -78,6 +87,31 @@ class TestAlley(OpenpilotTestCase):
         w = Way()
         w.go(50, **how)
         self.assertFalse(w.go(50, pitch=pitch, **how))
+
+  def test_a_wide_steep_road_is_no_ramp_even_at_the_start(self):
+    for width in (10.5, 12., 14.):
+      for lines in (ROAD['lines'], (.02, .1, .1, .02)):
+        with self.subTest(width=width, lines=lines):
+          w = Way()
+          self.assertFalse(any(w.go(.4, kph=30., pitch=-7., left=width/2, right=width/2, lines=lines) for _ in range(750)))
+
+  def test_nothing_counts_before_the_way_has_been_seen_for_a_while(self):
+    w = Way()
+    self.assertFalse(w.go(9.5, pitch=-8., **RAMP))
+    self.assertTrue(w.go(4, pitch=-8., **RAMP))
+
+  def test_a_ramp_ends_where_the_way_widens(self):
+    w = Way()
+    self.assertTrue(w.go(30, pitch=-7., left=4., right=4., lines=RAMP['lines']))
+    self.assertFalse(w.go(12, pitch=-7., left=7., right=7., lines=RAMP['lines']))
+    self.assertFalse(any(w.go(1, pitch=-7., left=7., right=7., lines=RAMP['lines']) for _ in range(300)))
+
+  def test_a_steep_narrow_road_at_road_speed_is_no_ramp(self):
+    w = Way()
+    self.assertFalse(any(w.go(1, kph=46., pitch=-8., **RAMP) for _ in range(200)))
+    w = Way()
+    self.assertTrue(w.go(30, kph=40., pitch=-8., **RAMP))
+    self.assertFalse(w.go(1, kph=46., pitch=-8., **RAMP))
 
   def test_no_shape_no_alley(self):
     w = Way()
@@ -101,7 +135,8 @@ class AlleyCar(Car):
       sm['modelV2'].action.desiredAcceleration = state.get('model', 10.)
       sm['modelV2'].roadEdges, sm['modelV2'].laneLineProbs = shape(**self.how).roadEdges, shape(**self.how).laneLineProbs
       sm['carState'].gasPressed, sm['carState'].brakePressed = state.get('gas', False), state.get('brake', False)
-      sm['carControl'] = NS(longActive=state.get('active', True), orientationNED=[0., math.radians(state.get('pitch', 0.)), 0.])
+      sm['carControl'] = NS(enabled=state.get('enabled', True), longActive=state.get('active', True),
+                             orientationNED=[0., math.radians(state.get('pitch', 0.)), 0.])
       sm['radarState'].mdMonoTime = 0
       sm.logMonoTime.update(modelV2=0, radarState=0, carState=0)
       sm.all_checks = lambda *a, **k: state.get('fresh', True)
@@ -154,6 +189,34 @@ class TestPlanner(OpenpilotTestCase):
     slow.drive(.5, gas=True)  # below the limit it is only a push, not a wish to go faster
     self.assertLess(slow.v, OVERRIDE)
     self.assertAlmostEqual(slow.drive(12), LIMIT*3.6, delta=.7)
+
+  def test_the_accelerator_before_engaging_does_not_turn_it_off(self):
+    car = AlleyCar(27.)
+    car.drive(.5, gas=True, enabled=False, active=False)
+    self.assertAlmostEqual(car.drive(12), LIMIT*3.6, delta=.7)
+
+  def test_a_wide_steep_road_right_after_a_start_or_switching_on(self):
+    wide = {'left': 6., 'right': 6., 'lines': ROAD['lines']}
+    for name, kph in (("start", 0.), ("switched on", 36.)):
+      with self.subTest(name):
+        car, plain = AlleyCar(kph, on=name == "start", how=wide), AlleyCar(kph, on=False, how=wide)
+        car.p.alley.alley = Alley()
+        for c in (car, plain):
+          c.drive(1, pitch=-8.)
+        car.set(**{PARAM: True})
+        for c in (car, plain):
+          c.drive(20, pitch=-8.)
+        self.assertEqual(car.out, plain.out)
+
+  def test_a_ramp_that_opens_onto_a_road_lets_go_evenly(self):
+    car = AlleyCar(27., how=RAMP)
+    car.drive(4, pitch=-8.)
+    self.assertLess(car.v, 23/3.6)
+    car.how, start = {'left': 6., 'right': 6., 'lines': ROAD['lines']}, len(car.out)
+    car.drive(2.5, pitch=-8.)
+    self.assertFalse(car.p.alley.alley.inside)
+    self.assertLessEqual(car.steps(start).max(), JERK*DT_MDL + 1e-5)
+    self.assertGreater(car.drive(15, pitch=-8.), 40.)
 
   def test_ending_and_switching_make_no_step(self):
     for name, change in (("setting off", lambda c: c.set(**{PARAM: False})), ("out of the alley", lambda c: setattr(c, 'how', ROAD))):
