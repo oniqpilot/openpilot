@@ -1,11 +1,11 @@
 # RELEASE.json
 
-Every commit pushed to the channel branch (`release` on origin, oniqpilot/openpilot; `policy.ONIQ_CHANNEL`) carries
+Every commit pushed to the channel branch (`release-1.0` on origin, oniqpilot/openpilot; `policy.ONIQ_CHANNEL`) carries
 `RELEASE.json`:
 
 - `version`: `MAJOR.MINOR.PATCH` (`1.0.1`), see below. The home screen shows it as `Release 1.0.1`, the version details
   as is.
-- `channel`: the branch name.
+- `channel`: always `release`, the channel's name. Not the branch: the device does not use it, our release tool checks it.
 - `base` (optional): what the build sits on, e.g. `openpilot v1.0`.
 - `notes_ko` (required) and `notes_en` (optional): at most 10 notes of at most 200 characters; the whole file at most 8 KB.
 

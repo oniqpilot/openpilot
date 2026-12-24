@@ -14,7 +14,7 @@ from openpilot.system.updated import updated
 NEW = "b" * 40
 RUNNING = "a" * 40
 OURS = Release("1.0.2", ONIQ_CHANNEL, None, ("새 기능",))
-CALENDAR = Release("2026.12.16", ONIQ_CHANNEL, None, ("x",))  # the 12.16 line, still on origin's release branch
+CALENDAR = Release("2026.12.16", ONIQ_CHANNEL, None, ("x",))  # the 12.16 line
 
 
 class Stop(Exception):
@@ -336,7 +336,7 @@ def test_fetch_refuses_a_branch_that_moved_after_the_check(params, monkeypatch, 
   assert not any("checkout" in cmd for cmd in ran)
 
 
-# The channel is origin's release branch, which still holds the 12.16 line: a remote commit that is not an ONIQPILOT
+# Whatever the channel branch holds: a remote commit that is not an ONIQPILOT
 # release (no RELEASE.json, or a calendar version) is never offered or downloaded, whoever asks.
 @pytest.mark.parametrize("release", [None, CALENDAR], ids=["no-RELEASE.json", "calendar-version"])
 @pytest.mark.parametrize("who", ["users-download", "auto", "stock-sighup"])
@@ -383,7 +383,7 @@ def test_fetch_refuses_a_fetched_commit_that_is_not_an_oniq_release(params, monk
   monkeypatch.setattr(updated, "run", run)
   with pytest.raises(RuntimeError, match="not an ONIQPILOT release"):
     updated.Updater().fetch_update()
-  assert ["git", "fetch", "origin", ONIQ_CHANNEL] in ran
+  assert ["git", "fetch", "--no-recurse-submodules", "origin", ONIQ_CHANNEL] in ran
   assert not any("checkout" in cmd for cmd in ran)
 
 

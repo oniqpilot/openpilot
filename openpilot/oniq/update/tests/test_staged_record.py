@@ -43,7 +43,7 @@ def test_record_for_another_branch_never_installs(tmp_path):
 
 @pytest.mark.parametrize("version, installs", [
   (None, False),           # the staged tree had no RELEASE.json
-  ("2026.12.16", False),   # the 12.16 line, on the same release branch
+  ("2026.12.16", False),   # the 12.16 line
   ("1.0", False),
   ("1.0.2", True),
 ])

@@ -42,6 +42,14 @@ def tree(path: Path, tag: str, staging: Path) -> None:
   executable(path / "openpilot/system/manager/manager.py", f'#!/bin/sh\necho {tag} >> "{staging}/started"\n')
 
 
+def stubs(bin_dir: Path) -> Path:
+  executable(bin_dir / "sleep", "#!/bin/sh\nkill -TERM $PPID\n")
+  executable(bin_dir / "timeout", '#!/bin/sh\nshift\nexec "$@"\n')
+  executable(bin_dir / "tmux", "#!/bin/sh\nexit 0\n")
+  executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+  return bin_dir
+
+
 @pytest.fixture
 def sandbox(tmp_path):
   staging = tmp_path / "staging"
@@ -65,12 +73,7 @@ def sandbox(tmp_path):
   (finalized / MARKER).touch()
   write_record(str(finalized), ONIQ_CHANNEL, head, "1.0.2", [])
 
-  bin_dir = tmp_path / "bin"
-  executable(bin_dir / "sleep", "#!/bin/sh\nkill -TERM $PPID\n")
-  executable(bin_dir / "timeout", '#!/bin/sh\nshift\nexec "$@"\n')
-  executable(bin_dir / "tmux", "#!/bin/sh\nexit 0\n")
-  executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
-  return {"install": install, "staging": staging, "finalized": finalized, "head": head, "bin": bin_dir}
+  return {"install": install, "staging": staging, "finalized": finalized, "head": head, "bin": stubs(tmp_path / "bin")}
 
 
 def launch(box) -> tuple[list[str], str]:
@@ -126,8 +129,8 @@ def test_existing_backup_blocks_the_swap_without_consuming_the_approval(sandbox)
 
 
 def test_a_carrot_lineage_build_never_installs(sandbox):
-  """The 12.16 line on the same `release` branch, approved: its calendar version is not ours, so it never installs."""
+  """The 12.16 line on the channel branch, approved: its calendar version is not ours, so it never installs."""
   finalized = sandbox["finalized"]
-  write_record(str(finalized), "release", sandbox["head"], "2026.12.16", [])
-  approve(str(finalized), "release", sandbox["head"])
+  write_record(str(finalized), ONIQ_CHANNEL, sandbox["head"], "2026.12.16", [])
+  approve(str(finalized), ONIQ_CHANNEL, sandbox["head"])
   assert launch(sandbox)[0] == ["old"]

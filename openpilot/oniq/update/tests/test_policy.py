@@ -6,7 +6,7 @@ from openpilot.oniq.update.policy import CHECK, FETCH, ONIQ_CHANNEL
 
 
 def test_the_one_channel():
-  assert ONIQ_CHANNEL == "release"  # origin's release branch (user decision 2026-12-18)
+  assert ONIQ_CHANNEL == "release-1.0"  # where every release is published (tools/oniq_release/public_publish.py in the lab)
   assert policy.CHANNEL_BRANCHES == (ONIQ_CHANNEL,)
 
 
