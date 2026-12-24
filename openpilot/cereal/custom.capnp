@@ -297,7 +297,39 @@ struct OniqGapView @0xcd96dafb67a082d0 {
   inferenceMs @7 :Float32;
 }
 
-struct CustomReserved14 @0xb057204d7deadf3f {
+# oniq: oniq/place, run by lanecenterd, a log only: the car's own position (CAN 0x374, 1 Hz) and how it came through each crossing.
+# Private: rlog only, never in the qlog or the app bridge. Offsets in metres, + right. Reserved slot 14
+struct OniqPlace @0xb057204d7deadf3f {
+  version @0 :UInt8;
+  ts @1 :UInt64;            # monotonic ns when built
+  available @2 :Bool;       # the car sends its position
+  valid @3 :Bool;           # our checks passed, not a satellite fix flag
+  latitude @4 :Float64;     # as sent: snapped to the map's road, about 0.85 s late
+  longitude @5 :Float64;
+  sampleNs @6 :UInt64;      # when that sample came in
+  headingKnown @7 :Bool;
+  heading @8 :Float32;      # rad, clockwise from north, from the last two samples
+  sinceSample @9 :Float32;  # m driven since the sample
+  odometer @10 :Float64;    # m driven since the log started
+  crossing @11 :Crossing;   # only in the message that ends one
+
+  struct Crossing {
+    startNs @0 :UInt64;     # the model frame where both lane lines went
+    length @1 :Float32;     # m
+    duration @2 :Float32;   # s
+    outcome @3 :Text;       # fine, onLine, lost: against the lane nearest to the car, which may not be ours
+    nearestSide @4 :Int8;   # on the line, where the nearest lane's centre is: -1 left, 1 right. Not where we should have gone
+    offset @5 :Float32;     # m, the car from the centre of the nearest lane at the exit
+    width @6 :Float32;      # m, that lane
+    leadKnown @7 :Bool;
+    leadOffset @8 :Float32; # m, the car ahead from the same centre when it passed the same spot
+    blinker @9 :Int8;       # first one shown during the crossing: -1 left, 1 right
+    override @10 :Bool;     # the driver steered
+    placed @11 :Bool;       # the next three are known: where it started, moved forward to now
+    latitude @12 :Float64;
+    longitude @13 :Float64;
+    heading @14 :Float32;
+  }
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

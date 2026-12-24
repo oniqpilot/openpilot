@@ -156,6 +156,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqSignalShadow", {PERSISTENT, BOOL, "0"}},  // oniq: observed red display and shadow log, default off
     {"OniqPersonShadow", {PERSISTENT, BOOL, "0"}},  // oniq: record where a gentle slowdown for people would have acted; log only, default off
+    {"OniqPlaceLog", {PERSISTENT, BOOL, "1"}},  // oniq: record crossings and the car's position on the Ioniq 9 (oniq/place), a log only, default on
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)
     {"OniqAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // oniq update: updated's automatic download is in progress (the update screen does not keep it alive)
     {"OniqNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {branch, commit, version, notes, notes_en} of the pending remote release

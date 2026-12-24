@@ -241,3 +241,9 @@ openpilot/selfdrive/modeld/modeld.py   # publish the kept request in oniqLaneGat
 openpilot/selfdrive/selfdrived/events.py   # laneChangeBlocked says waiting, signal again or not clear
 openpilot/selfdrive/selfdrived/selfdrived.py   # show it for as long as a request is kept
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # its toggle
+
+# Crossing log with the car's own position (PM decision 2026-12-24, log only): oniq/place. Nothing steers by it.
+openpilot/cereal/custom.capnp   # OniqPlace in reserved slot 14
+openpilot/cereal/log.capnp   # oniqPlace (was customReserved14)
+openpilot/cereal/services.py   # oniqPlace, rlog only: no qlog share, because qlogs leave the car
+openpilot/common/params_keys.h   # OniqPlaceLog (BOOL, default 1 = on)

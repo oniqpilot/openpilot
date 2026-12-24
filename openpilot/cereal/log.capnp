@@ -2668,7 +2668,7 @@ struct Event {
     oniqSide @137 :Custom.OniqSide;  # oniq: corner-radar objects (was customReserved11)
     oniqLaneGate @138 :Custom.OniqLaneGate;  # oniq: why a lane change may not start (was customReserved12)
     oniqGapView @139 :Custom.OniqGapView;  # oniq: camera check for closing up behind a standing car (was customReserved13)
-    customReserved14 @140 :Custom.CustomReserved14;
+    oniqPlace @140 :Custom.OniqPlace;  # oniq: the car's position and its crossings, a private log (was customReserved14)
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;
     customReserved17 @143 :Custom.CustomReserved17;
