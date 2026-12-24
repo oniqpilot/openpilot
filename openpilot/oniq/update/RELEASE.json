@@ -15,7 +15,7 @@
   ],
   "notes_en": [
     "A lane change starts only when the next lane is known to be clear. Otherwise 'Next Lane Not Clear' shows. After a car beside us drops out of view it can stay blocked for up to 10 s. Then signal again.",
-    "When a started lane change is withdrawn, the screen says 'Hold Your Lane'. The car does not steer back by itself. From a bus lane at the right kerb it can now leave across a dashed blue line. At other blue lines it says 'Blue Line, No Lane Change'.",
+    "If a started lane change is withdrawn, 'Hold Your Lane' shows: steer yourself. From a bus lane at the right kerb it can now leave across a dashed blue line. Other blue lines still block.",
     "Limit of the side check: below 27 km/h it hardly notices a car coming from behind. Check yourself before signalling.",
     "When the car ahead has left and yours still stands, a notice and a short sound tell you. The car does not start by itself. It can sound on a red light too.",
     "Experimental 'creep closer after stopping' is on by default: it creeps to about 3 m behind a stopped car at 1.5 km/h. Switch it off in Settings > Driving on the Comma or in the Hioniq app.",

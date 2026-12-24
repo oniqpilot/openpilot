@@ -94,7 +94,8 @@ class TestKoreanCatalog(unittest.TestCase):
     # The "#:" check above is per file: a file that still calls tr() on a string once keeps its line even when a second
     # use of the same string lost its tr(). So no literal outside tr()/trn()/tr_noop() may equal a string the catalog
     # lists for that file, except data the file compares against.
-    data = {("openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py", "dismiss")}  # the notification menu's button key
+    data = {("openpilot/selfdrive/ui/mici/layouts/offroad_alerts.py", "dismiss"),  # the notification menu's button key
+            ("openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py", "camera")}  # BumpDisplay.source, never drawn
     listed: dict[str, set[str]] = {}
     for msgid, e in korean().items():
       for line in e.source_refs:
