@@ -1,29 +1,29 @@
 {
-  "version": "1.0.27",
+  "version": "1.0.28",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "옆 차로가 비었다고 확인될 때만 차선 변경을 시작합니다. 아니면 '옆 차로 막힘'이 나옵니다. 옆에 있던 차가 안 보이게 되면 비어 있어도 최대 10초 막힘으로 볼 수 있습니다. 그 뒤 깜박이를 끄고 다시 켜세요.",
-    "시작한 차선 변경을 거두면 '차로를 유지하세요'가 나옵니다. 차가 스스로 되돌아오지 않으니 직접 조향하세요. 맨 오른쪽 차로에서는 왼쪽 파란 점선을 넘을 수 있습니다. 그 옆이 가운데 버스전용차로여도 넘으니 직접 확인하세요. 그 밖의 파란 차선은 '파란 차선, 변경 안 함'이 나옵니다.",
-    "옆 차로 확인의 한계: 시속 27 km 아래에서는 뒤에서 오는 차를 거의 알지 못합니다. 깜박이를 켜기 전에 직접 확인하세요.",
-    "앞차가 떠났는데 내 차가 서 있으면 '앞차 출발'을 화면과 짧은 소리로 알립니다. 차는 스스로 출발하지 않습니다. 빨간불에도 울릴 수 있으니 신호를 직접 확인하세요.",
-    "실험 기능 '정차 뒤 더 붙이기'가 기본으로 켜져 있습니다. 멈춘 앞차 뒤에 선 다음 시속 약 1 km로 약 3 m까지 다가갑니다. 끄려면 Comma의 설정 > 주행 또는 하이오닉 앱의 설정에서 끄세요.",
-    "'정차 뒤 더 붙이기'는 낮에, 주변에 사람이 없을 때만 쓰세요. 다가가는 동안 발을 브레이크 위에 두세요. 사람과 두 바퀴 차를 놓칠 수 있고, 정지선과 범퍼 앞 낮은 물체는 보지 못합니다.",
-    "실험 기능 '정차 조향 시험'이 새로 생겼습니다. 기본은 꺼짐이고 시동을 끄면 꺼집니다. 차가 멈춘 채 핸들이 최대 175도까지 스스로 돌아갑니다. 주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 켜 둔 동안 openpilot은 운전하지 않습니다.",
-    "계기판의 차선 변경 아이콘이 기본으로 켜집니다. openpilot이 주행하는 동안 초록, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 계기판에 실제로 나오는지는 아직 확인하지 못했습니다.",
-    "RES를 누르고 있는 동안 MAIN이 꺼지면, 다시 켤 때 설정 속도가 저절로 오르던 문제를 바로잡았습니다. 신호등 관측은 부담이 커서 꺼집니다. 주행 기록 저장과 차 통신 읽기 방식을 바꾸어 Comma의 부담을 줄입니다. 기록 파일은 7~8% 커집니다.",
-    "시동을 꺼야 바꿀 수 있던 설정을 이제 P에서도 바꿀 수 있습니다. 시동을 껐다 켜면 적용됩니다. 판다 펌웨어는 1.0.26과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다."
+    "새 설정 '조향 떨림 줄이기'가 기본으로 켜져 있습니다. 조향 요청이 앞뒤로 조금씩 튀는 것을 다듬습니다. 조향이 약 0.1초 늦게 따라갑니다. 기록으로 보면 떨림이 줄지만, 손으로는 차이가 작을 수 있습니다.",
+    "새 설정 '핸들이 떨려도 조향 유지'가 기본으로 켜져 있습니다. 회전 중 핸들이 스스로 떨리는 것을 손으로 잘못 알고 조향을 놓던 일을 줄입니다. 핸들을 한쪽으로 밀면 지금처럼 양보합니다.",
+    "조향 중 openpilot이 스스로 핸들을 놓아 가야 할 각도와 30도 넘게 차이 나면 '직접 조향하세요'가 화면과 소리로 나옵니다. 바로 핸들을 잡고 조향하세요. 손으로 돌리고 있으면 나오지 않습니다.",
+    "깜박이 쪽에 차로가 없으면 '왼쪽에 차로 없음'이나 '오른쪽에 차로 없음'이 나옵니다. 바로 옆에서 차선을 밟고 가는 차도 막힘으로 판단합니다. 차선 변경이 막 시작될 때 핸들을 반대로 밀면 바로 취소됩니다.",
+    "실험 기능 '옆 차로 빌 때까지 기다렸다 변경'이 새로 생겼습니다. 기본은 꺼짐입니다. 옆 차로가 비어 있지 않으면 깜박이를 켜 둔 채 조금 늦추며 기다립니다. 비면 시속 30~70 km에서만 스스로 바꾸고, 아니면 '깜박이를 다시 켜면 변경'이 나옵니다.",
+    "이 기능은 사각지대 신호만 있다가 꺼지면 8초 동안 아무것도 안 보여야 스스로 바꿉니다. 뒤에서 오는 차까지의 거리는 알지 못합니다. 켜기 전과 바꾸는 동안 거울로 직접 확인하세요. 브레이크나 반대쪽 깜박이로 취소합니다.",
+    "'앞차 출발' 알림이 1.5초 늦게 울립니다. 그 사이 내 차가 출발하거나 앞차가 다시 서면 울리지 않습니다. 빨간불에도 울릴 수 있으니 신호를 직접 확인하세요.",
+    "신호등 관측을 켜 두면, 서 있을 때도 우리 쪽 빨간불을 더 잘 알아보고 표시가 덜 끊깁니다. 관측은 기본으로 꺼져 있고 제동에는 쓰지 않습니다.",
+    "사거리를 통과할 때의 위치와 차선을 Comma의 주행 기록에 저장합니다. 기록만 하고 조향에는 쓰지 않습니다. 차 위치가 들어 있으니 기록을 다른 사람에게 줄 때 주의하세요.",
+    "판다 펌웨어는 1.0.27과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다. 굽은 길에서 안쪽으로 붙는 것과 사거리에서 차로를 잘못 잡는 것은 이번에 고치지 않았습니다."
   ],
   "notes_en": [
-    "A lane change starts only when the next lane is known to be clear. Otherwise 'Next Lane Not Clear' shows. After a car beside us drops out of view it can stay blocked for up to 10 s. Then signal again.",
-    "If a started lane change is withdrawn, 'Hold Your Lane' shows: steer yourself. In the rightmost lane it may cross a dashed blue line on the left, even into a median bus lane. Other blue lines block.",
-    "Limit of the side check: below 27 km/h it hardly notices a car coming from behind. Check yourself before signalling.",
-    "When the car ahead has left and yours still stands, a notice and a short sound tell you. The car does not start by itself. It can sound on a red light too.",
-    "Experimental 'creep closer after stopping' is on by default: it creeps to about 3 m behind a stopped car at about 1 km/h. Switch it off in Settings > Driving on the Comma or in the Hioniq app.",
-    "Use 'creep closer after stopping' only by day, with nobody around, and with your foot over the brake. It can miss people and two-wheelers and does not see stop lines or low objects near the bumper.",
-    "New experimental 'standstill steering test', off by default and at each ignition off: standing still, the wheel turns by itself up to 175 degrees. Only in an empty flat lot. openpilot does not drive.",
-    "The lane change icons on the cluster are on by default: green while openpilot drives, gray on the side with a car in the blind spot. Green does not mean a clear lane. Not seen on the cluster yet.",
-    "Fixed: the set speed could climb by itself if MAIN went off and on while RES was held. Traffic light observation is off. Lighter log and CAN handling; log files grow by 7 to 8 %.",
-    "Settings that needed the car off can now be changed in Park. The panda firmware is the same as in 1.0.26. All new functions were checked on recordings and in simulation only, not yet in a real car."
+    "New setting 'smoother steering', on by default: takes small back-and-forth jumps out of the steering request. Steering follows about 0.1 s later.",
+    "New setting 'keep steering when the wheel shakes', on by default: tells the wheel's own shaking from your hand in a turn. It still gives way when you push one way.",
+    "If openpilot lets go of the wheel by itself more than 30 degrees from where it should be, 'Steer Now' shows with a sound. Steer at once. It stays quiet while you steer.",
+    "'No Lane on the Left / Right' shows when there is no lane on the side you signal. A car beside us on the line also blocks. Steering the other way at the very start cancels the change.",
+    "New experimental 'wait for a gap to change lanes', off by default: keeps the signal on, eases off and changes by itself only at 30 to 70 km/h. Otherwise signal again.",
+    "After a blind-spot-only block it goes only after 8 s with nothing seen. It cannot tell how far a car behind is: check your mirrors. Brake or tap the other side to cancel.",
+    "The lead departure notice comes 1.5 s later, and not at all if your car sets off or the lead stops again by then. It can sound on a red light too.",
+    "Traffic light observation, off by default, recognises our red light better while standing. It never brakes.",
+    "How the car comes through crossings, with its position, is kept in the drive log on the Comma. A log only, nothing steers by it.",
+    "The panda firmware is that of 1.0.27. Checked on recordings and in simulation only. Bends driven too far inside and wrong lanes at crossings are not addressed."
   ]
 }
