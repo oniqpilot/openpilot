@@ -28,9 +28,10 @@ class Selfdrive:
     self.sm.frame = 0
     self.sm.updated = {'radarState': False}
     self.lost, self.hold_lane, self.blue_line, self.alive = False, False, False, True
-    self.no_left, self.no_right = False, False
+    self.no_left, self.no_right, self.push_ignored = False, False, False
     self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line,
-                                                                 noLeftLane=self.no_left, noRightLane=self.no_right, waitSide=0)
+                                                                 noLeftLane=self.no_left, noRightLane=self.no_right, waitSide=0,
+                                                                 pushIgnored=self.push_ignored)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
                              steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,
@@ -154,6 +155,23 @@ class TestSteerAlert(unittest.TestCase):
         s.step()
       # held back by radar, the model or memory: no blind-spot bit
       self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, "Next Lane Not Clear")
+
+  def test_does_not_ask_for_a_push_that_would_not_count(self):
+    for event in (EventName.preLaneChangeLeft, EventName.preLaneChangeRight):
+      s = Selfdrive()
+      s.step(EventName.buttonEnable)
+      for _ in range(400):
+        s.step()
+      s.push_ignored = True
+      self.assertEqual(s.step(event).alertText1, "")
+      s.no_left = True
+      self.assertEqual(s.step(event).alertText1, "No Lane on the Left")
+      s.no_left = False
+      self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, "Next Lane Not Clear")
+      for _ in range(50):
+        s.step()
+      s.push_ignored = False
+      self.assertIn("to Start Lane Change", s.step(event).alertText1)
 
 
 class TestCard(unittest.TestCase):
