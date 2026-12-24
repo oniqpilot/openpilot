@@ -277,7 +277,16 @@ struct OniqLaneGate @0x9ccdc8676701b412 {
   holdLane @2 :Bool;      # a started change was withdrawn: the driver must hold the lane
 }
 
-struct CustomReserved13 @0xcd96dafb67a082d0 {
+# oniq: gapviewd (oniq/closeup) -> planner: is the space up to the car ahead empty. Reserved slot 13
+struct OniqGapView @0xcd96dafb67a082d0 {
+  captureNs @0 :UInt64;     # monotonic ns, start of the frame
+  count @1 :UInt32;         # results since start
+  empty @2 :Bool;           # no person or two-wheeler up to the car ahead
+  gap @3 :Float32;          # m, radar distance the picture was judged with
+  kind @4 :Text;            # nearest box in the way: p person, b bicycle, m motorcycle; empty when none
+  score @5 :Float32;
+  distance @6 :Float32;     # m from the bumper, rough
+  inferenceMs @7 :Float32;
 }
 
 struct CustomReserved14 @0xb057204d7deadf3f {

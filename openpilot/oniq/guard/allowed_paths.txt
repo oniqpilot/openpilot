@@ -197,3 +197,13 @@ openpilot/selfdrive/assets/sounds/lead_depart.wav   # lead departure alert: its 
 openpilot/common/params_keys.h   # lead departure alert: OniqLeadDepartAlert (BOOL, default 1 = on)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead departure alert: the 앞차 출발 알림 toggle (OniqLeadDepartAlert) and its refresh entry, shown with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # lead departure alert: Korean for the alert, the toggle and its description
+
+# Close up behind a standing car (user decision 2026-12-24, experimental): oniq/closeup. Everything below is unchanged with OniqCloseUp off (default).
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # CloseUp replaces the published acceleration and stop request while it creeps; the planner's own state never sees it
+openpilot/common/params_keys.h   # OniqCloseUp (BOOL, default 0 = off), read when plannerd starts
+openpilot/system/manager/process_config.py   # gapviewd (oniq/closeup/watcher.py), registered only onroad and only with OniqCloseUp; publishes oniqGapView
+openpilot/cereal/custom.capnp   # OniqGapView in reserved slot 13
+openpilot/cereal/log.capnp   # oniqGapView (was customReserved13)
+openpilot/cereal/services.py   # oniqGapView
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqCloseUp toggle, shown on the Ioniq 9 with openpilot longitudinal
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description

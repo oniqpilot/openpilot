@@ -2667,7 +2667,7 @@ struct Event {
     oniqSteering @136 :Custom.OniqSteering;  # oniq: openpilot's steering doesn't reach the car (was customReserved10)
     oniqSide @137 :Custom.OniqSide;  # oniq: corner-radar objects (was customReserved11)
     oniqLaneGate @138 :Custom.OniqLaneGate;  # oniq: why a lane change may not start (was customReserved12)
-    customReserved13 @139 :Custom.CustomReserved13;
+    oniqGapView @139 :Custom.OniqGapView;  # oniq: camera check for closing up behind a standing car (was customReserved13)
     customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;

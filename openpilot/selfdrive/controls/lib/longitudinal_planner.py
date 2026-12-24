@@ -27,6 +27,7 @@ from openpilot.oniq.long.speed_camera import SpeedCameraSlowdown  # oniq
 from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 from openpilot.oniq.long.ramp_boost import RampBoostGate  # oniq
 from openpilot.oniq.long.blinker_yield import BlinkerYield  # oniq
+from openpilot.oniq.closeup.control import CloseUp  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -83,6 +84,8 @@ def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_
 
 
 class LongitudinalPlanner:
+  close_up_plan = None  # oniq: this frame's close-up request, None while openpilot's own is published
+
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, live=None):
     self.CP = CP
     self.live = live  # oniq: settings followed while driving (openpilot/oniq/long/live.py); None reads them once, here
@@ -111,6 +114,7 @@ class LongitudinalPlanner:
 
     self.blinker_yield = BlinkerYield.create(CP)  # oniq: None unless OniqBlinkerYield (default off) and openpilot longitudinal
     self.yield_a_target = None
+    self.close_up = CloseUp.create(CP)  # oniq: None unless OniqCloseUp (default off), Ioniq 9 and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -325,10 +329,19 @@ class LongitudinalPlanner:
       self.yield_a_target = None
       self.yield_a_target = self.blinker_yield.update(sm, self.published_a_target, self.dt, reset_state)
 
+    if self.close_up is not None:  # oniq: from rest behind a standing car only; replaces what is published, not the plan (openpilot/oniq/closeup/control.py)
+      self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw)
+
   @property
   def published_a_target(self):
+    if self.close_up_plan is not None:
+      return self.close_up_plan.accel
     base = max(ACCEL_MIN, self.output_a_target + self.queue_brake)
     return base if self.yield_a_target is None else min(base, self.yield_a_target)
+
+  @property
+  def published_should_stop(self):
+    return self.output_should_stop if self.close_up_plan is None else self.close_up_plan.should_stop
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
@@ -349,7 +362,7 @@ class LongitudinalPlanner:
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.published_a_target)
-    longitudinalPlan.shouldStop = bool(self.output_should_stop)
+    longitudinalPlan.shouldStop = bool(self.published_should_stop)
     longitudinalPlan.allowBrake = True
 
     pm.send('longitudinalPlan', plan_send)
