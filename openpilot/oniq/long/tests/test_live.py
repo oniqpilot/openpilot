@@ -11,6 +11,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.oniq.alley import speed as alley_speed
 from openpilot.oniq.garage import speed as garage_speed
 from openpilot.oniq.long import early_decel, model_stop, speed_camera
 from openpilot.oniq.long.live import long_settings
@@ -26,7 +27,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J
 CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, carFingerprint="HYUNDAI_IONIQ_9")
 CLOSER = "CloserLeadStop"
 DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False,
-            garage_speed.PARAM: False}
+            garage_speed.PARAM: False, alley_speed.PARAM: False}
 EPS = 1e-6
 
 
@@ -564,7 +565,8 @@ class TestReader(OpenpilotTestCase):
     self.assertFalse(p.road_speed_limit.enabled)
     self.assertEqual(p.road_speed_limit.offset_kph, 15)
     self.assertTrue(p.model_stop.enabled)
-    for param, feature in ((speed_camera.PARAM, p.camera), (early_decel.PARAM, p.early_decel), (garage_speed.PARAM, p.garage)):
+    for param, feature in ((speed_camera.PARAM, p.camera), (early_decel.PARAM, p.early_decel), (garage_speed.PARAM, p.garage),
+                           (alley_speed.PARAM, p.alley)):
       for on in (False, True):
         params.put_bool(param, on, block=True)
         live.poll()
@@ -585,3 +587,4 @@ class TestReader(OpenpilotTestCase):
     self.assertIsNone(p.camera)
     self.assertIsNone(p.early_decel)
     self.assertIsNone(p.garage)
+    self.assertIsNone(p.alley)

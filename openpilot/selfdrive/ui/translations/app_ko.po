@@ -1894,6 +1894,16 @@ msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에 선 다음 시속 �
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "slower in alleys"
+msgstr "골목에서 천천히"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, drive at most 20 km/h in narrow alleys and on steep car park ramps, and speed up gently there.\nNever faster than openpilot would drive. It starts about 15 m into the alley, from how narrow the camera sees the way. It can miss an alley, or take a narrow one-lane road for one.\nIt does not see people or cars coming out of a side street. Watch the road yourself. Pressing the accelerator above 24 km/h turns it off until the end of the alley."
+msgstr "openpilot이 가감속할 때, 좁은 골목과 가파른 주차장 경사로에서는 시속 20 km를 넘지 않고 천천히 속도를 올립니다.\nopenpilot이 원래 가려던 것보다 빨리 가는 일은 없습니다. 카메라에 보이는 길 폭으로 판단하고, 골목에 들어가 약 15 m를 지나면 시작합니다. 골목을 놓치거나, 좁은 한 차로 도로를 골목으로 볼 수 있습니다.\n사람이나 옆길에서 나오는 차는 보지 못합니다. 앞을 직접 보세요. 시속 24 km 위에서 가속 페달을 밟으면 그 골목이 끝날 때까지 꺼집니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "slower in car parks"
 msgstr "주차장에서 천천히"
 
