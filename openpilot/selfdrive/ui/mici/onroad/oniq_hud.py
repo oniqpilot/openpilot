@@ -22,7 +22,8 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi.bump_display import navi_bump
 from openpilot.oniq.navi.hud_sign import HudSign, MAX_AGE_NS, report_read_failure
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view, preview_turn
+from openpilot.oniq.navi.turn_display import preview_turn
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr

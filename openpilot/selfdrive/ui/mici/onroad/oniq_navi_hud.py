@@ -10,12 +10,11 @@ from itertools import pairwise
 
 import raylib_nb as rl
 from openpilot.oniq.navi.bump_display import BY_CAMERA, BumpDisplay, navi_bump
+from openpilot.oniq.navi.turn_display import TURN_SHOW_M, direction_name
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
-TURN_SHOW_M = 1000.0
-TURN_PAST_M = 10.0  # the navigation counts to the near side of the junction, the car turns a little later
 SPOT_SHOW_M = 1000.0
 CURVE_SHOW_M = 500.0
 
@@ -42,26 +41,11 @@ def _limit(navi) -> int | None:
   return None
 
 
-def _direction(direction) -> str:
-  """"left" or "right". A capnp Direction enum is not an int or a str, but compares equal to its ordinal and its name; plain test objects use the ordinal."""
-  return "left" if direction in (0, "left") else "right"
-
-
 def _turn(navi) -> tuple[str, float] | None:
   turn = navi.nextTurn
   if not (navi.guidance.valid and turn.valid and 0.0 <= turn.distance <= TURN_SHOW_M):
     return None
-  return (_direction(turn.direction), float(turn.distance))
-
-
-def preview_turn(navi) -> tuple[str, float] | None:
-  """The next turn for the setting OniqNextTurn: from 30 degrees up, distance corrected (oniq/navi/turn_preview.py)."""
-  if navi is None or not navi.enabled or navi.error:
-    return None
-  turn = navi.turnPreview
-  if not (turn.valid and -TURN_PAST_M <= turn.distance <= TURN_SHOW_M):
-    return None
-  return (_direction(turn.direction), max(float(turn.distance), 0.0))
+  return (direction_name(turn.direction), float(turn.distance))
 
 
 def _spot(navi) -> tuple[str, float, int] | None:

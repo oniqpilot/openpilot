@@ -8,9 +8,12 @@ from pathlib import Path
 
 from openpilot.cereal import messaging
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay
+from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq import stock
 from openpilot.selfdrive.hioniq.diagnostics import CALIBRATION_TTL_MS, DiagnosticFrame, Diagnostics, DiagnosticSource
+from openpilot.selfdrive.hioniq.frame_log import wire_json
+from openpilot.selfdrive.hioniq.hioniq_bridge.nav import Nav
 from openpilot.selfdrive.hioniq.stock import StockAdapter
 
 MS = 1_000_000
@@ -103,6 +106,46 @@ class TestSpeedBump(unittest.TestCase):
           self.assertEqual(json.loads(camera.to_json(stamp))["speedBump"]["source"], "camera")
 
 
+def next_turn_event(t_ns: int, direction: str = "right", distance: float = 187.26, valid: bool = True, shown: bool = True, error: str = ""):
+  msg = messaging.new_message("oniqNavi", valid=valid, logMonoTime=t_ns)
+  msg.oniqNavi.enabled = True
+  msg.oniqNavi.error = error
+  turn = msg.oniqNavi.turnPreview
+  turn.valid, turn.direction, turn.distance = shown, direction, distance
+  return messaging.log_from_bytes(msg.to_bytes())
+
+
+class TestNextTurn(unittest.TestCase):
+  def nav(self, held: Nav | None = None, age_ns: int = 0, **event) -> Nav | None:
+    stamp = time.monotonic_ns()
+    diag = Diagnostics(ListBus([next_turn_event(stamp, **event)]))
+    diag.receive()
+    return diag.with_next_turn(held, stamp + age_ns)
+
+  def test_side_and_distance(self):
+    self.assertEqual(self.nav(), Nav(maneuver="right", distance=187.3))
+    self.assertEqual(self.nav(direction="left", distance=40.0), Nav(maneuver="left", distance=40.0))
+    self.assertEqual(self.nav(distance=-8.0), Nav(maneuver="right", distance=0.0))  # in the junction
+
+  def test_limit_and_road_name_stay(self):
+    held = Nav(speedLimit=60, roadName="road", remainingDistanceM=900)
+    self.assertEqual(self.nav(held), replace(held, maneuver="right", distance=187.3))
+
+  def test_another_source_with_a_maneuver_wins(self):
+    held = Nav(maneuver="straight", distance=420.0, speedLimit=60)
+    self.assertIs(self.nav(held), held)
+
+  def test_stale_passed_withdrawn_or_broken_is_not_sent(self):
+    held = Nav(speedLimit=60)
+    self.assertIsNotNone(self.nav(held, age_ns=TURN_MAX_AGE_NS).maneuver)
+    for event in ({"age_ns": TURN_MAX_AGE_NS + 1}, {"age_ns": -1}, {"distance": -10.1}, {"distance": 1001.0}, {"distance": float("nan")},
+                  {"shown": False}, {"valid": False}, {"error": "x"}):
+      with self.subTest(event):
+        self.assertIs(self.nav(held, **event), held)
+        self.assertIsNone(self.nav(None, **event))
+    self.assertIsNone(Diagnostics(ListBus([])).with_next_turn(None, time.monotonic_ns()))
+
+
 class LiveCalibrationBus:
   """Stock carState, modelV2 and extrinsicsCalibration stamped now on every receive, through the adapter (StockBus's shape)."""
 
@@ -123,6 +166,22 @@ class LiveCalibrationBus:
 
 class TestLiveSource(unittest.TestCase):
   """The live path, not a hand-built frame: DiagnosticSource.ticks puts the calibration on each frame it yields."""
+
+  def test_ticks_carry_the_next_turn_on_every_wire_and_in_the_frame_log(self):
+    stock.install()
+    d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    bus = LiveCalibrationBus()
+    receive = bus.receive
+    bus.receive = lambda: receive() + bus.adapter.adapt([next_turn_event(time.monotonic_ns())])
+    source = DiagnosticSource(bus=lambda addr: bus, params_dir=d, display_path=d / "display")
+    ticks = source.ticks()
+    try:
+      frame, tick_ns = next(ticks)
+    finally:
+      source.stop()
+      ticks.close()
+    for body in (replace(frame, protocol=1).to_json(), replace(frame, protocol=2).to_json(tick_ns), wire_json(frame, tick_ns)):
+      self.assertEqual(json.loads(body)["nav"], {"maneuver": "right", "distance": 187.3})
 
   def test_ticks_carry_the_stock_calibration_to_the_v2_payload(self):
     stock.install()

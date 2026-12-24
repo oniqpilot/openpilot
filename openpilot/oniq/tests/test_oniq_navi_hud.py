@@ -2,7 +2,8 @@
 from types import SimpleNamespace as NS
 
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view, preview_turn, turn_distance_text
+from openpilot.oniq.navi.turn_display import preview_turn
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import SPOT_CAMERA, SPOT_SCHOOL, NaviView, distance_text, navi_view, turn_distance_text
 
 
 def spot(valid=False, distance=0.0, kph=0, onPath=True):

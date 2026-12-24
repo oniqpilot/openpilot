@@ -104,11 +104,12 @@ class TestTurnPreview(unittest.TestCase):
     self.assertIs(clock.rx, receiver)
 
   def test_only_the_display_reads_it(self):
-    found = subprocess.run(["git", "grep", "-l", "-E", "turnPreview|turn_preview|OniqNextTurn", "--", "openpilot", "opendbc_repo"], cwd=BASEDIR,
+    found = subprocess.run(["git", "grep", "-l", "-E", "turnPreview|turn_preview|turn_display|OniqNextTurn", "--", "openpilot", "opendbc_repo"], cwd=BASEDIR,
                            capture_output=True, text=True, check=True).stdout.split()
     readers = {f for f in found if "/tests/" not in f}
     self.assertLessEqual(readers, {
       "openpilot/cereal/custom.capnp", "openpilot/common/params_keys.h", "openpilot/oniq/navi/README.md", "openpilot/oniq/navi/turn_preview.py",
+      "openpilot/oniq/navi/turn_display.py", "openpilot/selfdrive/hioniq/diagnostics.py",
       "openpilot/oniq/navi/receiver.py", "openpilot/oniq/navi/messages.py", "openpilot/oniq/settings/registry.py",
       "openpilot/selfdrive/ui/mici/layouts/settings/driving.py", "openpilot/selfdrive/ui/mici/onroad/oniq_hud.py",
       "openpilot/selfdrive/ui/mici/onroad/oniq_navi_hud.py"})

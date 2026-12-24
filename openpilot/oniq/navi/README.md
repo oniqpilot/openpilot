@@ -11,7 +11,7 @@ nothing in control reads it. Off unless `Params OniqNavi` is set; then it starts
 | `oniq_navi.dbc` | the 12.16 `BO_` blocks for 0x1FA, 0x380, 0x4A3, 0x4B4, 0x4B9, 0x4BA, 0x4BE, 0x4BF, unchanged. Loaded by path into stock `CANParser`s (one per bus), so the car's own parsers and canValid are untouched |
 | `decoders.py` | the 12.16 carstate decoders (segment, profile, camera/bump/school classification, curve, curvature), cited per function |
 | `receiver.py` | the 12.16 navi update cut to the Ioniq 9's legacy-id frames, without the control policy |
-| `turn_preview.py` | the next turn for the driving screen (`turnPreview`), from 30 degrees up and with a corrected distance. Display and log only; `nextTurn` keeps Carrot's rules because the lever, the lamp and the blinker yield act on it |
+| `turn_preview.py` | the next turn for the driving screen and the Hioniq app (`turnPreview`, shown by `turn_display.py`), from 30 degrees up and with a corrected distance. Display and log only; `nextTurn` keeps Carrot's rules because the lever, the lamp and the blinker yield act on it |
 | `messages.py`, `navid.py` | the message and the daemon |
 | `replay.py` | `python -m openpilot.oniq.navi.replay ROUTE_PREFIX...`: the receiver over recorded drives, as navid runs it |
 
