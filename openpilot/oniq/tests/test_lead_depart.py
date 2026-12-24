@@ -1,4 +1,9 @@
 """「앞차 출발」: when it speaks up, what it never covers, what it logs, and that the plan is the same with it on and off."""
+import os
+import subprocess
+import sys
+import threading
+import time
 import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -7,13 +12,36 @@ from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq import lead_depart
 from openpilot.oniq.ko.event_texts import LEAD_DEPART_ALERT_TEXTS
-from openpilot.oniq.lead_depart import LEAD_DEPART_ALERT, PARAM, QUIET_S, SHOW_S, WAIT_S, LeadDepart, LeadDepartAlert, Sample
+from openpilot.oniq.lead_depart import LEAD_DEPART_ALERT, PARAM, QUIET_S, SHOW_S, WAIT_S, Departure, LeadDepart, LeadDepartAlert, Sample
 from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.steer_alert import STEER_ALERT
 from openpilot.oniq.tests.lead_rests import load, new_planner, play
 from openpilot.selfdrive.selfdrived.events import EVENTS, Alert, AudibleAlert, EmptyAlert, Priority, VisualAlert
+from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
 from openpilot.selfdrive.ui.soundd import Soundd, sound_list
 
+# Prints the toggles on the driving page, the entries in its refresh list, then the setting before and after each of two taps.
+TAP = """
+import sys
+from openpilot.common.prefix import OpenpilotPrefix
+with OpenpilotPrefix():
+  import raylib_nb as rl
+  from openpilot.common.params import Params
+  from openpilot.system.ui.lib.application import MousePos, gui_app
+  rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
+  gui_app.init_window("lead departure toggle")
+  from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
+  from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
+  key = sys.argv[1]
+  Params().put_bool(key, True, block=True)
+  page = DrivingLayoutMici()
+  toggles = [w for w in page._scroller.items if isinstance(w, BigParamControl) and w.param == key]
+  seen = [Params().get_bool(key)]
+  for _ in range(2 if toggles else 0):
+    toggles[0]._handle_mouse_release(MousePos(0, 0))
+    seen.append(Params().get_bool(key))
+  print("RESULT", [len(toggles), sum(param == key for param, _ in page._refresh_toggles), *seen])
+"""
 ALERT_FIELDS = {"alertText1", "alertText2", "alertType", "alertSize", "alertStatus", "alertSound"}
 STEP = 0.05
 
@@ -80,6 +108,25 @@ class TestRule(unittest.TestCase):
     s.d += 3.  # radar jumps to a farther car that is moving
     self.assertEqual(s.drive(3, v=1.), [])
 
+  def test_time_without_radar_does_not_count_toward_the_wait(self):
+    s = Scene()
+    s.drive(3)
+    s.drive(.7, v=1.)  # the signs have held for less than the wait
+    self.assertEqual(s.told, [])
+    s.t, s.d, s.camera_d = s.t + .4, s.d + .4, s.camera_d + .4  # no message, then the same car where it should be
+    self.assertEqual(s.drive(WAIT_S - .05, v=1.), [])
+    self.assertEqual(s.drive(.2, v=1.), ["depart"])
+
+  def test_radar_and_camera_must_follow_the_same_car_while_it_leaves(self):
+    for v, camera_v in ((1., 3.), (1., 1.8), (3., 1.)):
+      s = Scene()
+      s.camera_d = 5.5
+      s.drive(3)
+      self.assertEqual(s.drive(3, v=v, camera_v=camera_v), [], (v, camera_v))
+    s = Scene()  # the camera reads a car that pulls away somewhat slower
+    s.drive(3)
+    self.assertEqual(s.drive(1.5, v=1.5, camera_v=1.), ["depart"])
+
   def test_how_it_ended(self):
     for why, after in (("driver_gas", {"gas": True, "engaged": False}), ("own_start", {"v_ego": .3}), ("disengaged", {"engaged": False})):
       s = Scene()
@@ -100,8 +147,9 @@ class TestAlert(unittest.TestCase):
     self.a.frames_left = int(SHOW_S * 100)
     self.sm = mock.MagicMock()
     self.sm.updated = {"radarState": False}
-    self.sm.__getitem__.side_effect = lambda s: NS(longActive=self.engaged)
-    self.engaged, self.CS = True, NS(vEgo=0., gasPressed=False)
+    self.sm.__getitem__.side_effect = lambda s: NS(longActive=self.engaged, shouldStop=self.held)
+    self.a.rule.departure = Departure(0., 4., 1.)
+    self.held, self.engaged, self.CS = True, True, NS(vEgo=0., gasPressed=False)
 
   def update(self, current=EmptyAlert, on=True):
     return self.a.update(self.sm, self.CS, on, current)
@@ -122,6 +170,15 @@ class TestAlert(unittest.TestCase):
     shown = [self.update() is LEAD_DEPART_ALERT for _ in range(200)]
     self.assertEqual(shown.index(True), int(QUIET_S * 100))
 
+  def test_a_notice_that_waited_is_dropped_when_it_is_out_of_date(self):
+    for change in (lambda: setattr(self, "held", False), lambda: setattr(self.a.rule.departure, "still_since", 1.),
+                   lambda: setattr(self.a.rule, "departure", None)):
+      self.setUp()
+      self.update(STEER_ALERT)
+      change()
+      self.assertEqual([self.update() is LEAD_DEPART_ALERT for _ in range(200)].count(True), 0)
+      self.assertFalse(self.a.shown)
+
   def test_gone_at_once_when_we_move_or_the_driver_acts(self):
     for change in (lambda: setattr(self.CS, "vEgo", .2), lambda: setattr(self.CS, "gasPressed", True), lambda: setattr(self, "engaged", False)):
       self.setUp()
@@ -137,7 +194,9 @@ class TestAlert(unittest.TestCase):
     self.assertEqual((LEAD_DEPART_ALERT.alert_text_1,), LEAD_DEPART_ALERT_TEXTS)
     others = {a.audible_alert for kinds in EVENTS.values() for a in kinds.values() if isinstance(a, Alert)} | {STEER_ALERT.audible_alert}
     self.assertNotIn(LEAD_DEPART_ALERT.audible_alert, others)
-    self.assertEqual(sound_list[LEAD_DEPART_ALERT.audible_alert][1], 1)
+    filename, count, _ = sound_list[LEAD_DEPART_ALERT.audible_alert]
+    self.assertEqual(count, 1)
+    self.assertNotIn(filename, [f for sound, (f, _, _) in sound_list.items() if sound != LEAD_DEPART_ALERT.audible_alert])
 
   def test_any_warning_starts_its_sound_over_ours(self):
     s = Soundd()
@@ -190,6 +249,29 @@ class TestSetting(unittest.TestCase):
     self.assertTrue(setting.visible(NS(has_long=True)))
     self.assertFalse(setting.visible(NS(has_long=False)))
     self.assertIn("red light", setting.description)
+
+  def test_a_tap_on_the_comma_switches_it(self):
+    env = dict(os.environ, SCALE="1", OFFSCREEN="1")  # a fresh process, as oniq/ko/render_check.py explains
+    out = subprocess.run([sys.executable, "-c", TAP, PARAM], capture_output=True, text=True, env=env, timeout=120)
+    self.assertEqual(out.returncode, 0, out.stderr[-3000:])
+    self.assertIn("RESULT [1, 1, True, False, True]", out.stdout)
+
+  def test_selfdrived_follows_the_setting_while_running(self):
+    with OpenpilotPrefix():
+      params, stop = Params(), threading.Event()
+      d = NS(params=params, _personality_param=None, lead_depart_on=None)
+      thread = threading.Thread(target=SelfdriveD.params_thread, args=(d, stop), daemon=True)
+      thread.start()
+      try:
+        for value in (True, False, True):
+          params.put_bool(PARAM, value, block=True)
+          deadline = time.monotonic() + 5
+          while d.lead_depart_on is not value and time.monotonic() < deadline:
+            time.sleep(.02)
+          self.assertIs(d.lead_depart_on, value)
+      finally:
+        stop.set()
+        thread.join()
 
 
 if __name__ == "__main__":

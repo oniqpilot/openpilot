@@ -27,6 +27,10 @@ OPEN = 0.5  # m, by radar and by camera (wander at rest, p95: 0.23 radar, 0.73 c
 RADAR_V, CAMERA_V = 0.3, 0.25  # m/s
 CAMERA_PROB = 0.9
 CAMERA_RADAR = 2.0  # m; further apart at rest they do not see the same car
+# Radar and camera still follow one car while it leaves. In 66 recorded departures the opened distances differ by up to 0.9 m
+# (p95); the camera's speed lags a car pulling away, by up to 1.4 m/s, and hardly ever leads the radar's.
+OPENED_APART = 1.0  # m
+CAMERA_SLOWER, CAMERA_FASTER = 1.5, 0.5  # m/s
 RADAR_TO_CAMERA = 1.52  # m
 JUMP = 1.0  # m from the predicted range: another object
 LOST_S = 0.15  # without a usable lead, or without one of the signs
@@ -97,6 +101,8 @@ class LeadDepart:
     if self.t is not None and not 0 <= s.t - self.t < GAP_S:
       self.rest = self.last = None
     self.t = s.t
+    if self.rest is not None and self.last is not None and s.t - self.last[0] > LOST_S:
+      self.rest.signs_since = None  # the wait counts only time with a usable lead
     lead = self._continuous(s)
     if self.departure is not None:
       return self._watch(self.departure, s, lead)
@@ -127,8 +133,9 @@ class LeadDepart:
       r.signs_since = None
       return None
     opened, camera_opened = d - r.gap, camera_d - r.camera_gap
-    if (GAP_MIN <= r.gap <= self.gap_max and abs(r.camera_gap - r.gap) < CAMERA_RADAR and v > RADAR_V and camera_v > CAMERA_V and
-        opened > OPEN and camera_opened > OPEN):
+    one_car = (abs(r.camera_gap - r.gap) < CAMERA_RADAR and abs(camera_opened - opened) < OPENED_APART and
+               -CAMERA_SLOWER < camera_v - v < CAMERA_FASTER)
+    if one_car and GAP_MIN <= r.gap <= self.gap_max and v > RADAR_V and camera_v > CAMERA_V and opened > OPEN and camera_opened > OPEN:
       r.signs_since, r.signs_last = r.signs_since or t, t
     elif t - r.signs_last > LOST_S:
       r.signs_since = None
@@ -137,6 +144,11 @@ class LeadDepart:
     self.rest, self.departure = None, Departure(t, r.gap, opened)
     return {"phase": "depart", "gap": r.gap, "camera_gap": r.camera_gap, "stood": t - r.since, "opened": opened, "camera_opened": camera_opened,
             "lead_v": v, "camera_v": camera_v}
+
+  @property
+  def left(self) -> bool:
+    """A told departure still stands: the lead is leaving or out of sight, not stopped again."""
+    return self.departure is not None and self.departure.still_since is None
 
   def _watch(self, dep: Departure, s: Sample, lead) -> dict | None:
     if lead is None:
@@ -181,6 +193,8 @@ class LeadDepartAlert:
     self.frames_left -= 1
     if not on or CS.gasPressed or CS.vEgo > REST_V or not sm['carControl'].longActive:
       self.frames_left = 0
+    elif not self.shown and not (self.rule.left and sm['longitudinalPlan'].shouldStop):
+      self.frames_left = 0  # out of date before it could be shown
     elif current is EmptyAlert and self.quiet_frames > QUIET_S / DT_CTRL:
       self.shown = True
       return LEAD_DEPART_ALERT
