@@ -180,7 +180,7 @@ class TestCard(unittest.TestCase):
     CC = car.CarControl.new_message()
     CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=lost), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=None, smooth_stop=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=None, smooth_stop=None,
                         steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
@@ -195,7 +195,7 @@ class TestCard(unittest.TestCase):
     CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=SimpleNamespace(alert=False)),
                          apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=main_off, smooth_stop=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=main_off, smooth_stop=None,
                         steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
@@ -210,7 +210,7 @@ class TestCard(unittest.TestCase):
     CI = SimpleNamespace(CC=SimpleNamespace(), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
     sm.frame = 20
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=None, smooth_stop=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=None, smooth_stop=None,
                         steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append(s)))

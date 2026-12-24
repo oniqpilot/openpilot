@@ -411,6 +411,18 @@ class DrivingLayoutMici(NavScroller):
                                                      "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."))
     close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                 ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
+    start_button_toggle = BigParamControl(tr("start with the RES button (experimental)"), "OniqStartButton",
+                                          description=tr("With openpilot longitudinal, press RES once while stopped with no car ahead, "  # noqa: ISC002
+                                                         "and the car pulls away gently. "  # noqa: ISC002
+                                                         "Press only after you have seen the light and the way are clear. "  # noqa: ISC002
+                                                         "It does not read the light.\nIf openpilot itself would rather stay, "  # noqa: ISC002
+                                                         "the car stops again within about 3 m. Press again or use the accelerator.\n"  # noqa: ISC002
+                                                         "It does not see people or bikes reliably. Keep your foot over the brake; "  # noqa: ISC002
+                                                         "pressing it ends the start at once.\nWhile this is on, "  # noqa: ISC002
+                                                         "a short RES press at a standstill does not raise the set speed. "  # noqa: ISC002
+                                                         "Changes apply from the next drive."))
+    start_button_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
+                                    ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -448,6 +460,7 @@ class DrivingLayoutMici(NavScroller):
       lead_depart_toggle,
       blinker_yield_toggle,
       close_up_toggle,
+      start_button_toggle,
       enable_openpilot,
     ])
 
@@ -480,6 +493,7 @@ class DrivingLayoutMici(NavScroller):
       ("OniqLeadDepartAlert", lead_depart_toggle),
       ("OniqBlinkerYield", blinker_yield_toggle),
       ("OniqCloseUp", close_up_toggle),
+      ("OniqStartButton", start_button_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 

@@ -1894,6 +1894,16 @@ msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에서 시속 약 1 km�
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "start with the RES button (experimental)"
+msgstr "RES로 출발 (실험)"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, press RES once while stopped with no car ahead, and the car pulls away gently. Press only after you have seen the light and the way are clear. It does not read the light.\nIf openpilot itself would rather stay, the car stops again within about 3 m. Press again or use the accelerator.\nIt does not see people or bikes reliably. Keep your foot over the brake; pressing it ends the start at once.\nWhile this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."
+msgstr "openpilot이 가감속할 때, 앞차 없이 서 있는 동안 RES를 한 번 누르면 천천히 출발합니다. 신호와 앞길을 직접 확인한 뒤에만 누르세요. 신호등은 읽지 않습니다.\nopenpilot이 가지 않는 편이 낫다고 보면 약 3 m 안에서 다시 섭니다. 그때는 다시 누르거나 가속 페달을 밟으세요.\n사람과 자전거는 놓칠 수 있습니다. 발을 브레이크 위에 두세요. 밟으면 바로 멈춥니다.\n켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다. 바꾸면 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "slower in alleys"
 msgstr "골목에서 천천히"
 

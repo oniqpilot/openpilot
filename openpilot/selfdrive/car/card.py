@@ -28,6 +28,7 @@ from openpilot.oniq.lanechange.corner import CornerReader
 from openpilot.oniq.main_off_engage import MainOffEngage
 from openpilot.oniq.resume_start import ResumeStart
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
+from openpilot.oniq.start_button import StartPress
 from openpilot.oniq.steer_test import REQUEST, STOP, StatusFile, parse_request, read_link
 
 REPLAY = "REPLAY" in os.environ
@@ -204,7 +205,8 @@ class Car:
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
       self.standstill_steer = self.CI.CC.standstill_steer
-    self.oniq_steering = (False, False)  # oniq: the last oniqSteering sent
+    self.oniq_steering = (False, False, 0)  # oniq: the last oniqSteering sent
+    self.start_press = StartPress.create(self.CP)  # oniq: None unless OniqStartButton (default off), Ioniq 9 and openpilot longitudinal
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
     self.corner_reader = CornerReader() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
@@ -272,6 +274,8 @@ class Car:
       if self.sm.updated['pandaStates']:
         self.standstill_engage.panda_state(any(ps.controlsAllowed for ps in self.sm['pandaStates']), self.sm.logMonoTime['pandaStates'])
       self.main_off_engage.update(CS, self.sm['carControl'].enabled)
+    if self.start_press is not None:  # oniq: RES at a standstill asks the planner to pull away and leaves the set speed alone
+      self.start_press.update(self.v_cruise_helper, CS, self.sm['carControl'].enabled)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
@@ -337,11 +341,12 @@ class Car:
       # oniq: whether to tell the driver to steer (opendbc hyundai steer_watch.py), and to disengage (oniq/main_off_engage.py)
       steer_watch = getattr(self.CI.CC, "steer_watch", None)
       if steer_watch is not None:
-        state = (steer_watch.alert, self.main_off_engage is not None and self.main_off_engage.lost)
+        state = (steer_watch.alert, self.main_off_engage is not None and self.main_off_engage.lost,
+                 self.start_press.count if self.start_press is not None else 0)
         if state != self.oniq_steering or self.sm.frame % 20 == 0:
           self.oniq_steering = state
           msg = messaging.new_message("oniqSteering", valid=True)
-          msg.oniqSteering.notSteering, msg.oniqSteering.cruiseLost = state
+          msg.oniqSteering.notSteering, msg.oniqSteering.cruiseLost, msg.oniqSteering.startPress = state
           self.pm.send("oniqSteering", msg)
 
       self.CC_prev = CC
