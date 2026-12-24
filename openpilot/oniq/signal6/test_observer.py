@@ -97,13 +97,18 @@ class TestObserver(TestCase):
   def test_display_age(self):
     self.assertEqual([display_age(v) for v in (0., -.1, .29, .3, 10.)], [1_000_000_000]*3 + [600_000_000]*2)
 
-  def observe(self, age, v, path=(0., 3.), pictures=3):
-    """Run the loop on pictures that all show our red light, the next one taken once the last result is out. Returns what was published and logged."""
+  def observe(self, age, v, pictures=3, steps=None, news=None):
+    """Run the loop on pictures that all show our red light, the next one taken once the last result is out.
+
+    steps: camera frames before picture n, if not 8. news: what the messages say from ('result', n), read after its inference, or
+    from ('picture', n), read before it is taken: a new speed, or alive=False for that one reading.
+    Returns what was published and logged."""
     class Stop(Exception):
       pass
-    clock, published, logged = [10**10], [], []
+    clock, published, logged, busy = [10**10], [], [], []
+    steps, news = steps or {}, dict(news or {})
     sms = {'modelV2': SimpleNamespace(action=SimpleNamespace(desiredAcceleration=-1., shouldStop=True), frameDropPerc=0.,
-                                      position=SimpleNamespace(x=list(path), y=[0., 0.]), velocity=SimpleNamespace(x=[1., 0.])),
+                                      position=SimpleNamespace(x=[0., 3.], y=[0., 0.]), velocity=SimpleNamespace(x=[1., 0.])),
            'deviceState': SimpleNamespace(thermalStatus='ok', cpuTempC=[]), 'longitudinalPlan': SimpleNamespace(aTarget=-1.),
            'extrinsicsCalibration': SimpleNamespace(rpyCalib=[0., 0., 0.], calStatus='calibrated'),
            'carState': SimpleNamespace(vEgo=v, aEgo=0., gasPressed=False, brakePressed=False, standstill=False, leftBlinker=False, rightBlinker=False)}
@@ -111,25 +116,31 @@ class TestObserver(TestCase):
     class SubMaster(dict):
       def __init__(self, services):
         super().__init__(sms)
+        self.alive = True
 
       def update(self, timeout):
-        pass
+        new = news.pop(('result' if busy else 'picture', len(logged)+1), {})
+        busy.clear()
+        self.alive = new.get('alive', True)
+        if 'v' in new:
+          self['carState'] = SimpleNamespace(**vars(self['carState']) | {'vEgo': new['v']})
 
       def all_alive(self, services=None):
-        return True
+        return self.alive
       all_valid = all_alive
     client = SimpleNamespace(connect=lambda wait: True, frame_id=0, timestamp_sof=0)
 
     def recv():
       if len(logged) == pictures:
         raise Stop
-      client.frame_id = max(client.frame_id+8, -(-(clock[0]-10**10)//50_000_000))
+      client.frame_id = max(client.frame_id+steps.get(len(logged)+1, 8), -(-(clock[0]-10**10)//50_000_000))
       clock[0] = 10**10 + client.frame_id*50_000_000
       client.timestamp_sof = clock[0]
       return SimpleNamespace(frame_id=client.frame_id)
 
     def infer(*a):
       clock[0] += age
+      busy.append(True)
       return np.zeros((1, 1, 1638, 12))
     image = np.zeros((192, 416, 3), np.uint8)
     image[61:65, 242:247, 2] = image[61:65, 382:387, 2] = 255
@@ -156,6 +167,26 @@ class TestObserver(TestCase):
   def test_the_braking_study_keeps_its_own_limit(self):
     _, logged = self.observe(250_000_000, 5.)
     self.assertIn('confirmed=1 shadow_confirmed=1 shadow_cap=-1.0', logged[-1])
+
+  def test_the_age_limit_follows_the_speed_when_the_result_comes(self):
+    self.assertEqual(self.observe(700_000_000, 0.)[0], [0, 0, 10**10 + 36*50_000_000])
+    published, _ = self.observe(700_000_000, 0., news={('result', 3): {'v': 5.}})
+    self.assertEqual(published, [0, 0, 0])
+
+  def test_a_skipped_picture_ends_only_the_braking_study(self):
+    _, logged = self.observe(200_000_000, 5., steps={3: 16})
+    self.assertIn(' confirmed=1 shadow_confirmed=0 ', logged[-1])
+
+  def test_missing_messages_take_the_text_away_and_start_both_votes_over(self):
+    published, logged = self.observe(200_000_000, 5., pictures=4, news={('picture', 4): {'alive': False}})
+    self.assertEqual(published, [0, 0, 10**10 + 24*50_000_000, 0, 0])
+    self.assertIn(' confirmed=1 shadow_confirmed=1 ', logged[2])
+    self.assertIn(' confirmed=0 shadow_confirmed=0 ', logged[3])
+
+  def test_a_result_without_live_messages_does_not_count(self):
+    published, logged = self.observe(200_000_000, 5., news={('result', 3): {'alive': False}})
+    self.assertEqual(published, [0, 0, 0])
+    self.assertIn(' confirmed=0 shadow_confirmed=0 ', logged[2])
 
   def test_status_reaches_only_the_screen_and_a_log(self):
     root = Path(__file__).parents[2]
