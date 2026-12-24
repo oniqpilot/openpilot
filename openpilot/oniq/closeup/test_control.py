@@ -121,10 +121,10 @@ class TestCloseUp(unittest.TestCase):
       self.assertIsNone(d.plans[-1])
 
   def test_it_stops_only_once_when_it_can_take_over_from_openpilots_stop(self):
-    for gap in (7.6, 8.6, 9.4):
-      with self.subTest(gap=gap):
+    for gap, firmer in ((7.6, 1.0), (8.6, 1.0), (9.4, 1.0), (7.6, 1.2), (7.6, 1.4)):
+      with self.subTest(gap=gap, firmer=firmer):
         self.events.clear()
-        d = rolling_in(gap)
+        d = rolling_in(gap, firmer)
         way = []
         for _ in range(round(30 / DT)):
           before = d.asked
@@ -132,7 +132,7 @@ class TestCloseUp(unittest.TestCase):
           if plan:
             way.append((d.v, d.gap, d.asked - before))
         self.assertEqual(self.why(), ['arrived'])
-        self.assertGreater(self.events[0]['speed'], control.STOP_SPEED)
+        self.assertGreater(self.events[0]['speed'], control.STOP_SPEED if firmer == 1.0 else control.JUMPED)
         self.assertGreater(min(v for v, g, _ in way if g > 3.6), 0.25)
         self.assertLessEqual(max(abs(step) for *_, step in way), 1.5 * control.JERK * DT)  # from the first request on
         self.assertTrue(2.9 < d.gap < 3.4, d.gap)
@@ -159,6 +159,16 @@ class TestCloseUp(unittest.TestCase):
     for name, value in values.items():
       setattr(d, name, value)
     return d
+
+  def test_it_waits_until_openpilot_brakes_gently(self):
+    for firmer in (1.5, 1.6):
+      with self.subTest(firmer=firmer):
+        d = rolling_in(7.6, firmer)
+        plan = None
+        while plan is None:
+          self.assertGreater(d.v, 0.0)
+          asked, plan = d.asked, d.step()
+        self.assertGreaterEqual(asked, control.ACCEL_MIN)
 
   def test_it_does_not_take_over_once_the_stop_request_is_out(self):
     d = rolling_in()
@@ -385,6 +395,28 @@ class TestCloseUp(unittest.TestCase):
     d.run(40.0)
     self.assertEqual(self.why(), ['arrived'])
     self.follows(d)
+
+  def test_a_sensor_that_reads_too_much_or_stops_does_not_keep_the_car_after_taking_over(self):
+    for error in (0.05, 0.085, 0.1, 0.15):
+      with self.subTest(error=error):
+        self.events.clear()
+        d = rolling_in()
+        d.sensor_error = error
+        d.run(40.0)
+        self.assertGreater(self.events[0]['speed'], control.STOP_SPEED)
+        self.assertEqual(self.why(), ['arrived'])
+        self.follows(d)
+    for value in (0.1, 0.3, 0.7, None):
+      with self.subTest(value=value):
+        self.events.clear()
+        d = rolling_in()
+        while d.step() is None:
+          self.assertGreater(d.v, 0.0)
+        last = None if value is None else Motion(value, d.t)
+        d.close_up.read_motion = lambda last=last: last
+        d.run(6.0)
+        self.assertEqual(self.why(), ['old input'])
+        self.follows(d)
 
   def test_silent_wheels_just_after_the_jump_are_not_rest(self):
     d = Drive(8.0)
