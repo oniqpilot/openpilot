@@ -49,6 +49,7 @@ openpilot/selfdrive/controls/tests/test_queue_stop.py   # close-gap braking regr
 openpilot/selfdrive/controls/lib/longcontrol.py   # brake feedback: one hook, BrakeFeedback (oniq/long/brake_feedback.py) adds braking the car failed to deliver; None unless Ioniq 9 openpilot longitudinal and OniqBrakeFeedback (default 1)
 openpilot/selfdrive/controls/tests/test_closer_stop.py   # CloserLeadStop only in gentle approaches; queue guard independent of CloserLeadStop
 openpilot/selfdrive/car/cruise.py   # longitudinal pack: the held cruise +/- step comes from oniq/long/cruise_step.py (5, stock; 10 with OniqLongPack CRUISE_STEP_10)
+openpilot/selfdrive/car/tests/test_cruise_speed.py   # the held-button test for cruise.py: the set speed does not change by itself after cruise went off with a button held
 openpilot/oniq/body/   # reserved for the car body signals tab (feature/oniq-hioniq)
 openpilot/selfdrive/hioniq/   # reserved for the hioniq app bridge tab (feature/oniq-hioniq)
 openpilot/selfdrive/car/card.py   # SPAS2 blinker piggyback (user decision 2026-12-17, option A): one call into oniq/blinker at start (sets or clears the panda flag, off by default) and one per control frame (CarControl unchanged when off)
