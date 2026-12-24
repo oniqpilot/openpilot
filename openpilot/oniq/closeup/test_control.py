@@ -202,6 +202,74 @@ class TestCloseUp(unittest.TestCase):
     d.run(3.0)
     self.assertEqual(self.why(), ['old input'])
 
+  def follows(self, d):
+    """The end is over: openpilot has the car, and keeps it when the car ahead drives off."""
+    self.assertEqual(d.v, 0.0)
+    self.assertEqual(d.close_up.phase, control.Phase.wait)
+    self.assertIsNone(d.plans[-1])
+    d.lead_v = 2.0
+    self.assertEqual(set(d.run(3.0)), {None})
+
+  def test_a_sensor_that_reads_too_much_does_not_keep_the_car(self):
+    for error in (0.05, 0.085, 0.1, 0.15):
+      with self.subTest(error=error):
+        self.events.clear()
+        d = Drive(6.0)
+        d.sensor_error = error
+        d.run(40.0)
+        self.assertEqual(self.why(), ['arrived'])
+        self.follows(d)
+
+  def test_a_sensor_that_stops_on_a_high_value_does_not_keep_the_car(self):
+    for value in (0.1, 0.3, 0.7, None):
+      for jump in (0.0, 0.6):
+        with self.subTest(value=value, jump=jump):
+          self.events.clear()
+          d = Drive(8.0)
+          d.jump, d.let_go, d.silent = jump, 0.45, 0.25 if jump else 0.0
+          while d.v < 0.15:
+            d.step()
+          last = None if value is None else Motion(value, d.t)
+          d.close_up.read_motion = lambda last=last: last
+          d.run(5.0)
+          self.assertEqual(self.why(), ['old input'])
+          self.assertGreater(d.gap, 7.0)
+          self.follows(d)
+
+  def test_an_old_sensor_value_is_not_added_up(self):
+    d = Drive(8.0).crawling()
+    v = d.close_up.v
+    self.assertGreater(d.close_up.rolling(0.01, Motion(0.7, d.t), DT), v)
+    v = d.close_up.v
+    self.assertEqual(d.close_up.rolling(0.01, Motion(0.7, d.t - control.FRESH - DT), DT), v)
+
+  def test_a_pause_comes_to_rest_with_a_sensor_that_reads_too_much(self):
+    d = Drive(9.0)
+    d.sensor_error = 0.12
+    d.run(5.0)
+    d.camera_on = False
+    d.run(4.5)
+    self.assertEqual(d.v, 0.0)
+    self.assertTrue(d.plans[-1].should_stop)
+    d.camera_on = True
+    d.run(40.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.follows(d)
+
+  def test_silent_wheels_just_after_the_jump_are_not_rest(self):
+    d = Drive(8.0)
+    d.jump, d.let_go, d.silent = 0.6, 0.45, 0.6
+    while d.v < 0.15:
+      d.step()
+    d.empty = False
+    while not self.why():
+      d.step()
+    self.assertGreater(d.v, 0.1)
+    d.run(round(d.v / -control.FIRM, 1))  # until it stands; Drive stops at once without a request
+    self.assertEqual(d.plans[-2:], [control.Plan(control.FIRM, False)]*2)
+    d.run(2.0)
+    self.follows(d)
+
   def test_does_not_start(self):
     cases = {
       'someone in between': {'empty': False},
@@ -637,16 +705,17 @@ class TestCloseUp(unittest.TestCase):
       self.assertEqual([read() for _ in range(4)], [first, first, second, second])
 
   def test_a_sensor_message_that_is_not_valid_is_as_good_as_none(self):
-    messages = [(True, True, 0.5), (False, True, 0.6), (True, False, 0.7), (True, True, float('nan')), (True, True, 0.8)]
+    messages = [(True, True, True, 0.5), (False, True, True, 0.6), (True, False, True, 0.7), (True, True, False, 0.7), (True, True, True, float('nan')),
+                (True, True, True, 0.8)]
 
     class SubMaster(dict):
       def __init__(self, services):
         self.updated, self.valid, self.logMonoTime = {}, {}, {}
 
       def update(self, timeout):
-        valid, good, x = messages.pop(0)
+        valid, good, sensors, x = messages.pop(0)
         self.updated[control.MOTION], self.valid[control.MOTION], self.logMonoTime[control.MOTION] = True, valid, 2*10**9
-        self[control.MOTION] = NS(accelerationDevice=NS(valid=good, x=x))
+        self[control.MOTION] = NS(accelerationDevice=NS(valid=good, x=x), sensorsOK=sensors)
     with patch('openpilot.cereal.messaging.SubMaster', SubMaster):
       read = control.motion_reader()
-      self.assertEqual([read() for _ in range(5)], [Motion(0.5, 2.0), None, None, None, Motion(0.8, 2.0)])
+      self.assertEqual([read() for _ in range(6)], [Motion(0.5, 2.0), None, None, None, None, Motion(0.8, 2.0)])
