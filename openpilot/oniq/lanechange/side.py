@@ -177,9 +177,9 @@ class SideWatch:
       if not unsafe_gap(x, v_rel, v_ego):
         if len(self._unexplained) == before:
           continue
-        if v_rel > LEAVING:
+        if v_rel > LEAVING or not unsafe_gap(x - SAME_X, v_rel, v_ego):
           self._hold(now_ns, LEFT_HOLD, VEHICLE)
-        else:  # still that car, and not on its way out
+        else:  # still that car, not on its way out, and the other radar may have it too near
           seen.append(Sighting(now_ns, x, y, v_rel))
       elif v_rel <= FALLING_BACK:
         back = max(back, min((max(x, 0.) + CLEAR_BEHIND) / -v_rel, VANISH_HOLD))

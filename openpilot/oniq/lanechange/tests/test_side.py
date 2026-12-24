@@ -250,6 +250,20 @@ class TestHole3Vanished:
     d.step(5, left=True, radar=radar((7.5, 3., v_rel)))
     assert d.step(12, left=True, radar=radar((8., 3., 1.))) == STARTING  # now it does leave
 
+  def test_a_slow_drift_ahead_frees_the_lane_once_safe_for_either_radar(self):
+    # 0.4 m/s from 5 m on: the least gap at 12 m/s is 7.2 m, and the radars may differ by 3 m
+    d = Ioniq9()
+    x = 5.
+    while x < 10.1:
+      d.step(corner=corner((x, 3., 0.4)))
+      assert d.why() == VEHICLE, x
+      x += 0.4 * 0.05
+    for _ in range(20):
+      d.step(corner=corner((x, 3., 0.4)))
+      x += 0.4 * 0.05
+    assert d.why() is None
+    assert d.step(2, left=True, corner=corner((x, 3., 0.4))) == STARTING
+
   def test_two_radars_on_one_car_are_one_car(self):
     # 2026-12-20 13:49:11: its speed jumps as it comes out from alongside; the front radar sees it further ahead, then loses it
     d = Ioniq9()
