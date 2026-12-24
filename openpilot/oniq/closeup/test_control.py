@@ -16,6 +16,7 @@ class Drive:
     self.t, self.v, self.a, self.x = 0.0, 0.0, 0.0, 0.0
     self.lead_x, self.lead_v, self.radar_error, self.camera_error = gap, 0.0, 0.0, -0.3
     self.empty, self.camera_on, self.view = True, True, None
+    self.creep = 0.0  # m/s^2 the car adds to the request
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
     self.radar, self.prob, self.model_accel, self.curvature = True, 0.99, -0.3, 0.0
     self.stopped, self.invalid = {}, ()  # inputs that no longer arrive: when their last message was made
@@ -42,12 +43,14 @@ class Drive:
     class SM(dict):
       valid = {s: s not in self.invalid for s in control.INPUTS}
       logMonoTime = {s: self.stopped.get(s, self.t)*1e9 for s in control.INPUTS}
-    sm = SM(carState=NS(vEgo=self.v, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
+    sm = SM(carState=NS(vEgo=self.v, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
             radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature))
     plan = self.close_up.update(sm, DT, self.reset, self.fcw)
     self.plans.append(plan)
     a = accel if accel is not None else 0.0 if plan is None else plan.accel
-    self.v = max(0.0, self.v + a * DT) if plan is not None or accel is not None else 0.0
+    v = self.v
+    self.v = max(0.0, v + (a + (self.creep if v > 0.0 else 0.0)) * DT) if plan is not None or accel is not None else 0.0
+    self.a = (self.v - v) / DT
     self.x += self.v * DT
     self.lead_x += self.lead_v * DT
     self.t += DT
@@ -228,14 +231,15 @@ class TestCloseUp(unittest.TestCase):
       'way bends': (control.SOFT, {'curvature': 0.02, 'radar': True}),
       'no progress': (control.SOFT, {'time': 60.0}),
       'camera result missing': (control.SOFT, {'pause': 6.0}),
-      'arrived': (control.SOFT, {'v': 0.25, 'start_gap': 2.9}),
-      'pause, old picture': (control.SOFT, {'age': 1.0}),
-      'pause, lost result': (control.SOFT, {'skipped': 1}),
+      'arrived': (None, {'v': 0.25, 'start_gap': 2.9}),  # None: eases in, nothing is wrong
+      'pause, old picture': (None, {'age': 1.0}),
+      'pause, lost result': (None, {'skipped': 1}),
       'car ahead leaves': (0.0, {'lead_v': 0.6}),
     }
 
     def brake(change):
       d = Drive(8.0).crawling()
+      d.close_up.accel = 0.0  # at an even speed
       for k, v in change.items():
         if k.startswith('stopped '):
           d.stopped[k.split()[1]] = 0.0
@@ -249,24 +253,107 @@ class TestCloseUp(unittest.TestCase):
       plan = d.step()
       return 0.0 if plan is None else plan.accel
     pairs = 0
+    alone = {why: brake(change) for why, (_, change) in reasons.items()}
     for a, (brake_a, change_a) in reasons.items():
       with self.subTest(a):
-        self.assertEqual(brake(change_a), brake_a)
-      for b, (brake_b, change_b) in reasons.items():
+        if brake_a is None:
+          self.assertTrue(control.SOFT < alone[a] < 0.0, alone[a])
+        else:
+          self.assertEqual(alone[a], brake_a)
+      for b, (_, change_b) in reasons.items():
+        if {a, b} == {'arrived', 'car ahead leaves'}:
+          continue  # the one pair where neither is a hazard: openpilot follows the car
         if a < b and all(change_a[k] == change_b[k] for k in change_a.keys() & change_b.keys()):
           pairs += 1
           with self.subTest(a, and_=b):
-            self.assertEqual(brake(change_a | change_b), min(brake_a, brake_b))
+            self.assertLessEqual(brake(change_a | change_b), min(alone[a], alone[b]) + 1e-9)
     self.assertGreater(pairs, 180)
 
-  def test_a_car_that_leaves_during_a_pause_is_followed_after_the_stop(self):
+  def test_a_car_that_leaves_during_a_pause_is_followed_with_the_next_picture_or_at_rest(self):
+    for camera in (True, False):
+      with self.subTest(camera):
+        self.events.clear()
+        d = Drive(8.0).crawling()
+        self.late_camera(d, 0.1)
+        d.camera_on, d.lead_v = False, 0.6
+        self.assertIsNotNone(d.step())
+        d.camera_on = camera
+        plans = d.run(control.MISSING_TIME - 1.0)
+        self.assertIsNone(plans[-1])
+        self.assertEqual(plans[0] is None, camera)
+        self.assertEqual(self.why(), ['car ahead leaves'])
+
+  def test_openpilot_follows_a_car_that_leaves_as_we_arrive(self):
     d = Drive(8.0).crawling()
-    self.late_camera(d, 0.1)
-    d.camera_on, d.lead_v = False, 0.6
-    plans = d.run(1.5)
-    self.assertEqual(plans[0], control.Plan(control.SOFT, False))
-    self.assertIsNone(plans[-1])
+    while not (d.gap <= control.TARGET + control.COAST and d.v < control.STOP_SPEED):
+      d.step()
+    self.assertEqual(self.why(), [])
+    d.lead_v = 0.6
+    self.assertIsNone(d.step())
     self.assertEqual(self.why(), ['car ahead leaves'])
+
+  def test_the_brake_eases_in_and_out_when_nothing_is_wrong(self):
+    d = Drive(8.0)
+    while d.close_up.phase != control.Phase.crawl:
+      d.step()
+    requests, steps = [], []
+    for k in range(round(30.0 / DT)):
+      d.camera_on = not 40 < k < 100  # one long pause on the way
+      plan = d.step()
+      if plan is None:
+        break
+      requests.append(plan.accel)
+      if d.v >= 0.02 and len(requests) > 1:  # at rest the request is free to change
+        steps.append(abs(requests[-1] - requests[-2]))
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertEqual(self.events[-1]['pauses'], 1)
+    self.assertLessEqual(max(steps), 1.2*control.JERK*DT)
+    self.assertGreater(min(requests), control.SOFT)
+
+  def test_a_pause_stops_a_car_that_slows_less_than_asked(self):
+    for creep in (0.0, 0.12, 0.22):
+      with self.subTest(creep):
+        d = Drive(9.0)
+        d.creep = creep
+        d.run(4.0)
+        d.camera_on = False
+        while d.close_up.pause == 0.0:
+          d.step()
+        x = d.x
+        d.run(3.0)
+        self.assertLess(d.x - x, 0.8)
+        self.assertEqual(d.v, 0.0)
+        self.assertEqual(self.why(), [])
+
+  def test_a_pause_with_too_little_distance_left_brakes_at_once(self):
+    for left, at_once in ((4.5, False), (3.2, True)):
+      with self.subTest(left):
+        d = Drive(8.0).crawling()
+        d.lead_x = d.x + left
+        d.close_up.start_gap = d.close_up.travel + left
+        d.camera_on, d.view = False, (d.t - 1.0, *d.view[1:])
+        self.assertEqual(d.step().accel == control.SOFT, at_once)
+
+  def test_the_stop_request_at_arrival_waits_until_nothing_pulls(self):
+    d = Drive(6.0).crawling()
+    d.lead_x = d.x + 3.34
+    d.close_up.start_gap, d.close_up.accel, d.v = d.close_up.travel + 3.34, 0.05, 0.25
+    plans = [d.step() for _ in range(20)]
+    self.assertFalse(plans[0].should_stop)
+    self.assertTrue(any(p.should_stop for p in plans if p))
+    self.assertTrue(all(p.accel <= control.ARRIVE for p in plans if p and p.should_stop))
+
+  def test_a_hazard_does_not_wait_for_the_easing(self):
+    for when in ('pause', 'arrival'):
+      with self.subTest(when):
+        d = Drive(6.0).crawling()
+        if when == 'pause':
+          self.late_camera(d, 0.1)
+        else:
+          while d.close_up.phase != control.Phase.halt:
+            d.step()
+        d.fcw = True
+        self.assertEqual(d.step(), control.Plan(control.FIRM, False))
 
   def test_old_input_and_a_bend_stop_it(self):
     cases = {f'{s} stopped': ('old input', {'stopped': s}) for s in control.INPUTS} | {'the wheel turns': ('way bends', {'curvature': 0.01})}
@@ -296,7 +383,9 @@ class TestCloseUp(unittest.TestCase):
     d = Drive(8.0).crawling()
     d.camera_on = False
     d.view = (d.t, d.view[1] + 2, True)
-    self.assertEqual(d.step().accel, control.SOFT)
+    before = d.plans[-1].accel
+    self.assertLess(d.step().accel, before)
+    self.assertGreater(d.close_up.pause, 0.0)
 
   def late_camera(self, d, seconds):
     d.camera_on = False
@@ -308,7 +397,7 @@ class TestCloseUp(unittest.TestCase):
   def test_a_late_camera_result_only_pauses_it(self):
     d = Drive(8.0).crawling()
     plans = self.late_camera(d, 0.2)
-    self.assertEqual(plans[-1].accel, control.SOFT)
+    self.assertLess(plans[-1].accel, 0.0)
     d.run(25.0)
     self.assertEqual(self.why(), ['arrived'])
     self.assertEqual(self.events[-1]['pauses'], 1)
@@ -316,7 +405,7 @@ class TestCloseUp(unittest.TestCase):
 
   def test_after_a_long_pause_it_needs_as_many_new_empty_pictures_as_to_start(self):
     d = Drive(8.0).crawling()
-    self.late_camera(d, 2.0)
+    self.late_camera(d, 3.0)
     self.assertEqual(d.v, 0.0)
     count, x = d.view[1], d.x
     for _ in range(round(4.0 / DT)):
@@ -334,13 +423,14 @@ class TestCloseUp(unittest.TestCase):
     changed = d.t
     d.lead_x += 3.0
     d.view = (changed - 0.2, d.view[1] + 1, True)  # taken before the change, delivered after it
-    self.assertEqual(d.step().accel, control.SOFT)
+    d.step()
+    self.assertGreater(d.close_up.pause, 0.0)
     d.camera_on, taken = True, 0
     for _ in range(round(3.0 / DT)):
       count = d.view[1]
-      plan = d.step()
+      d.step()
       taken += d.view[1] != count
-      if plan.accel != control.SOFT:
+      if d.close_up.pause == 0.0:
         break
     self.assertEqual(taken, control.VIEWS)
 
