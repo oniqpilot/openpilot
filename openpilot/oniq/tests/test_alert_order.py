@@ -87,17 +87,17 @@ class TestAlertOrder(unittest.TestCase):
     self.assertEqual([t for t in dict.fromkeys(self.step() for _ in range(5 * SECOND)) if t], [GAP, LEAD])
 
   def let_go(self, hand):
-    """openpilot steered, then let go 40 deg short of the request: what the car's own watch says, and what is seen. A lane
+    """openpilot steered, then let go 40 deg short of the request: what the car itself says, and what is seen. A lane
     change that was withdrawn at the same time asks to hold the lane. hand: torque from 0.5 s before, as it is what makes
     openpilot let go."""
-    watch, seen = SteerWatch(), []
+    car, seen = SteerWatch(), []
     for i in range(3 * SECOND):
       steering = i < SECOND
-      sent = [(watch.counter, False)] if i else []
+      sent = [(car.counter, False)] if i else []
       torque = hand if i >= SECOND // 2 else 0.
-      watch.update(sent, True, False, abs(torque) > 250, 5. if steering else 40., torque)
-      watch.on_sent(i & 0xFF, steering)
-      seen.append(self.step(hold=not steering, lost=watch.alert))
+      car.update(sent, True, False, abs(torque) > 250, 5. if steering else 40., torque)
+      car.on_sent(i & 0xFF, steering)
+      seen.append(self.step(hold=not steering, lost=car.alert))
     return seen[:SECOND], seen[SECOND:]
 
   def test_let_go_with_no_hand_on_the_wheel_comes_before_hold_your_lane(self):
