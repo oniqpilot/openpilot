@@ -60,7 +60,7 @@ class TestPlanner(unittest.TestCase):
   def test_only_the_published_request_changes_and_only_while_creeping(self):
     clock = [0]
     off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
-    on.close_up = CloseUp(lambda: View(0.3, clock[0] // 8, True))
+    on.close_up = CloseUp(lambda: View(clock[0] * DT - 0.3, clock[0] // 8, True), clock=lambda: clock[0] * DT)
     crept, gap = 0, 8.0
     for k in range(160):
       clock[0] = k

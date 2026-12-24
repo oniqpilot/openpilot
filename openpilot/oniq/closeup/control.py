@@ -14,6 +14,7 @@ at 0.4 m/s, someone 1 m in front of the bumper leaves 2 s to brake."""
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+import time
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -65,7 +66,7 @@ class Plan:
 @dataclass(frozen=True)
 class View:
   """The newest camera result."""
-  age: float  # s since the picture
+  taken: float  # s, monotonic clock, when the picture was taken
   count: int  # results so far, to tell a new one from an old one
   empty: bool
 
@@ -80,11 +81,12 @@ class Scene:
   camera_v: float
   model_accel: float
   view: View | None
+  view_age: float  # s since the newest picture, inf without one
 
 
 class CloseUp:
-  def __init__(self, read_view=lambda: None):
-    self.read_view = read_view
+  def __init__(self, read_view=lambda: None, clock=time.monotonic):
+    self.read_view, self.clock = read_view, clock
     self.phase = Phase.wait
     self.driven = 0.0  # m driven by openpilot since the last end
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
@@ -100,6 +102,7 @@ class CloseUp:
   def new_stop(self):
     self.rest = 0.0
     self.rest_gap: float | None = None
+    self.rest_since = math.inf  # clock at the start of this rest
     self.empty = 0  # empty camera results in a row
     self.count = -1
 
@@ -109,7 +112,7 @@ class CloseUp:
       self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
       self.phase = Phase.wait
       return None
-    scene = read_scene(sm, self.read_view())
+    scene = read_scene(sm, self.read_view(), self.clock())
     self.driven += scene.v * dt
     if self.phase == Phase.wait:
       if not self.ready(scene, dt):
@@ -142,12 +145,12 @@ class CloseUp:
       return False
     if self.rest_gap is None or abs(s.gap - self.rest_gap) > NEARER:  # a new rest, or another car or distance than before
       self.new_stop()
-      self.rest_gap = s.gap
+      self.rest_gap, self.rest_since = s.gap, self.clock()
       return False
     self.rest += dt
-    if s.view is None or s.view.age > VIEW_AGE or not s.view.empty:
+    if s.view is None or s.view_age > VIEW_AGE or not s.view.empty:
       self.empty = 0
-    elif s.view.count != self.count and s.view.age <= self.rest:  # only pictures taken since this rest began
+    elif s.view.count != self.count and s.view.taken >= self.rest_since:  # only pictures taken since this rest began
       self.empty += 1
     self.count = self.count if s.view is None else s.view.count
     allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
@@ -159,7 +162,7 @@ class CloseUp:
     cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.rest, 1))
 
   def ends(self, s: Scene) -> tuple[str, float] | None:
-    if s.view is None or s.view.age > VIEW_AGE:
+    if s.view is None or s.view_age > VIEW_AGE:
       return "camera result missing", SOFT
     if not s.view.empty:
       return "camera sees something", FIRM
@@ -206,13 +209,13 @@ class CloseUp:
     self.new_stop()
 
 
-def read_scene(sm, view: View | None) -> Scene:
+def read_scene(sm, view: View | None, now: float) -> Scene:
   lead, model = sm['radarState'].leadOne, sm['modelV2']
   radar = sm.valid['radarState'] and lead.present and lead.radar and all(map(math.isfinite, (lead.dRel, lead.vLead))) and lead.dRel > 0
   seen = model.leadsV3[0] if len(model.leadsV3) and model.leadsV3[0].prob >= CAMERA_PROB else None
   return Scene(v=sm['carState'].vEgo, gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
                camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],
-               model_accel=model.action.desiredAcceleration, view=view)
+               model_accel=model.action.desiredAcceleration, view=view, view_age=math.inf if view is None else now - view.taken)
 
 
 RADAR_TO_CAMERA = 1.52  # m, as in radard
@@ -220,15 +223,15 @@ RADAR_TO_CAMERA = 1.52  # m, as in radard
 
 def view_reader():
   """The newest camera result through a subscriber of its own, so that the planner's inputs stay as they are."""
-  import time
-
   from openpilot.cereal import messaging
   sm = messaging.SubMaster([SERVICE])
+  view: View | None = None
 
   def read() -> View | None:
+    nonlocal view
     sm.update(0)
-    if not sm.seen[SERVICE] or not sm.valid[SERVICE]:
-      return None
-    msg = sm[SERVICE]
-    return View(age=time.monotonic() - msg.captureNs*1e-9, count=msg.count, empty=msg.empty)
+    if sm.updated[SERVICE] and sm.valid[SERVICE]:  # an invalid message only says that the watcher begins to look
+      msg = sm[SERVICE]
+      view = View(taken=msg.captureNs*1e-9, count=msg.count, empty=msg.empty)
+    return view
   return read

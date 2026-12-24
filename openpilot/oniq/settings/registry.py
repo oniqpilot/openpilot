@@ -254,6 +254,7 @@ SETTINGS: tuple[Setting, ...] = (
                   "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                   "Experimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. "  # noqa: ISC002
                   "It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\n"  # noqa: ISC002
+                  "When the device is too slow or too hot, it switches off for the rest of the drive. Then the car just stays where it stopped.\n"  # noqa: ISC002
                   "Pressing the brake or accelerator ends it at once. Applies from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),

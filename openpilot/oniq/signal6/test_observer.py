@@ -8,7 +8,7 @@ import numpy as np
 
 from . import status
 from .detect import boxes, crop, paired
-from .observer import SERVICES, Vote, healthy
+from .observer import SERVICE, SERVICES, GapWatch, Vote, healthy
 
 
 class TestObserver(TestCase):
@@ -20,6 +20,20 @@ class TestObserver(TestCase):
   def test_drop_and_heat(self):
     for state, drops, allowed in [('ok', 0., True), ('ok', .001, False), ('overheated', 0., False), ('critical', 0., False)]:
       self.assertEqual(healthy(SimpleNamespace(thermalStatus=state), SimpleNamespace(frameDropPerc=drops)), allowed)
+
+  def test_leaves_the_cores_while_the_gap_is_watched(self):
+    class SubMaster:
+      def __init__(self, services):
+        self.seen, self.logMonoTime = {SERVICE: False}, {SERVICE: 0}
+
+      def update(self, timeout):
+        pass
+    watch = GapWatch(True, SimpleNamespace(SubMaster=SubMaster))
+    self.assertFalse(watch.looking(.5))
+    watch.sm.seen[SERVICE], watch.sm.logMonoTime[SERVICE] = True, 10*10**9
+    self.assertTrue(watch.looking(11.1))  # the slowest spacing of results on 2026-12-24 was 1.0 s
+    self.assertFalse(watch.looking(12.1))
+    self.assertFalse(GapWatch(False, None).looking(10.))
 
   def test_vote_deadline(self):
     for age in [-1, 250_000_001]:

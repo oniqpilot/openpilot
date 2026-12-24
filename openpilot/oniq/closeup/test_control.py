@@ -18,7 +18,7 @@ class Drive:
     self.empty, self.camera_on, self.view = True, True, None
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
     self.radar, self.prob, self.model_accel = True, 0.99, -0.3
-    self.close_up = CloseUp(lambda: self.view and View(self.t - self.view[0], *self.view[1:]))
+    self.close_up = CloseUp(lambda: self.view and View(*self.view), clock=lambda: self.t)
     self.plans = []
     if approach:
       self.v = 1.0
@@ -110,7 +110,7 @@ class TestCloseUp(unittest.TestCase):
 
   def test_one_old_result_is_not_three(self):
     d = Drive()
-    d.close_up.read_view = lambda: View(0.1, 7, True)
+    d.close_up.read_view = lambda: View(d.t - 0.1, 7, True)
     self.assertEqual(set(d.run(5.0)), {None})
 
   def test_engaging_at_rest_does_not_start_it(self):
@@ -175,7 +175,7 @@ class TestCloseUp(unittest.TestCase):
 
     def late():  # a new result every frame, each of a picture taken 0.8 s ago
       count[0] += 1
-      return View(0.8, count[0], True)
+      return View(d.t - 0.8, count[0], True)
     d.close_up.read_view = late
     d.run(0.9)
     d.lead_x += 4.0
@@ -235,3 +235,20 @@ class TestCloseUp(unittest.TestCase):
     for _ in range(round(8 / DT)):
       d.step(accel=0.0)
     self.assertEqual(self.why(), ['no progress'])
+
+  def test_the_message_that_the_watcher_begins_to_look_is_no_result(self):
+    messages = [(True, 1, True), (False, 0, False), (True, 2, False)]
+
+    class SubMaster(dict):
+      def __init__(self, services):
+        self.updated, self.valid = {}, {}
+
+      def update(self, timeout):
+        self.updated[control.SERVICE] = bool(messages)
+        if messages:
+          valid, count, empty = messages.pop(0)
+          self.valid[control.SERVICE], self[control.SERVICE] = valid, NS(captureNs=count*10**9, count=count, empty=empty)
+    with patch('openpilot.cereal.messaging.SubMaster', SubMaster):
+      read = control.view_reader()
+      first, second = View(1.0, 1, True), View(2.0, 2, False)
+      self.assertEqual([read() for _ in range(4)], [first, first, second, second])
