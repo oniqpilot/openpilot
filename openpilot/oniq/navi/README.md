@@ -48,6 +48,33 @@ Scripts outside this repo (they read fork field names, which the name guard forb
   time are still open (factory-navi report section 4 has the guided-drive plan).
 - The fork's `carState.speedLimit` is not comparable: 12.16 overwrote it with the camera speed ahead.
 
+## Turn preview (2026-12-25)
+
+`turnPreview` differs from `nextTurn` in its limit (30 degrees, not 45) and in its corrected distance. Rules were fixed
+before scoring; the limit and the merging of points come from one drive with two videos of the car's screen, which is
+left out of the first table. The 16 other guided drives since 12-06, 104 km guided (every third minute of all drives was
+searched for guidance, so a very short one may be missing):
+
+| Limit | Points reached | Car turned that way | Driver left the route | Drove straight on, still guided | Missed, of 45 real turns |
+|---|---|---|---|---|---|
+| 45 | 63 | 53 | 9 | 1 | 12 |
+| 30 | 73 | 59 | 12 | 2 | 11 |
+| 20 | 89 | 72 | 13 | 4 | 7 |
+
+- **The 30 degree limit is not proven.** Between 30 and 45 degrees only 7 points count (6 followed, 1 not); the rule
+  asked for 10. The one that was not is 26 m from a 53 degree point that was not followed either.
+- **Missed turns**: 7 of the 11 were followed by a route reset within 9 s. The other 4 are 73 to 85 degree turns, sent as points of
+  22 to 32 degrees.
+- **Hidden on purpose**: points to both sides at one place, and two sharp points to one side within 60 m (a U-turn).
+- **Distance**: a point's place is fixed when it is announced. Against the middle of the real turn it lies 8 m + 4 m per
+  km of announcement too far (43 turns; 90 % of resamples: 6 to 10 m and 2 to 7 m per km). The middle of the turn is
+  about 12 m past the screen's zero (videos). Together 20 m + 4 per km; `ZERO_M` 20 and `PER_M` 0.005 were set from
+  the videos before that and stay.
+- **What is left**: printed against the car's screen in the videos, below 300 m, 72 % within 10 m (22 % without the
+  correction), 90 % between -20 and +30 m; from 300 m up, 89 % the same number. A few points lie 50 to 65 m too far and nothing in
+  the frames tells them apart.
+- The screen itself was seen only in the two videos. In the other drives only the car's own path is the witness.
+
 ## What 12.16 did that this does not
 
 Speed-camera policy, `VehicleNaviCanControl` route gating, section and school-zone latches, curve target speeds,
