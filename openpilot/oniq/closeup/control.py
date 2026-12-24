@@ -99,7 +99,7 @@ class CloseUp:
 
   def new_stop(self):
     self.rest = 0.0
-    self.rest_gap = math.nan
+    self.rest_gap: float | None = None
     self.empty = 0  # empty camera results in a row
     self.count = -1
 
@@ -115,32 +115,39 @@ class CloseUp:
       if not self.ready(scene, dt):
         return None
       self.start(scene)
+    self.time += dt
+    self.travel += scene.v * dt
+    end = ("fcw", FIRM) if fcw else self.ends(scene)
     if self.phase == Phase.crawl:
-      self.time += dt
-      self.travel += scene.v * dt
-      end = ("fcw", FIRM) if fcw else self.ends(scene)
       if end is None:
         return self.crawl(scene, dt)
       why, self.brake = end
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
+    elif end is not None:  # a danger seen while already stopping gently
+      self.brake = min(self.brake, end[1])
     if scene.v < 0.02:
       self.phase = Phase.wait
       return None
-    return Plan(self.brake, scene.v < STOP_SPEED)
+    # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a danger. A firm
+    # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.
+    return Plan(self.brake, self.brake > FIRM and scene.v < STOP_SPEED)
 
   def ready(self, s: Scene, dt: float) -> bool:
     standing = (s.v < 0.02 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
                 and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
-    if not standing or abs(s.gap - self.rest_gap) > NEARER:
+    if not standing:
       self.new_stop()
-      self.rest_gap = s.gap if standing else math.nan
+      return False
+    if self.rest_gap is None or abs(s.gap - self.rest_gap) > NEARER:  # a new rest, or another car or distance than before
+      self.new_stop()
+      self.rest_gap = s.gap
       return False
     self.rest += dt
     if s.view is None or s.view.age > VIEW_AGE or not s.view.empty:
       self.empty = 0
-    elif s.view.count != self.count:
+    elif s.view.count != self.count and s.view.age <= self.rest:  # only pictures taken since this rest began
       self.empty += 1
     self.count = self.count if s.view is None else s.view.count
     allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
@@ -193,7 +200,7 @@ class CloseUp:
                      time=round(self.time, 1), top_speed=round(self.top, 2))
       self.phase = Phase.wait if why == "car ahead leaves" else Phase.halt
       self.arrived_gap = gap if why == "arrived" else None
-    elif why == "pedal":
+    else:
       self.arrived_gap = None
     self.driven = 0.0
     self.new_stop()

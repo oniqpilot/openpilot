@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from openpilot.oniq.closeup import control
 from openpilot.oniq.closeup.control import CloseUp, View
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 
 DT = 0.05
 
@@ -137,6 +138,60 @@ class TestCloseUp(unittest.TestCase):
         self.assertLess(d.x - x, 0.45)
         d.empty, d.radar_error, d.camera_error, d.model_accel, d.fcw = True, 0.0, -0.3, -0.3, False
         self.assertEqual(set(d.run(8.0)), {None})
+
+  def test_the_brake_reaches_the_car_below_the_stop_speed(self):
+    # The last metre is rolled below 0.3 m/s, where a stop request would make LongControl ramp up from almost nothing.
+    for when in ('rolling slowly', 'already stopping at the target'):
+      with self.subTest(when):
+        d = Drive(6.0).crawling()
+        lc = LongControl(NS(openpilotLongitudinalControl=False, carFingerprint='', stopAccel=-2.0,
+                            longitudinalTuning=NS(kiBP=[0.0], kiV=[0.0])))
+
+        def request(plan, d=d, lc=lc):
+          cs = NS(vEgo=d.v, vEgoRaw=d.v, aEgo=0.0, brakePressed=False, gasPressed=False, cruiseState=NS(standstill=False))
+          for _ in range(5):
+            out = lc.update(True, cs, plan.accel, plan.should_stop, (-3.5, 2.0))
+          return out
+        reached = (lambda d=d: d.v < 0.28) if when == 'rolling slowly' else (lambda d=d: d.close_up.phase == control.Phase.halt)
+        while not reached():
+          request(d.step())
+        self.assertGreater(d.v, 0.1)
+        d.view = (d.t, d.view[1] + 1, False)
+        self.assertLessEqual(request(d.step()), control.FIRM)
+
+  def test_a_lead_that_jumps_needs_a_new_rest_and_new_pictures(self):
+    d = Drive(5.0)
+    d.run(0.9)
+    d.lead_x += 4.0
+    waited = 0.0
+    while d.step() is None:
+      waited += DT
+    self.assertGreaterEqual(waited, control.REST_TIME)
+    self.assertLess(waited, 3.0)
+
+  def test_pictures_from_before_the_jump_do_not_count(self):
+    d = Drive(5.0)
+    count = [0]
+
+    def late():  # a new result every frame, each of a picture taken 0.8 s ago
+      count[0] += 1
+      return View(0.8, count[0], True)
+    d.close_up.read_view = late
+    d.run(0.9)
+    d.lead_x += 4.0
+    d.run(0.75)
+    self.assertEqual(d.close_up.empty, 0)
+
+  def test_engaging_again_after_an_arrival_does_not_start_it(self):
+    d = Drive(6.0)
+    d.run(20.0)
+    self.assertEqual(self.why(), ['arrived'])
+    d.reset = True
+    d.run(1.0)
+    d.lead_x += 1.5
+    d.run(1.0)
+    d.reset = False
+    self.assertEqual(set(d.run(8.0)), {None})
 
   def test_a_lost_camera_result_or_lead_stops_it(self):
     for why, change in {'camera result missing': {'camera_on': False}, 'radar lost the car': {'radar': False}}.items():
