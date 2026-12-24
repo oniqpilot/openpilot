@@ -115,7 +115,7 @@ class Scene:
   v: float  # m/s, CloseUp.rolling
   wheels: float
   a: float
-  asked: float  # m/s^2, the request in force
+  asked: float  # m/s^2, openpilot's own request. What BrakeFeedback adds to it is not in here: LongControl goes on adding that to ours
   stopping: bool  # the stop request is out: the brake closes and lets go only with a jump
   gap: float | None  # radar distance to the lead, None without a radar lead
   lead_v: float
@@ -182,14 +182,15 @@ class CloseUp:
     self.since = math.inf  # clock, it at that place and we near our stop
     self.rested = 0.0  # s at rest
 
-  def update(self, sm, dt: float, reset: bool, fcw: bool) -> Plan | None:
+  def update(self, sm, dt: float, reset: bool, fcw: bool, own: float) -> Plan | None:
+    """own: m/s^2, what openpilot itself would ask for on this frame."""
     cs = sm['carState']
     if reset or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel:
       self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
       self.phase = Phase.wait
       return None
     motion = self.read_motion()
-    scene = read_scene(sm, self.read_view(), motion, self.clock(), self.rolling(cs.vEgo, motion, dt))
+    scene = read_scene(sm, self.read_view(), motion, self.clock(), self.rolling(cs.vEgo, motion, dt), own)
     self.look(scene)
     self.travel += scene.v * dt
     if self.phase == Phase.wait:
@@ -351,14 +352,14 @@ def wanted_speed(room: float) -> float:
   return min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
 
 
-def read_scene(sm, view: View | None, motion: Motion | None, now: float, v: float) -> Scene:
+def read_scene(sm, view: View | None, motion: Motion | None, now: float, v: float, own: float) -> Scene:
   lead, model = sm['radarState'].leadOne, sm['modelV2']
   radar = sm.valid['radarState'] and lead.present and lead.radar and all(map(math.isfinite, (lead.dRel, lead.vLead))) and lead.dRel > 0
   seen = model.leadsV3[0] if len(model.leadsV3) and model.leadsV3[0].prob >= CAMERA_PROB and math.isfinite(model.leadsV3[0].x[0]) else None
   bend = abs(sm['carControl'].currentCurvature) * (lead.dRel + REAR_AXLE)**2 / 2 if radar else 0.0
   fresh = (motion is not None and now - motion.made <= FRESH
            and all(sm.valid[s] and now - sm.logMonoTime[s]*1e-9 <= FRESH for s in INPUTS))
-  return Scene(v=v, wheels=sm['carState'].vEgo, a=0.0 if motion is None else motion.accel, asked=sm['carControl'].actuators.accel,
+  return Scene(v=v, wheels=sm['carState'].vEgo, a=0.0 if motion is None else motion.accel, asked=own,
                stopping=sm['controlsState'].longControlState == LongCtrlState.stopping,
                gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
                camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],

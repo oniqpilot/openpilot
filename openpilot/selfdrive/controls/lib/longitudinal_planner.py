@@ -348,7 +348,8 @@ class LongitudinalPlanner:
       self.yield_a_target = self.blinker_yield.update(sm, self.published_a_target, self.dt, reset_state)
 
     if self.close_up is not None:  # oniq: behind a standing car; replaces what is published, not the plan (openpilot/oniq/closeup/control.py)
-      self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw)
+      self.close_up_plan = None
+      self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw, self.published_a_target)
 
   @property
   def published_a_target(self):
