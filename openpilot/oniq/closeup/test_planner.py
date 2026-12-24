@@ -8,7 +8,7 @@ from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.oniq.closeup import control
-from openpilot.oniq.closeup.control import CloseUp, View
+from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -18,7 +18,7 @@ DT = 0.05
 CP = NS(openpilotLongitudinalControl=True, carFingerprint=CAR.HYUNDAI_IONIQ_9, longitudinalActuatorDelay=0.5, radarUnavailable=False)
 
 
-def frame(k, v, gap):
+def frame(k, v, gap, asked=0.0):
   """Rolling toward a standing car, or standing behind it; the driving model wants to stop here."""
   now = 10**9 + int(k * DT * 1e9)
   lead = NS(present=True, status=True, radar=True, radarTrackId=5, dRel=gap, yRel=0.0, vLead=0.0, vLeadK=0.0, vRel=-v, aLeadK=0.0, aLeadTau=1.5, modelProb=1.0)
@@ -36,7 +36,7 @@ def frame(k, v, gap):
       return True
   cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, vEgoCluster=v, vCruise=60.0, standstill=v < 0.01, gasPressed=False, brakePressed=False, steeringAngleDeg=0.0)
   state = LongCtrlState.pid if v > 0.3 else LongCtrlState.stopping
-  return SM(carState=cs, carControl=NS(currentCurvature=0.0), modelV2=model,
+  return SM(carState=cs, carControl=NS(currentCurvature=0.0, actuators=NS(accel=asked)), modelV2=model,
             radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
             controlsState=NS(forceDecel=False, longControlState=state), selfdriveState=NS(personality=log.LongitudinalPersonality.aggressive, enabled=True))
 
@@ -56,7 +56,8 @@ class TestPlanner(unittest.TestCase):
   def test_on_without_a_camera_result_publishes_the_plan_unchanged(self):
     self.params.put_bool(control.PARAM, True, block=True)
     for view in (None, View(1.0, 1, True)):  # no watcher at all, and one whose newest result is too old
-      with self.subTest(view=view), patch.object(control, 'view_reader', return_value=lambda view=view: view):
+      with self.subTest(view=view), patch.object(control, 'view_reader', return_value=lambda view=view: view), \
+           patch.object(control, 'motion_reader', return_value=lambda: None):
         off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
         off.close_up, gap = None, 8.0
         self.assertIsNotNone(on.close_up)
@@ -70,7 +71,7 @@ class TestPlanner(unittest.TestCase):
 
   def test_on_only_for_this_car_with_openpilot_longitudinal(self):
     self.params.put_bool(control.PARAM, True, block=True)
-    with patch.object(control, 'view_reader', return_value=lambda: None):
+    with patch.object(control, 'view_reader', return_value=lambda: None), patch.object(control, 'motion_reader', return_value=lambda: None):
       self.assertIsNotNone(LongitudinalPlanner(CP).close_up)
       self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'openpilotLongitudinalControl': False})))
       self.assertIsNone(CloseUp.create(NS(**{**vars(CP), 'carFingerprint': CAR.HYUNDAI_IONIQ_5})))
@@ -78,7 +79,7 @@ class TestPlanner(unittest.TestCase):
   def test_only_the_published_request_changes_and_only_while_creeping(self):
     clock = [0]
     off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
-    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), clock=lambda: 1 + clock[0] * DT)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), lambda: Motion(0.0, 1 + clock[0] * DT), clock=lambda: 1 + clock[0] * DT)
     crept, gap = 0, 8.0
     for k in range(160):
       clock[0] = k
@@ -96,6 +97,27 @@ class TestPlanner(unittest.TestCase):
         self.assertGreater(on.published_a_target, off.published_a_target)
     self.assertGreater(crept, 10)
 
+  def test_it_takes_over_while_openpilot_rolls_to_its_stop(self):
+    clock = [0]
+    off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), lambda: Motion(0.0, 1 + clock[0] * DT), clock=lambda: 1 + clock[0] * DT)
+    gap = 7.0
+    for k in range(60):
+      clock[0] = k
+      v = 1.0 - 0.5*k*DT/3.0
+      gap -= v * DT
+      sm = frame(k, v, gap, asked=-0.3)
+      off.update(sm)
+      on.update(sm)
+      self.assertEqual((off.output_a_target, off.output_should_stop), (on.output_a_target, on.output_should_stop))
+      if on.close_up_plan is not None:
+        break
+    self.assertIsNotNone(on.close_up_plan)
+    self.assertGreater(v, 0.5)
+    self.assertFalse(on.published_should_stop)
+    self.assertAlmostEqual(on.published_a_target, -0.3, delta=control.JERK*DT + 1e-6)
+
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
     self.assertIn(control.SERVICE, SERVICE_LIST)
+    self.assertIn(control.MOTION, SERVICE_LIST)
