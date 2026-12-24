@@ -234,7 +234,7 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # their two toggles, s
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for those toggles and their descriptions
 
 # Keep a blocked lane change until its gap (OniqLaneChangeWait, default off; user 2026-12-24, oniq/lanechange/lever.py)
-openpilot/cereal/custom.capnp   # OniqLever.heldLamp, OniqLaneGate.waitSide / makeRoom / askAgain
+openpilot/cereal/custom.capnp   # OniqLever.heldLamp, OniqLaneGate.waitSide / makeRoom / askAgain / pushIgnored
 openpilot/common/params_keys.h   # OniqLaneChangeWait (BOOL, default 0)
 openpilot/selfdrive/car/card.py   # tell modeld which lamp card keeps lit; oniqLever goes out after the lamp mask
 openpilot/selfdrive/modeld/modeld.py   # publish the kept request in oniqLaneGate

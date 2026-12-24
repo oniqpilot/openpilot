@@ -283,6 +283,7 @@ struct OniqLaneGate @0x9ccdc8676701b412 {
   waitSide @6 :UInt8;     # 1 left, 2 right: a blocked request is kept until there is a gap (OniqLaneChangeWait)
   makeRoom @7 :Bool;      # someone keeps pace with us in that lane: slowing down opens the gap
   askAgain @8 :Bool;      # that lane is clear, but only the driver may start the change
+  pushIgnored @9 :Bool;    # nothing blocks the request, but a push on the wheel would not start it now
 }
 
 # oniq: gapviewd (oniq/closeup) -> planner: is the space up to the car ahead empty. Reserved slot 13

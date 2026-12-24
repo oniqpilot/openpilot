@@ -6,7 +6,7 @@ copies on CAN depend on that."""
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
-from openpilot.selfdrive.selfdrived.events import Alert, Priority
+from openpilot.selfdrive.selfdrived.events import Alert, EmptyAlert, Priority
 
 VisualAlert = car.CarControl.HUDControl.VisualAlert
 SHOW_FRAMES = int(1. / DT_CTRL)  # after the last frame that asked for it
@@ -35,12 +35,14 @@ NO_RIGHT_LANE_ALERT = _refused("No Lane on the Right", "oniqNoRightLane")
 
 def refused_alert(gate, current: Alert) -> Alert:
   """Why a lane change does not start, in place of the alert that asks the driver to steer into the next lane and of no other:
-  "Next Lane Not Clear" stays, whatever sees or remembers something there."""
+  "Next Lane Not Clear" stays, whatever sees or remembers something there. Nothing while a push would not start the change."""
   if not current.alert_type.startswith("preLaneChange"):
     return current
   if gate.noLeftLane or gate.noRightLane:
     return NO_LEFT_LANE_ALERT if gate.noLeftLane else NO_RIGHT_LANE_ALERT
-  return BLUE_LINE_ALERT if gate.blueLine else current
+  if gate.blueLine:
+    return BLUE_LINE_ALERT
+  return EmptyAlert if gate.pushIgnored else current
 
 
 class SteerAlert:

@@ -223,6 +223,7 @@ class LeverDesireHelper(DesireHelper):
     self._pressed_left_ns = self._pressed_right_ns = -LET_GO_NS  # last torque to that side while held
     self._fixed_wait = wait if wait is not None or need_torque is None else False
     self.ask_again = False  # a kept request sees a clear lane, but only the driver may start it
+    self.push_ignored = False  # nothing blocks the request, but a push would not start it now
     self._held_lamp = NONE
     self._driver_lamp = False
     self._target_blocked_ns = 0
@@ -541,7 +542,7 @@ class LeverDesireHelper(DesireHelper):
     if now_ns is None:
       now_ns = self._frame * round(DT_MDL * 1e9)  # deterministic clock for offline callers
     carstate = self._request(carstate, now_ns)
-    self.ask_again = False
+    self.ask_again = self.push_ignored = False
     was_steering_pressed = self.prev_steering_pressed
     self._previous_update_ns = now_ns
     if self._frame % PARAM_READ_FRAMES == 0:
@@ -640,6 +641,7 @@ class LeverDesireHelper(DesireHelper):
       # The lever is still held after a change: the next lane needs torque (12.16 next_lane_change).
       self.lever_armed = False
 
+    self.push_ignored = state == LaneChangeState.preLaneChange and carstate.vEgo < LANE_CHANGE_SPEED_MIN
     left = self.lane_change_direction == LaneChangeDirection.left
     # Raw steeringPressed, as 12.16: stock's filtered press (only presses begun after engaging) guards a torque start;
     # for a cancel a press held since before engaging counts too.
@@ -678,6 +680,7 @@ class LeverDesireHelper(DesireHelper):
                             and ((carstate.steeringTorque > 0) if left else (carstate.steeringTorque < 0)))
         if carstate.steeringPressed:
           self._bsm_torque_ready = False
+        self.push_ignored |= waiting and not side.available_geom
         manual_wait_start = waiting and torque_confirmed and not blue_veto
         if ((not start_veto or manual_wait_start) and side.available_geom and ((settled and not ask_again) or torque_confirmed) and not self._pushed_against
             and self._bsm_request_valid(carstate, lateral_active, carstate_valid)):
