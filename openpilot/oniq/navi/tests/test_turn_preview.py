@@ -1,12 +1,14 @@
 """oniqNavi.turnPreview: the display's next turn (turn_preview.py). Synthetic frames through the real receiver."""
 import subprocess
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from openpilot.cereal import messaging
 from openpilot.common.basedir import BASEDIR
-from openpilot.oniq.navi import turn_preview
+from openpilot.oniq.navi import messages, turn_preview
 from openpilot.oniq.navi.messages import fill
+from openpilot.oniq.navi.receiver import Spot
 from openpilot.oniq.navi.tests.helpers import Clock, hda, padding, position, segment, stub
 
 LIVE = (hda(link_class=0), position())
@@ -102,6 +104,19 @@ class TestTurnPreview(unittest.TestCase):
     self.assertIsNone(out.turn_preview)
     self.assertIsNotNone(out.turn)
     self.assertIs(clock.rx, receiver)
+
+  def test_a_failure_while_writing_costs_the_message_only_this_value(self):
+    good = replace(drive(stub(8, 600, 90.0)).out, control_camera=Spot(300.0, 80, 1, True), camera=Spot(300.0, 80, 1, True))
+    for broken in ({"side": 0}, {"announced_at": None}):
+      with self.subTest(broken), mock.patch.object(messages, "_preview_failed", False), mock.patch.object(messages, "cloudlog") as cloudlog:
+        for _ in range(3):
+          msg = messaging.new_message("oniqNavi")
+          fill(msg.oniqNavi, replace(good, turn_preview=replace(good.turn_preview, **broken)), 1)
+          navi = msg.oniqNavi
+          self.assertFalse(navi.turnPreview.valid)
+          self.assertEqual((navi.controlCamera.valid, navi.controlCamera.distance, navi.controlCamera.kph), (True, 300.0, 80))
+          self.assertTrue(navi.camera.valid and navi.nextTurn.valid)
+        cloudlog.exception.assert_called_once()
 
   def test_only_the_display_reads_it(self):
     found = subprocess.run(["git", "grep", "-l", "-E", "turnPreview|turn_preview|turn_display|OniqNextTurn", "--", "openpilot", "opendbc_repo"], cwd=BASEDIR,

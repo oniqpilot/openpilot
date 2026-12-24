@@ -5,12 +5,13 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from openpilot.cereal import messaging
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay
 from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS
 from openpilot.oniq.voice_indicator import VoiceIndicator
-from openpilot.selfdrive.hioniq import stock
+from openpilot.selfdrive.hioniq import diagnostics, stock
 from openpilot.selfdrive.hioniq.diagnostics import CALIBRATION_TTL_MS, DiagnosticFrame, Diagnostics, DiagnosticSource
 from openpilot.selfdrive.hioniq.frame_log import wire_json
 from openpilot.selfdrive.hioniq.hioniq_bridge.nav import Nav
@@ -182,6 +183,26 @@ class TestLiveSource(unittest.TestCase):
       ticks.close()
     for body in (replace(frame, protocol=1).to_json(), replace(frame, protocol=2).to_json(tick_ns), wire_json(frame, tick_ns)):
       self.assertEqual(json.loads(body)["nav"], {"maneuver": "right", "distance": 187.3})
+
+  def test_an_error_in_the_next_turn_does_not_end_the_frames(self):
+    stock.install()
+    d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    bus = LiveCalibrationBus()
+    receive = bus.receive
+    bus.receive = lambda: receive() + bus.adapter.adapt([next_turn_event(time.monotonic_ns())])
+    source = DiagnosticSource(bus=lambda addr: bus, params_dir=d, display_path=d / "display")
+    ticks = source.ticks()
+    with patch.object(diagnostics, "preview_turn", side_effect=RuntimeError("boom")) as broken, patch.object(diagnostics, "cloudlog") as cloudlog:
+      try:
+        frames = [next(ticks)[0] for _ in range(3)]
+      finally:
+        source.stop()
+        ticks.close()
+    self.assertEqual(broken.call_count, 3)
+    cloudlog.exception.assert_called_once()
+    for frame in frames:
+      self.assertIsNone(frame.nav)
+      self.assertIsNotNone(frame.camera_calibration)
 
   def test_ticks_carry_the_stock_calibration_to_the_v2_payload(self):
     stock.install()

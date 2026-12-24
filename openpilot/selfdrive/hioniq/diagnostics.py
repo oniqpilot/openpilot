@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.compat.view import AbsentField
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay, navi_bump
 from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS, preview_turn
@@ -442,6 +443,7 @@ class DiagnosticSource(LiveSource):
     self.active: Callable[[], bool] = lambda: True
     self.road_hub: RoadHub | None = None
     self.voice_indicator = VoiceIndicator()
+    self.next_turn_failed = False
 
     def make_bus(addr):
       reader = bus(addr)
@@ -451,6 +453,16 @@ class DiagnosticSource(LiveSource):
       return self.diagnostics
 
     super().__init__(bus=make_bus, params_dir=params_dir)
+
+  def _nav(self, nav: Nav | None, tick_ns: int) -> Nav | None:
+    """An error in the next turn costs that value only: raised out of ticks() it would drop every phone."""
+    try:
+      return self.diagnostics.with_next_turn(nav, tick_ns)
+    except Exception:
+      if not self.next_turn_failed:
+        cloudlog.exception("hioniq bridge: next turn failed")
+      self.next_turn_failed = True
+      return nav
 
   def ticks(self):
     frames = super().ticks()
@@ -467,7 +479,7 @@ class DiagnosticSource(LiveSource):
       except StopIteration:
         return
       voice_relay, pulse = self.voice_indicator.status()
-      frame = replace(frame, nav=self.diagnostics.with_next_turn(frame.nav, tick_ns))
+      frame = replace(frame, nav=self._nav(frame.nav, tick_ns))
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
