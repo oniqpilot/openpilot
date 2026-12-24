@@ -244,8 +244,9 @@ class TestLater(unittest.TestCase):
     s, a, departed, shown, log = Scene(), LeadDepartAlert(), None, [], []
     s.drive(3)
     a.rule, plan, control = s.rule, mock.MagicMock(shouldStop=True), NS(longActive=True)
-    CS, sm = NS(vEgo=0., gasPressed=False), mock.MagicMock()
-    sm.__getitem__.side_effect = lambda k: {"longitudinalPlan": plan, "carControl": control}.get(k, mock.MagicMock())
+    CS, sm = NS(vEgo=0., gasPressed=False, leftBlinker=False, rightBlinker=False), mock.MagicMock()
+    radar = NS(leadTwo=NS(present=False, dRel=0.))
+    sm.__getitem__.side_effect = lambda k: {"longitudinalPlan": plan, "carControl": control, "radarState": radar}.get(k, mock.MagicMock())
     with mock.patch.object(lead_depart.cloudlog, "event", side_effect=lambda _, **x: log.append(x)), mock.patch.object(lead_depart, "visible_red"):
       for frame in range(round(seconds * 100)):
         now = {} if departed is None else {k: v for k, (t0, t1, v) in changes.items() if t0 <= (frame - departed) / 100 < t1}
