@@ -182,8 +182,9 @@ class CloseUp:
     self.since = math.inf  # clock, it at that place and we near our stop
     self.rested = 0.0  # s at rest
 
-  def update(self, sm, dt: float, reset: bool, fcw: bool, own: float) -> Plan | None:
-    """own: m/s^2, what openpilot itself would ask for on this frame."""
+  def update(self, sm, dt: float, reset: bool, fcw: bool, own: float, busy: bool = False) -> Plan | None:
+    """own: m/s^2, what openpilot itself would ask for on this frame.
+    busy: a start by button has the car; keep watching, but do not start, or this stop's one close-up would be spent on nothing."""
     cs = sm['carState']
     if reset or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel:
       self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
@@ -195,7 +196,7 @@ class CloseUp:
     self.travel += scene.v * dt
     if self.phase == Phase.wait:
       self.driven += scene.v * dt  # our own crawl and stop are not openpilot's driving
-      if not self.ready(scene, dt):
+      if not self.ready(scene, dt) or busy:
         return None
       self.start(scene)
     self.time += dt

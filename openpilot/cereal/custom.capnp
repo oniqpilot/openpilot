@@ -266,10 +266,11 @@ struct OniqLever @0xa1680744031fdb2d {
 }
 
 # Ioniq 9 card -> selfdrived: tell the driver to steer (opendbc hyundai steer_watch.py), or disengage (oniq/main_off_engage.py).
-# Nothing steers by it.
+# Nothing steers by it. The planner reads startPress.
 struct OniqSteering @0xcb9fd56c7057593a {
   notSteering @0 :Bool;  # asked to steer, and the car isn't getting it
   cruiseLost @1 :Bool;  # engaged with the camera's MAIN off, and the car doesn't follow or shows a fault
+  startPress @2 :UInt32;  # short RES presses at a standstill so far (oniq/start_button.py), for the planner
 }
 
 # Ioniq 9 card -> modeld: objects of the corner radars, for the lane-change gate (oniq/lanechange).
@@ -390,7 +391,10 @@ struct OniqYellowLine @0xfc6241ed8877b611 {
   }
 }
 
-struct CustomReserved17 @0xa30662f84033036c {
+# oniq: plannerd -> selfdrived, only with OniqStartButton (oniq/start_button.py). Reserved slot 17
+struct OniqStart @0xa30662f84033036c {
+  holding @0 :Bool;  # a start by button ended, and the car stands until the driver presses RES or a pedal
+  resTaken @1 :Bool;  # a press of RES would start it now. Says nothing about the way being clear
 }
 
 struct CustomReserved18 @0xc86a3d38d13eb3ef {

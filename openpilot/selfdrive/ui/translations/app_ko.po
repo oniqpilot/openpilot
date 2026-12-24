@@ -1257,6 +1257,14 @@ msgid "Waiting for a Gap"
 msgstr "옆 차로 비기를 기다리는 중"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Press RES or the Accelerator"
+msgstr "RES나 가속 페달로 출발"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Press the Accelerator to Go"
+msgstr "가속 페달로 출발"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Hold Your Lane"
 msgstr "차로를 유지하세요"
 
@@ -1891,6 +1899,16 @@ msgstr "앞차에 더 가까이 멈추기 (실험)"
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "With openpilot longitudinal, behind a stopped car, roll on at about 1 km/h and stop about 3 m away. If it has already stopped, it creeps closer. Starts only when the camera sees no person or two-wheeler in between.\nExperimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. It does not see stop lines or crosswalks and may cross them. Use it by day with nobody around, and keep your foot over the brake.\nWhen the device is too slow or too hot, it switches off for the rest of the drive. Then the car just stays where it stopped.\nPressing the brake or accelerator ends it at once. Changes apply from the next drive."
 msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에서 시속 약 1 km로 천천히 이어 가 약 3 m 뒤에 한 번에 섭니다. 이미 멈췄으면 그다음에 다가갑니다. 카메라에 앞차와의 사이에 사람 · 두 바퀴 차가 없을 때만 시작합니다.\n실험 기능입니다. 차 사이의 사람 · 자전거를 카메라가 놓칠 수 있고 밤에는 더 자주 놓칩니다. 범퍼 앞 낮은 물체는 보지 못합니다. 정지선 · 횡단보도는 알아보지 못해 넘어갈 수 있습니다. 사람이 없는 낮에만 쓰고, 발을 브레이크 위에 두세요.\n기기가 느려지거나 뜨거워지면 그 주행 동안 스스로 꺼집니다. 그때는 멈춘 자리에 그대로 서 있습니다.\n브레이크나 가속 페달을 밟으면 바로 끝납니다. 바꾸면 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "start with the RES button (experimental)"
+msgstr "RES로 출발 (실험)"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, press RES once while stopped with no car ahead. The car first crawls, then pulls away gently.\nIt does not read the light. A wrong press at a red light moves the car about 2 m, more downhill. Then it stops again.\nIt can miss people and bikes and may drive toward them. It does not see people beside the path and drives past them. Press only after you have checked the light and the way. Keep your foot over the brake.\nOnce it stops again, it stands until you press RES or the accelerator, also when the car ahead drives off or the light turns green. With anything within 40 m ahead RES does nothing; use the accelerator.\nThe brake or cancel ends this hold. Switching openpilot on again is then a normal start: the car may drive off by itself.\nWhile this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."
+msgstr "openpilot이 가감속할 때, 앞차 없이 서 있다가 RES를 한 번 누르면 기어가듯 움직인 뒤 천천히 출발합니다.\n신호등은 읽지 않습니다. 빨간불에 잘못 누르면 차가 약 2 m 움직이고 다시 섭니다. 내리막에서는 더 움직입니다.\n사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 길 옆에 있는 사람은 보지 못하고 그 옆을 지나갑니다. 신호와 앞길을 직접 확인한 뒤에만 누르세요. 발은 브레이크 위에 두세요.\n다시 서면 RES나 가속 페달을 누를 때까지 서 있습니다. 앞차가 떠나거나 초록불로 바뀌어도 그대로입니다. 앞 40 m 안에 무언가 있으면 RES는 듣지 않습니다. 그때는 가속 페달을 밟으세요.\n브레이크를 밟거나 취소하면 이 정지도 풀립니다. openpilot을 다시 켜면 보통 출발과 같아서, 차가 스스로 출발할 수 있습니다.\n켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다. 바꾸면 다음 주행부터 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py

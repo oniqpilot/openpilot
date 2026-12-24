@@ -26,10 +26,11 @@ LEAD = ("present", "dRel", "yRel", "vRel", "vLead", "vLeadK", "aLeadK", "aLeadTa
 class Sm(dict):
   def __init__(self):
     super().__init__(oniqSteering=NS(notSteering=False, cruiseLost=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False,
-                                                                                noLeftLane=False, noRightLane=False, waitSide=0, pushIgnored=False))
+                                                                                noLeftLane=False, noRightLane=False, waitSide=0, pushIgnored=False),
+                     oniqStart=NS(holding=False, resTaken=False))
     self.frame = 0
     self.updated = {"radarState": False}
-    self.alive = {"oniqSteering": True, "oniqLaneGate": True}
+    self.alive = {"oniqSteering": True, "oniqLaneGate": True, "oniqStart": True}
     self.valid = dict.fromkeys(("carState", "modelV2", "radarState", "oniqLaneGate"), True)
     self.logMonoTime: dict[str, int] = {}
 

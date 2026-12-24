@@ -1,8 +1,8 @@
 """Tells the driver to steer: when the car isn't getting openpilot's steering (opendbc hyundai steer_watch.py, sent by card as
 oniqSteering), or when a started lane change was withdrawn (oniqLaneGate.holdLane from modeld). Also says that a blue line or
-a missing lane keeps a lane change from starting (oniqLaneGate). It only warns: it is no event, so openpilot's state machine never sees it,
-and it replaces only an alert that asks the cluster for nothing (VisualAlert.none, as its own), because the cluster and LFAHDA
-copies on CAN depend on that."""
+a missing lane keeps a lane change from starting (oniqLaneGate), and what ends the hold after a start by button (oniqStart).
+It only warns: it is no event, so openpilot's state machine never sees it, and it replaces only an alert that asks the cluster for
+nothing (VisualAlert.none, as its own), because the cluster and LFAHDA copies on CAN depend on that."""
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
@@ -28,6 +28,15 @@ def _refused(text: str, name: str) -> Alert:
   return alert
 
 
+def _start_hold(text: str, name: str) -> Alert:
+  alert = Alert(text, "", log.SelfdriveState.AlertStatus.normal, log.SelfdriveState.AlertSize.small,
+                Priority.LOWEST, VisualAlert.none, log.SelfdriveState.AudibleAlert.none, DT_CTRL)
+  alert.alert_type = f"{name}/permanent"
+  return alert
+
+
+START_HOLD_ALERT = _start_hold("Press RES or the Accelerator", "oniqStartHold")
+START_HOLD_PEDAL_ALERT = _start_hold("Press the Accelerator to Go", "oniqStartHoldPedal")  # RES would be refused
 BLUE_LINE_ALERT = _refused("Blue Line, No Lane Change", "oniqBlueLine")
 NO_LEFT_LANE_ALERT = _refused("No Lane on the Left", "oniqNoLeftLane")
 NO_RIGHT_LANE_ALERT = _refused("No Lane on the Right", "oniqNoRightLane")

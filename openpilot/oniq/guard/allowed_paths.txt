@@ -208,6 +208,17 @@ openpilot/cereal/services.py   # oniqGapView
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqCloseUp toggle, shown on the Ioniq 9 with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
 
+# Start by button (PM brief 2026-12-25, experimental, default off): oniq/start_button.py. With OniqStartButton off, everything below is as before.
+openpilot/selfdrive/car/card.py   # counts short RES presses at a standstill, keeps the set speed on them, and sends the count in oniqSteering.startPress
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # StartButton replaces the published acceleration and stop request while it pulls away; the planner's own state never sees it
+openpilot/cereal/custom.capnp   # OniqSteering.startPress, OniqStart in reserved slot 17
+openpilot/cereal/log.capnp   # oniqStart (was customReserved17)
+openpilot/cereal/services.py   # oniqStart, 20 Hz and only with the setting on
+openpilot/selfdrive/selfdrived/selfdrived.py   # the line on an empty screen that says what ends the hold
+openpilot/common/params_keys.h   # OniqStartButton (BOOL, default 0 = off), read when card and plannerd start
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqStartButton toggle, shown on the Ioniq 9 with openpilot longitudinal
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
+
 # Log compression (1.0.27): less work for loggerd on the comma, files grow by 7 to 8 %.
 openpilot/system/loggerd/logger.h   # LOG_COMPRESSION_LEVEL 10 -> 3
 

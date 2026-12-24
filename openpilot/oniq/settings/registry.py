@@ -315,6 +315,21 @@ SETTINGS: tuple[Setting, ...] = (
                   "When the device is too slow or too hot, it switches off for the rest of the drive. Then the car just stays where it stopped.\n"  # noqa: ISC002
                   "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
+  Setting("OniqStartButton", DRIVING, tr_noop("start with the RES button (experimental)"),
+          tr_noop("With openpilot longitudinal, press RES once while stopped with no car ahead. "  # noqa: ISC002
+                  "The car first crawls, then pulls away gently.\n"  # noqa: ISC002
+                  "It does not read the light. A wrong press at a red light moves the car about 2 m, more downhill. Then it stops again.\n"  # noqa: ISC002
+                  "It can miss people and bikes and may drive toward them. "  # noqa: ISC002
+                  "It does not see people beside the path and drives past them. "  # noqa: ISC002
+                  "Press only after you have checked the light and the way. Keep your foot over the brake.\n"  # noqa: ISC002
+                  "Once it stops again, it stands until you press RES or the accelerator, "  # noqa: ISC002
+                  "also when the car ahead drives off or the light turns green. "  # noqa: ISC002
+                  "With anything within 40 m ahead RES does nothing; use the accelerator.\n"  # noqa: ISC002
+                  "The brake or cancel ends this hold. "  # noqa: ISC002
+                  "Switching openpilot on again is then a normal start: the car may drive off by itself.\n"  # noqa: ISC002
+                  "While this is on, a short RES press at a standstill does not raise the set speed. "  # noqa: ISC002
+                  "Changes apply from the next drive."),
+          visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                   "Disable to use your car's stock driver assistance."),

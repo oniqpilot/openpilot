@@ -28,6 +28,7 @@ from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 from openpilot.oniq.long.ramp_boost import RampBoostGate  # oniq
 from openpilot.oniq.long.blinker_yield import BlinkerYield  # oniq
 from openpilot.oniq.closeup.control import CloseUp  # oniq
+from openpilot.oniq.start_button import Plan, StartButton  # oniq
 from openpilot.oniq.garage.speed import GarageSpeed  # oniq
 from openpilot.oniq.alley.speed import AlleySpeed  # oniq
 
@@ -87,6 +88,7 @@ def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_
 
 class LongitudinalPlanner:
   close_up_plan = None  # oniq: this frame's close-up request, None while openpilot's own is published
+  start_plan = None  # oniq: the same for a start by button
 
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, live=None):
     self.CP = CP
@@ -119,6 +121,7 @@ class LongitudinalPlanner:
     self.blinker_yield = BlinkerYield.create(CP)  # oniq: None unless OniqBlinkerYield (default off) and openpilot longitudinal
     self.yield_a_target = None
     self.close_up = CloseUp.create(CP)  # oniq: None unless OniqCloseUp, Ioniq 9 and openpilot longitudinal
+    self.start_button = StartButton.create(CP)  # oniq: None unless OniqStartButton (default off), Ioniq 9 and openpilot longitudinal
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -348,11 +351,19 @@ class LongitudinalPlanner:
       self.yield_a_target = self.blinker_yield.update(sm, self.published_a_target, self.dt, reset_state)
 
     if self.close_up is not None:  # oniq: behind a standing car; replaces what is published, not the plan (openpilot/oniq/closeup/control.py)
-      self.close_up_plan = None
-      self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw, self.published_a_target)
+      self.close_up_plan = self.start_plan = None  # so that what is published is openpilot's own request
+      self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw, self.published_a_target,
+                                                self.start_button is not None and self.start_button.active)
+
+    if self.start_button is not None:  # oniq: RES at a standstill; also replaces only what is published (openpilot/oniq/start_button.py)
+      self.start_plan = None
+      self.start_plan = self.start_button.update(sm, self.dt, reset_state, self.fcw, Plan(self.published_a_target, self.published_should_stop),
+                                                 self.close_up_plan is not None)
 
   @property
   def published_a_target(self):
+    if self.start_plan is not None:
+      return self.start_plan.accel
     if self.close_up_plan is not None:
       return self.close_up_plan.accel
     base = max(ACCEL_MIN, self.output_a_target + self.queue_brake)
@@ -360,6 +371,8 @@ class LongitudinalPlanner:
 
   @property
   def published_should_stop(self):
+    if self.start_plan is not None:
+      return self.start_plan.should_stop
     return self.output_should_stop if self.close_up_plan is None else self.close_up_plan.should_stop
 
   def publish(self, sm, pm):

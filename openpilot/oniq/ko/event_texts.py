@@ -149,6 +149,11 @@ REFUSED_TEXTS = (
   tr_noop("No Lane on the Right"),
 )
 
+START_HOLD_TEXTS = (
+  tr_noop("Press RES or the Accelerator"),
+  tr_noop("Press the Accelerator to Go"),
+)
+
 # oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)
 LEAD_DEPART_ALERT_TEXTS = (
   tr_noop("Lead Car Departed"),

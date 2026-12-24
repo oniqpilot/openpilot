@@ -7,6 +7,7 @@ from opendbc.car.hyundai.values import CAR
 from openpilot.cereal import log
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
+from openpilot.oniq import start_button
 from openpilot.oniq.closeup import control
 from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib import longitudinal_planner
@@ -97,6 +98,34 @@ class TestPlanner(unittest.TestCase):
         self.assertFalse(on.published_should_stop)
         self.assertGreater(on.published_a_target, off.published_a_target)
     self.assertGreater(crept, 10)
+
+  def test_a_start_by_button_does_not_use_it_up(self):
+    clock = [0]
+    planner = LongitudinalPlanner(CP, init_v=1.0)
+    planner.close_up = CloseUp(lambda: View(1 + clock[0]*DT - 0.3, clock[0]//8, True), lambda: Motion(0.0, 1 + clock[0]*DT), clock=lambda: 1 + clock[0]*DT)
+    planner.start_button = NS(active=True, update=lambda *a: None)
+    gap = 8.0
+    for k in range(203):
+      clock[0] = k
+      v = 1.0 if k < 40 else 0.0
+      gap -= v * DT
+      planner.start_button.active = k < 200
+      planner.update(frame(k, v, gap))
+      if k < 200:
+        self.assertIsNone(planner.close_up_plan)
+    self.assertIsNotNone(planner.close_up_plan)
+
+  def test_under_a_start_by_button_it_still_hears_openpilots_own_request(self):
+    off, on = LongitudinalPlanner(CP, init_v=0.0), LongitudinalPlanner(CP, init_v=0.0)
+    off.close_up, heard = None, []
+    on.close_up = NS(update=lambda sm, dt, reset, fcw, own, busy: heard.append((own, busy)))
+    on.start_button = NS(active=True, update=lambda *a: start_button.Plan(0.37, False))
+    for k in range(3):
+      sm = frame(k, 0.0, 5.0)
+      off.update(sm)
+      on.update(sm)
+      self.assertEqual(heard[-1], (off.published_a_target, True))
+      self.assertEqual(on.published_a_target, 0.37)
 
   def test_it_takes_over_while_openpilot_rolls_to_its_stop(self):
     clock = [0]
