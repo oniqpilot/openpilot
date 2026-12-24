@@ -126,7 +126,7 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # 175 deg at a standstill that card arms from the driver's setting; not armed, the same frames. opendbc/safety is unchanged.
 # 1.0.28: steady_hand.py, the wheel's own shaking told from a hand when the car decides to give way (branch feature/turn-finish, to be
 # pushed to the fork before the export). Off unless card turns it on. And the LetGo notice in steer_watch.py. opendbc/safety unchanged.
-opendbc_repo	7546fc3be5dd5a971b850634ef2769b8413b7ba4	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	7b00dcb50cb8f45664a6597038b6a64b00107295	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
