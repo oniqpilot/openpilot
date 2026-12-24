@@ -860,7 +860,7 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
                            guidance=SimpleNamespace(valid=True, state=1),
                            nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
     lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
-                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1)
+                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1, leftDashed=False)
     d.dh.before_inference(cs(left=True), lever, 1_200_000_000, navi=navi)
     assert d.dh.desire == log.Desire.laneChangeLeft
     d.dh.update(cs(left=True), True, 1.0, model(), now_ns=1_200_000_000, navi=navi)
@@ -887,7 +887,7 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
                              guidance=SimpleNamespace(valid=True, state=1),
                              nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
       lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
-                              paintSampleNs=1_200_000_000, leftPaintColor=3 if blue else 1, rightPaintColor=1)
+                              paintSampleNs=1_200_000_000, leftPaintColor=3 if blue else 1, rightPaintColor=1, leftDashed=False)
       d.dh.before_inference(cs(), lever, 1_200_000_000, navi=None if blue else navi)
       assert d.dh.desire == log.Desire.none
 
@@ -906,10 +906,61 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
     d = Drive(need_torque=1)
     d.warm()
     lever = SimpleNamespace(sampleNs=1_200_000_000, cancelLeftNs=0, cancelRightNs=0,
-                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1)
+                            paintSampleNs=1_200_000_000, leftPaintColor=3, rightPaintColor=1, leftDashed=False)
     d.dh.before_inference(cs(left=True), lever, 1_200_000_000)
     assert d.step(carstate=cs(left=True)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
+
+  def kerb(self, edge=3.1, std=0.4, dashed=True, left=3, right=2, side="left", edges=True):
+    """Ask for a lane change with the given paint; the right road edge is `edge` m away. Whether it started, and whether the
+    screen named the blue line."""
+    m = model(right_room=5.0)
+    m.roadEdges[1], m.roadEdgeStds = line(edge), [1.0, std] if edges else []
+    d, ns, started, named = Drive(), 0, False, False
+    lamp = cs(left=side == "left", right=side == "right")
+    for k in range(40):
+      ns += 50_000_000
+      lever = SimpleNamespace(sampleNs=ns, cancelLeftNs=0, cancelRightNs=0, paintSampleNs=ns, leftPaintColor=left, rightPaintColor=right,
+                              leftDashed=dashed)
+      state = lamp if k >= 20 else cs()
+      d.dh.before_inference(state, lever, ns)
+      d.dh.update(state, True, 0.0, m, now_ns=ns)
+      started, named = started or d.dh.lane_change_state == STARTING, named or d.dh.blue_line
+    return started, named
+
+  def test_dashed_blue_line_lets_us_out_of_the_kerb_side_bus_lane(self):
+    # as measured on 2026-12-23: right edge 2.4 to 3.8 m, std up to 0.97
+    for edge, std in ((2.4, 0.3), (3.1, 0.4), (3.8, 0.97)):
+      assert self.kerb(edge, std) == (True, False)
+
+  def test_every_other_blue_line_blocks_and_is_named(self):
+    blocked = (False, True)
+    assert self.kerb(dashed=False) == blocked  # solid, or the camera does not say
+    assert self.kerb(edge=5.0) == blocked  # a lane fits on our right: the bus lane is the one on the left, in the median
+    assert self.kerb(std=1.2) == blocked  # edge not seen
+    assert self.kerb(edges=False) == blocked
+    assert self.kerb(edge=-1.0) == blocked
+    assert self.kerb(edge=float("nan")) == blocked
+    assert self.kerb(left=1, right=3, side="right") == blocked  # into a bus lane at the kerb
+    assert self.kerb(edge=5.0, left=1, right=3, side="right") == blocked
+
+  def test_blue_line_is_not_named_for_another_reason(self):
+    assert self.kerb(left=1) == (True, False)
+    d = Drive()
+    d.warm(m=model(**NO_LEFT_LANE))
+    assert d.step(5, carstate=cs(left=True), m=model(**NO_LEFT_LANE)) == PRE and not d.dh.blue_line
+
+  def test_blind_spot_still_blocks_out_of_the_bus_lane(self):
+    m = model(right_room=5.0)
+    m.roadEdges[1], m.roadEdgeStds = line(3.1), [1.0, 0.4]
+    d, ns = Drive(), 0
+    for k in range(60):
+      ns += 50_000_000
+      lever = SimpleNamespace(sampleNs=ns, cancelLeftNs=0, cancelRightNs=0, paintSampleNs=ns, leftPaintColor=3, rightPaintColor=2, leftDashed=True)
+      state = cs(left=k >= 20, lbsd=True)
+      d.dh.before_inference(state, lever, ns)
+      d.dh.update(state, True, 0.0, m, now_ns=ns)
+      assert d.dh.lane_change_state != STARTING and not d.dh.blue_line
 
   def test_bsm_torque_below_stock_floor_needs_new_press_above_floor(self):
     d = Drive(lever_min_kph=20)

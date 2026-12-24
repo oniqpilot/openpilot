@@ -495,6 +495,7 @@ def main(demo=False):
       gate_send.oniqLaneGate.leftBlocked = DH.gate[True].blocked(now_ns) or ""
       gate_send.oniqLaneGate.rightBlocked = DH.gate[False].blocked(now_ns) or ""
       gate_send.oniqLaneGate.holdLane = DH.hold_lane(now_ns)
+      gate_send.oniqLaneGate.blueLine = DH.blue_line
       pm.send('oniqLaneGate', gate_send)
     last_vipc_frame_id = meta_main.frame_id
 

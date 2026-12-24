@@ -1253,6 +1253,10 @@ msgid "Hold Your Lane"
 msgstr "차로를 유지하세요"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Blue Line, No Lane Change"
+msgstr "파란 차선, 변경 안 함"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Steer Now"
 msgstr "직접 조향하세요"
 
