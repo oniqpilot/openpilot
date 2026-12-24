@@ -46,9 +46,26 @@ class TestPlanner(unittest.TestCase):
     self.params.put_bool(control.PARAM, False, block=True)
     self.addCleanup(self.params.remove, control.PARAM)
 
-  def test_default_is_off_and_builds_nothing(self):
-    self.assertEqual(self.params.get_default_value(control.PARAM), False)
+  def test_the_default_is_on(self):
+    self.assertEqual(self.params.get_default_value(control.PARAM), True)
+
+  def test_off_builds_nothing(self):
     self.assertIsNone(LongitudinalPlanner(CP).close_up)
+
+  def test_on_without_a_camera_result_publishes_the_plan_unchanged(self):
+    self.params.put_bool(control.PARAM, True, block=True)
+    for view in (None, View(1.0, 1, True)):  # no watcher at all, and one whose newest result is too old
+      with self.subTest(view=view), patch.object(control, 'view_reader', return_value=lambda view=view: view):
+        off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
+        off.close_up, gap = None, 8.0
+        self.assertIsNotNone(on.close_up)
+        for k in range(160):
+          v = 1.0 if k < 40 else 0.0
+          gap -= v * DT
+          for planner in (off, on):
+            planner.update(frame(k, v, gap))
+          self.assertIsNone(on.close_up_plan)
+          self.assertEqual((off.published_a_target, off.published_should_stop), (on.published_a_target, on.published_should_stop))
 
   def test_on_only_for_this_car_with_openpilot_longitudinal(self):
     self.params.put_bool(control.PARAM, True, block=True)

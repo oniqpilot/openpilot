@@ -260,8 +260,8 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 1.5 km/h. "  # noqa: ISC002
                   "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                   "Experimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. "  # noqa: ISC002
-                  "It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\n"  # noqa: ISC002
-                  "Pressing the brake or accelerator ends it at once. Applies from the next drive."),
+                  "It does not see stop lines or crosswalks and may cross them. Use it by day with nobody around, and keep your foot over the brake.\n"  # noqa: ISC002
+                  "Pressing the brake or accelerator ends it at once. On by default. Changes apply from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
           tr_noop("Enable to use openpilot driver assistance.\n"  # noqa: ISC002

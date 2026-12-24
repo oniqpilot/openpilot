@@ -364,8 +364,9 @@ class DrivingLayoutMici(NavScroller):
                                                      "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                                                      "Experimental. The camera can miss people and bikes between the cars, more often at night, "  # noqa: ISC002
                                                      "and cannot see low objects near the bumper. "  # noqa: ISC002
-                                                     "It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\n"  # noqa: ISC002
-                                                     "Pressing the brake or accelerator ends it at once. Applies from the next drive."))
+                                                     "It does not see stop lines or crosswalks and may cross them. "  # noqa: ISC002
+                                                     "Use it by day with nobody around, and keep your foot over the brake.\n"  # noqa: ISC002
+                                                     "Pressing the brake or accelerator ends it at once. On by default. Changes apply from the next drive."))
     close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                 ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
