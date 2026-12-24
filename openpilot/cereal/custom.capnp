@@ -329,6 +329,13 @@ struct OniqPlace @0xb057204d7deadf3f {
     latitude @12 :Float64;
     longitude @13 :Float64;
     heading @14 :Float32;
+    entryLane @15 :UInt8;         # version 2 on. Lane at the start, 1 beside the centre line, turn lanes left out, 0 unknown
+    entryLaneAtLeast @16 :Bool;   # that one or further right
+    exitFromLeftEdge @17 :List(Float32);   # m, the model's path from its left road edge at the exit, seen 0.5, 1, 2 and 3 s before. NaN unknown
+    exitEdgeStd @18 :List(Float32);        # m, that edge's std then
+    leftYellow @19 :Float32;      # s from the exit to the first yellow line on our left, negative before it. NaN: none until this message
+    leftSureCount @20 :UInt16;    # camera frames from the exit until this message with a sure colour on our left
+    leftYellowCount @21 :UInt16;  # how many of them said yellow
   }
 }
 

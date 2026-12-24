@@ -136,6 +136,6 @@ def test_an_address_the_table_cannot_hold_is_refused(address):
 def test_call_sites_ask_for_every_address_they_use():
   from openpilot.oniq.lanecenter import lanecenterd, oem
   from openpilot.oniq.navi import navid
-  from openpilot.oniq.place import position
+  from openpilot.oniq.place import lane, position
   assert {(a, b) for b, addresses in navid.ADDRESSES.items() for a in addresses if navid.TABLE.wanted[a]} == navid.WANTED
-  assert lanecenterd.TABLE.wanted.nonzero()[0].tolist() == sorted((oem.ADDR, position.ADDRESS))
+  assert lanecenterd.TABLE.wanted.nonzero()[0].tolist() == sorted((oem.ADDR, position.ADDRESS, lane.PAINT_ADDRESS))
