@@ -384,6 +384,7 @@ struct OniqYellowLine @0xfc6241ed8877b611 {
 # oniq: plannerd -> selfdrived, only with OniqStartButton (oniq/start_button.py). Reserved slot 17
 struct OniqStart @0xa30662f84033036c {
   holding @0 :Bool;  # a start by button ended, and the car stands until the driver presses RES or a pedal
+  resTaken @1 :Bool;  # a press of RES would start it now. Says nothing about the way being clear
 }
 
 struct CustomReserved18 @0xc86a3d38d13eb3ef {

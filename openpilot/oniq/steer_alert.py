@@ -20,10 +20,6 @@ HOLD_LANE_ALERT = Alert("Hold Your Lane", "Next Lane Not Clear",
                         Priority.LOW, VisualAlert.none, log.SelfdriveState.AudibleAlert.promptRepeat, SHOW_FRAMES * DT_CTRL)
 HOLD_LANE_ALERT.alert_type = "oniqHoldLane/warning"
 
-START_HOLD_ALERT = Alert("Press RES or the Accelerator", "", log.SelfdriveState.AlertStatus.normal, log.SelfdriveState.AlertSize.small,
-                         Priority.LOWEST, VisualAlert.none, log.SelfdriveState.AudibleAlert.none, DT_CTRL)
-START_HOLD_ALERT.alert_type = "oniqStartHold/permanent"
-
 
 def _refused(text: str, name: str) -> Alert:
   alert = Alert(text, "", log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.small,
@@ -32,6 +28,15 @@ def _refused(text: str, name: str) -> Alert:
   return alert
 
 
+def _start_hold(text: str, name: str) -> Alert:
+  alert = Alert(text, "", log.SelfdriveState.AlertStatus.normal, log.SelfdriveState.AlertSize.small,
+                Priority.LOWEST, VisualAlert.none, log.SelfdriveState.AudibleAlert.none, DT_CTRL)
+  alert.alert_type = f"{name}/permanent"
+  return alert
+
+
+START_HOLD_ALERT = _start_hold("Press RES or the Accelerator", "oniqStartHold")
+START_HOLD_PEDAL_ALERT = _start_hold("Press the Accelerator to Go", "oniqStartHoldPedal")  # RES would be refused
 BLUE_LINE_ALERT = _refused("Blue Line, No Lane Change", "oniqBlueLine")
 NO_LEFT_LANE_ALERT = _refused("No Lane on the Left", "oniqNoLeftLane")
 NO_RIGHT_LANE_ALERT = _refused("No Lane on the Right", "oniqNoRightLane")

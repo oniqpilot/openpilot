@@ -151,6 +151,7 @@ REFUSED_TEXTS = (
 
 START_HOLD_TEXTS = (
   tr_noop("Press RES or the Accelerator"),
+  tr_noop("Press the Accelerator to Go"),
 )
 
 # oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)

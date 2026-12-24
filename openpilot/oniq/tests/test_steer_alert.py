@@ -8,7 +8,8 @@ from openpilot.cereal import log, messaging
 from openpilot.oniq.ko.event_texts import HOLD_LANE_TEXTS, REFUSED_TEXTS, START_HOLD_TEXTS, STEER_ALERT_TEXTS
 from openpilot.oniq.lead_depart import LeadDepartAlert
 from openpilot.oniq.steer_alert import (
-  BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, SHOW_FRAMES, START_HOLD_ALERT, STEER_ALERT, SteerAlert, VisualAlert,
+  BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, SHOW_FRAMES, START_HOLD_ALERT, START_HOLD_PEDAL_ALERT, STEER_ALERT,
+  SteerAlert, VisualAlert,
 )
 from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
@@ -28,10 +29,10 @@ class Selfdrive:
     self.sm.frame = 0
     self.sm.updated = {'radarState': False}
     self.lost, self.hold_lane, self.blue_line, self.alive = False, False, False, True
-    self.no_left, self.no_right, self.push_ignored, self.start_hold = False, False, False, False
+    self.no_left, self.no_right, self.push_ignored, self.start_hold, self.res = False, False, False, False, True
     self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line,
                                                                  noLeftLane=self.no_left, noRightLane=self.no_right, waitSide=0,
-                                                                 pushIgnored=self.push_ignored, cruiseLost=False, holding=self.start_hold)
+                                                                 pushIgnored=self.push_ignored, cruiseLost=False, holding=self.start_hold, resTaken=self.res)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
                              steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,
@@ -76,6 +77,18 @@ class TestStartHold(unittest.TestCase):
     self.assertEqual(s.step().alertText1, '')
     s.alive, s.start_hold = True, False
     self.assertEqual(s.step().alertText1, '')
+
+  def test_it_names_res_only_while_a_press_would_be_taken(self):
+    s = Selfdrive()
+    s.step(EventName.buttonEnable)
+    s.start_hold = True
+    for _ in range(400):
+      s.step()
+    for s.res in (True, False, True):
+      a = s.step()
+      self.assertEqual((a.alertText1, str(a.alertSound)), (START_HOLD_TEXTS[0 if s.res else 1], 'none'))
+    self.assertEqual((START_HOLD_ALERT.alert_text_1, START_HOLD_PEDAL_ALERT.alert_text_1), START_HOLD_TEXTS)
+    self.assertNotIn('RES', START_HOLD_PEDAL_ALERT.alert_text_1)
 
   def test_a_selfdrived_that_never_hears_of_it_does_not_mind(self):
     with mock.patch('openpilot.selfdrive.selfdrived.selfdrived.messaging.SubMaster', side_effect=InterruptedError) as sub, self.assertRaises(InterruptedError):

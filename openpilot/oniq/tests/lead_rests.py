@@ -27,7 +27,7 @@ class Sm(dict):
   def __init__(self):
     super().__init__(oniqSteering=NS(notSteering=False, cruiseLost=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False,
                                                                                 noLeftLane=False, noRightLane=False, waitSide=0, pushIgnored=False),
-                     oniqStart=NS(holding=False))
+                     oniqStart=NS(holding=False, resTaken=False))
     self.frame = 0
     self.updated = {"radarState": False}
     self.alive = {"oniqSteering": True, "oniqLaneGate": True, "oniqStart": True}

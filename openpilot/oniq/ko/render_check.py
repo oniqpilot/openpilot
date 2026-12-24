@@ -436,7 +436,9 @@ def _alerts() -> list:
   from openpilot.cereal import log
   from openpilot.oniq.ko.event_texts import DEVICE_TYPES, events_on, runtime_alerts
   from openpilot.oniq.lead_depart import LEAD_DEPART_ALERT
-  from openpilot.oniq.steer_alert import BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, START_HOLD_ALERT, STEER_ALERT
+  from openpilot.oniq.steer_alert import (
+    BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, START_HOLD_ALERT, START_HOLD_PEDAL_ALERT, STEER_ALERT,
+  )
   sides = {"preLaneChangeLeft": (None,), "preLaneChangeRight": (None,),
            "laneChange": (IconSide.left, IconSide.right), "laneChangeBlocked": (IconSide.left, IconSide.right)}
   seen = set()
@@ -446,7 +448,7 @@ def _alerts() -> list:
     table += sorted((f"{events.EVENT_NAME[event]}/{kind}", alert) for event, kinds in events.EVENTS.items()
                     for kind, alert in kinds.items() if isinstance(alert, events.Alert))
   table += [(alert.alert_type, alert) for alert in (HOLD_LANE_ALERT, STEER_ALERT, BLUE_LINE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, LEAD_DEPART_ALERT,
-                                                    START_HOLD_ALERT)]
+                                                    START_HOLD_ALERT, START_HOLD_PEDAL_ALERT)]
   for alert_type, alert in table:
     name = alert_type.split("/")[0]
     key = (alert.alert_text_1, alert.alert_text_2, name if name in sides else None)

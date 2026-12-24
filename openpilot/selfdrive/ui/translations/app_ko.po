@@ -1261,6 +1261,10 @@ msgid "Press RES or the Accelerator"
 msgstr "RES나 가속 페달로 출발"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "Press the Accelerator to Go"
+msgstr "가속 페달로 출발"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Hold Your Lane"
 msgstr "차로를 유지하세요"
 
@@ -1903,8 +1907,8 @@ msgstr "RES로 출발 (실험)"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, press RES once while stopped with no car ahead. The car first crawls, then pulls away gently. It does not read the light. At a red light a press still moves the car about 2 m, farther downhill, before it stops again.\nIt can miss people and bikes and may drive toward them. Press only after you have seen that the light and the way are clear, and keep your foot over the brake; pressing it ends the start at once.\nOnce it stops again, for whatever reason, it stands until you press RES or the accelerator, also when the car ahead drives off or the light turns green. With anything within 40 m ahead RES does nothing; use the accelerator.\nWhile this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."
-msgstr "openpilot이 가감속할 때, 앞차 없이 서 있는 동안 RES를 한 번 누르면 기어가듯 움직이다가 천천히 출발합니다. 신호등은 읽지 않습니다. 빨간불에 눌러도 차가 약 2 m 움직인 뒤에 다시 섭니다. 내리막에서는 더 갑니다.\n사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 신호와 앞길을 직접 확인한 뒤에만 누르고, 발을 브레이크 위에 두세요. 밟으면 출발이 바로 끝납니다.\n가다가 다시 서면 이유가 무엇이든 RES나 가속 페달을 누를 때까지 서 있습니다. 앞차가 떠나거나 초록불로 바뀌어도 그대로입니다. 앞 40 m 안에 무언가 있으면 RES는 듣지 않으니 가속 페달을 밟으세요.\n켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다. 바꾸면 다음 주행부터 적용됩니다."
+msgid "With openpilot longitudinal, press RES once while stopped with no car ahead. The car first crawls, then pulls away gently.\nIt does not read the light. A wrong press at a red light moves the car about 2 m, more downhill. Then it stops again.\nIt can miss people and bikes and may drive toward them. It does not see people beside the path and drives past them. Press only after you have checked the light and the way. Keep your foot over the brake.\nOnce it stops again, it stands until you press RES or the accelerator, also when the car ahead drives off or the light turns green. With anything within 40 m ahead RES does nothing; use the accelerator.\nThe brake or cancel ends this hold. Switching openpilot on again is then a normal start: the car may drive off by itself.\nWhile this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."
+msgstr "openpilot이 가감속할 때, 앞차 없이 서 있다가 RES를 한 번 누르면 기어가듯 움직인 뒤 천천히 출발합니다.\n신호등은 읽지 않습니다. 빨간불에 잘못 누르면 차가 약 2 m 움직이고 다시 섭니다. 내리막에서는 더 움직입니다.\n사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 길 옆에 있는 사람은 보지 못하고 그 옆을 지나갑니다. 신호와 앞길을 직접 확인한 뒤에만 누르세요. 발은 브레이크 위에 두세요.\n다시 서면 RES나 가속 페달을 누를 때까지 서 있습니다. 앞차가 떠나거나 초록불로 바뀌어도 그대로입니다. 앞 40 m 안에 무언가 있으면 RES는 듣지 않습니다. 그때는 가속 페달을 밟으세요.\n브레이크를 밟거나 취소하면 이 정지도 풀립니다. openpilot을 다시 켜면 보통 출발과 같아서, 차가 스스로 출발할 수 있습니다.\n켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다. 바꾸면 다음 주행부터 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py

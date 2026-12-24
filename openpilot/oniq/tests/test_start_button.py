@@ -78,7 +78,7 @@ class Road:
     self.on.close_up = self.off.close_up = None
     self.told = []
     self.around = {'presses': 0, 'attentive': True, 'points': (), 'corners': ()}
-    self.on.start_button = StartButton(lambda: Around(**self.around), self.told.append)
+    self.on.start_button = StartButton(lambda: Around(**self.around), lambda *told: self.told.append(told))
     self.k = self.free = 0
     self.v = self.a = self.way = 0.0
     self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
@@ -403,7 +403,7 @@ class TestStartButton(unittest.TestCase):
     r, way = self.r, self.r.way
     for _ in range(round(seconds/DT)):
       r.step()
-      self.assertEqual((r.way, r.phase, r.on.published_should_stop, r.told[-1]), (way, Phase.hold, True, True))
+      self.assertEqual((r.way, r.phase, r.on.published_should_stop, r.told[-1][0]), (way, Phase.hold, True, True))
     scene = r.scene
     r.scene = lambda sm: (scene(sm), self.disabling(sm))  # openpilot nearly switches off, and does not
     r.step(1.0)
@@ -442,7 +442,36 @@ class TestStartButton(unittest.TestCase):
         way = r.way
         r.press(3.0)
         self.assertGreater(r.way, way + 0.5)
-        self.assertFalse(r.told[-1])
+        self.assertEqual(r.told[-1], (False, False))
+
+  def test_the_screen_names_res_only_when_a_press_would_be_taken(self):
+    def person(r, x):
+      self.r = r
+      self.standing({'x': r.way + x, 'y': 0.3})
+    away = {'attentive': False}
+    cases = {'near': lambda r: person(r, 5.0), 'far': lambda r: person(r, 39.0), 'soft disable': lambda r: setattr(r, 'scene', self.disabling),
+             'no radar': lambda r: r.around.update(points=None), 'driver looks away': lambda r: r.around.update(away)}
+    for name, change in cases.items():
+      with self.subTest(name):
+        r = self.crawling()
+        r.step(6.0)
+        self.assertEqual((r.phase, r.told[-1]), (Phase.hold, (True, True)))
+        first = r.told.index((True, False))
+        self.assertAlmostEqual((r.told.index((True, True)) - first)*DT, start_button.RES_SHOWN, delta=2*DT)
+        change(r)
+        r.step(start_button.GLANCE + 0.1 if name == 'driver looks away' else DT)
+        self.assertEqual(r.told[-1], (True, False))
+        way = r.way
+        r.press(2.0)
+        self.assertEqual((r.way, r.phase, r.told[-1]), (way, Phase.hold, (True, False)))
+        r.scene = lambda sm: None
+        r.around.update(points=(), corners=(), attentive=True)
+        r.step(start_button.RES_SHOWN - 0.1)
+        self.assertEqual(r.told[-1], (True, False))  # does not flicker
+        r.step(0.2)
+        self.assertEqual(r.told[-1], (True, True))
+        r.press()
+        self.assertEqual((r.phase, r.told[-1]), (Phase.crawl, (False, False)))
 
   def test_a_car_that_comes_up_during_the_hold_does_not_end_it(self):
     self.r = r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
@@ -476,7 +505,7 @@ class TestStartButton(unittest.TestCase):
           r.step()
           r.scene = scene
           self.assertEqual(r.phase, Phase.wait)
-          self.assertFalse(r.told[-1])
+          self.assertEqual(r.told[-1], (False, False))
           for _ in range(60):
             r.step()
             self.assertEqual((r.on.published_a_target, r.on.published_should_stop), (r.off.published_a_target, r.off.published_should_stop))
@@ -501,7 +530,7 @@ class TestStartButton(unittest.TestCase):
         self.r = r = Road(goes).step(1.0)
         self.standing({'x': x, 'y': y})
         r.press(3.0)
-        self.assertEqual((r.way, r.phase, any(r.told)), (0.0, Phase.wait, False))
+        self.assertEqual((r.way, r.phase, set(r.told)), (0.0, Phase.wait, {(False, False)}))
 
   def test_without_a_press_nothing_changes(self):
     """Behind a car that stops and leaves, the setting on: what openpilot does by itself, to the last digit."""
@@ -513,7 +542,7 @@ class TestStartButton(unittest.TestCase):
       r.step()
       self.assertEqual((r.on.published_a_target, r.on.published_should_stop, r.phase), (r.off.published_a_target, r.off.published_should_stop, Phase.wait))
     self.assertGreater(r.way, 3.0)
-    self.assertFalse(any(r.told))
+    self.assertEqual(set(r.told), {(False, False)})
 
   def test_a_forward_collision_alert_far_off_brakes_firmly(self):
     self.r = r = self.crawling()
@@ -781,14 +810,14 @@ class TestSetting(unittest.TestCase):
 
   def test_selfdrived_hears_the_hold(self):
     tell, sm = start_button.hold_sender(), messaging.SubMaster(['oniqStart'])
-    for holding in (True, False):
+    for holding, res in ((True, True), (True, False), (False, False)):
       for _ in range(40):
-        tell(holding)
+        tell(holding, res)
         time.sleep(0.02)
         sm.update(0)
-        if sm.seen['oniqStart'] and sm['oniqStart'].holding == holding:
+        if sm.seen['oniqStart'] and (sm['oniqStart'].holding, sm['oniqStart'].resTaken) == (holding, res):
           break
-      self.assertEqual((sm['oniqStart'].holding, sm.valid['oniqStart']), (holding, True))
+      self.assertEqual((sm['oniqStart'].holding, sm['oniqStart'].resTaken, sm.valid['oniqStart']), (holding, res, True))
 
   def test_the_reader_hears_the_real_messages(self):
     services = ['oniqSteering', 'driverMonitoringState', 'radarTracks', 'oniqSide']

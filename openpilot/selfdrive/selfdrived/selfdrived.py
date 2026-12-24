@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.oniq.lead_depart import PARAM as LEAD_DEPART_PARAM, LeadDepartAlert
-from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, START_HOLD_ALERT, SteerAlert, refused_alert
+from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, START_HOLD_ALERT, START_HOLD_PEDAL_ALERT, SteerAlert, refused_alert
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
@@ -560,7 +560,7 @@ class SelfdriveD:
     self.AM.current_alert = self.lead_depart.update(self.sm, CS, self.lead_depart_on, self.AM.current_alert)
     # oniq: a start by button holds the car. Last, so that the alert above comes through. Only an empty screen, no event
     if self.enabled and self.sm.alive['oniqStart'] and self.sm['oniqStart'].holding and self.AM.current_alert.alert_size == log.SelfdriveState.AlertSize.none:
-      self.AM.current_alert = START_HOLD_ALERT
+      self.AM.current_alert = START_HOLD_ALERT if self.sm['oniqStart'].resTaken else START_HOLD_PEDAL_ALERT
 
   def publish_selfdriveState(self, CS):
     # selfdriveState

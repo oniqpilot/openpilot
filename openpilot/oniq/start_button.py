@@ -57,6 +57,7 @@ CROSS_AHEAD, CROSS_TIME = 15.0, 3.0  # m, s until something that moves sideways 
 CROSS_SPEED, CROSS_SEEN = 0.8, 0.4  # m/s sideways, s it has been followed
 INPUTS = ('carState', 'radarState', 'controlsState')
 FRESH = 0.25  # s they may be older than the model; a stopped sender leaves its last message looking valid
+RES_SHOWN = 1.0  # s a press would have been taken before the screen names RES, so that the line does not flicker
 GLANCE = 1.0  # s the driver may look away before the press, at the buttons for one
 CORNER_AHEAD = 0.5  # m; corner radar objects at 0 are beside or behind us
 
@@ -151,13 +152,14 @@ class Crossing:
 
 
 class StartButton:
-  def __init__(self, read: Callable[[], Around], tell: Callable[[bool], None]):
+  def __init__(self, read: Callable[[], Around], tell: Callable[[bool, bool], None]):
     self.read, self.tell = read, tell
     self.phase = Phase.wait
     self.presses: int | None = None
     self.ahead: float | None = None  # m to the nearest thing ahead, inf for none, None while the inputs do not say
     self.crossing = Crossing()
     self.away = math.inf  # s since the driver last looked ahead
+    self.ready = 0.0  # s a press in the hold would have been taken
 
   @classmethod
   def create(cls, CP) -> 'StartButton | None':
@@ -170,7 +172,7 @@ class StartButton:
   def update(self, sm, dt: float, reset: bool, fcw: bool, plan: Plan, closing_up: bool) -> Plan | None:
     """plan: what the planner would publish now."""
     published = self.decide(sm, dt, reset, fcw, plan, closing_up)
-    self.tell(self.phase == Phase.hold)
+    self.tell(self.phase == Phase.hold, self.phase == Phase.hold and self.ready >= RES_SHOWN)
     return published
 
   def decide(self, sm, dt: float, reset: bool, fcw: bool, plan: Plan, closing_up: bool) -> Plan | None:
@@ -186,8 +188,9 @@ class StartButton:
       self.end("pedal" if cs.gasPressed or cs.brakePressed else "off")
       return None
     if self.phase in (Phase.wait, Phase.hold):
+      why = "closing up" if closing_up else "moving" if cs.vEgo > REST else trouble or ("driver looks away" if self.away > GLANCE else None)
+      self.ready = 0.0 if why else self.ready + dt
       if pressed:
-        why = "closing up" if closing_up else "moving" if cs.vEgo > REST else trouble or ("driver looks away" if self.away > GLANCE else None)
         cloudlog.event("oniq_start_button", state="refused" if why else "start", why=why, model=round(sm['modelV2'].action.desiredAcceleration, 2))
       if not pressed or why:
         return Plan(HOLD, True) if self.phase == Phase.hold else None
@@ -246,7 +249,7 @@ class StartButton:
 
     if self.phase == Phase.halt:
       if v <= REST:  # also where it never got going
-        self.phase = Phase.hold
+        self.phase, self.ready = Phase.hold, 0.0
         cloudlog.event("oniq_start_button", state="holds", way=round(self.way, 2))
         return Plan(HOLD, True)
       self.halting += dt
@@ -308,13 +311,13 @@ def around_reader() -> Callable[[], Around]:
   return read
 
 
-def hold_sender() -> Callable[[bool], None]:
+def hold_sender() -> Callable[[bool, bool], None]:
   """For the line on the screen (selfdrived)."""
   from openpilot.cereal import messaging
   pm = messaging.PubMaster(['oniqStart'])
 
-  def tell(holding: bool) -> None:
+  def tell(holding: bool, res: bool) -> None:
     msg = messaging.new_message('oniqStart', valid=True)
-    msg.oniqStart.holding = holding
+    msg.oniqStart.holding, msg.oniqStart.resTaken = holding, res
     pm.send('oniqStart', msg)
   return tell
