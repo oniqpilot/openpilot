@@ -436,6 +436,28 @@ class TestStandstillSteer(unittest.TestCase):
     rig.frame(5)
     assert rig.test.armed
 
+  def test_a_release_missed_while_off(self):
+    # SET held past 10 km/h, switched off, released: on and off again still disarms after its second
+    rig = self.drive_off(self.after_a_run(), 9)
+    rig.bench.values["CRUISE_BUTTONS"]["CRUISE_BUTTONS"] = Buttons.SET_DECEL
+    self.drive_off(rig, 12)
+    assert not rig.test.armed
+    rig.setting = False
+    rig.bench.values["DOORS_SEATBELTS"]["DRIVER_DOOR"] = 1  # or the release engages openpilot, as ever with the setting off
+    rig.frame(10)
+    rig.bench.values["CRUISE_BUTTONS"]["CRUISE_BUTTONS"] = Buttons.NONE
+    rig.frame(20)
+    rig.bench.values["DOORS_SEATBELTS"]["DRIVER_DOOR"] = 0
+    rig.brake(True).set_speed(0.)
+    rig.frame(100)
+    assert rig.machine.state == State.disabled
+    rig.setting = True
+    rig.frame(10)
+    assert rig.test.armed
+    rig.setting = False
+    rig.frame(110)
+    assert not rig.test.armed
+
   def test_creeping_and_stopping_keeps_it_armed(self):
     rig = self.drive_off(self.after_a_run(), 9)
     rig.set_speed(0.)

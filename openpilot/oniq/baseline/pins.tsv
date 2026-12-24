@@ -124,7 +124,7 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # 1.0.25: steer_watch.py, which only tells card when to have the driver steer (the commits of oniq/steer-loss-1025, cd54f882, on the same branch). Same commands, opendbc/safety unchanged.
 # 1.0.27: branch oniq/standstill-steer-max on 48cb1ae5 (user request 2026-12-24): standstill_steer_test.py, a steering test up to
 # 175 deg at a standstill that card arms from the driver's setting; not armed, the same frames. opendbc/safety is unchanged.
-opendbc_repo	e7e0a59c53c33902be728a8970a2e9019764ef58	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	627c456928f6f14f6db1fe670d939d56e3a8f08d	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
