@@ -125,8 +125,8 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # 1.0.27: branch oniq/standstill-steer-max on 48cb1ae5 (user request 2026-12-24): standstill_steer_test.py, a steering test up to
 # 175 deg at a standstill that card arms from the driver's setting; not armed, the same frames. opendbc/safety is unchanged.
 # After 1.0.27: steady_hand.py, the wheel's own shaking told from a hand when the car decides to give way (branch feature/turn-finish,
-# not pushed yet). Off unless card turns it on; opendbc/safety unchanged.
-opendbc_repo	db8a320397c244053f3e4d2baaaf3c8332291b5c	https://github.com/oniqpilot/opendbc.git
+# not pushed yet). Off unless card turns it on. And the LetGo notice in steer_watch.py. opendbc/safety unchanged.
+opendbc_repo	60aab96d1885c71d68b9716b91691a282d424b98	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
