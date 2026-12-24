@@ -232,15 +232,16 @@ class TestHole3Vanished:
     d, states = self.drive_beside(tap)
     assert STARTING not in states and d.why() == VEHICLE
 
-  def test_it_comes_out_again_and_leaves(self):
-    d, _ = self.drive_beside()
-    x = 0.
-    while x < 9.:
-      d.step(v=14., corner=corner((x, 3.6, 2.)))
-      x += .1
-    d.step(10, v=14.)
-    assert d.why() is None  # seen leaving, so its old sighting is explained too
-    assert d.step(2, v=14., left=True) == STARTING
+  def test_a_car_that_comes_out_later_does_not_explain_the_unseen_one(self):
+    # Codex r4: 5 s after the neighbour was lost another car merges in 4 m ahead and leaves; the first is 3.5 m behind us
+    d = Ioniq9()
+    d.step(5, left=True, corner=corner((0., 3., -.6)))
+    assert d.waits(100, left=True)
+    for i in range(90):
+      assert d.waits(1, left=True, corner=corner((4. + .1 * i, 3., 2.)))
+    assert all(d.step(left=True) != STARTING for _ in range(200))
+    d.step(5)
+    assert d.step(2, left=True) == STARTING  # the driver asks again, past UNSEEN_MAX
 
   @pytest.mark.parametrize("v, why", [(V, None), (V - 5., VEHICLE)])
   def test_our_braking_brings_a_slower_car_back(self, v, why):

@@ -166,13 +166,6 @@ class Sighting:
     rear, front = self.place(now_ns, driven)
     return front >= -CLEAR_BEHIND and (self.falling_back or rear <= CAR_LENGTH)
 
-  def out_again(self, x: float, now_ns: int, driven: float) -> bool:
-    """Is it what comes out at x, after a time so long that is_now cannot tell?"""
-    if self.x is None or x > CAR_LENGTH or now_ns - self.ns <= VANISH_HOLD * 1e9:
-      return False
-    rear, front = self.place(now_ns, driven)
-    return rear - SAME_X <= x <= front + SAME_X
-
   def is_now(self, x: float, y: float, v_rel: float, now_ns: int) -> bool:
     """Is this what we see now at x? Only then does the way it goes tell us about this one."""
     dt = (now_ns - self.ns) * 1e-9
@@ -216,8 +209,6 @@ class SideWatch:
         continue
       before = len(self._unexplained)
       self._unexplained = [s for s in self._unexplained if not s.is_now(x, y, v_rel, now_ns)]
-      if not standing:  # from here on this sighting stands for it
-        self._unexplained = [s for s in self._unexplained if not s.out_again(x, now_ns, self._driven)]
       if not unsafe_gap(x, v_rel, v_ego):
         if len(self._unexplained) == before:
           continue
