@@ -1,4 +1,6 @@
 """Torque the other way ends a change only when it is held, and a change the model still finishes keeps its side checks."""
+from types import SimpleNamespace
+
 from openpilot.cereal import log
 from openpilot.oniq.lanechange.lever import COUNTER_PUSH_FRAMES
 from openpilot.oniq.lanechange.tests.test_lever import OFF, PRE, STARTING, cs
@@ -165,3 +167,93 @@ def test_a_change_that_ended_by_itself_is_over(left):
   assert c.car.dh.lane_change_state == OFF
   c.step(5, lamp=False, prob=.9, bit=True)
   assert not c.told
+
+
+def no_lane_beside(left):
+  model = lane_model()
+  k = 0 if left else 3
+  line = model.laneLines[1 if left else 2].y[0] + (-.5 if left else .5)
+  model.laneLines[k].y = [line] * len(model.laneLines[k].y)
+  model.roadEdges[0 if left else 1].y = [line] * len(model.roadEdges[0].y)
+  return model
+
+
+REBOUNDS = pytest.mark.parametrize("torques", [(-600.,), (-600., -400.), (-40.,)], ids=["one sample", "two samples", "only its end seen"])
+
+
+@SIDES
+@REBOUNDS
+def test_a_rebound_from_a_push_against_the_next_change_is_no_consent(left, torques):
+  c = Change(left).running(20)
+  assert c.step(31) == PRE  # done, the lamp still on: the next lane needs torque
+  for t in torques:
+    assert c.step(1, torque=t, pressed=True) == PRE
+  for t in (180., 600., 180.):
+    assert c.step(1, torque=t, pressed=True) == PRE
+  assert c.step(1) == PRE and c.step(1, torque=600.) == PRE  # one sample below the limit is not letting go
+  assert c.step(10) == PRE
+  assert c.step(1, torque=300.) == STARTING  # a new push after the hands let go
+
+
+@SIDES
+def test_nor_is_the_same_press_however_long(left):
+  c = Change(left).running(20)
+  assert c.step(31) == PRE
+  c.step(1, torque=-600.)
+  assert c.step(30, torque=300., pressed=True) == PRE
+
+
+@SIDES
+@REBOUNDS
+def test_nor_where_there_is_no_lane(left, torques):
+  c, model = Change(left), no_lane_beside(left)
+  assert c.step(12, m=model) == PRE
+  for t in (*torques, 180., 600., 180.):
+    assert c.step(1, torque=t, pressed=True, m=model) == PRE
+  assert c.step(20, m=model) == PRE
+
+
+@SIDES
+def test_nor_from_a_push_before_the_request(left):
+  c, model = Change(left), no_lane_beside(left)
+  c.step(3, torque=-600., lamp=False, m=model)
+  assert c.step(1, torque=180., pressed=True, m=model) == PRE
+  assert c.step(3, torque=180., pressed=True, m=model) == PRE
+
+
+@SIDES
+def test_nor_after_a_blind_spot_wait(left):
+  c = Change(left)
+  c.step(12, bit=True)
+  assert c.step(100) == PRE  # the neighbour only stopped being seen, so the driver has to push
+  for t in (-600., 180., 600.):
+    assert c.step(1, torque=t, pressed=True) == PRE
+  assert c.step(1) == PRE and c.step(1, torque=600.) == PRE  # one sample below the limit is not letting go
+  assert c.step(10) == PRE
+  assert c.step(1, torque=300.) == STARTING
+
+
+@SIDES
+def test_nor_if_the_model_skipped_the_frame_of_the_push(left):
+  c = Change(left)
+  car = c.car
+  c.step(12, bit=True)
+  assert c.step(100) == PRE
+  car.now += FRAME
+  car.dh.before_inference(cs(v=V, left=left, right=not left, torque=-600. if left else 600., pressed=True), None, car.now, radar=radar(), corner=corner())
+  assert c.step(1, torque=600.) == PRE
+
+
+@SIDES
+def test_nor_does_it_take_the_lane_before_a_guided_turn(left):
+  c = Change(left)
+  car = c.car
+  assert c.step(1) == PRE
+  assert c.step(1, torque=-600.) == PRE
+  assert c.step(1, torque=180., pressed=True) == STARTING  # by the lever, the model has not taken it yet
+  car.now += FRAME
+  state = cs(v=V, left=left, right=not left, torque=180. if left else -180., pressed=True)
+  navi = SimpleNamespace(enabled=True, error="", guidance=SimpleNamespace(valid=True, state=1), ts=car.now,
+                         nextTurn=SimpleNamespace(valid=True, direction="left" if left else "right", distance=100.))
+  car.dh.before_inference(state, None, car.now, radar=radar(), corner=corner(), navi=navi)
+  assert car.dh.lane_change_state == OFF and car.dh.desire == log.Desire.none

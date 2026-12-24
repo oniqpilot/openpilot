@@ -86,6 +86,7 @@ VANISHED_CLEAR_NS = 8_000_000_000
 COUNTER_PUSH_TORQUE = 100
 COUNTER_PUSH_FRAMES = 3
 COUNTER_PUSH_NS = 90_000_000  # three samples 50 ms apart, less some jitter
+LET_GO_NS = 500_000_000  # steeringPressed drops out for 10 to 30 ms while the wheel swings through zero; that is not letting go
 MODEL_CHANGE_PROB = 0.02  # below it the model is done with the change (stock desire_helper.py)
 N_T = len(ModelConstants.T_IDXS)
 
@@ -218,6 +219,8 @@ class LeverDesireHelper(DesireHelper):
     self._push = 0  # side the driver's torque points to, 1 left, -1 right; the next three are about this push
     self._push_ns, self._push_seen_ns = 0, -1
     self._push_frames = self._push_pressed_ns = 0
+    self._press_ns = 0  # last sample without a press
+    self._pressed_left_ns = self._pressed_right_ns = -LET_GO_NS  # last torque to that side while held
     self._fixed_wait = wait if wait is not None or need_torque is None else False
     self.ask_again = False  # a kept request sees a clear lane, but only the driver may start it
     self._held_lamp = NONE
@@ -329,7 +332,7 @@ class LeverDesireHelper(DesireHelper):
   def _torque_confirmed(self, cs) -> bool:
     return bool(cs.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
                 and np.isfinite(cs.vEgo) and np.isfinite(cs.steeringTorque)
-                and cs.vEgo >= LANE_CHANGE_SPEED_MIN
+                and cs.vEgo >= LANE_CHANGE_SPEED_MIN and not self._sprung_back(cs.leftBlinker)
                 and ((cs.leftBlinker and cs.steeringTorque > 0)
                      or (cs.rightBlinker and cs.steeringTorque < 0)))
 
@@ -381,6 +384,18 @@ class LeverDesireHelper(DesireHelper):
     self._push_frames += 1
     if cs.steeringPressed:
       self._push_pressed_ns = now_ns
+      if cs.steeringTorque > 0:
+        self._pressed_left_ns = now_ns
+      elif cs.steeringTorque < 0:
+        self._pressed_right_ns = now_ns
+    else:
+      self._press_ns = now_ns
+
+  def _sprung_back(self, left: bool) -> bool:
+    """Torque to this side is no consent: the same press has pushed the other way, or one that ended just now, so it may be the wheel
+    springing back. Consent needs a new push after the driver let go."""
+    against_ns = self._pressed_right_ns if left else self._pressed_left_ns
+    return against_ns > self._press_ns or self._push_seen_ns - against_ns < LET_GO_NS
 
   @property
   def _pushed_against(self) -> bool:
@@ -592,6 +607,7 @@ class LeverDesireHelper(DesireHelper):
     super()._update(carstate, lateral_active, lane_change_prob, pre_min_speed,
                    allow_torque_start=(allow_torque_start and not blocked and not target.lost_since(self._pressed_ns)
                                        and not blue_veto and not waiting
+                                       and not (self.need_torque == 0 and self._sprung_back(carstate.leftBlinker))
                                        and carstate.vEgo >= LANE_CHANGE_SPEED_MIN))
     if prev_state != LaneChangeState.laneChangeStarting and self.lane_change_state == LaneChangeState.laneChangeStarting:
       self._torque_started = True
@@ -657,6 +673,7 @@ class LeverDesireHelper(DesireHelper):
         elif not carstate.steeringPressed:
           self._bsm_torque_ready = True
         torque_confirmed = (allow_torque_start and self._bsm_torque_ready and not was_steering_pressed and self.steering_pressed
+                            and not self._sprung_back(left)
                             and np.isfinite(carstate.steeringTorque) and carstate.vEgo >= LANE_CHANGE_SPEED_MIN
                             and ((carstate.steeringTorque > 0) if left else (carstate.steeringTorque < 0)))
         if carstate.steeringPressed:
