@@ -56,11 +56,6 @@ def moved(p: Point, heading: float, metres: float) -> Point:
                p.longitude + math.degrees(east / (EARTH_M * math.cos(math.radians(p.latitude)))))
 
 
-def turned(a: float, b: float) -> float:
-  """Smallest angle between two headings, rad."""
-  return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
-
-
 class VehiclePosition:
   def __init__(self) -> None:
     self.available = False
