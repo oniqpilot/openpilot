@@ -973,6 +973,16 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
     d.step(3, carstate=cs(), m=narrow)
     assert said() == (False, False)
 
+  def test_with_no_lane_on_either_side_only_the_asked_one_is_named(self):
+    # Codex follow r4: asked to the right, it must not say "No Lane on the Left"
+    narrow = model(left_room=0.5, right_room=0.5)
+    for left in (True, False):
+      d = Drive()
+      d.warm(m=narrow)
+      d.step(NO_LANE_FRAMES + 5, carstate=cs(left=left, right=not left), m=narrow)
+      now = d.dh._previous_update_ns
+      assert (d.dh.no_lane(True, now), d.dh.no_lane(False, now)) == (left, not left)
+
   def test_no_lane_needs_model_frames(self):
     d = Drive()
     d.warm()

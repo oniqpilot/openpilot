@@ -184,6 +184,15 @@ def test_a_tap_made_while_braking_is_not_kept(brake):
   assert car.step(CLEAR + 40) == OFF and STARTING not in car.states
 
 
+def test_torque_against_a_plain_start_with_the_setting_off():
+  # Codex wait r2: the same veto, for every lever start
+  car = Car(wait=False).tap()
+  assert car.step(2) == STARTING
+  car.now += FRAME
+  car.dh.before_inference(cs(v=V, left=True, pressed=True, torque=-1.), None, car.now, radar=radar(), corner=corner())
+  assert car.dh.desire == log.Desire.none and car.dh.lane_change_state == OFF
+
+
 def test_torque_against_it_before_the_model_took_the_start():
   # Codex wait r1: the kept request starts, and the next carState already has the driver steering against it
   car = blocked()

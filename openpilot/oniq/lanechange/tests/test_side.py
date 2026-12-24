@@ -316,6 +316,13 @@ class TestHole3Vanished:
     assert d.why() == VEHICLE
     assert d.waits(UNSEEN, left=True, m=self.line_at(2.2))
 
+  @pytest.mark.parametrize("near, x, last", [(1.8, 7., .99), (2.2, 4., 1.39)])
+  def test_a_car_that_came_in_ahead_of_us_is_not_forgotten_early(self, near, x, last):
+    # Codex follow r3: the model has its middle at `last`, a bus still reaches over the line; the return is .45 m nearer to us
+    d = Ioniq9()
+    for y in (*np.arange(3.6, last, -.05), *[last] * 60):  # a new model message every frame, as on the road
+      assert d.waits(1, left=True, m=self.line_at(near, (x, y)), corner=corner((x, y - .45, 0.)))
+
   def test_a_car_on_the_line_is_not_let_go_because_it_pulls_away(self):
     # Codex follow r2: line at 2.2 m; from 3.65 m ahead and 2.55 m out at +1 m/s to 2.25 m out, and on along the line
     d, x, y = Ioniq9(), 3.65, 2.55
