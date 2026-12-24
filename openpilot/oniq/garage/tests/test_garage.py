@@ -303,6 +303,15 @@ class TestPlanner(OpenpilotTestCase):
       with self.subTest(case=case):
         self.assertLessEqual(largest(True, *case), largest(False, *case) + 1e-4)
 
+  def test_a_limit_left_over_at_a_crawl_lets_go_quickly(self):
+    car = GarageCar(26.94)
+    car.drive(2.74, pitch=-8.)
+    while car.v*3.6 > 6.31:
+      car.drive(DT_MDL, pitch=-8., model=-1.5)
+    for accel in np.minimum(1.2, -1.5 + 9.44*DT_MDL*np.arange(1, 41)):
+      car.drive(DT_MDL, pitch=-8., model=accel)
+    self.assertGreater(car.v, 2.2)  # 2.3 m/s after 2 s; 2.1 when it lets go at JERK
+
   def test_a_pedal_ends_the_old_limit(self):
     for pedal in ("gas", "brake"):
       with self.subTest(pedal):
