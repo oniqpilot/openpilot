@@ -9,7 +9,7 @@
 #include "common/hardware/hw.h"
 #include "system/loggerd/zstd_writer.h"
 
-constexpr int LOG_COMPRESSION_LEVEL = 10;
+constexpr int LOG_COMPRESSION_LEVEL = 3;
 
 typedef cereal::Sentinel::SentinelType SentinelType;
 
