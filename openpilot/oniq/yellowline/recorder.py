@@ -129,7 +129,7 @@ def run(log):
     if last_camera is None:
       last_camera = now
     if now - last_camera > 2.:
-      raise TimeoutError('no fresh camera frame')
+      raise TimeoutError('no usable picture for 2 s')
     buf = client.recv()
     if buf is None or client.frame_id < next_frame:
       continue

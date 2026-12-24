@@ -252,7 +252,7 @@ OBSERVERS = {  # oniq: never required
 }
 
 
-AT_START = ("signal6d", "persond")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
+AT_START = ("signal6d", "persond", "yellowlined")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
 _at_start: dict[str, bool] = {}
 
 

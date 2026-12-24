@@ -163,10 +163,10 @@ class TestLaw(unittest.TestCase):
     self.assertLess(down[-1], .01*up[-1])
 
 
-def model(v=8., frame=0):
+def model(v=8., frame=0, drops=0.):
   x = [float(i*i)/16 for i in range(33)]
   line = lambda y: SimpleNamespace(x=x, y=[y]*33)  # noqa: E731
-  return SimpleNamespace(frameId=frame, frameDropPerc=0., position=SimpleNamespace(x=x, y=[0.]*33), velocity=SimpleNamespace(x=[v]*33),
+  return SimpleNamespace(frameId=frame, frameDropPerc=drops, position=SimpleNamespace(x=x, y=[0.]*33), velocity=SimpleNamespace(x=[v]*33),
                          laneLines=[line(y) for y in (-4.5, -1.2, 1.6, 4.5)], action=SimpleNamespace(desiredCurvature=-.01))
 
 
@@ -174,11 +174,12 @@ class Device:
   """Camera, messages and clock for recorder.run(): the camera gives a frame per 50 ms, the model answers 60 ms later."""
   def __init__(self, seconds=6., **state):
     self.now, self.end, self.sent, self.cpu, self.reads = 100., 100. + seconds, [], 0., 0
-    self.state = {'latActive': True, 'v': 8., 'thermal': 'ok', 'model_late': .06, 'cpu_per_read': 0., 'overwritten': False} | state
+    self.state = {'latActive': True, 'v': 8., 'thermal': 'ok', 'model_late': .06, 'cpu_per_read': 0., 'overwritten': False,
+                  'drops_from': math.inf, 'capture_age': 0., 'stale': None, 'calibration': 'calibrated'} | state
     self.buf = Buffer(-1.3)
 
   frame_id = property(lambda s: s.frame)
-  timestamp_sof = property(lambda s: int(s.frame*.05*1e9))
+  timestamp_sof = property(lambda s: int((s.frame*.05 - s.state['capture_age'])*1e9))
 
   def monotonic(self):
     if self.now > self.end:
@@ -210,13 +211,14 @@ class Device:
 
   @property
   def logMonoTime(self):
-    return dict.fromkeys(recorder.SERVICES, int(self.now*1e9))
+    return {s: int((self.now - (.3 if s == self.state['stale'] else 0.))*1e9) for s in recorder.SERVICES}
 
   def __getitem__(self, name):
     if name == 'modelV2':
-      return model(self.state['v'], math.floor((self.now - self.state['model_late'])/.05 + 1e-6))
+      return model(self.state['v'], math.floor((self.now - self.state['model_late'])/.05 + 1e-6),
+                   drops=float(self.now - 100. > self.state['drops_from']))
     return {'carControl': SimpleNamespace(latActive=self.state['latActive']), 'deviceState': SimpleNamespace(thermalStatus=self.state['thermal']),
-            'extrinsicsCalibration': SimpleNamespace(calStatus='calibrated', rpyCalib=[0., .01, .01], height=[1.3])}[name]
+            'extrinsicsCalibration': SimpleNamespace(calStatus=self.state['calibration'], rpyCalib=[0., .01, .01], height=[1.3])}[name]
 
   def send(self, name, msg):
     assert name == recorder.SERVICE
@@ -249,12 +251,27 @@ class TestRecorder(unittest.TestCase):
     self.assertEqual((last.version, last.count, last.frames), (recorder.VERSION, len(got), 4))
 
   def test_silent_when_it_should_not_look(self):
-    for state in ({'latActive': False}, {'v': 4.}, {'v': 17.}, {'model_late': 1.}, {'overwritten': True}):
+    for state in ({'latActive': False}, {'v': 4.}, {'v': 17.}, {'model_late': 1.}, {'overwritten': True},
+                  {'capture_age': .5}, {'stale': 'modelV2'}, {'stale': 'carControl'}, {'calibration': 'uncalibrated'}):
       with self.subTest(state):
         self.assertEqual(self.run_with(seconds=1.5, **state), [])
 
   def test_ends_when_the_device_is_warm(self):
     self.assertEqual(self.run_with(recorder.SlowError, thermal='overheated'), [])
+
+  def test_ends_when_the_driving_model_falls_behind(self):
+    self.assertTrue(self.run_with(recorder.SlowError, drops_from=2.))
+
+  def test_ends_when_no_picture_can_be_used(self):
+    self.assertEqual(self.run_with(TimeoutError, seconds=5., overwritten=True), [])
+
+  def test_an_error_ends_it_quietly_with_the_reason_in_the_log(self):
+    for error in (TimeoutError('no camera at start'), recorder.SlowError('thermal status overheated')):
+      with (self.subTest(error), patch.object(recorder, 'run', side_effect=error), patch.object(recorder, 'signal') as signal,
+            patch('openpilot.common.swaglog.cloudlog') as cloudlog):
+        recorder.main()
+        cloudlog.event.assert_called_once_with('oniq_yellow_line', state='off', reason=f'{type(error).__name__}: {error}')
+        signal.alarm.assert_called_with(0)
 
   def test_slows_down_to_its_share_of_a_core(self):
     got = self.run_with(seconds=60., cpu_per_read=.010)   # 5 % at 5 Hz
@@ -266,6 +283,22 @@ class TestRecorder(unittest.TestCase):
 
 
 class TestStaysALog(unittest.TestCase):
+  def setUp(self):
+    pc._at_start.clear()
+    self.addCleanup(pc._at_start.clear)
+
+  def test_a_change_in_park_applies_from_the_next_ignition(self):
+    off, on = (SimpleNamespace(get_bool=lambda key, on=on: on and key == 'OniqYellowLineLog') for on in (False, True))
+    with patch.dict(pc.managed_processes):
+      for before, after in ((off, on), (on, off)):
+        pc.sync_observers(True, before)
+        pc.sync_observers(True, after)
+        self.assertEqual('yellowlined' in pc.managed_processes, before is on)
+        pc.sync_observers(False, after)
+        pc.sync_observers(True, after)
+        self.assertEqual('yellowlined' in pc.managed_processes, after is on)
+        pc.sync_observers(False, after)
+
   def test_registered_as_an_optional_process_that_is_on_by_default(self):
     self.assertTrue(Params().get_default_value('OniqYellowLineLog'))
     self.assertEqual(pc.OBSERVERS['yellowlined'], ('openpilot.oniq.yellowline.recorder', 'OniqYellowLineLog'))
