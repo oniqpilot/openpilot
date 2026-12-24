@@ -81,14 +81,17 @@ class Frame:
   v_ego: float
   engaged: bool
   navi: object | None = None  # oniqNavi, None when navid is not running or its message is stale
-  wait_side: int = NONE       # oniqLaneGate.waitSide, NONE when stale
+  wait_side: int | None = NONE  # oniqLaneGate.waitSide, None when stale
+
+
+def changing(f: Frame) -> bool:
+  return f.model is not None and f.model.meta.laneChangeState.raw == LANE_CHANGE_STARTING
 
 
 def lane_change(f: Frame) -> int:
   if f.model is None:
     return NONE
-  meta = f.model.meta
-  return DIRECTIONS.get(meta.laneChangeDirection.raw, NONE) if meta.laneChangeState.raw == LANE_CHANGE_STARTING else f.wait_side
+  return DIRECTIONS.get(f.model.meta.laneChangeDirection.raw, NONE) if changing(f) else f.wait_side or NONE
 
 
 def turn_probs(model) -> tuple[float, float]:
@@ -205,6 +208,7 @@ class Triggers:
   def __init__(self, enabled: set[int]):
     self.enabled = enabled
     self.holds = {s.reason: Hold(s.on_s, s.off_s) for s in SOURCES}
+    self.waited = False  # the lane change want is a kept request's, not a running change's
 
   def step(self, f: Frame) -> list[tuple[int, int]]:
     out = []
@@ -213,7 +217,13 @@ class Triggers:
       if s.reason not in self.enabled or not f.engaged:
         hold.reset()
         continue
-      side = hold.update(s.read(f))
+      raw = s.read(f)
+      if s.reason == Reason.laneChange:
+        if raw != NONE:
+          self.waited = not changing(f)
+        elif self.waited and f.wait_side == NONE:
+          hold.reset()  # that request is over, and card must not take its lamp any more; a stale gate says nothing
+      side = hold.update(raw)
       if side != NONE:
         out.append((side, s.reason))
     return out

@@ -190,6 +190,23 @@ class TestDaemon(unittest.TestCase):
       sm.alive = {"oniqLaneGate": False}
       self.assertEqual(0, len(self.tick(sm).oniqBlinker.wants))
 
+  def test_the_lamp_of_a_kept_request_is_given_up_with_it(self):
+    # Codex wait r1: cancelled, and the want went on for 0.5 s. A lost gate frame is no cancel, and a change that ran keeps its 0.5 s
+    t = Triggers({Reason.laneChange})
+    off, start = model(), model("laneChangeStarting", "left")
+
+    def step(m, wait):
+      return [side for side, _ in t.step(Frame(m, 14., True, None, wait))]
+    self.assertEqual([[LEFT], [LEFT], [LEFT], []], [step(off, 1), step(off, None), step(off, 1), step(off, 0)])
+    self.assertEqual([[LEFT], [LEFT], [LEFT]], [step(off, 1), step(start, 1), step(off, 0)])
+
+  def test_a_side_that_does_not_exist_is_no_request(self):
+    sm = FakeSM(model())
+    gate = log.Event.new_message().init("oniqLaneGate")
+    gate.waitSide = 255
+    sm["oniqLaneGate"] = gate.as_reader()
+    self.assertEqual(0, len(self.tick(sm).oniqBlinker.wants))
+
   def test_nothing_enabled(self):
     ev = self.tick(FakeSM(model("laneChangeStarting", "right")), on=())
     self.assertEqual(0, len(ev.oniqBlinker.wants))

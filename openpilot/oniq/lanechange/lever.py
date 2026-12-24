@@ -204,18 +204,18 @@ class LeverDesireHelper(DesireHelper):
     self._last_model = None
     self._withdrawn_ns: int | None = None
     self._fixed_wait = wait if wait is not None or need_torque is None else False
-    self.keep_waiting = False  # OniqLaneChangeWait
     self.ask_again = False  # a kept request sees a clear lane, but only the driver may start it
     self._held_lamp = NONE
     self._driver_lamp = False
     self._target_blocked_ns = 0
 
+    # Read once a drive, as the planner's slowing down for it (long/blinker_yield.py) is
+    self.keep_waiting = side_data_required and self._read_wait()  # OniqLaneChangeWait
     self._refresh_settings()
 
   def _refresh_settings(self) -> None:
     """Only a complete, valid settings snapshot may authorize a torque-free start.
     The manager persists defaults. Asking Params for defaults here would hide missing or malformed values."""
-    self.keep_waiting = self.gate.required and self._read_wait()
     if self._fixed is not None and (self._fixed < 0 or self._fixed_min_kph is not None):
       self.need_torque = self._fixed
       return
@@ -355,6 +355,10 @@ class LeverDesireHelper(DesireHelper):
     opposite_lamp = cs.rightBlinker if left else cs.leftBlinker
     return opposite_lamp or self._target_blindspot(cs)
 
+  def _opposite_torque(self, cs) -> bool:
+    left = self.lane_change_direction == LaneChangeDirection.left
+    return cs.steeringPressed and ((cs.steeringTorque < 0) if left else (cs.steeringTorque > 0))
+
   def _target_blindspot(self, cs) -> bool:
     left = self.lane_change_direction == LaneChangeDirection.left
     return self.lane_change_state == LaneChangeState.laneChangeStarting and (cs.leftBlindspot if left else cs.rightBlindspot)
@@ -368,7 +372,11 @@ class LeverDesireHelper(DesireHelper):
   def _bsm_request_valid(self, cs, lateral_active: bool, carstate_valid: bool) -> bool:
     target_lamp = cs.leftBlinker if self.lane_change_direction == LaneChangeDirection.left else cs.rightBlinker
     return (carstate_valid and lateral_active and target_lamp and cs.vEgo >= self._lever_min_speed
-            and not (self.wait_side and cs.brakePressed))
+            and not (self._bsm_wait_since_ns is not None and self._braked(cs)))
+
+  def _braked(self, cs) -> bool:
+    """The driver's brake ends a request we keep, and none is kept from a tap made while braking."""
+    return self.keep_waiting and cs.brakePressed
 
   def _bsm_wait_expired(self, since_ns: int, now_ns: int) -> bool:
     return not 0 <= now_ns - since_ns < self.bsm_wait_sec * 1_000_000_000
@@ -425,6 +433,8 @@ class LeverDesireHelper(DesireHelper):
       return
     if self.lane_change_state != LaneChangeState.off:
       veto = self._opposed(cs)
+      if self.lane_change_state == LaneChangeState.laneChangeStarting and not self._start_consumed:
+        veto |= self._opposite_torque(cs)  # update() would see it only after the model took the first desire
       if self._bsm_start_pending:
         # The model has yet to consume this start. Cancel if consent expired between frames.
         since_ns = self._bsm_wait_since_ns
@@ -554,15 +564,15 @@ class LeverDesireHelper(DesireHelper):
     left = self.lane_change_direction == LaneChangeDirection.left
     # Raw steeringPressed, as 12.16: stock's filtered press (only presses begun after engaging) guards a torque start;
     # for a cancel a press held since before engaging counts too.
-    opposite_torque = carstate.steeringPressed and ((carstate.steeringTorque < 0) if left else (carstate.steeringTorque > 0))
-
-    if state in (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting) and opposite_torque:
+    if state in (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting) and self._opposite_torque(carstate):
       # 12.16: torque against the change cancels it; the lamp is ignored until it goes off (stock needs a new edge).
       self._off()
       self.lever_armed = False
     elif state == LaneChangeState.preLaneChange and self.lever_armed:
       side = self.left if left else self.right
-      if blocked:
+      if blocked and not waiting and self._braked(carstate):
+        self._cancel()
+      elif blocked:
         if not waiting and self._bsm_request_valid(carstate, lateral_active, carstate_valid):
           self._bsm_wait_since_ns = now_ns
         self._bsm_torque_ready = False

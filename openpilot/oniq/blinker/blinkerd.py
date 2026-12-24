@@ -13,7 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.cereal import custom
 from openpilot.oniq.blinker.piggyback import PARAM_LANE_CHANGE_LAMP
-from openpilot.oniq.blinker.triggers import NONE, SOURCES, Frame, Reason, Triggers, avoid_offset, navi_distance, turn_probs
+from openpilot.oniq.blinker.triggers import LEFT, NONE, RIGHT, SOURCES, Frame, Reason, Triggers, avoid_offset, navi_distance, turn_probs
 
 SERVICE = "oniqBlinker"
 VERSION = 1
@@ -64,8 +64,9 @@ class Daemon:
     if self.sm.seen["oniqNavi"] and self.sm.logMonoTime["modelV2"] - self.sm.logMonoTime["oniqNavi"] <= NAVI_FRESH_NS:
       navi = self.sm["oniqNavi"]
     known = self.sm.alive["oniqLaneGate"] and self.sm.valid["oniqLaneGate"]
+    wait_side = self.sm["oniqLaneGate"].waitSide if known else None
     return Frame(self.sm["modelV2"], self.sm["carState"].vEgo, self.sm["carControl"].enabled, navi,
-                 self.sm["oniqLaneGate"].waitSide if known else NONE)
+                 wait_side if wait_side in (None, LEFT, RIGHT) else NONE)
 
   def tick(self) -> None:
     if time.monotonic() - self.params_t > PARAMS_PERIOD_S:

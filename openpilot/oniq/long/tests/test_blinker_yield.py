@@ -63,6 +63,27 @@ class TestGate(OpenpilotTestCase):
     self.assertEqual(set(drive(BlinkerYield(gate=lambda: gate), 0.8, 2.)), {0.8})
     self.assertEqual(set(drive(BlinkerYield(by_lamp=False), 0.8, 2.)), {0.8})  # nothing kept: that setting alone does not act
 
+  def test_a_lost_gate_frame_does_not_give_a_new_budget(self):
+    # Codex wait r1: 3 s, one planner frame without the gate, 3 s more
+    gate = NS(waitSide=1, makeRoom=True)
+    kept = {"leftBlinker": False, "leftBlindspot": False}
+    seen = [gate]
+    y = BlinkerYield(by_lamp=False, gate=lambda: seen[0])
+    out = drive(y, 0.8, 3., **kept)
+    seen[0] = None
+    out += drive(y, 0.8, DT_MDL, **kept)
+    seen[0] = gate
+    out += drive(y, 0.8, 6., **kept)
+    self.assertLessEqual(sum(a < 0 for a in out) * DT_MDL, by.MAX_SLOW_TIME + 1.1)
+    gate.waitSide = 0  # over: the next request has its own
+    drive(y, 0.8, 2., **kept)
+    gate.waitSide = 1
+    self.assertEqual(drive(y, 0.8, 2., **kept)[-1], by.SLOW_ACCEL)
+
+  def test_a_side_that_does_not_exist_is_no_request(self):
+    y = BlinkerYield(by_lamp=False, gate=lambda: NS(waitSide=255, makeRoom=True))
+    self.assertEqual(set(drive(y, 0.8, 2., side="right", rightBlinker=False, rightBlindspot=False)), {0.8})
+
   def test_both_sides_slow(self):
     for side in ("left", "right"):
       self.assertEqual(drive(BlinkerYield(), 0.8, 2., side=side)[-1], by.SLOW_ACCEL)

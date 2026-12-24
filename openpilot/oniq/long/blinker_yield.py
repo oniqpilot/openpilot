@@ -34,6 +34,7 @@ RELEASE_JERK = 0.5      # m/s3, also keeps the car from surging back beside the 
 MAX_SLOW_TIME = 4.0     # s with the cap below zero, then it eases back to zero within 1 s
 MAX_SPEED_LOSS = 1.6    # m/s; easing back to zero adds up to 0.25 and actuator lag a little more, under 2 in all
 MAX_TIME = 10.0         # s from the first action, blind spot lit or not
+KEPT_SIDES = {1: "left", 2: "right"}  # oniqLaneGate.waitSide
 SERVICES = ["carControl", "carState", "modelV2"]
 
 
@@ -91,9 +92,12 @@ class BlinkerYield:
     frame would start this side anew."""
     side = None if cs.leftBlinker == cs.rightBlinker or not self.by_lamp else "left" if cs.leftBlinker else "right"
     gate = self.gate()
-    self.make_room = None
-    if gate is not None and gate.waitSide:
-      side, self.make_room = "left" if gate.waitSide == 1 else "right", gate.makeRoom
+    if gate is None and self.make_room is not None:
+      self.make_room = False  # a lost gate frame does not end the kept request: no slowing down, and the budget stays spent
+      return
+    kept = KEPT_SIDES.get(gate.waitSide) if gate is not None else None
+    self.make_room = gate.makeRoom if kept else None
+    side = kept or side
     if side is None:
       self.new_activation()
     elif side != self.side:

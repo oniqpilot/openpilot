@@ -173,6 +173,46 @@ def test_what_ends_it(end):
   assert car.step(CLEAR + 40) == OFF and STARTING not in car.states  # nor does the lane coming free start it again
 
 
+@pytest.mark.parametrize("brake", [1, 5])
+def test_a_tap_made_while_braking_is_not_kept(brake):
+  # Codex wait r1: tap, neighbour and brake in one frame, then the brake is let go
+  car = Car().tap()
+  car.step(brake, corner=BESIDE, brake=True)
+  car.step(20, corner=BESIDE)
+  assert car.dh.wait_side == NONE
+  car.leaves()
+  assert car.step(CLEAR + 40) == OFF and STARTING not in car.states
+
+
+def test_torque_against_it_before_the_model_took_the_start():
+  # Codex wait r1: the kept request starts, and the next carState already has the driver steering against it
+  car = blocked()
+  car.leaves()
+  while car.step() != STARTING:
+    pass
+  assert car.dh.desire == log.Desire.laneChangeLeft
+  c = cs(v=V, pressed=True, torque=-1.)
+  c.brakePressed = False
+  car.now += FRAME
+  car.dh.before_inference(c, NS(sampleNs=car.now, cancelLeftNs=0, cancelRightNs=0, heldLamp=LEFT), car.now, radar=radar(), corner=corner())
+  assert car.dh.desire == log.Desire.none and car.dh.lane_change_state == OFF and car.dh.wait_side == NONE
+  assert car.step(CLEAR) == OFF
+
+
+def test_the_setting_is_read_once_a_drive():
+  # Codex wait r1: the planner reads it only at the start as well
+  params = Params()
+  params.put_bool(PARAM_WAIT, False, block=True)
+  before = LeverDesireHelper(side_data_required=True)
+  params.put_bool(PARAM_WAIT, True, block=True)
+  after = LeverDesireHelper(side_data_required=True)
+  params.put_bool(PARAM_WAIT, False, block=True)
+  for dh in (before, after):
+    dh._refresh_settings()
+  assert not before.keep_waiting and after.keep_waiting
+  params.remove(PARAM_WAIT)
+
+
 def test_without_cards_lamp_it_is_part_1():
   car = blocked(ONE_TOUCH, card_lamp=False)
   assert car.step(2, corner=BESIDE) == OFF
