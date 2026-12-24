@@ -147,23 +147,27 @@ class CloseUp:
       self.start(scene)
     self.time += dt
     self.travel += scene.v * dt
-    end = ("fcw", FIRM) if fcw else self.ends(scene)
+    reasons = self.reasons(scene, fcw)
     if self.phase == Phase.crawl:
-      if end is None:
-        return self.crawl(scene, dt)
-      why, self.brake = end
+      waits = self.waits(scene)
+      if not reasons:
+        return self.hold(scene, dt) if waits else self.crawl(scene, dt)
+      why, brake = min(reasons, key=lambda r: r[1])
+      self.brake = min(brake, SOFT) if waits else brake
+      self.alone = waits or brake <= FIRM
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
-    elif end is not None:  # a hazard seen while already stopping gently
-      self.brake = min(self.brake, end[1])
+    elif reasons:  # while already stopping
+      self.brake = min(self.brake, *(brake for _, brake in reasons))
+      self.alone |= self.brake <= FIRM
     if scene.v < 0.02:
       self.phase = Phase.wait
       self.new_stop()  # the rest begins now, not while it still rolled
       return None
-    # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a hazard. A firm
-    # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.
-    return Plan(self.brake, self.brake > FIRM and scene.v < STOP_SPEED)
+    # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a hazard and less than
+    # a pause already asked for. Those ends ask for the brake alone until the car stands; the planner's own stop request takes over there.
+    return Plan(self.brake, not self.alone and scene.v < STOP_SPEED)
 
   def ready(self, s: Scene) -> bool:
     standing = (s.fresh and s.v < 0.02 and s.bend <= BEND
@@ -179,54 +183,54 @@ class CloseUp:
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.accel, self.top = s.gap, 0.0, 0.0, 0.0, 0.0
     self.place = s.gap
+    self.brake, self.alone = 0.0, False  # of the end: m/s^2, and whether it goes without a stop request
     self.pause, self.pauses, self.longest, self.paused = 0.0, 0, 0.0, 0.0  # s of the present pause, how many, s of the longest, s of all
     cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.clock() - self.since, 1))
 
-  def ends(self, s: Scene) -> tuple[str, float] | None:
-    """Every hazard first, so that no milder reason hides one."""
+  def reasons(self, s: Scene, fcw: bool) -> list[tuple[str, float]]:
+    """Every reason to end on this frame, with its brake. The firmest one counts, so the order here decides nothing but the name in the
+    log among equals. 0.0 gives the car back to openpilot at once."""
     expected = self.start_gap - self.travel
-    if s.view is not None and not s.view.empty:
-      return "camera sees something", FIRM
-    if s.gap is not None and s.gap < expected - NEARER:
-      return "radar nearer", FIRM
-    if s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER:
-      return "model nearer", FIRM
-    if s.v > 0.2 and s.model_accel < MODEL_BRAKE:
-      return "model brakes", FIRM
-    if s.v > OVERSPEED:
-      return "too fast", FIRM
-    if not s.fresh:
-      return "old input", SOFT
-    if s.gap is None:
-      return "radar lost the car", SOFT
-    if s.lead_v > LEAD_LEAVES:
-      return "car ahead leaves", 0.0
-    if s.camera_gap is None:
-      return "model lost the car", FIRM
-    if not s.bend <= BEND:
-      return "way bends", SOFT
-    if self.time > MAX_TIME or (self.time - self.paused > STUCK_TIME and self.travel < 0.1):
-      return "no progress", SOFT
-    if self.pause > MISSING_TIME:
-      return "camera result missing", SOFT
-    return None
+    checks = (
+      ("fcw", FIRM, fcw),
+      ("camera sees something", FIRM, s.view is not None and not s.view.empty),
+      ("radar nearer", FIRM, s.gap is not None and s.gap < expected - NEARER),
+      ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER),
+      ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
+      ("too fast", FIRM, s.v > OVERSPEED),
+      ("model lost the car", FIRM, s.camera_gap is None),
+      ("old input", SOFT, not s.fresh),
+      ("radar lost the car", SOFT, s.gap is None),
+      ("way bends", SOFT, not s.bend <= BEND),
+      ("no progress", SOFT, self.time > MAX_TIME or (self.time - self.paused > STUCK_TIME and self.travel < 0.1)),
+      ("camera result missing", SOFT, self.pause > MISSING_TIME),
+      ("arrived", SOFT, s.v < STOP_SPEED and self.room(s) == 0.0),
+      ("car ahead leaves", 0.0, s.lead_v > LEAD_LEAVES),
+    )
+    return [(why, brake) for why, brake, true in checks if true]
+
+  def room(self, s: Scene) -> float:
+    """Metres still to roll. The odometer guards against radar reading too far, radar against the odometer."""
+    odometer = self.start_gap - self.travel + NEARER
+    return max(0.0, (odometer if s.gap is None else min(s.gap, odometer)) - TARGET - COAST)
+
+  def waits(self, s: Scene) -> bool:
+    """The camera's proof is missing for now."""
+    return s.view_age > VIEW_AGE or len(self.empty) < VIEWS or (self.pause > 0.0 and not self.proven(s))
+
+  def hold(self, s: Scene, dt: float) -> Plan:
+    self.top = max(self.top, s.v)
+    self.pauses += self.pause == 0.0
+    self.pause += dt
+    self.paused += dt
+    self.longest = max(self.longest, self.pause)
+    self.accel = 0.0
+    return Plan(SOFT, s.v < 0.02)
 
   def crawl(self, s: Scene, dt: float) -> Plan:
     self.top = max(self.top, s.v)
-    # The odometer guards against radar reading too far, radar against the odometer.
-    room = max(0.0, min(s.gap, self.start_gap - self.travel + NEARER) - TARGET - COAST)
-    if room == 0.0 and s.v < STOP_SPEED:
-      self.finish("arrived", s)
-      self.brake = SOFT
-      return Plan(-0.1, True)
-    if s.view_age > VIEW_AGE or len(self.empty) < VIEWS or (self.pause > 0.0 and not self.proven(s)):
-      self.pauses += self.pause == 0.0
-      self.pause += dt
-      self.paused += dt
-      self.longest = max(self.longest, self.pause)
-      self.accel = 0.0
-      return Plan(SOFT, s.v < 0.02)
     self.pause = 0.0
+    room = self.room(s)
     wanted = min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
     accel = min(ACCEL_MAX, max(ACCEL_MIN, GAIN*(wanted - s.v)))
     self.accel = min(accel, self.accel + JERK*dt)
@@ -237,7 +241,7 @@ class CloseUp:
       gap = None if s is None or s.gap is None else round(s.gap, 2)
       cloudlog.event("oniq_close_up", state="end", why=why, start_gap=round(self.start_gap, 2), gap=gap, travel=round(self.travel, 2),
                      time=round(self.time, 1), top_speed=round(self.top, 2), pauses=self.pauses, longest_pause=round(self.longest, 2))
-      self.phase = Phase.wait if why == "car ahead leaves" else Phase.halt
+      self.phase = Phase.wait if self.brake == 0.0 else Phase.halt
       self.arrived_gap = gap if why == "arrived" else None
     else:
       self.arrived_gap = None

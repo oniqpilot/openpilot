@@ -213,20 +213,60 @@ class TestCloseUp(unittest.TestCase):
         self.assertEqual(self.why(), [why])
         self.assertEqual(d.v, 0.0)
 
-  def test_no_milder_reason_hides_a_hazard(self):
-    dangers = {'model nearer': {'camera_error': -4.0}, 'model brakes': {'model_accel': -2.0}, 'camera sees something': {'empty': False}}
-    milder = {'the car ahead leaves': {'lead_v': 0.6}, 'radar lost it': {'radar': False}, 'radar stopped': {'stopped': {'radarState': 0.0}},
-              'the way bends': {'curvature': 0.02}}
-    for why, harm in dangers.items():
-      for name, change in milder.items():
-        with self.subTest(why, with_=name):
-          self.events.clear()
-          d = Drive(8.0).crawling()
-          for k, v in (harm | change).items():
-            setattr(d, k, v)
-          d.view = (d.t, d.view[1] + 1, d.empty)
-          self.assertEqual(d.step().accel, control.FIRM)
-          self.assertEqual(self.why(), [why])
+  def test_two_reasons_together_are_never_softer_than_either(self):
+    # reason: (its brake, what it reads, what makes it true). Two that need the same reading to differ cannot be true together.
+    reasons = {
+      'fcw': (control.FIRM, {'fcw': True}),
+      'camera sees something': (control.FIRM, {'empty': False}),
+      'radar nearer': (control.FIRM, {'radar_error': -6.0}),
+      'model nearer': (control.FIRM, {'camera_error': -6.5}),
+      'model brakes': (control.FIRM, {'model_accel': -2.0}),
+      'too fast': (control.FIRM, {'v': 0.8}),
+      'model lost the car': (control.FIRM, {'camera_error': float('nan')}),
+      **{f'old input: {s}': (control.SOFT, {f'stopped {s}': True}) for s in control.INPUTS},
+      'radar lost the car': (control.SOFT, {'radar': False, 'radar_error': 0.0, 'lead_v': 0.0}),
+      'way bends': (control.SOFT, {'curvature': 0.02, 'radar': True}),
+      'no progress': (control.SOFT, {'time': 60.0}),
+      'camera result missing': (control.SOFT, {'pause': 6.0}),
+      'arrived': (control.SOFT, {'v': 0.25, 'start_gap': 2.9}),
+      'pause, old picture': (control.SOFT, {'age': 1.0}),
+      'pause, lost result': (control.SOFT, {'skipped': 1}),
+      'car ahead leaves': (0.0, {'lead_v': 0.6}),
+    }
+
+    def brake(change):
+      d = Drive(8.0).crawling()
+      for k, v in change.items():
+        if k.startswith('stopped '):
+          d.stopped[k.split()[1]] = 0.0
+        elif k == 'start_gap':
+          d.close_up.start_gap = d.close_up.travel + v
+        elif k in ('time', 'pause'):
+          setattr(d.close_up, k, v)
+        else:
+          setattr(d, k, v)
+      d.view = (d.t - change.get('age', 0.0), d.view[1] + 1 + change.get('skipped', 0), d.empty)
+      plan = d.step()
+      return 0.0 if plan is None else plan.accel
+    pairs = 0
+    for a, (brake_a, change_a) in reasons.items():
+      with self.subTest(a):
+        self.assertEqual(brake(change_a), brake_a)
+      for b, (brake_b, change_b) in reasons.items():
+        if a < b and all(change_a[k] == change_b[k] for k in change_a.keys() & change_b.keys()):
+          pairs += 1
+          with self.subTest(a, and_=b):
+            self.assertEqual(brake(change_a | change_b), min(brake_a, brake_b))
+    self.assertGreater(pairs, 180)
+
+  def test_a_car_that_leaves_during_a_pause_is_followed_after_the_stop(self):
+    d = Drive(8.0).crawling()
+    self.late_camera(d, 0.1)
+    d.camera_on, d.lead_v = False, 0.6
+    plans = d.run(1.5)
+    self.assertEqual(plans[0], control.Plan(control.SOFT, False))
+    self.assertIsNone(plans[-1])
+    self.assertEqual(self.why(), ['car ahead leaves'])
 
   def test_old_input_and_a_bend_stop_it(self):
     cases = {f'{s} stopped': ('old input', {'stopped': s}) for s in control.INPUTS} | {'the wheel turns': ('way bends', {'curvature': 0.01})}
