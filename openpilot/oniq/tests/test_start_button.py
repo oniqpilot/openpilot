@@ -541,12 +541,13 @@ class TestStartButton(unittest.TestCase):
         r.press()
         while r.phase != Phase.hand:
           r.step()
-        plan = start_button.Plan(-2.0, False) if hard else start_button.Plan(0.1, True)
+        plan = start_button.Plan(-2.0, False) if hard else start_button.Plan(-0.9, True)
         r.on.start_button.update = (lambda sm, dt, reset, fcw, _, close, plan=plan, real=r.on.start_button.update:
                                     real(sm, dt, reset, fcw, plan, close))
         r.step()
         self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, start_button.FIRM if hard else start_button.SOFT))
         self.assertEqual(r.on.published_a_target <= -2.0, hard)
+        self.assertEqual(r.on.published_a_target > 0.0, not hard)  # a mild request does not cut the soft stop's ramp short
         r.step(4.0)
         self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
 
