@@ -26,7 +26,8 @@ class Drive:
     self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
     self.let_go, self.released, self.heard = 0.0, 0.0, True  # s from the first request until the brake lets go
     self.sensor_error, self.sensor_on = 0.0, True
-    self.asked, self.state = 0.0, LongCtrlState.pid  # the request in force
+    self.asked, self.state = 0.0, LongCtrlState.pid  # the plan's request
+    self.added = 0.0  # m/s^2 that BrakeFeedback adds to it on the way to the car
     self.own = None  # openpilot's request by speed, while it rolls to its stop
     self.close_up = CloseUp(lambda: self.view and View(*self.view), lambda: Motion(self.a + self.sensor_error, self.t) if self.sensor_on else None,
                             clock=lambda: self.t)
@@ -56,8 +57,8 @@ class Drive:
     wheels = self.v if self.heard else 0.01
     sm = SM(carState=NS(vEgo=wheels, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake),
             controlsState=NS(forceDecel=self.force_decel, longControlState=self.state),
-            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature, actuators=NS(accel=self.asked)))
-    plan = self.close_up.update(sm, DT, self.reset, self.fcw)
+            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature, actuators=NS(accel=self.asked + self.added)))
+    plan = self.close_up.update(sm, DT, self.reset, self.fcw, self.asked)
     self.plans.append(plan)
     if self.own and accel is None:
       if plan is None and self.v > 0.0:
@@ -181,17 +182,19 @@ class TestCloseUp(unittest.TestCase):
     while d.v > 0.0:
       self.assertIsNone(d.step())
 
-  def test_taking_over_late_goes_on_from_the_request_in_force(self):
-    d = rolling_in()
-    d.camera_on = False
-    self.roll_to(d, 0.55)
-    d.camera_on = True
-    plan = None
-    while plan is None:
-      self.assertGreater(d.v, 0.0)
-      before, plan = d.asked, d.step()
-    self.assertLess(d.v, 0.45)
-    self.assertAlmostEqual(plan.accel, before + control.JERK*DT, places=6)
+  def test_taking_over_late_goes_on_from_openpilots_own_request(self):
+    for added in (0.0, -0.1):  # LongControl keeps what BrakeFeedback adds and puts it on our request too
+      with self.subTest(added=added):
+        d = rolling_in()
+        d.added, d.camera_on = added, False
+        self.roll_to(d, 0.55)
+        d.camera_on = True
+        plan = None
+        while plan is None:
+          self.assertGreater(d.v, 0.0)
+          before, plan = d.asked, d.step()
+        self.assertLess(d.v, 0.45)
+        self.assertAlmostEqual(plan.accel, before + control.JERK*DT, places=6)
 
   def roll_to(self, d, v):
     for _ in range(round(20 / DT)):

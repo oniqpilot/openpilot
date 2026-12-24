@@ -106,7 +106,7 @@ class TestPlanner(unittest.TestCase):
       clock[0] = k
       v = 1.0 - 0.5*k*DT/3.0
       gap -= v * DT
-      sm = frame(k, v, gap, asked=-0.3)
+      sm = frame(k, v, gap, asked=-0.7)  # what BrakeFeedback made of it
       off.update(sm)
       on.update(sm)
       self.assertEqual((off.output_a_target, off.output_should_stop), (on.output_a_target, on.output_should_stop))
@@ -115,7 +115,7 @@ class TestPlanner(unittest.TestCase):
     self.assertIsNotNone(on.close_up_plan)
     self.assertGreater(v, 0.5)
     self.assertFalse(on.published_should_stop)
-    self.assertAlmostEqual(on.published_a_target, -0.3, delta=control.JERK*DT + 1e-6)
+    self.assertAlmostEqual(on.published_a_target, off.published_a_target, delta=control.JERK*DT + 1e-6)
 
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
