@@ -1257,6 +1257,14 @@ msgid "Blue Line, No Lane Change"
 msgstr "파란 차선, 변경 안 함"
 
 #: openpilot/oniq/ko/event_texts.py
+msgid "No Lane on the Left"
+msgstr "왼쪽에 차로 없음"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "No Lane on the Right"
+msgstr "오른쪽에 차로 없음"
+
+#: openpilot/oniq/ko/event_texts.py
 msgid "Steer Now"
 msgstr "직접 조향하세요"
 

@@ -62,6 +62,7 @@ MIN_ROOM = 2.5        # m, 12.16 side_state.py:111 (min_lane_width)
 ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 s (lane_math.py)
 LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
 SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
+NO_LANE_FRAMES = int(1.5 / DT_MDL)  # a lane that is just opening showed too little room for up to 1.4 s after the request (2026-12-19..23)
 HOLD_LANE_NS = 2_000_000_000  # how long the driver is told to hold the lane after we withdraw a started change
 KERB_EDGE = 4.0       # m to the right road edge: no lane fits between us and the kerb
 KERB_EDGE_STD = 1.0   # an edge less sure than this was not seen
@@ -131,17 +132,20 @@ class Side:
     self.sign = sign
     self.room = 0.0
     self.room_frames = 0
+    self.narrow_frames = 0  # model frames in a row that showed too little room; a missing frame shows nothing
     self.available_geom = False
 
   def update(self, outer, outer_prob, current, edge) -> None:
     self.room = room(self.sign, outer, outer_prob, current, edge)
     self.room_frames = self.room_frames + 1 if self.room > MIN_ROOM else 0
+    self.narrow_frames = 0 if self.room > MIN_ROOM else self.narrow_frames + 1
     self.available_geom = self.room_frames >= SUSTAIN_FRAMES
 
   def clear_geometry(self) -> None:
     self.room = 0.0
-    self.room_frames = 0
+    self.room_frames = self.narrow_frames = 0
     self.available_geom = False
+
 
 class LeverDesireHelper(DesireHelper):
   """Stock DesireHelper plus the 12.16 lever-only start. `need_torque` / `lever_min_kph` fix the settings (tests,
@@ -313,6 +317,12 @@ class LeverDesireHelper(DesireHelper):
   @property
   def blue_line(self) -> bool:
     return self._blue_latched and self.lane_change_state == LaneChangeState.preLaneChange
+
+  def no_lane(self, left: bool, now_ns: int) -> bool:
+    """The lever asked for a lane change to this side, and since then the model has shown no room for a lane there."""
+    asked = LaneChangeDirection.left if left else LaneChangeDirection.right
+    return (self.lane_change_state == LaneChangeState.preLaneChange and self.lane_change_direction == asked and self.lever_armed
+            and now_ns - self._asked_ns >= NO_LANE_FRAMES * DT_MDL * 1e9 and (self.left if left else self.right).narrow_frames >= NO_LANE_FRAMES)
 
   def _early_occupancy_veto(self, now_ns: int) -> bool:
     if self.lane_change_state != LaneChangeState.laneChangeStarting or self.lane_change_timer >= LANE_CHANGE_START_TIME:

@@ -138,8 +138,10 @@ HOLD_LANE_TEXTS = (
   tr_noop("Next Lane Not Clear"),
 )
 
-BLUE_LINE_TEXTS = (
+REFUSED_TEXTS = (
   tr_noop("Blue Line, No Lane Change"),
+  tr_noop("No Lane on the Left"),
+  tr_noop("No Lane on the Right"),
 )
 
 # oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)

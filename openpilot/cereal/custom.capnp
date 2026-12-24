@@ -277,6 +277,8 @@ struct OniqLaneGate @0x9ccdc8676701b412 {
   rightBlocked @1 :Text;
   holdLane @2 :Bool;      # a started change was withdrawn: the driver must hold the lane
   blueLine @3 :Bool;      # the request does not start because of a blue line
+  noLeftLane @4 :Bool;    # a lane change to the left was asked for, and there is no room for a lane there
+  noRightLane @5 :Bool;
 }
 
 # oniq: gapviewd (oniq/closeup) -> planner: is the space up to the car ahead empty. Reserved slot 13

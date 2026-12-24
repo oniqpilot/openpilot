@@ -5,9 +5,11 @@ from unittest import mock
 
 from opendbc.car.structs import car
 from openpilot.cereal import log, messaging
-from openpilot.oniq.ko.event_texts import BLUE_LINE_TEXTS, HOLD_LANE_TEXTS, STEER_ALERT_TEXTS
+from openpilot.oniq.ko.event_texts import HOLD_LANE_TEXTS, REFUSED_TEXTS, STEER_ALERT_TEXTS
 from openpilot.oniq.lead_depart import LeadDepartAlert
-from openpilot.oniq.steer_alert import BLUE_LINE_ALERT, HOLD_LANE_ALERT, SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert
+from openpilot.oniq.steer_alert import (
+  BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert,
+)
 from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, Events
@@ -21,12 +23,14 @@ class Selfdrive:
   """selfdrived's own state machine, alert and publish steps, without its sockets"""
 
   def __init__(self):
-    self.sent = {}
+    self.sent, self.CS = {}, car.CarState.new_message()
     self.sm = mock.MagicMock()
     self.sm.frame = 0
     self.sm.updated = {'radarState': False}
     self.lost, self.hold_lane, self.blue_line, self.alive = False, False, False, True
-    self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line)
+    self.no_left, self.no_right = False, False
+    self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line,
+                                                                 noLeftLane=self.no_left, noRightLane=self.no_right)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
                              steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,
@@ -39,7 +43,7 @@ class Selfdrive:
     for e in events:
       self.d.events.add(e)
     self.d.enabled, self.d.active = self.d.state_machine.update(self.d.events)
-    SelfdriveD.update_alerts(self.d, car.CarState.new_message())
+    SelfdriveD.update_alerts(self.d, self.CS)
     SelfdriveD.publish_selfdriveState(self.d, None)
     return self.sent['selfdriveState'].selfdriveState
 
@@ -99,7 +103,9 @@ class TestSteerAlert(unittest.TestCase):
   def test_texts_are_the_translated_ones(self):
     self.assertEqual((STEER_ALERT.alert_text_1, STEER_ALERT.alert_text_2), STEER_ALERT_TEXTS)
     self.assertEqual((HOLD_LANE_ALERT.alert_text_1, HOLD_LANE_ALERT.alert_text_2), HOLD_LANE_TEXTS)
-    self.assertEqual((BLUE_LINE_ALERT.alert_text_1, BLUE_LINE_ALERT.visual_alert), (*BLUE_LINE_TEXTS, VisualAlert.none))
+    refused = (BLUE_LINE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT)
+    self.assertEqual(tuple(a.alert_text_1 for a in refused), REFUSED_TEXTS)
+    self.assertEqual({a.visual_alert for a in refused}, {VisualAlert.none})
     self.assertEqual((STEER_ALERT.visual_alert, HOLD_LANE_ALERT.visual_alert), (VisualAlert.none, VisualAlert.none))
 
   def test_withdrawn_lane_change_asks_the_driver_to_hold_the_lane(self):
@@ -133,6 +139,22 @@ class TestSteerAlert(unittest.TestCase):
       s.step()
     s.blue_line = False
     self.assertNotIn(s.step(EventName.preLaneChangeLeft).alertText1, ('', 'Blue Line, No Lane Change'))
+
+  def test_no_lane_goes_before_steer_and_not_clear_but_not_before_a_blind_spot(self):
+    for side, bit, event, text in (("no_left", "leftBlindspot", EventName.preLaneChangeLeft, "No Lane on the Left"),
+                                   ("no_right", "rightBlindspot", EventName.preLaneChangeRight, "No Lane on the Right")):
+      s = Selfdrive()
+      s.step(EventName.buttonEnable)
+      for _ in range(400):
+        s.step()
+      setattr(s, side, True)
+      self.assertEqual(s.step().alertText1, "")
+      self.assertEqual(s.step(event).alertText1, text)
+      for _ in range(50):
+        s.step()
+      self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, text)
+      setattr(s.CS, bit, True)
+      self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, "Next Lane Not Clear")
 
 
 class TestCard(unittest.TestCase):
