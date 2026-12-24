@@ -150,6 +150,7 @@ class CloseUp:
       self.brake = min(self.brake, end[1])
     if scene.v < 0.02:
       self.phase = Phase.wait
+      self.new_stop()  # the rest begins now, not while it still rolled
       return None
     # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a hazard. A firm
     # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.

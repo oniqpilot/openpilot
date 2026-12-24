@@ -300,6 +300,21 @@ class TestCloseUp(unittest.TestCase):
     self.assertEqual(self.why(), ['arrived', 'arrived'])
     self.assertTrue(2.9 < d.gap < 3.4, d.gap)
 
+  def test_the_rest_after_an_arrival_begins_at_standstill(self):
+    d = Drive(6.0)
+    while d.close_up.phase != control.Phase.halt:
+      d.step()
+    self.assertGreater(d.v, 0.1)
+    d.lead_x += 1.5  # it stands farther on while we still roll
+    d.view = None
+    while d.v >= 0.02:
+      d.step()
+    waited = 0.0
+    while d.step() is None and waited < 5.0:
+      waited += DT
+    self.assertGreaterEqual(waited, control.REST_TIME - DT)
+    self.assertLess(waited, 3.0)
+
   def test_gives_up_when_the_car_does_not_move(self):
     d = Drive(6.0)
     for _ in range(round(8 / DT)):
