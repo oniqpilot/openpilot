@@ -1,6 +1,8 @@
 """Only report paired plain-red heads. Box coordinates are in the 416 by 192 band."""
 import numpy as np
 
+SIDE_MAX = 200  # px between a head and our direction; at a wide crossing our second head hangs 189 px off (2026-12-24)
+
 
 def crop(buf):
   if (buf.width, buf.height) != (1344, 760) or buf.stride < 1344 or buf.uv_offset < buf.stride * 760:
@@ -26,6 +28,12 @@ def boxes(output):
     offset += n
 
 
+def direction(x, y, yaw):
+  """Our direction in the band: the model's path 30 m ahead. Standing, the path is shorter than 5 m, and straight ahead has to do."""
+  j = min(range(len(x)), key=lambda i: abs(x[i]-30))
+  return 208 + 1141.5 * (yaw + (y[j]/x[j] if x[j] >= 5 else 0.))
+
+
 def paired(image, candidates, center):
   if not np.isfinite(center) or abs(center - 208) > 165:
     return False
@@ -36,7 +44,7 @@ def paired(image, candidates, center):
     if state != 0 or not (0 <= x < u <= 416 and 0 <= y < v <= 192):
       continue
     w = u - x
-    if abs((x + u)/2 - center) > 165 or w < max(16, 1.8*(v-y)):
+    if abs((x + u)/2 - center) > SIDE_MAX or w < max(16, 1.8*(v-y)):
       continue
     b, g, r = image[int(y):int(v)+1, int(x):int(u)+1].astype(np.int16).transpose(2, 0, 1)
     if ((g > 110) & (g-r > 25) & (g-b > 10)).sum() >= 2:

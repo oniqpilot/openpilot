@@ -10,26 +10,40 @@ import numpy as np
 from openpilot.common.params import Params
 from openpilot.oniq.closeup.control import PARAM, SERVICE
 
-from .detect import boxes, crop, paired
+from .detect import boxes, crop, direction, paired
 from .status import publish
 
 BUNDLE = Path('/data/oniq/signal6')
-MAX_AGE_NS = 250_000_000
+# The display may use old results: the most it does is to say "red" a moment too long. Nothing that brakes may use these limits.
+STANDING_V = .3  # m/s
+STANDING_AGE_NS, MOVING_AGE_NS = 1_000_000_000, 600_000_000
+DISPLAY_GAP_NS = 850_000_000  # one picture may be skipped
+# The logged braking study (shadow_cap), where age is distance.
+SHADOW_AGE_NS, SHADOW_GAP_NS = 250_000_000, 460_000_000
 SERVICES = ['modelV2', 'deviceState', 'extrinsicsCalibration', 'carState', 'longitudinalPlan']
 
 
+def display_age(v):
+  return STANDING_AGE_NS if abs(v) < STANDING_V else MOVING_AGE_NS
+
+
 class Vote:
-  def __init__(self):
+  """Three red results in a row."""
+  def __init__(self, gap_max):
+    self.gap_max = gap_max
+    self.reset()
+
+  def reset(self):
     self.last = 0
     self.count = 0
     self.cap = None
 
-  def update(self, capture, age, red, accel, override):
-    if not 0 <= age <= MAX_AGE_NS or not red:
-      self.__init__()
+  def update(self, capture, age, age_max, red, accel, override):
+    if not 0 <= age <= age_max or not red:
+      self.reset()
       return False
-    if not 300_000_000 <= capture-self.last <= 460_000_000:
-      self.__init__()
+    if not 300_000_000 <= capture-self.last <= self.gap_max:
+      self.reset()
     self.last = capture
     if not self.count and accel < 0:
       self.cap = accel
@@ -103,7 +117,14 @@ def run(log):
   while not client.connect(False):
     time.sleep(.2)
   gap_watch = GapWatch(Params().get_bool(PARAM), messaging)
-  vote = Vote()
+  display, shadow = Vote(DISPLAY_GAP_NS), Vote(SHADOW_GAP_NS)
+
+  def clear():
+    if display.count:
+      publish(0)
+    display.reset()
+    shadow.reset()
+
   armed_until = 0.
   next_frame = 0
   last_camera = None
@@ -115,9 +136,7 @@ def run(log):
     model = sm['modelV2']
     now = time.monotonic()
     if not sm.all_alive() or not sm.all_valid() or len(model.position.x) == 0 or len(model.velocity.x) == 0:
-      if vote.count:
-        publish(0)
-      vote = Vote()
+      clear()
       last_camera = None
       time.sleep(.1)
       continue
@@ -125,9 +144,7 @@ def run(log):
       armed_until = now + .4
     if now > armed_until or gap_watch.looking(now):
       last_camera = None
-      if vote.count:
-        publish(0)
-      vote = Vote()
+      clear()
       time.sleep(.05)
       continue
     if last_camera is None:
@@ -142,15 +159,13 @@ def run(log):
     next_frame = frame + 8
     image = crop(buf)
     if int(buf.frame_id) != frame:
-      vote = Vote()
-      publish(0)
+      clear()
       continue
     rpy = sm['extrinsicsCalibration'].rpyCalib
     path = model.position
-    j = min(range(len(path.x)), key=lambda i: abs(path.x[i]-30))
     center = float('nan')
-    if len(rpy) == 3 and str(sm['extrinsicsCalibration'].calStatus) == 'calibrated' and path.x[j] >= 5:
-      center = 208 + 1141.5 * (path.y[j]/path.x[j] + rpy[2])
+    if len(rpy) == 3 and str(sm['extrinsicsCalibration'].calStatus) == 'calibrated':
+      center = direction(path.x, path.y, rpy[2])
     inputs = image.transpose(2, 0, 1)[None].astype(np.float32)
     output = session.run(outputs, {'images': inputs}, None)[0][0]
     scores = output[:, 4:5] * output[:, 5:]
@@ -163,12 +178,14 @@ def run(log):
     accel = sm['longitudinalPlan'].aTarget
     override = car.gasPressed or car.brakePressed or car.standstill or car.leftBlinker or car.rightBlinker
     age = time.monotonic_ns()-stamp
-    confirmed = vote.update(stamp, age, red and safe, accel, override)
+    confirmed = display.update(stamp, age, display_age(car.vEgo), red and safe, accel, override)
+    shadow_confirmed = shadow.update(stamp, age, SHADOW_AGE_NS, red and safe, accel, override)
     publish(stamp if confirmed else 0)
     log.info('signal6 capture_ns=%d frame=%d age_ms=%.2f stale=%d class=%d score=%.4f pair=%d confirmed=%d ' +
-             'shadow_cap=%s target=%.3f actual=%.3f gas=%s brake=%s temp=%s khz=%s frame_drop_pct=%.5f thermal=%s raw=%s',
-             stamp, frame, age/1e6, not 0 <= age <= MAX_AGE_NS, int(best[1]), float(scores[best]), red, confirmed,
-             vote.cap, accel, car.aEgo, car.gasPressed, car.brakePressed, list(device.cpuTempC), frequencies(),
+             'shadow_confirmed=%d shadow_cap=%s v=%.2f center=%.1f target=%.3f actual=%.3f gas=%s brake=%s ' +
+             'temp=%s khz=%s frame_drop_pct=%.5f thermal=%s raw=%s',
+             stamp, frame, age/1e6, not 0 <= age <= SHADOW_AGE_NS, int(best[1]), float(scores[best]), red, confirmed,
+             shadow_confirmed, shadow.cap, car.vEgo, center, accel, car.aEgo, car.gasPressed, car.brakePressed, list(device.cpuTempC), frequencies(),
              model.frameDropPerc, device.thermalStatus, [[round(float(x), 3) for x in box] for box in raw])
     if not healthy(device, model):
       raise RuntimeError('thermal warning or model frame drop')
