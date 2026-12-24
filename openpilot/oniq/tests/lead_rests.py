@@ -25,7 +25,7 @@ LEAD = ("present", "dRel", "yRel", "vRel", "vLead", "vLeadK", "aLeadK", "aLeadTa
 
 class Sm(dict):
   def __init__(self):
-    super().__init__(oniqSteering=NS(notSteering=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False,
+    super().__init__(oniqSteering=NS(notSteering=False, cruiseLost=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False,
                                                                                 noLeftLane=False, noRightLane=False, waitSide=0, pushIgnored=False))
     self.frame = 0
     self.updated = {"radarState": False}

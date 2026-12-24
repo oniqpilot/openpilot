@@ -255,9 +255,11 @@ struct OniqLever @0xa1680744031fdb2d {
   heldLamp @7 :UInt8;        # 1 left, 2 right: the turn lamp card keeps flashing after the driver's one-touch, hidden from carState
 }
 
-# Ioniq 9 card -> selfdrived: tell the driver to steer (opendbc hyundai steer_watch.py). Nothing steers by it.
+# Ioniq 9 card -> selfdrived: tell the driver to steer (opendbc hyundai steer_watch.py), or disengage (oniq/main_off_engage.py).
+# Nothing steers by it.
 struct OniqSteering @0xcb9fd56c7057593a {
   notSteering @0 :Bool;  # asked to steer, and the car isn't getting it
+  cruiseLost @1 :Bool;  # engaged with the camera's MAIN off, and the car doesn't follow or shows a fault
 }
 
 # Ioniq 9 card -> modeld: objects of the corner radars, for the lane-change gate (oniq/lanechange).

@@ -162,9 +162,8 @@ openpilot/selfdrive/controls/lib/longitudinal_planner.py   # blinker yield: fina
 openpilot/common/params_keys.h   # blinker yield: OniqBlinkerYield (BOOL, default 0 = off), read by the longitudinal planner
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # blinker yield: the 「깜박이 켜면 옆 차 먼저 보내기」 toggle (OniqBlinkerYield), shown with openpilot longitudinal
 
-openpilot/selfdrive/car/card.py   # standstill engage (user decision 2026-12-23): SET / RES at a full stop with the camera's MAIN off. Sets the panda's opt-in (alternativeExperience) and opendbc's StandstillEngage together, starts a set speed for that press and tells it when openpilot disengages; unchanged when off (oniq/tests/test_standstill_engage.py)
-openpilot/common/params_keys.h   # standstill engage: OniqStandstillEngage (default 0 = off until the parked test passes)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # standstill engage: 정차 중 바로 켜기 (OniqStandstillEngage), locked while driving
+openpilot/selfdrive/car/card.py   # standstill engage (user decision 2026-12-23): SET / RES with the camera's MAIN off, stopped or (2026-12-24) moving, always there (2026-12-25), no setting. Sets the panda's opt-in (alternativeExperience) and opendbc's StandstillEngage together, starts a set speed for RES when there is none, camera's MAIN on or off (oniq/resume_start.py), tells it when openpilot disengages, and sends oniqSteering.cruiseLost when the car does not follow (oniq/main_off_engage.py); unchanged on any other car (oniq/tests/test_standstill_engage.py)
+openpilot/selfdrive/selfdrived/selfdrived.py   # standstill engage: cruiseDisabled (immediate disable) while oniqSteering.cruiseLost; never sent on another car
 openpilot/selfdrive/car/card.py   # lead display smoothing (user decision 2026-12-23): sets the panda's opt-in and opendbc's LeadSmooth together; unchanged when off (oniq/tests/test_lead_smooth.py)
 openpilot/common/params_keys.h   # lead display smoothing: OniqLeadSmooth (default 0 = off until the parked test passes)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead display smoothing: 앞차 표시 안정화 (OniqLeadSmooth), locked while driving

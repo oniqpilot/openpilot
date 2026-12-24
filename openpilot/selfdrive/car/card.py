@@ -25,6 +25,8 @@ from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
 from openpilot.oniq.lanechange.corner import CornerReader
+from openpilot.oniq.main_off_engage import MainOffEngage
+from openpilot.oniq.resume_start import ResumeStart
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
 from openpilot.oniq.steer_test import REQUEST, STOP, StatusFile, parse_request, read_link
 
@@ -174,14 +176,19 @@ class Car:
         if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
             and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
           config.safetyParam |= corner_radar_flag
-    # oniq: SET / RES at a full stop engages with the camera's MAIN off. The panda decides; both sides are set here, once per drive
+    # oniq: SET / RES engages with the camera's MAIN off, stopped or moving, on every Ioniq 9 with openpilot longitudinal. The panda decides;
+    # both sides are set here, once per drive
     self.standstill_engage = None
+    self.main_off_engage = None
+    self.resume_start = None
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING
-        and not self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS and self.params.get_bool("OniqStandstillEngage")):
+        and not self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_STANDSTILL_ENGAGE
       self.standstill_engage = self.CI.CS.standstill_engage
       self.standstill_engage.enabled = True
+      self.main_off_engage = MainOffEngage(self.CI.CS)
+      self.resume_start = ResumeStart()
     # oniq: the cluster's lead does not blink when the camera drops it for a moment; the panda's opt-in and the 0x161 copy together
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CLUSTER_CARS and self.params.get_bool("OniqLeadSmooth")):
@@ -197,7 +204,7 @@ class Car:
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
       self.standstill_steer = self.CI.CC.standstill_steer
-    self.not_steering = False  # oniq: the last oniqSteering sent
+    self.oniq_steering = (False, False)  # oniq: the last oniqSteering sent
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
     self.corner_reader = CornerReader() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
 
@@ -259,11 +266,12 @@ class Car:
       if not self.standstill_steer.available(CS, self.sm['carControl'].enabled):
         CS.cruiseState.available = False  # disengages on this carState: the car must not set off when the brake is released
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
-    if self.standstill_engage is not None:  # oniq
-      if self.standstill_engage.started:
-        # MAIN off cleared the set speed: start one now, or RES is refused as a resume with nothing to resume
-        self.v_cruise_helper.initialize_v_cruise(CS, self.initial_cruise_speed)
+    if self.standstill_engage is not None and self.resume_start is not None and self.main_off_engage is not None:  # oniq: all or none
+      self.resume_start.update(self.v_cruise_helper, CS, self.sm['carControl'].enabled, self.initial_cruise_speed)
       self.standstill_engage.openpilot(self.sm['carControl'].enabled)
+      if self.sm.updated['pandaStates']:
+        self.standstill_engage.panda_state(any(ps.controlsAllowed for ps in self.sm['pandaStates']), self.sm.logMonoTime['pandaStates'])
+      self.main_off_engage.update(CS, self.sm['carControl'].enabled)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
@@ -326,13 +334,15 @@ class Car:
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 
-      # oniq: whether to tell the driver to steer (opendbc hyundai steer_watch.py)
+      # oniq: whether to tell the driver to steer (opendbc hyundai steer_watch.py), and to disengage (oniq/main_off_engage.py)
       steer_watch = getattr(self.CI.CC, "steer_watch", None)
-      if steer_watch is not None and (steer_watch.alert != self.not_steering or self.sm.frame % 20 == 0):
-        self.not_steering = steer_watch.alert
-        msg = messaging.new_message("oniqSteering", valid=True)
-        msg.oniqSteering.notSteering = self.not_steering
-        self.pm.send("oniqSteering", msg)
+      if steer_watch is not None:
+        state = (steer_watch.alert, self.main_off_engage is not None and self.main_off_engage.lost)
+        if state != self.oniq_steering or self.sm.frame % 20 == 0:
+          self.oniq_steering = state
+          msg = messaging.new_message("oniqSteering", valid=True)
+          msg.oniqSteering.notSteering, msg.oniqSteering.cruiseLost = state
+          self.pm.send("oniqSteering", msg)
 
       self.CC_prev = CC
 
