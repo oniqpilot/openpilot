@@ -253,7 +253,7 @@ class TestPlanner(OpenpilotTestCase):
         self.assertEqual(car.out, plain.out)
 
   def test_a_limit_that_begins_at_a_crawl_does_not_hold_the_plan_back(self):
-    car, plain = GarageCar(4., inside=False), GarageCar(4., on=False)
+    car, plain = GarageCar(6., inside=False), GarageCar(6., on=False)
     for c in (car, plain):
       c.drive(1, model=0.)
     car.p.garage.sm = Feed()
@@ -274,6 +274,34 @@ class TestPlanner(OpenpilotTestCase):
     for c in (car, plain):
       c.drive(2, model=1.2)
     self.assertAlmostEqual(car.v, plain.v, delta=.05)
+
+  def test_a_limit_left_over_at_a_standstill_is_dropped_at_once(self):
+    car, plain = GarageCar(0.), GarageCar(0., on=False)
+    for c in (car, plain):
+      c.drive(1, model=-.5)
+    car.p.garage.cap = -.5
+    for c in (car, plain):
+      c.drive(2, model=1.2)
+    self.assertEqual(car.out, plain.out)
+
+  def test_braking_nearly_to_a_stop_and_going_again_makes_no_larger_step(self):
+    def largest(on, kph, pitch, warm, brake, go_kph, jerk):
+      car = GarageCar(kph, on=on)
+      car.drive(warm, pitch=pitch)
+      while car.v*3.6 > go_kph:
+        car.drive(DT_MDL, pitch=pitch, model=brake)
+      start = len(car.out)
+      for accel in np.minimum(1.2, brake + jerk*DT_MDL*np.arange(1, 60)):
+        car.drive(DT_MDL, pitch=pitch, model=accel)
+      return np.diff(car.out[start - 1:]).max()
+
+    rng = np.random.default_rng(3)
+    cases = [(25.9, -8., 2.5, -3.2, 7.6, 7.6), (24.65, -8., 3.28, -3.16, 7.18, 6.1), (23.96, -8., 3.23, -2.26, 4.95, 6.41)]
+    cases += [(rng.uniform(20, 30), rng.choice([0., -8.]), rng.uniform(1, 4),
+               -rng.uniform(1., 3.5), rng.uniform(1.4, 9), rng.uniform(1., 8.)) for _ in range(30)]
+    for case in cases:
+      with self.subTest(case=case):
+        self.assertLessEqual(largest(True, *case), largest(False, *case) + 1e-4)
 
   def test_a_pedal_ends_the_old_limit(self):
     for pedal in ("gas", "brake"):

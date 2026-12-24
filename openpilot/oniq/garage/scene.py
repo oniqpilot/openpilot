@@ -1,7 +1,7 @@
 """What kind of place the road camera shows, from one tiny picture a second: car park, street by day or night, tunnel, covered entrance, underpass.
 
 3,258 weights, plain numpy, well under a millisecond per picture. Trained offline on this car's drives (weights.npz, float32); only `garage`
-and the two street scores are used. It is not trusted alone: place.py also wants a ramp or a start inside."""
+and the two street scores are used. It is not trusted alone: place.py also wants the dark and a down ramp in this drive."""
 from pathlib import Path
 
 import numpy as np

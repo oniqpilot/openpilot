@@ -16,7 +16,8 @@ AFTER = 5.  # m past the foot before the limit goes back up: the whole car is ov
 MAX_DECEL = 1.0
 JERK = .6
 GAIN = .6
-MOVING = .3  # m/s; below this there is no limit, so it never holds the car or delays a start
+CRAWL = 5/3.6  # below this there is no limit, only the letting go of one: far below LIMIT it is no reason to brake or to start late
+CRAWL_JERK = 1.5  # m/s3, letting go there; the planner's own cruise jerk is 1.54-1.6 at these speeds
 MAX_AGE = 2.5  # s since the picture of the last answer; it comes once a second
 
 
@@ -70,19 +71,19 @@ class GarageSpeed:
     cc, cs = sm["carControl"], sm["carState"]
     pitch = math.degrees(cc.orientationNED[1]) if len(cc.orientationNED) == 3 else 0.
     limit = self.ramp.update(v, pitch, dt)
-    if reset or v < MOVING or cs.gasPressed or cs.brakePressed or not cc.longActive:
+    if reset or cs.standstill or cs.gasPressed or cs.brakePressed or not cc.longActive:
       self.cap = None
       return None
-    # a late message only lets go, at the same jerk; dropping the limit at once would be a step in the plan
-    active = self.enabled and sm.all_checks(["carControl", "carState"]) and self.inside(time.monotonic())
-    return self.step(wanted(limit, v) if active else None, previous, dt)
+    # a late message only lets go, evenly; dropping the limit at once would be a step in the plan
+    active = self.enabled and v >= CRAWL and sm.all_checks(["carControl", "carState"]) and self.inside(time.monotonic())
+    return self.step(wanted(limit, v) if active else None, previous, dt, CRAWL_JERK if v < CRAWL else JERK)
 
-  def step(self, goal, previous, dt):
-    """Toward the goal at JERK. Without one: let go at JERK, but only if this limit was the plan's accel in the last frame."""
-    change = JERK*dt
+  def step(self, goal, previous, dt, let_go):
+    """Toward the goal at JERK. Without one: let go at let_go, but only if this limit was the plan's accel in the last frame."""
     if goal is None:
-      self.cap = self.cap + change if self.cap is not None and previous >= self.cap - 1e-5 and self.cap < 2. else None
+      self.cap = self.cap + let_go*dt if self.cap is not None and previous >= self.cap - 1e-5 and self.cap < 2. else None
     else:
+      change = JERK*dt
       start = max(previous, goal)  # a new limit above the plan does not hold it back
       if self.cap is not None:
         # another candidate brakes harder: follow it, so that taking over from it is no step
