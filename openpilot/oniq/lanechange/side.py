@@ -41,6 +41,8 @@ CLEAR_BEHIND = 12.0  # m; the length of a bus
 SAME_OBJECT = 0.35  # s between two sightings read as one object
 SAME_X, SAME_Y, SAME_V = 3.0, 1.5, 3.0  # m, m, m/s off its course; the two radars differ by up to 2.4 m on one car
 FOLLOW_X, FOLLOW_Y, FOLLOW_V = 1.0, 0.5, 1.0  # m, m, m/s off its course, one radar on one car
+AHEAD_NS = 1_000_000_000  # so long in our lane that it cannot be at an angle any more: 20 degrees at 40 km/h is 3.8 m to the side
+AHEAD_X, AHEAD_Y = 4.0, 0.5  # m, m between a radar return and the model's lead when it comes from the middle of that vehicle, not from its side
 HALF_WIDTH = 1.25   # m; a bus. A return says nothing about how wide the vehicle is
 CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
 ALONGSIDE = 1.5     # m ahead: up to here a moving return on the line itself is a car beside us, not the one ahead of us
@@ -118,9 +120,9 @@ class Lane:
         self._edge = (x, y)
 
   def out_of(self, x: float, y: float, now_ns: int) -> bool:
-    """Is a vehicle centred here wholly on our side of the line at its own distance? Only a line the model sees now can tell."""
+    """Is a vehicle centred here wholly on our side of the line at its own distance? Only a line in this very model can tell."""
     inner = 1 if self.left else 2
-    seen_now = inner in self._lines and self._lines[inner][0] == self._model_ns
+    seen_now = inner in self._lines and self._lines[inner][0] == self._model_ns == now_ns
     near = self._line(inner, now_ns, x + CAMERA_TO_RADAR) if seen_now else None
     return near is not None and y + HALF_WIDTH < near
 
@@ -160,6 +162,8 @@ class Sighting:
   v_ego: float = 0.
   driven: float = 0.  # m, our own way until then
   on_line: bool = False
+  later: Sighting | None = None  # where it was last seen on our side of the line; what it blocks does not change by that
+  ahead_ns: int | None = None  # since when that has been all in our lane
 
   @property
   def falling_back(self) -> bool:
@@ -218,13 +222,15 @@ class SideWatch:
     if until >= self._until_ns:
       self._until_ns, self._why = until, why
 
-  def update(self, now_ns: int, v_ego: float, blindspot: bool, missing: bool, objects: Iterable[tuple[float, float, float, bool]]) -> None:
+  def update(self, now_ns: int, v_ego: float, blindspot: bool, missing: bool, objects: Iterable[tuple[float, float, float, bool]],
+             new_model: bool = True) -> None:
     last_ns = self._now_ns or now_ns
     self._now_ns = now_ns
     if np.isfinite(v_ego):
       self._driven += v_ego * max(0, now_ns - last_ns) * 1e-9
     seen = [Sighting(now_ns)] if blindspot else []
     back, standing_back = 0.0, True  # s until everything falling back is behind us
+    over_line: list[tuple[float, float, float, bool]] = []
     for x, y, v_rel, vision in objects:
       standing = abs(v_ego + v_rel) < 1.5 and not vision  # the model reports vehicles only
       on_line = False
@@ -234,14 +240,10 @@ class SideWatch:
         # it adds to what we remember in that lane and never stands for it: that can be another car
         known = [s for s in self._unexplained if s.on_line and s.is_now(x, y, v_rel, now_ns)]
       else:
-        # A car of that lane, still seen but over the line: we move in behind it, or it moves in ahead of us (2026-12-24
-        # 12:11:08). It counts as one in that lane until all of it is on our side.
-        known = [] if standing or vision else [s for s in self._unexplained if s.continues_at(x, y, v_rel, now_ns)]
-        if not known:
-          continue
-      self._unexplained = [s for s in self._unexplained if s not in known]
-      if self.lane.out_of(x, y, now_ns):
+        if not standing:
+          over_line.append((x, y, v_rel, vision))
         continue
+      self._unexplained = [s for s in self._unexplained if s not in known]
       if not unsafe_gap(x, v_rel, v_ego):
         if not known:
           continue
@@ -255,6 +257,8 @@ class SideWatch:
           standing_back &= standing
         if v_rel > FALLING_BACK or not standing:
           seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven, on_line))
+    if new_model:
+      self._forget_ahead(now_ns, over_line)
     if back:
       self._hold(now_ns, back, STANDING if standing_back else VEHICLE)
     if missing:
@@ -265,6 +269,25 @@ class SideWatch:
     if any(not s.falling_back or now_ns - s.ns > UNSEEN_MAX * 1e9 for s in over):
       self._lost_ns = last_ns
     self._unexplained = [s for s in self._unexplained if s not in over] + seen
+
+  def _forget_ahead(self, now_ns: int, over_line: list[tuple[float, float, float, bool]]) -> None:
+    """Forget a car we remember in that lane when it is now the one ahead of us in ours: a radar saw it all the way there, and
+    then for AHEAD_NS all on our side of the line in every model frame, where the model has the middle of a vehicle too
+    (2026-12-24 12:11:08: we had moved in behind it, and could not go on to the next lane for 10 s)."""
+    leads = [(x, y) for x, y, _, vision in over_line if vision]
+    for s in list(self._unexplained):
+      found = [Sighting(now_ns, x, y, v_rel) for x, y, v_rel, vision in over_line
+               if not vision and (s.later or s).continues_at(x, y, v_rel, now_ns)]
+      if not found:
+        continue
+      if all(self.lane.out_of(f.x, f.y, now_ns) and any(abs(x - f.x) <= AHEAD_X and abs(y - f.y) <= AHEAD_Y for x, y in leads)
+             for f in found):
+        s.ahead_ns = s.ahead_ns or now_ns
+      else:
+        s.ahead_ns = None
+      s.later = min(found, key=lambda f: abs(f.x - (s.later or s).x))
+      if s.ahead_ns is not None and now_ns - s.ahead_ns >= AHEAD_NS:
+        self._unexplained.remove(s)
 
   def blocked(self, now_ns: int) -> str | None:
     """Why a change may not start now, None when the lane is clear."""
@@ -286,6 +309,7 @@ class SideGate:
     self.required = required
     self.has_blindspot = has_blindspot
     self.sides = (SideWatch(True), SideWatch(False))
+    self._model = None
 
   def __getitem__(self, left: bool) -> SideWatch:
     return self.sides[0 if left else 1]
@@ -300,7 +324,8 @@ class SideGate:
     if model is not None:
       objects += [(lead.x[0] - CAMERA_TO_RADAR, -lead.y[0], lead.v[0] - v_ego, True) for lead in getattr(model, "leadsV3", ())
                   if lead.prob > 0.5 and len(lead.x) and len(lead.y) and len(lead.v)]
+    new_model, self._model = model is not None and model is not self._model, model  # modeld asks twice a frame, first with the last model
     for side, blindspot in zip(self.sides, (cs.leftBlindspot, cs.rightBlindspot), strict=True):
       side.lane.update(model, now_ns)
       sign = 1. if side.left else -1.
-      side.update(now_ns, v_ego, bool(blindspot), missing, [(x, sign * y, v, vision) for x, y, v, vision in objects])
+      side.update(now_ns, v_ego, bool(blindspot), missing, [(x, sign * y, v, vision) for x, y, v, vision in objects], new_model)
