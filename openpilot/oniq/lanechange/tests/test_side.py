@@ -2,6 +2,7 @@
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from opendbc.car.structs import car
@@ -224,6 +225,44 @@ class TestHole3Vanished:
               for i in range(300) for car in [((3.5 + .15 * (i - bit), 3., 3.),) if i >= bit else ()]]
     assert STARTING not in states
 
+  @pytest.mark.parametrize("x", [0., 1.5])
+  @pytest.mark.parametrize("y", [1.85, 1.9, 1.95])
+  @pytest.mark.parametrize("front", [False, True])
+  def test_a_car_level_with_us_on_the_line_is_beside_us(self, x, y, front):
+    # Codex wait r1: our line at 1.8 m, one car drives off, another stays level with us at 1.9 m
+    d, level = Ioniq9(), (x, y, 0.)
+    for i in range(160):
+      leaving = (4. + .15 * max(0, i - 20), 3., 3. if i >= 20 else 0.)
+      by_corner, by_front = ((leaving,), (leaving, level)) if front else ((leaving, level), (leaving,))
+      assert d.waits(1, left=True, corner=corner(*by_corner), radar=radar(*by_front)), i
+
+  @pytest.mark.parametrize("y", [1.5, 1.9, 1.95])
+  def test_a_car_on_the_line_does_not_stand_for_the_one_in_the_lane(self, y):
+    # Codex bit r1: the first one is not seen again, the second falls back along the line
+    d = Ioniq9()
+    assert d.waits(5, left=True, corner=corner((1.5, 2.6, 0.)))
+    assert d.waits(4, left=True, corner=corner((0., y, -8.)))
+    assert d.waits(180, left=True)
+
+  def test_a_line_close_to_us_does_not_open_the_lane(self):
+    # Codex bit r1: our line only 0.7 m out
+    m = lane_model()
+    m.laneLines[1].y = [-.7] * len(m.laneLines[1].y)
+    for y in (.75, .95, 1.5):
+      d = Ioniq9()
+      d.step(3, m=m, corner=corner((1.5, y, 0.)))
+      assert d.why() == VEHICLE, y
+
+  @pytest.mark.parametrize("side", [
+    {"radar": radar((1.5, 1.4, 0.))},
+    {"corner": corner((0., 1.4, 0.))},  # behind us: the corner radar says x=0 for that too
+    {"m": lane_model(lead=NS(prob=.9, x=[1. + 1.52], y=[-1.9], v=[0.]))},  # a stopped lead of the model
+  ])
+  def test_our_own_lane_is_not_beside_us(self, side):
+    d = Ioniq9()
+    d.step(3, **side)
+    assert d.why() is None and d.step(2, left=True, **side) == STARTING
+
   def test_goes_by_itself_once_it_fell_far_enough_behind(self):
     # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s, 1.8 s with the error of the reckoning
     d = Ioniq9()
@@ -253,6 +292,83 @@ class TestHole3Vanished:
   def test_car_level_with_us_that_no_sensor_sees(self, tap):
     d, states = self.drive_beside(tap)
     assert STARTING not in states and d.why() == VEHICLE
+
+  @staticmethod
+  def line_at(near, lead=None):
+    """our left line, and the middle of the car ahead as the model has it: m ahead of our radar, m to the left"""
+    m = lane_model(lead=NS(prob=.9, x=[lead[0] + 1.52], y=[-lead[1]], v=[V]) if lead else None)
+    m.laneLines[1].y = [-near] * len(m.laneLines[1].y)
+    m.laneLines[0].y = [-near - 3.7] * len(m.laneLines[0].y)
+    return m
+
+  def test_a_car_lost_between_the_lanes_still_blocks(self):
+    d = Ioniq9()
+    for y in np.arange(3., 1., -.1):
+      d.step(m=self.line_at(1.8, (7.5, y)), corner=corner((7., y, .2)), radar=radar((8.3, y - .2, .2)))
+    assert d.why() == VEHICLE
+    assert d.waits(UNSEEN + 10, left=True)
+
+  def test_a_car_at_an_angle_still_reaches_over_the_line(self):
+    # Codex follow r2: line at 2.2 m, 4 m ahead, y from 2.5 to 0.9 m in 0.2 m steps
+    d = Ioniq9()
+    for y in np.arange(2.5, .8, -.2):
+      assert d.waits(1, left=True, m=self.line_at(2.2, (4., y)), corner=corner((4., y, 0.)))
+    assert d.why() == VEHICLE
+    assert d.waits(UNSEEN, left=True, m=self.line_at(2.2))
+
+  @pytest.mark.parametrize("near, x, last", [(1.8, 7., .99), (2.2, 4., 1.39)])
+  def test_a_car_that_came_in_ahead_of_us_is_not_forgotten_early(self, near, x, last):
+    # Codex follow r3: the model has its middle at `last`, a bus still reaches over the line; the return is .45 m nearer to us
+    d = Ioniq9()
+    for y in (*np.arange(3.6, last, -.05), *[last] * 60):  # a new model message every frame, as on the road
+      assert d.waits(1, left=True, m=self.line_at(near, (x, y)), corner=corner((x, y - .45, 0.)))
+
+  def test_a_car_on_the_line_is_not_let_go_because_it_pulls_away(self):
+    # Codex follow r2: line at 2.2 m; from 3.65 m ahead and 2.55 m out at +1 m/s to 2.25 m out, and on along the line
+    d, x, y = Ioniq9(), 3.65, 2.55
+    for _ in range(100):
+      assert d.waits(1, left=True, m=self.line_at(2.2, (x, y)), corner=corner((x, y, 1.)))
+      x, y = x + .05, max(2.25, y - .05)
+
+  def test_a_car_straddling_the_line_is_still_in_that_lane(self):
+    # Codex follow r1: the line is 0.85 m from our centre there, a car centred at 0.65 m reaches well over it
+    d = Ioniq9()
+    for y in (1.10, .90, .75, *[.65] * 100):
+      assert d.waits(1, left=True, m=self.line_at(.85, (7., y)), corner=corner((7., y, .2)))
+
+  def test_another_faster_car_does_not_explain_a_lost_neighbour(self):
+    # Codex follow r1
+    d, m = Ioniq9(), self.line_at(.85)
+    for seen in ((7., 1.10, -1.), (7., .93, -1.)):
+      assert d.waits(1, left=True, m=m, corner=corner(seen))
+    assert d.waits(1, left=True, m=m)
+    for i in range(40):
+      assert d.waits(1, left=True, m=m, corner=corner((9. + .2 * i, .65, 4.)))
+    assert d.waits(UNSEEN, left=True, m=m)
+
+  def test_the_same_with_the_other_car_all_on_our_side(self):
+    d, m = Ioniq9(), self.line_at(2.2)
+    d.step(3, m=m, corner=corner((7., 2.5, -1.)))
+    d.step(m=m, corner=corner((7., 2.2, -1.)))
+    d.step(m=m)
+    assert d.waits(UNSEEN, left=True, m=m, corner=corner((7.5, .9, 4.)))
+
+  def test_a_car_well_ahead_and_leaving_does_not_keep_the_lane_blocked(self):
+    # Codex follow r1: 1.8 m to the line, it stays at 0.8 m and pulls away at 2 m/s
+    d, x = Ioniq9(), 4.
+    for y in (2.1, 1.85, 1.5, 1.2, .9):
+      d.step(corner=corner((x, y, 2.)))
+      x += .1
+    while x < 27.9:
+      d.step(corner=corner((x, .8, 2.)))
+      x += .1
+    assert d.step(2, left=True, corner=corner((x, .8, 2.))) == STARTING
+
+  @pytest.mark.parametrize("lead", [(7., .4, .2), (5., .9, .2), (0., 1.2, .2)])
+  def test_the_car_ahead_of_us_does_not_explain_a_neighbour(self, lead):
+    d = Ioniq9()
+    d.step(5, corner=corner((7., 2.2, .2), lead))
+    assert d.waits(UNSEEN + 10, left=True, corner=corner(lead))
 
   def test_a_car_that_comes_out_later_does_not_explain_the_unseen_one(self):
     # Codex r4: 5 s after the neighbour was lost another car merges in 4 m ahead and leaves; the first is 3.5 m behind us
@@ -392,6 +508,10 @@ class TestHole4Screen:
     gate = custom.OniqLaneGate.new_message()
     assert self.events(gate) == [EventName.preLaneChangeLeft]
     assert self.events(gate, leftBlindspot=True) == [EventName.laneChangeBlocked]
+
+  @pytest.mark.parametrize("side, name", [(1, EventName.laneChangeBlocked), (255, EventName.preLaneChangeLeft)])
+  def test_only_a_kept_side_is_a_wait(self, side, name):
+    assert self.events(custom.OniqLaneGate.new_message(waitSide=side)) == [name]
 
   @pytest.mark.parametrize("old", [{"alive": False}, {"valid": False}])
   def test_the_banner_does_not_outlive_its_data(self, old):

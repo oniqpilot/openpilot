@@ -142,7 +142,9 @@ class FakeSM(dict):
     cs.vEgo = v
     cc = log.Event.new_message().init("carControl")
     cc.enabled = enabled
-    super().__init__(modelV2=md, carState=cs.as_reader(), carControl=cc.as_reader(), oniqNavi=nav)
+    super().__init__(modelV2=md, carState=cs.as_reader(), carControl=cc.as_reader(), oniqNavi=nav,
+                     oniqLaneGate=log.Event.new_message().init("oniqLaneGate").as_reader())
+    self.alive = self.valid = {"oniqLaneGate": True}
     self.seen = {"oniqNavi": nav is not None}
     self.logMonoTime = {"modelV2": 10_000_000_000, "oniqNavi": 10_000_000_000 - nav_age_ns}
 
@@ -176,6 +178,34 @@ class TestDaemon(unittest.TestCase):
     self.assertEqual([("right", "laneChange")], [(str(w.side), str(w.reason)) for w in ev.oniqBlinker.wants])
     self.assertEqual(["laneChange"], [str(x) for x in ev.oniqBlinker.enabled])
     self.assertTrue(ev.oniqBlinker.engaged)
+
+  def test_a_kept_request_wants_its_lamp(self):
+    # OniqLaneChangeWait: modeld keeps a blocked request (oniqLaneGate.waitSide)
+    for side, name in ((1, "left"), (2, "right")):
+      sm = FakeSM(model())
+      gate = log.Event.new_message().init("oniqLaneGate")
+      gate.waitSide = side
+      sm["oniqLaneGate"] = gate.as_reader()
+      self.assertEqual([(name, "laneChange")], [(str(w.side), str(w.reason)) for w in self.tick(sm).oniqBlinker.wants])
+      sm.alive = {"oniqLaneGate": False}
+      self.assertEqual(0, len(self.tick(sm).oniqBlinker.wants))
+
+  def test_the_lamp_of_a_kept_request_is_given_up_with_it(self):
+    # Codex wait r1: cancelled, and the want went on for 0.5 s. A lost gate frame is no cancel, and a change that ran keeps its 0.5 s
+    t = Triggers({Reason.laneChange})
+    off, start = model(), model("laneChangeStarting", "left")
+
+    def step(m, wait):
+      return [side for side, _ in t.step(Frame(m, 14., True, None, wait))]
+    self.assertEqual([[LEFT], [LEFT], [LEFT], []], [step(off, 1), step(off, None), step(off, 1), step(off, 0)])
+    self.assertEqual([[LEFT], [LEFT], [LEFT]], [step(off, 1), step(start, 1), step(off, 0)])
+
+  def test_a_side_that_does_not_exist_is_no_request(self):
+    sm = FakeSM(model())
+    gate = log.Event.new_message().init("oniqLaneGate")
+    gate.waitSide = 255
+    sm["oniqLaneGate"] = gate.as_reader()
+    self.assertEqual(0, len(self.tick(sm).oniqBlinker.wants))
 
   def test_nothing_enabled(self):
     ev = self.tick(FakeSM(model("laneChangeStarting", "right")), on=())

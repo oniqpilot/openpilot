@@ -12,7 +12,8 @@ adds its own Source here with its own Params toggle; nothing else changes.
 Every source is gated on carControl.enabled: the lamp tells others what openpilot is about to do (enabled, not
 latActive: latActive drops at standstill, and a turn lamp should stay on while waiting to turn).
 
-  laneChange  modelV2.meta.laneChangeState laneChangeStarting, its direction. In stock v1.0 a change starts only from the
+  laneChange  modelV2.meta.laneChangeState laneChangeStarting, its direction, or a request that waits for its gap
+              (oniqLaneGate.waitSide, OniqLaneChangeWait). In stock v1.0 a change starts only from the
               driver's own blinker, so the lamp is already the driver's when this fires and the owner yields to it (the
               lever was used); it adds a lamp only after a one-touch runs out mid-change, and is the hook for a
               system-initiated change later.
@@ -80,13 +81,17 @@ class Frame:
   v_ego: float
   engaged: bool
   navi: object | None = None  # oniqNavi, None when navid is not running or its message is stale
+  wait_side: int | None = NONE  # oniqLaneGate.waitSide, None when stale
+
+
+def changing(f: Frame) -> bool:
+  return f.model is not None and f.model.meta.laneChangeState.raw == LANE_CHANGE_STARTING
 
 
 def lane_change(f: Frame) -> int:
   if f.model is None:
     return NONE
-  meta = f.model.meta
-  return DIRECTIONS.get(meta.laneChangeDirection.raw, NONE) if meta.laneChangeState.raw == LANE_CHANGE_STARTING else NONE
+  return DIRECTIONS.get(f.model.meta.laneChangeDirection.raw, NONE) if changing(f) else f.wait_side or NONE
 
 
 def turn_probs(model) -> tuple[float, float]:
@@ -203,6 +208,7 @@ class Triggers:
   def __init__(self, enabled: set[int]):
     self.enabled = enabled
     self.holds = {s.reason: Hold(s.on_s, s.off_s) for s in SOURCES}
+    self.waited = False  # the lane change want is a kept request's, not a running change's
 
   def step(self, f: Frame) -> list[tuple[int, int]]:
     out = []
@@ -211,7 +217,13 @@ class Triggers:
       if s.reason not in self.enabled or not f.engaged:
         hold.reset()
         continue
-      side = hold.update(s.read(f))
+      raw = s.read(f)
+      if s.reason == Reason.laneChange:
+        if raw != NONE:
+          self.waited = not changing(f)
+        elif self.waited and f.wait_side == NONE:
+          hold.reset()  # that request is over, and card must not take its lamp any more; a stale gate says nothing
+      side = hold.update(raw)
       if side != NONE:
         out.append((side, s.reason))
     return out

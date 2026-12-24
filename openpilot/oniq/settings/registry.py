@@ -245,6 +245,14 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Keeps the turn signal flashing until openpilot's lane change is done.\n"  # noqa: ISC002
                   "Your own lever always wins. Applies from the next drive."),
           blocked=disengaged, applies=NEXT_DRIVE, restart=True),
+  Setting("OniqLaneChangeWait", DRIVING, tr_noop("wait for a gap to change lanes"),
+          tr_noop("Experimental. If the next lane is not clear when you signal, keep the signal on, "  # noqa: ISC002
+                  "slow down slightly and change lanes once the lane stays clear. "  # noqa: ISC002
+                  "It goes by itself only between 30 and 70 km/h; otherwise signal again.\n"  # noqa: ISC002
+                  "Tap the other side, brake or steer the other way to cancel.\n"  # noqa: ISC002
+                  "The car cannot see what is behind you. Check behind you.\n"  # noqa: ISC002
+                  "Needs lane change by turn signal and keep turn signal on. Applies from the next drive."),
+          applies=NEXT_DRIVE),
   Setting("EarlyLeadDecel", DRIVING, tr_noop("early slowdown for the car ahead"),
           tr_noop("With openpilot longitudinal, when the radar sees a slower or stopped car ahead, "  # noqa: ISC002
                   "start slowing down gently earlier instead of braking harder later.\n"  # noqa: ISC002

@@ -1,6 +1,6 @@
 """Tells the driver to steer: when the car isn't getting openpilot's steering (opendbc hyundai steer_watch.py, sent by card as
-oniqSteering), or when a started lane change was withdrawn (oniqLaneGate.holdLane from modeld). Also says that a blue line keeps
-a lane change from starting (oniqLaneGate.blueLine). It only warns: it is no event, so openpilot's state machine never sees it,
+oniqSteering), or when a started lane change was withdrawn (oniqLaneGate.holdLane from modeld). Also says that a blue line or
+a missing lane keeps a lane change from starting (oniqLaneGate). It only warns: it is no event, so openpilot's state machine never sees it,
 and it replaces only an alert that asks the cluster for nothing (VisualAlert.none, as its own), because the cluster and LFAHDA
 copies on CAN depend on that."""
 from opendbc.car.structs import car
@@ -19,15 +19,28 @@ HOLD_LANE_ALERT = Alert("Hold Your Lane", "Next Lane Not Clear",
                         log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.mid,
                         Priority.LOW, VisualAlert.none, log.SelfdriveState.AudibleAlert.promptRepeat, SHOW_FRAMES * DT_CTRL)
 HOLD_LANE_ALERT.alert_type = "oniqHoldLane/warning"
-BLUE_LINE_ALERT = Alert("Blue Line, No Lane Change", "",
-                        log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.small,
-                        Priority.LOW, VisualAlert.none, log.SelfdriveState.AudibleAlert.prompt, .1)
-BLUE_LINE_ALERT.alert_type = "oniqBlueLine/warning"
 
 
-def blue_line_alert(blue_line: bool, current: Alert) -> Alert:
-  """In place of the alert that asks the driver to steer into the next lane, and of no other."""
-  return BLUE_LINE_ALERT if blue_line and current.alert_type.startswith("preLaneChange") else current
+def _refused(text: str, name: str) -> Alert:
+  alert = Alert(text, "", log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.small,
+                Priority.LOW, VisualAlert.none, log.SelfdriveState.AudibleAlert.prompt, .1)
+  alert.alert_type = f"{name}/warning"
+  return alert
+
+
+BLUE_LINE_ALERT = _refused("Blue Line, No Lane Change", "oniqBlueLine")
+NO_LEFT_LANE_ALERT = _refused("No Lane on the Left", "oniqNoLeftLane")
+NO_RIGHT_LANE_ALERT = _refused("No Lane on the Right", "oniqNoRightLane")
+
+
+def refused_alert(gate, current: Alert) -> Alert:
+  """Why a lane change does not start, in place of the alert that asks the driver to steer into the next lane and of no other:
+  "Next Lane Not Clear" stays, whatever sees or remembers something there."""
+  if not current.alert_type.startswith("preLaneChange"):
+    return current
+  if gate.noLeftLane or gate.noRightLane:
+    return NO_LEFT_LANE_ALERT if gate.noLeftLane else NO_RIGHT_LANE_ALERT
+  return BLUE_LINE_ALERT if gate.blueLine else current
 
 
 class SteerAlert:

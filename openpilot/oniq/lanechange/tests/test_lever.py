@@ -19,7 +19,9 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.oniq.lanechange.side import VANISH_HOLD
-from openpilot.oniq.lanechange.lever import PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import (
+  NO_LANE_FRAMES, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper,
+)
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
 V = 20.0  # m/s, above the stock 20 mph minimum
@@ -949,6 +951,43 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
     d = Drive()
     d.warm(m=model(**NO_LEFT_LANE))
     assert d.step(5, carstate=cs(left=True), m=model(**NO_LEFT_LANE)) == PRE and not d.dh.blue_line
+
+  def test_no_lane_is_said_for_the_asked_side_after_a_while(self):
+    narrow, d = model(**NO_LEFT_LANE), Drive()
+
+    def said():
+      return d.dh.no_lane(True, d.dh._previous_update_ns), d.dh.no_lane(False, d.dh._previous_update_ns)
+
+    d.warm(m=narrow)
+    assert said() == (False, False)  # nobody asks
+    d.step(NO_LANE_FRAMES, carstate=cs(left=True), m=narrow)
+    assert said() == (False, False)  # the lane may be just opening
+    d.step(1, carstate=cs(left=True), m=narrow)
+    assert said() == (True, False)
+    d.step(carstate=cs(left=True))  # one frame with room
+    assert said() == (False, False)
+    d.step(NO_LANE_FRAMES - 1, carstate=cs(left=True), m=narrow)
+    assert said() == (False, False)
+    d.step(1, carstate=cs(left=True), m=narrow)
+    assert said() == (True, False)
+    d.step(3, carstate=cs(), m=narrow)
+    assert said() == (False, False)
+
+  def test_with_no_lane_on_either_side_only_the_asked_one_is_named(self):
+    # Codex follow r4: asked to the right, it must not say "No Lane on the Left"
+    narrow = model(left_room=0.5, right_room=0.5)
+    for left in (True, False):
+      d = Drive()
+      d.warm(m=narrow)
+      d.step(NO_LANE_FRAMES + 5, carstate=cs(left=left, right=not left), m=narrow)
+      now = d.dh._previous_update_ns
+      assert (d.dh.no_lane(True, now), d.dh.no_lane(False, now)) == (left, not left)
+
+  def test_no_lane_needs_model_frames(self):
+    d = Drive()
+    d.warm()
+    d.step(60, carstate=cs(left=True), m=SimpleNamespace(laneLines=[], laneLineProbs=[], roadEdges=[]))
+    assert d.dh.lane_change_state == PRE and not d.dh.no_lane(True, d.dh._previous_update_ns)
 
   def test_blind_spot_still_blocks_out_of_the_bus_lane(self):
     m = model(right_room=5.0)

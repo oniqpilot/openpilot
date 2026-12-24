@@ -228,10 +228,6 @@ class Car:
 
     # Update carState from CAN
     CS = self.CI.update(can_list)
-    if self.lever_veto is not None and self.lever_veto.observe(can_list):
-      msg = messaging.new_message("oniqLever", valid=True)
-      msg.oniqLever = self.lever_veto.state
-      self.pm.send("oniqLever", msg)
     if self.corner_reader is not None and self.corner_reader.observe(can_list):
       msg = messaging.new_message("oniqSide", valid=True)
       msg.oniqSide = self.corner_reader.state
@@ -242,6 +238,11 @@ class Car:
 
     self.sm.update(0)
     self.blinker_piggyback.observe(CS, can_list, self.sm)  # oniq: drive mode only; masks our own turn lamp in CS
+    # after observe and before carState goes out: modeld must not see the lamp hidden before it hears that card holds it
+    if self.lever_veto is not None and (self.lever_veto.observe(can_list) | self.lever_veto.hold_lamp(self.blinker_piggyback.held)):
+      msg = messaging.new_message("oniqLever", valid=True)
+      msg.oniqLever = self.lever_veto.state
+      self.pm.send("oniqLever", msg)
 
     can_rcv_valid = len(can_strs) > 0
 

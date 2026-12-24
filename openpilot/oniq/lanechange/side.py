@@ -6,8 +6,8 @@ and forgot a car once no sensor saw it. A start needs `blocked()` to be None:
   - side data that is missing or old blocks it. Silence is not an empty lane;
   - what was last seen keeps blocking until we know it has gone: that same car seen driving off ahead, or falling behind for
     long enough. Nothing measures distance behind us, so something that just stops being seen blocks for VANISH_HOLD, and
-    longer when its last place and speed say that it can still be beside us. The driver has to ask again after that
-    (lever.py). It never starts a change by itself.
+    longer when its last place and speed say that it can still be beside us. The driver has to ask again after that,
+    except where lever.py waits VANISHED_CLEAR_NS (OniqLaneChangeWait).
 
 Distances: x ahead of the radar, y from our centre outward to the side asked about, v_rel positive when it drives away.
 Compared with CarrotPilot a8506841a side_state.py: the same sources, but an object alongside (x = 0) counts, missing data
@@ -41,6 +41,7 @@ CLEAR_BEHIND = 12.0  # m; the length of a bus
 SAME_OBJECT = 0.35  # s between two sightings read as one object
 SAME_X, SAME_Y, SAME_V = 3.0, 1.5, 3.0  # m, m, m/s off its course; the two radars differ by up to 2.4 m on one car
 CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
+ALONGSIDE = 1.5     # m ahead: up to here a moving return on the line itself is a car beside us, not the one ahead of us
 UNSETTLED_X = 1.5   # m; the speed of a car just coming out from alongside jumps, 1.4 to 6.2 m/s in one list (2026-12-20 13:49:11)
 
 LINE_PROB = 0.5
@@ -133,6 +134,12 @@ class Lane:
       return False
     return near + 0.5 < y < far - 0.3
 
+  def on_line(self, x: float, y: float, now_ns: int) -> bool:
+    """Level with us and just over our line: too near the line for holds(). Nearer than the line it can be a car behind us in
+    our own lane, which the corner radar also puts at x=0."""
+    near = self._line(1 if self.left else 2, now_ns, x + CAMERA_TO_RADAR)
+    return x <= ALONGSIDE and 0 < y - (LINE_DEFAULT if near is None else near) <= 0.2
+
 
 @dataclass
 class Sighting:
@@ -143,6 +150,7 @@ class Sighting:
   v_rel: float = 0.
   v_ego: float = 0.
   driven: float = 0.  # m, our own way until then
+  on_line: bool = False
 
   @property
   def falling_back(self) -> bool:
@@ -187,8 +195,11 @@ class SideWatch:
     self._why = ""
     self._unexplained: list[Sighting] = []  # last sightings of what we did not see leave, while it can be beside us
     self._lost_ns = 0  # when the last one stopped counting
+    self._lost_car_ns = 0  # the same for one that had a place, so not for the blind-spot bit
+    self.seen_ns = 0  # when the lane was last not known to be empty: the bit, something that blocks or drives off, data missing
     self._driven = 0.
     self._now_ns = 0
+    self.keeping_pace = False  # someone is too near now and not on the way out behind us
 
   def _hold(self, now_ns: int, seconds: float, why: str) -> None:
     until = now_ns + round(seconds * 1e9)
@@ -201,35 +212,48 @@ class SideWatch:
     if np.isfinite(v_ego):
       self._driven += v_ego * max(0, now_ns - last_ns) * 1e-9
     seen = [Sighting(now_ns)] if blindspot else []
+    if blindspot or missing or not self.seen_ns:
+      self.seen_ns = now_ns
     back, standing_back = 0.0, True  # s until everything falling back is behind us
     for x, y, v_rel, vision in objects:
       standing = abs(v_ego + v_rel) < 1.5 and not vision  # the model reports vehicles only
-      if not self.lane.holds(x, y, standing, now_ns):
+      on_line = False
+      if self.lane.holds(x, y, standing, now_ns):
+        known = [s for s in self._unexplained if s.is_now(x, y, v_rel, now_ns)]
+      elif on_line := not standing and not vision and self.lane.on_line(x, y, now_ns):
+        # it adds to what we remember in that lane and never stands for it: that can be another car
+        known = [s for s in self._unexplained if s.on_line and s.is_now(x, y, v_rel, now_ns)]
+      else:
         continue
-      before = len(self._unexplained)
-      self._unexplained = [s for s in self._unexplained if not s.is_now(x, y, v_rel, now_ns)]
-      if not unsafe_gap(x, v_rel, v_ego):
-        if len(self._unexplained) == before:
-          continue
+      self._unexplained = [s for s in self._unexplained if s not in known]
+      safe = not unsafe_gap(x, v_rel, v_ego)
+      if safe and not known:
+        continue
+      self.seen_ns = now_ns
+      if safe:
         if v_rel > LEAVING or not unsafe_gap(x - SAME_X, v_rel, v_ego):
           self._hold(now_ns, LEFT_HOLD, VEHICLE)
         else:  # still that car, not on its way out, and the other radar may have it too near
-          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven))
+          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven, on_line))
       else:
         if v_rel <= FALLING_BACK:
           back = max(back, min((max(x, 0.) + CLEAR_BEHIND) / -v_rel, VANISH_HOLD))
           standing_back &= standing
         if v_rel > FALLING_BACK or not standing:
-          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven))
+          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven, on_line))
     if back:
       self._hold(now_ns, back, STANDING if standing_back else VEHICLE)
     if missing:
       self._hold(now_ns, MISSING_HOLD, MISSING)
+    self.keeping_pace = bool(seen) and not back
     if blindspot:
       self._unexplained = [s for s in self._unexplained if s.x is not None]
     over = [s for s in self._unexplained if not s.blocks(now_ns, self._driven)]
-    if any(not s.falling_back or now_ns - s.ns > UNSEEN_MAX * 1e9 for s in over):
+    lost = [s for s in over if not s.falling_back or now_ns - s.ns > UNSEEN_MAX * 1e9]
+    if lost:
       self._lost_ns = last_ns
+    if any(s.x is not None for s in lost):
+      self._lost_car_ns = last_ns
     self._unexplained = [s for s in self._unexplained if s not in over] + seen
 
   def blocked(self, now_ns: int) -> str | None:
@@ -242,6 +266,10 @@ class SideWatch:
   def lost_since(self, ns: int) -> bool:
     """Since then something was last seen without our seeing where it went: time alone must not start a waiting change."""
     return bool(self._unexplained) or 0 < ns <= self._lost_ns
+
+  def lost_car_since(self, ns: int) -> bool:
+    """The same, for what a radar or the camera had seen."""
+    return any(s.x is not None for s in self._unexplained) or 0 < ns <= self._lost_car_ns
 
 
 class SideGate:

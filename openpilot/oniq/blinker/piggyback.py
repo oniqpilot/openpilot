@@ -115,6 +115,8 @@ class BlinkerPiggyback:
     self.owner = self.drive.DriveOwner() if self.drive else None
     self.wants_sm = None  # SubMaster(['oniqBlinker']), made at the first observe (tests pass their own)
     self.blink = 0
+    self.held = 0  # 1 left, 2 right: we ask for this lamp and it is flashing (oniqLever.heldLamp)
+    self.lit_ns = 0
     if self.mode:
       cloudlog.event("oniq_blinker_piggyback", mode=self.mode)
 
@@ -145,6 +147,10 @@ class BlinkerPiggyback:
     cc = sm['carControl']
     self.blink = self.owner.step(d.Inputs(now, (CS.leftBlinker, CS.rightBlinker), CS.canValid, CS.gearShifter == DRIVE,
                                         cc.enabled, wants, panda, sm.logMonoTime['pandaStates'], lane_change_only))
+    # a takeover can leave the lamp dark for up to 1.3 s (2026-12-20 14:01:51), and carState holds a flash for 0.5 s
+    if self.blink and (CS.leftBlinker if self.blink == LEFT else CS.rightBlinker):
+      self.lit_ns = now
+    self.held = {LEFT: 1, RIGHT: 2}[self.blink] if self.blink and now - self.lit_ns <= d.NO_LAMP_NS else 0
     if self.owner.masks[0]:
       CS.leftBlinker = False
     if self.owner.masks[1]:

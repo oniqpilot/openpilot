@@ -25,7 +25,8 @@ LEAD = ("present", "dRel", "yRel", "vRel", "vLead", "vLeadK", "aLeadK", "aLeadTa
 
 class Sm(dict):
   def __init__(self):
-    super().__init__(oniqSteering=NS(notSteering=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False))
+    super().__init__(oniqSteering=NS(notSteering=False), oniqLaneGate=NS(leftBlocked="", rightBlocked="", holdLane=False, blueLine=False,
+                                                                                noLeftLane=False, noRightLane=False, waitSide=0))
     self.frame = 0
     self.updated = {"radarState": False}
     self.alive = {"oniqSteering": True, "oniqLaneGate": True}
@@ -49,7 +50,7 @@ def fill(sm: Sm, r: dict[str, np.ndarray], i: int) -> None:
   """The recorded messages of model frame i, as they stood when its radarState came out."""
   v, a, gas, brake, still, v_cruise, steer = (float(x) for x in r["car"][i])
   sm["carState"] = NS(vEgo=v, vEgoRaw=v, vEgoCluster=v, aEgo=a, vCruise=v_cruise, standstill=still > 0, gasPressed=gas > 0, brakePressed=brake > 0,
-                      cruiseState=NS(standstill=False), steeringAngleDeg=steer)
+                      cruiseState=NS(standstill=False), steeringAngleDeg=steer, leftBlindspot=False, rightBlindspot=False)
   sm["carControl"] = NS(longActive=bool(r["long"][i]))
   sm["controlsState"] = NS(forceDecel=bool(r["force"][i]), longControlState=LongCtrlState.pid if r["long"][i] else LongCtrlState.off)
   sm["radarState"] = NS(**{name: NS(**{k: (bool(x) if k in ("present", "radar") else float(x)) for k, x in zip(LEAD, r[name][i], strict=True)})

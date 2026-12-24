@@ -70,7 +70,6 @@ EVENT_TEXTS = (
   tr_noop("Low Communication Rate Between Processes"),
   tr_noop("Low Memory: Reboot Your Device"),
   tr_noop("Model uncertain at this speed"),
-  tr_noop("Next Lane Not Clear"),
   tr_noop("Out of Storage"),
   tr_noop("PAY ATTENTION"),
   tr_noop("Parking Brake Engaged"),
@@ -133,13 +132,21 @@ STEER_ALERT_TEXTS = (
   tr_noop("Steer Now"),
   tr_noop("Steering Assist Stopped"),
 )
+# what events.py lane_change_blocked_alert can say (oniq/lanechange/tests/test_wait.py keeps the two the same)
+LANE_WAIT_TEXTS = (
+  tr_noop("Next Lane Not Clear"),
+  tr_noop("Signal Again to Go"),
+  tr_noop("Waiting for a Gap"),
+)
 HOLD_LANE_TEXTS = (
   tr_noop("Hold Your Lane"),
   tr_noop("Next Lane Not Clear"),
 )
 
-BLUE_LINE_TEXTS = (
+REFUSED_TEXTS = (
   tr_noop("Blue Line, No Lane Change"),
+  tr_noop("No Lane on the Left"),
+  tr_noop("No Lane on the Right"),
 )
 
 # oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)
