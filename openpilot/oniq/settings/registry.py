@@ -189,7 +189,8 @@ SETTINGS: tuple[Setting, ...] = (
                   "Works with cluster car icons on. Applies after the car is turned off and on."),
           visible=ioniq_9, blocked=in_park, applies=NEXT_IGNITION),
   Setting("OniqLaneChangeIcon", DRIVING, tr_noop("cluster lane change icon"),
-          tr_noop("Show the lane change icons on the instrument cluster. Green while openpilot is driving, gray on the side with a car in the blind spot. "  # noqa: ISC002
+          tr_noop("Show the lane change icons on the instrument cluster. "  # noqa: ISC002
+                  "Green while openpilot is steering, gray on the side with a car in the blind spot, off while stopped. "  # noqa: ISC002
                   "Green does not mean that the next lane is clear. Always check the lane yourself. "  # noqa: ISC002
                   "On by default. Changes apply after the car is turned off and on."),
           visible=ioniq_9, blocked=in_park, applies=NEXT_IGNITION),
