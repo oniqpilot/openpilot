@@ -2,6 +2,7 @@
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from opendbc.car.structs import car
@@ -231,6 +232,29 @@ class TestHole3Vanished:
   def test_car_level_with_us_that_no_sensor_sees(self, tap):
     d, states = self.drive_beside(tap)
     assert STARTING not in states and d.why() == VEHICLE
+
+  def comes_over(self, *ys, x=7.):
+    d = Ioniq9()
+    d.step(5, corner=corner((x, 3., .2)))
+    for y in ys:
+      d.step(corner=corner((x, y, .2)), radar=radar((x + 1.3, y - .2, .2)))
+    return d
+
+  def test_a_car_now_straight_ahead_of_us_is_not_beside_us(self):
+    # 2026-12-24 12:11:08: we moved in 7 m behind a car, saw it all the time, and could not go on to the next lane for 10 s
+    d = self.comes_over(*np.arange(2.8, .4, -.1))
+    assert d.step(2, left=True, corner=corner((7., .4, .2)), radar=radar((8.3, .2, .2))) == STARTING
+
+  def test_a_car_lost_between_the_lanes_still_blocks(self):
+    d = self.comes_over(*np.arange(2.8, 1., -.1))
+    assert d.why() == VEHICLE
+    assert d.waits(UNSEEN + 10, left=True)
+
+  @pytest.mark.parametrize("lead", [(7., .4, .2), (5., .9, .2), (0., 1.2, .2)])
+  def test_the_car_ahead_of_us_does_not_explain_a_neighbour(self, lead):
+    d = Ioniq9()
+    d.step(5, corner=corner((7., 2.2, .2), lead))
+    assert d.waits(UNSEEN + 10, left=True, corner=corner(lead))
 
   def test_a_car_that_comes_out_later_does_not_explain_the_unseen_one(self):
     # Codex r4: 5 s after the neighbour was lost another car merges in 4 m ahead and leaves; the first is 3.5 m behind us
