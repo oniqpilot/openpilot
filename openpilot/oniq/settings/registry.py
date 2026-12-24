@@ -229,6 +229,14 @@ SETTINGS: tuple[Setting, ...] = (
   Setting("OniqLaneCenterBias", DRIVING, tr_noop("lane centring"),
           tr_noop("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                   "Pauses in curves, while signalling or changing lanes, near a line and when you steer.")),
+  Setting("OniqSteerSmooth", DRIVING, tr_noop("smoother steering"),
+          tr_noop("Take the small back-and-forth jumps out of the steering request, so the wheel shakes less in turns.\n"  # noqa: ISC002
+                  "Steering follows about 0.1 seconds later."),
+          visible=ioniq_9),
+  Setting("OniqSteadyHand", DRIVING, tr_noop("keep steering when the wheel shakes"),
+          tr_noop("Tell the wheel's own shaking from your hand, so openpilot does not let go in the middle of a turn.\n"  # noqa: ISC002
+                  "It still gives way when you push the wheel one way."),
+          visible=ioniq_9),
   Setting("LaneChangeLeverOnly", DRIVING, tr_noop("lane change by turn signal"),
           tr_noop("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
                   "with no steering nudge.\nMinimum speed is 20 km/h by default. Steer the other way, "  # noqa: ISC002

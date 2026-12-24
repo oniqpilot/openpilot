@@ -141,7 +141,7 @@ class TestCard(unittest.TestCase):
     CC = car.CarControl.new_message()
     CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=lost), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None, steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
     for i in range(1, 101):
@@ -155,7 +155,7 @@ class TestCard(unittest.TestCase):
     CI = SimpleNamespace(CC=SimpleNamespace(), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
     sm.frame = 20
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None, steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append(s)))
     Car.controls_update(c, car.CarState.new_message(), car.CarControl.new_message())

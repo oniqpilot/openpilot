@@ -224,3 +224,10 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # six toggles ask oniq
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # ADB asks the same; joystick and the maneuver modes stay locked while the car is on
 openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py   # turning the road video on asks the same
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for "Can be changed in Park." and "Applies after the car is turned off and on."
+
+# Steering kept through a turn (PM decision 2026-12-24): two levers, each behind its own setting. With both off every command is as before.
+openpilot/selfdrive/controls/controlsd.py   # SteerSmooth (oniq/steer_smooth.py): a 0.10 s filter on the model curvature, before clip_curvature
+openpilot/selfdrive/car/card.py   # sets the car controller's steady_hand switch from OniqSteadyHand, followed while driving
+openpilot/common/params_keys.h   # OniqSteerSmooth and OniqSteadyHand (BOOL, default 1 = on)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # their two toggles, shown on the Ioniq 9
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for those toggles and their descriptions

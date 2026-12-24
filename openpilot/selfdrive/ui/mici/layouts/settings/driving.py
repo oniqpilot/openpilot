@@ -327,6 +327,14 @@ class DrivingLayoutMici(NavScroller):
     lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
                                          description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                                                         "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
+    steer_smooth_toggle = BigParamControl(tr("smoother steering"), "OniqSteerSmooth",
+                                          description=tr("Take the small back-and-forth jumps out of the steering request, so the wheel shakes less in turns.\n"  # noqa: ISC002
+                                                         "Steering follows about 0.1 seconds later."))
+    steady_hand_toggle = BigParamControl(tr("keep steering when the wheel shakes"), "OniqSteadyHand",
+                                         description=tr("Tell the wheel's own shaking from your hand, so openpilot does not let go in the middle of a turn.\n"  # noqa: ISC002
+                                                        "It still gives way when you push the wheel one way."))
+    for toggle in (steer_smooth_toggle, steady_hand_toggle):
+      toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "LaneChangeLeverOnly",
                                                description=tr("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
                                                               "with no steering nudge.\nMinimum speed is 20 km/h by default. Steer the other way, "  # noqa: ISC002
@@ -405,6 +413,8 @@ class DrivingLayoutMici(NavScroller):
       self._road_offset,
       speed_camera_toggle,
       lane_center_toggle,
+      steer_smooth_toggle,
+      steady_hand_toggle,
       lever_lane_change_toggle,
       lane_change_lamp_toggle,
       early_decel_toggle,
@@ -433,6 +443,8 @@ class DrivingLayoutMici(NavScroller):
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),
+      ("OniqSteerSmooth", steer_smooth_toggle),
+      ("OniqSteadyHand", steady_hand_toggle),
       ("LaneChangeLeverOnly", lever_lane_change_toggle),
       ("OniqLaneChangeLamp", lane_change_lamp_toggle),
       ("EarlyLeadDecel", early_decel_toggle),
