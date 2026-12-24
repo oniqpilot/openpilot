@@ -13,12 +13,14 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.oniq.compat.logs import decompress, detect, read_log, schema
 from openpilot.oniq.lanechange.lever import DEFAULT_MIN_KPH, LeverDesireHelper
 
+UNKNOWN = SimpleNamespace(vEgo=0., leftBlindspot=True, rightBlindspot=True)  # no fresh carState: both sides count as occupied
 STARTING = log.LaneChangeState.laneChangeStarting
 PRE = log.LaneChangeState.preLaneChange
 OFF = log.LaneChangeState.off
@@ -106,7 +108,7 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = DEFAU
   def new_helper(old=None):
     h = LeverDesireHelper(need_torque=need_torque, lever_min_kph=lever_min_kph)
     if old is not None:
-      h.left.bsd_hold, h.right.bsd_hold = old.left.bsd_hold, old.right.bsd_hold
+      h.gate = old.gate
     return h
   dh = new_helper()
   inputs = Inputs()
@@ -125,9 +127,9 @@ def replay(files: list[Path], need_torque: int = 0, lever_min_kph: float = DEFAU
     fresh = inputs.carstate(t)
     if fresh is None or not model_fresh:
       cs = fresh[0] if fresh is not None else None
-      for s, bsd in ((dh.left, "leftBlindspot"), (dh.right, "rightBlindspot")):
-        s.clear_geometry()
-        s.update_blindspot(True if cs is None else getattr(cs, bsd))
+      dh.left.clear_geometry()
+      dh.right.clear_geometry()
+      dh.gate.update(round(t * 1e9), UNKNOWN if cs is None else cs)
       return
     cs, lat = fresh
     before = dh.lane_change_state

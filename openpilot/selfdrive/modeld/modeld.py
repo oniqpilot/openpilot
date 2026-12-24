@@ -30,6 +30,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
+from opendbc.car.hyundai.values import HyundaiFlags
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected, usb_host_connected
@@ -40,7 +41,7 @@ from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.oniq.blinker.drive import now_ns as lever_now_ns
 from openpilot.oniq.lanechange.lever import LeverDesireHelper
-from openpilot.oniq.lanechange.occupancy import fresh_radar
+from openpilot.oniq.lanechange.side import fresh_corner, fresh_radar
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
@@ -318,10 +319,10 @@ def main(demo=False):
   config_realtime_process(7, 54)
 
   # messaging
-  pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
+  pub_socks = ["modelV2", "drivingModelData", "cameraOdometry", "oniqLaneGate"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "oniqLever", "oniqNavi", "radarTracks"])
+                  "carControl", "controlsState", "lateralDelay", "oniqLever", "oniqNavi", "radarTracks", "oniqSide"])
 
   publish_state = PublishState()
   params = Params()
@@ -351,7 +352,9 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
 
-  DH = LeverDesireHelper()
+  # oniq: this car has corner radars and a blind-spot sensor, so their silence blocks a lane change
+  ioniq9 = CP.carFingerprint == "HYUNDAI_IONIQ_9"
+  DH = LeverDesireHelper(side_data_required=ioniq9, has_blindspot=bool(CP.flags & HyundaiFlags.HAS_BSM) or not ioniq9)
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -387,13 +390,14 @@ def main(demo=False):
       meta_extra = meta_main
 
     sm.update(0)
-    lever = sm["oniqLever"] if CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
+    lever = sm["oniqLever"] if ioniq9 else None
     now_ns = lever_now_ns()
     carstate_valid = sm.all_alive(["carState"]) and sm.all_valid(["carState"])
     radar = fresh_radar(sm["radarTracks"], sm.seen["radarTracks"] and sm.valid["radarTracks"],
                         time.monotonic_ns() - sm.logMonoTime["radarTracks"])
+    corner = fresh_corner(sm["oniqSide"], sm.valid["oniqSide"], now_ns)
     DH.before_inference(sm["carState"], lever, now_ns, lateral_active=sm["carControl"].latActive,
-                        carstate_valid=carstate_valid, navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar)
+                        carstate_valid=carstate_valid, navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar, corner=corner)
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
@@ -478,7 +482,7 @@ def main(demo=False):
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
       DH.update(sm['carState'], sm['carControl'].latActive, lane_change_prob, modelv2_send.modelV2,
                 now_ns=now_ns, carstate_valid=carstate_valid,
-                navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar)
+                navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar, corner=corner)
       modelv2_send.modelV2.meta.laneChangeState = DH.model_lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
@@ -487,6 +491,11 @@ def main(demo=False):
       pm.send('modelV2', modelv2_send)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      gate_send = messaging.new_message('oniqLaneGate', valid=True)
+      gate_send.oniqLaneGate.leftBlocked = DH.gate[True].blocked(now_ns) or ""
+      gate_send.oniqLaneGate.rightBlocked = DH.gate[False].blocked(now_ns) or ""
+      gate_send.oniqLaneGate.holdLane = DH.hold_lane(now_ns)
+      pm.send('oniqLaneGate', gate_send)
     last_vipc_frame_id = meta_main.frame_id
 
 if __name__ == "__main__":

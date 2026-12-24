@@ -5,8 +5,8 @@ from unittest import mock
 
 from opendbc.car.structs import car
 from openpilot.cereal import log, messaging
-from openpilot.oniq.ko.event_texts import STEER_ALERT_TEXTS
-from openpilot.oniq.steer_alert import SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert
+from openpilot.oniq.ko.event_texts import HOLD_LANE_TEXTS, STEER_ALERT_TEXTS
+from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert
 from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, Events
@@ -23,11 +23,12 @@ class Selfdrive:
     self.sent = {}
     self.sm = mock.MagicMock()
     self.sm.frame = 0
-    self.lost, self.alive = False, True
-    self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost)
+    self.lost, self.hold_lane, self.alive = False, False, True
+    self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
-                             steer_alert=SteerAlert(), events=Events(), events_prev=[], personality=log.LongitudinalPersonality.standard,
+                             steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), events=Events(), events_prev=[],
+                             personality=log.LongitudinalPersonality.standard,
                              CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
 
   def step(self, *events):
@@ -95,7 +96,23 @@ class TestSteerAlert(unittest.TestCase):
 
   def test_texts_are_the_translated_ones(self):
     self.assertEqual((STEER_ALERT.alert_text_1, STEER_ALERT.alert_text_2), STEER_ALERT_TEXTS)
-    self.assertEqual(STEER_ALERT.visual_alert, VisualAlert.none)
+    self.assertEqual((HOLD_LANE_ALERT.alert_text_1, HOLD_LANE_ALERT.alert_text_2), HOLD_LANE_TEXTS)
+    self.assertEqual((STEER_ALERT.visual_alert, HOLD_LANE_ALERT.visual_alert), (VisualAlert.none, VisualAlert.none))
+
+  def test_withdrawn_lane_change_asks_the_driver_to_hold_the_lane(self):
+    s = Selfdrive()
+    s.step(EventName.buttonEnable)
+    for _ in range(400):
+      s.step()
+    s.hold_lane = True
+    ss = s.step()
+    self.assertEqual((ss.alertText1, str(ss.alertSound)), ('Hold Your Lane', 'promptRepeat'))
+    self.assertTrue(ss.enabled and ss.active)
+    s.lost = True  # no steering at all matters more
+    self.assertEqual(s.step().alertText1, 'Steer Now')
+    s = Selfdrive()
+    s.hold_lane = True
+    self.assertEqual(s.step().alertText1, '')  # not engaged
 
 
 class TestCard(unittest.TestCase):

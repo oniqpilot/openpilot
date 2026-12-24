@@ -32,10 +32,8 @@ EVENT_TEXTS = (
   tr_noop("Camera Frame Rate Low: Reboot Your Device"),
   tr_noop("Camera Malfunction: Reboot Your Device"),
   tr_noop("Cancel Pressed"),
-  tr_noop("Car Detected in Blindspot"),
   tr_noop("Car Not Ready"),
   tr_noop("Car Unrecognized"),
-  tr_noop("Car in Blindspot"),
   tr_noop("Changing Lanes"),
   tr_noop("Confirm Lane Change"),
   tr_noop("Contact comma.ai/support"),
@@ -72,6 +70,7 @@ EVENT_TEXTS = (
   tr_noop("Low Communication Rate Between Processes"),
   tr_noop("Low Memory: Reboot Your Device"),
   tr_noop("Model uncertain at this speed"),
+  tr_noop("Next Lane Not Clear"),
   tr_noop("Out of Storage"),
   tr_noop("PAY ATTENTION"),
   tr_noop("Parking Brake Engaged"),
@@ -129,10 +128,14 @@ EVENT_TEXTS = (
   tr_noop("turn exceeds limit"),
 )
 
-# oniq/steer_alert.py's own alert, which is in none of events.py's tables (tests/test_steer_alert.py keeps the two the same)
+# oniq/steer_alert.py's own alerts, which are in none of events.py's tables (tests/test_steer_alert.py keeps the two the same)
 STEER_ALERT_TEXTS = (
   tr_noop("Steer Now"),
   tr_noop("Steering Assist Stopped"),
+)
+HOLD_LANE_TEXTS = (
+  tr_noop("Hold Your Lane"),
+  tr_noop("Next Lane Not Clear"),
 )
 
 # Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key. None now:

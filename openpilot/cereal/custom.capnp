@@ -258,10 +258,23 @@ struct OniqSteering @0xcb9fd56c7057593a {
   notSteering @0 :Bool;  # asked to steer, and the car isn't getting it
 }
 
-struct CustomReserved11 @0xc2243c65e0340384 {
+# Ioniq 9 card -> modeld: objects of the corner radars, for the lane-change gate (oniq/lanechange).
+struct OniqSide @0xc2243c65e0340384 {
+  sampleNs @0 :UInt64;  # the oldest of the 20 slots
+  objects @1 :List(Object);
+
+  struct Object {
+    x @0 :Float32;     # m ahead, 0 alongside or behind
+    y @1 :Float32;     # m to the left
+    vRel @2 :Float32;  # m/s, positive when it drives away
+  }
 }
 
-struct CustomReserved12 @0x9ccdc8676701b412 {
+# modeld -> selfdrived: may a lane change start now (oniq/lanechange/side.py). For the screen; the gate itself is in modeld.
+struct OniqLaneGate @0x9ccdc8676701b412 {
+  leftBlocked @0 :Text;   # missing, blindspot, vehicle, standing; empty when clear
+  rightBlocked @1 :Text;
+  holdLane @2 :Bool;      # a started change was withdrawn: the driver must hold the lane
 }
 
 struct CustomReserved13 @0xcd96dafb67a082d0 {

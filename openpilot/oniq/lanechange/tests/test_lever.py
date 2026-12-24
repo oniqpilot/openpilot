@@ -16,12 +16,16 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_START_TIME, DesireHelper, LaneChangeDirection, LaneChangeState
+from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneChangeDirection, LaneChangeState
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
+from openpilot.oniq.lanechange.side import VANISH_HOLD
+from openpilot.oniq.lanechange.lever import PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
 V = 20.0  # m/s, above the stock 20 mph minimum
+
+
+UNSEEN = int(VANISH_HOLD / DT_MDL) + 1  # frames until a neighbour that just stopped being seen no longer blocks
 
 
 def line(y):
@@ -287,21 +291,20 @@ class TestBlindspot(OpenpilotTestCase):
     d = Drive(lever_min_kph=20)
     d.warm()
     assert d.step(25, carstate=cs(left=True, lbsd=True, v=25 / 3.6)) == PRE
-    assert d.step(40, carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == PRE
+    assert d.step(UNSEEN + 10, carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == PRE
     assert d.dh.desire == log.Desire.none
 
-  def test_held_request_waits_one_second_after_last_hit(self):
+  def test_held_request_waits_out_the_unseen_neighbour(self):
     d = Drive()
     d.warm()
     occupied = cs(left=True, lbsd=True)
     clear = cs(left=True, pressed=True, torque=1.0)
     assert d.step(20, carstate=occupied) == PRE
     assert d.dh.desire == log.Desire.none and d.dh.lever_armed
-    assert d.step(15, carstate=clear) == PRE  # torque cannot bypass the clear interval
+    assert d.step(UNSEEN // 2, carstate=clear) == PRE  # torque cannot bypass the hold
     assert d.step(carstate=occupied) == PRE
     clear = cs(left=True)
-    assert d.step(20, carstate=clear) == PRE
-    assert d.step(carstate=clear) == PRE
+    assert d.step(UNSEEN + 10, carstate=clear) == PRE  # and time alone does not start it
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
 
   def test_timeout_requires_a_fresh_lamp_edge(self):
@@ -310,7 +313,7 @@ class TestBlindspot(OpenpilotTestCase):
     occupied = cs(left=True, lbsd=True)
     assert d.step(200, carstate=occupied) == PRE
     assert d.step(carstate=occupied) == OFF
-    assert d.step(80, carstate=cs(left=True, pressed=True, torque=1.0)) == OFF
+    assert d.step(UNSEEN, carstate=cs(left=True, pressed=True, torque=1.0)) == OFF
     assert d.step() == OFF
     assert d.step(2, carstate=cs(left=True)) == STARTING
 
@@ -325,14 +328,15 @@ class TestBlindspot(OpenpilotTestCase):
     d = Drive()
     d.warm()
     v = 35 / 3.6
-    assert d.step(60, carstate=cs(left=True, lbsd=True, v=v)) == PRE
+    assert d.step(10, carstate=cs(left=True, lbsd=True, v=v)) == PRE
+    assert d.step(UNSEEN, carstate=cs(left=True, v=v)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0, v=v)) == STARTING
 
   def test_wait_needs_current_room_even_with_torque(self):
     d = Drive()
     d.warm()
     assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
-    assert d.step(30, carstate=cs(left=True, pressed=True, torque=1.0), m=model(**NO_LEFT_LANE)) == PRE
+    assert d.step(UNSEEN + 10, carstate=cs(left=True, pressed=True, torque=1.0), m=model(**NO_LEFT_LANE)) == PRE
     assert d.step(8, carstate=cs(left=True)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
 
@@ -343,17 +347,17 @@ class TestBlindspot(OpenpilotTestCase):
       d = Drive(lever_min_kph=minimum)
       d.warm()
       assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
-      assert d.step(21, carstate=cs(left=True)) == PRE
+      assert d.step(UNSEEN, carstate=cs(left=True)) == PRE
       assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
-      d.dh.before_inference(cs(left=True), None, 3_950_000_000)  # an inference frame is skipped
-      d.dh.before_inference(cancelled, None, 4_000_000_000)
+      d.dh.before_inference(cs(left=True), None, 6_950_000_000)  # an inference frame is skipped
+      d.dh.before_inference(cancelled, None, 7_000_000_000)
       assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
 
   def test_wait_deadline_expires_before_first_inference(self):
     d = Drive()
     d.warm()
-    assert d.step(178, carstate=cs(left=True, lbsd=True)) == PRE
-    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.step(199 - UNSEEN, carstate=cs(left=True, lbsd=True)) == PRE
+    assert d.step(UNSEEN, carstate=cs(left=True)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
     d.dh.before_inference(cs(left=True), None, 11_000_000_000)
     assert d.dh.lane_change_state == OFF and d.dh.desire == log.Desire.none
@@ -362,16 +366,16 @@ class TestBlindspot(OpenpilotTestCase):
     d = Drive()
     d.warm()
     assert d.step(carstate=cs(left=True, lbsd=True)) == PRE
-    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.step(UNSEEN, carstate=cs(left=True)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING
     assert d.dh.model_lane_change_state == PRE  # blinkerd still leaves the lamp with the driver
-    d.dh.before_inference(cs(left=True), None, 3_950_000_000)
+    d.dh.before_inference(cs(left=True), None, 6_950_000_000)
     assert d.dh.model_lane_change_state == PRE  # skipped inference still cannot grant ownership
-    d.dh.before_inference(cs(left=True), None, 4_000_000_000)
+    d.dh.before_inference(cs(left=True), None, 7_000_000_000)
     assert d.dh.desire == log.Desire.laneChangeLeft
     assert d.step(carstate=cs(left=True), prob=1.0) == STARTING  # model output after consuming the first desire
     assert d.dh.model_lane_change_state == STARTING
-    d.dh.before_inference(cs(), None, 4_050_000_000)  # card masks the lamp after handover
+    d.dh.before_inference(cs(), None, 7_050_000_000)  # card masks the lamp after handover
     assert d.dh.desire == log.Desire.laneChangeLeft
 
   def test_carstate_invalid_cancels_wait(self):
@@ -505,7 +509,7 @@ class TestOneTouch(OpenpilotTestCase):
     d.warm()
     assert d.step(20, carstate=cs(left=True, lbsd=True)) == PRE  # held by the blind spot
     assert d.step(carstate=cs(lbsd=True)) == OFF  # the one-touch ran out first
-    assert d.step(int(BSD_HOLD_SEC / DT_MDL) + 20, carstate=cs()) == OFF  # the side clears later: still nothing
+    assert d.step(UNSEEN + 20, carstate=cs()) == OFF  # the side clears later: still nothing
     assert d.dh.desire == log.Desire.none
 
 
@@ -707,8 +711,8 @@ class TestSetting(OpenpilotTestCase):
       d.update(cs(), True, 0.0, m)
     assert d.need_torque == 1  # and the one after
 
-  def test_torque_setting_preserves_stock_outside_early_occupancy_veto(self):
-    """Stock parity when no new obstacle appears during the first half second."""
+  def test_torque_setting_is_stock_while_the_next_lane_is_clear(self):
+    """A neighbour blocks longer than stock does (test_side.py); without one nothing changes."""
     rng = random.Random(7)
     stock, ours = DesireHelper(), LeverDesireHelper(need_torque=1, lever_min_kph=40)
     lamp, lat = 0, True
@@ -718,14 +722,9 @@ class TestSetting(OpenpilotTestCase):
       if rng.random() < 0.01:
         lat = not lat
       c = cs(left=lamp in (1, 3), right=lamp in (2, 3), v=rng.choice((5.0, 20.0, 30.0)),
-             pressed=rng.random() < 0.2, torque=rng.uniform(-2, 2), lbsd=rng.random() < 0.1, rbsd=rng.random() < 0.1)
+             pressed=rng.random() < 0.2, torque=rng.uniform(-2, 2))
       prob = rng.choice((0.0, 0.01, 0.5, 1.0))
       m = model(left_room=rng.choice((0.3, 3.7)), right_room=rng.choice((0.3, 3.7)))
-      if stock.lane_change_state == STARTING and stock.lane_change_timer < LANE_CHANGE_START_TIME:
-        if stock.lane_change_direction == LaneChangeDirection.left:
-          c.leftBlindspot = False
-        else:
-          c.rightBlindspot = False
       stock.update(c, lat, prob)
       ours.update(c, lat, prob, m)
       assert (ours.lane_change_state, ours.lane_change_direction, ours.desire, ours.lane_change_timer) == \
@@ -833,7 +832,7 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
     d.warm()
     assert d.step(10, carstate=cs(left=True, lbsd=True)) == PRE
     held = cs(left=True, pressed=True, torque=1.0)
-    assert d.step(30, carstate=held) == PRE
+    assert d.step(UNSEEN + 10, carstate=held) == PRE
     d.step(carstate=cs(left=True))
     for torque, allowed in ((float("inf"), True), (1.0, False)):
       d.dh.update(cs(left=True, pressed=True, torque=torque), True, 0.0, model(), allow_torque_start=allowed)
@@ -916,7 +915,7 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
     d = Drive(lever_min_kph=20)
     d.warm()
     d.step(10, carstate=cs(left=True, lbsd=True, v=25 / 3.6))
-    assert d.step(25, carstate=cs(left=True, v=25 / 3.6)) == PRE
+    assert d.step(UNSEEN, carstate=cs(left=True, v=25 / 3.6)) == PRE
     assert d.step(carstate=cs(left=True, v=25 / 3.6, pressed=True, torque=1.0)) == PRE
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == PRE
     assert d.step(carstate=cs(left=True)) == PRE
@@ -930,6 +929,6 @@ class TestNavigationTurnIntent(OpenpilotTestCase):
                            nextTurn=SimpleNamespace(valid=True, direction="left", distance=100.0))
     d.dh.update(cs(left=True, lbsd=True), True, 0.0, model(), now_ns=1_000_000_000, navi=navi)
     d.step(10, carstate=cs(left=True, lbsd=True))
-    assert d.step(21, carstate=cs(left=True)) == PRE
+    assert d.step(UNSEEN, carstate=cs(left=True)) == PRE
     assert d.dh._start_veto_latched
     assert d.step(carstate=cs(left=True, pressed=True, torque=1.0)) == STARTING

@@ -181,3 +181,10 @@ openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its
 openpilot/common/params_keys.h   # hotspot log upload: OniqHotspotLogs (BOOL, default 0 = off)
 openpilot/system/manager/process_config.py   # hotspot log upload: logsendd (oniq/logsend), only with OniqHotspotLogs; an OptionalProcess; publishes nothing
 openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # hotspot log upload: the switch and today's mobile data use (oniq/logsend/ui.py)
+openpilot/cereal/custom.capnp   # lane change side check (user decision 2026-12-24): CustomReserved11 renamed OniqSide, CustomReserved12 renamed OniqLaneGate (ids kept)
+openpilot/cereal/log.capnp   # lane change side check: the two Event slots of those structs -> oniqSide @137, oniqLaneGate @138
+openpilot/cereal/services.py   # lane change side check: register oniqSide from card (33 Hz, logged) and oniqLaneGate from modeld (20 Hz, logged)
+openpilot/selfdrive/car/card.py   # lane change side check: publish the corner-radar objects (read only, no command changes)
+openpilot/selfdrive/modeld/modeld.py   # lane change side check: corner objects into LeverDesireHelper, its answer out as oniqLaneGate
+openpilot/selfdrive/selfdrived/selfdrived.py   # lane change side check: laneChangeBlocked for any reason the change may not start; the hold-your-lane alert after a withdrawn start
+openpilot/selfdrive/selfdrived/events.py   # lane change side check: the blocked alert's text no longer names a car in the blind spot, because missing sensor data blocks too
