@@ -143,7 +143,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqDriverReference", {PERSISTENT | DONT_LOG, BYTES}},  // parked display, local aggregate only
     {"OniqCornerRadarActivate", {PERSISTENT, BOOL, "0"}},
     {"OniqClusterCars", {PERSISTENT, BOOL, "1"}},
-    {"OniqLaneChangeIcon", {PERSISTENT, BOOL, "0"}},
+    {"OniqLaneChangeIcon", {PERSISTENT, BOOL, "1"}},  // oniq: the cluster's lane change icons while openpilot drives (default on, user decision 2026-12-24)
     {"OniqLeadDepartAlert", {PERSISTENT, BOOL, "1"}},  // oniq: say that the car ahead has left while ours stands, alert and log only (oniq/lead_depart.py; default on, user decision 2026-12-24)
     {"OniqLeadSmooth", {PERSISTENT, BOOL, "0"}},
     {"OniqStandstillEngage", {PERSISTENT, BOOL, "0"}},

@@ -276,9 +276,10 @@ class DrivingLayoutMici(NavScroller):
     lead_smooth_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lead_smooth_toggle.set_enabled(lambda: not ui_state.started)
     lane_change_icon_toggle = BigParamControl(tr("cluster lane change icon"), "OniqLaneChangeIcon",
-                                              description=tr("Show the lane change icons on the instrument cluster while openpilot is driving. "  # noqa: ISC002
-                                                             "They mean openpilot can change lanes, not that the next lane is clear. "  # noqa: ISC002
-                                                             "Always check the lane yourself. Applies from the next drive."))
+                                              description=tr("Show the lane change icons on the instrument cluster. "  # noqa: ISC002
+                                                             "Green while openpilot is driving, gray on the side with a car in the blind spot. "  # noqa: ISC002
+                                                             "Green does not mean that the next lane is clear. Always check the lane yourself. "  # noqa: ISC002
+                                                             "On by default. Changes apply from the next drive."))
     lane_change_icon_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lane_change_icon_toggle.set_enabled(lambda: not ui_state.started)
     corner_radar_toggle = BigParamControl(tr("corner radar activation"), "OniqCornerRadarActivate",
