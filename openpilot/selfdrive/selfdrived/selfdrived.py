@@ -332,7 +332,7 @@ class SelfdriveD:
       # oniq: any reason the change may not start, not the blind-spot bit alone
       gate = self.sm['oniqLaneGate']
       known = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate']
-      if (known and gate.waitSide) or \
+      if (known and gate.waitSide in (1, 2)) or \
          ((CS.leftBlindspot or (known and gate.leftBlocked)) and direction == LaneChangeDirection.left) or \
          ((CS.rightBlindspot or (known and gate.rightBlocked)) and direction == LaneChangeDirection.right):
         self.events.add(EventName.laneChangeBlocked)

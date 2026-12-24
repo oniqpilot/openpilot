@@ -275,6 +275,7 @@ class TestWithCard:
 
 
 @pytest.mark.parametrize("gate, text", [({}, "Next Lane Not Clear"), ({"waitSide": 1}, "Waiting for a Gap"),
+                                       ({"waitSide": 255}, "Next Lane Not Clear"),
                                        ({"waitSide": 1, "askAgain": True}, "Signal Again to Go")])
 def test_the_screen_says_which(gate, text):
   for known in (True, False):

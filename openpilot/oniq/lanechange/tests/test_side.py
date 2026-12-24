@@ -502,6 +502,10 @@ class TestHole4Screen:
     assert self.events(gate) == [EventName.preLaneChangeLeft]
     assert self.events(gate, leftBlindspot=True) == [EventName.laneChangeBlocked]
 
+  @pytest.mark.parametrize("side, name", [(1, EventName.laneChangeBlocked), (255, EventName.preLaneChangeLeft)])
+  def test_only_a_kept_side_is_a_wait(self, side, name):
+    assert self.events(custom.OniqLaneGate.new_message(waitSide=side)) == [name]
+
   @pytest.mark.parametrize("old", [{"alive": False}, {"valid": False}])
   def test_the_banner_does_not_outlive_its_data(self, old):
     gate = custom.OniqLaneGate.new_message(leftBlocked=VEHICLE)

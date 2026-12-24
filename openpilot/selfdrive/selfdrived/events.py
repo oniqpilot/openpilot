@@ -232,7 +232,7 @@ AlertCallbackType = Callable[[car.CarParams, car.CarState, messaging.SubMaster, 
 def lane_change_blocked_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   # oniq: the car keeps the request until there is a gap, or sees one it may not take by itself (OniqLaneChangeWait)
   gate = sm['oniqLaneGate']
-  waiting = sm.alive['oniqLaneGate'] and sm.valid['oniqLaneGate'] and gate.waitSide
+  waiting = sm.alive['oniqLaneGate'] and sm.valid['oniqLaneGate'] and gate.waitSide in (1, 2)
   text = "Next Lane Not Clear" if not waiting else "Signal Again to Go" if gate.askAgain else "Waiting for a Gap"
   return Alert(text, "", AlertStatus.userPrompt, AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1)
 
