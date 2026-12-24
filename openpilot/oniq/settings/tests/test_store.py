@@ -94,7 +94,7 @@ def test_with_the_car_off_everything_but_the_comma_only_ones_changes_and_reads_b
 
 
 def test_what_needs_openpilot_off_changes_while_driving_by_hand_and_restarts_the_drive(params):
-  keys = [s.key for s in SETTINGS if s.blocked(store.ParamsContext(engaged=True)) == DISENGAGE]
+  keys = [s.key for s in SETTINGS if s.restart and s.blocked(store.ParamsContext(engaged=True)) == DISENGAGE]
   assert set(keys) == {"OniqLaneChangeLamp", "OpenpilotEnabledToggle", "RecordFront", "RecordAudio", "AlphaLongitudinalEnabled"}
   params.put("CarParamsPersistent", car_params(alphaLongitudinalAvailable=True), block=True)
   for key in keys:

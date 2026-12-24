@@ -210,3 +210,8 @@ openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its
 
 # Log compression (1.0.27): less work for loggerd on the comma, files grow by 7 to 8 %.
 openpilot/system/loggerd/logger.h   # LOG_COMPRESSION_LEVEL 10 -> 3
+
+# Standstill steering test (user request 2026-12-24): up to 175 deg in an empty lot, off by default (oniq/tests/test_standstill_steer.py)
+openpilot/selfdrive/car/card.py   # arms opendbc's StandstillSteerTest from the setting while disengaged, and takes cruise away on the carState that shows the brake released; passes on an angle sent with oniq/steer_test.py and its status; unchanged when off
+openpilot/common/params_keys.h   # StandstillSteerTest (BOOL, no default = off), StandstillSteerRequest and StandstillSteerStop (STRING); all cleared on manager start and ignition off
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the 정차 조향 시험 toggle, locked while engaged

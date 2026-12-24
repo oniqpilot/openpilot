@@ -3063,6 +3063,16 @@ msgstr "멈춘 상태에서 크루즈가 꺼져 있어도 SET이나 RES를 한 �
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "standstill steering test"
+msgstr "정차 조향 시험"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Turns the steering wheel by itself, step by step up to 175 degrees each way, while the car stands still.\nOnly in an empty flat lot with nobody near. Hold the brake, press SET, then use one turn signal. Release the brake to stop.\nWhile this is on, openpilot does not drive. It turns off with the car."
+msgstr "차가 멈춘 채로 핸들이 한 단계씩 양쪽 175도까지 스스로 돌아갑니다.\n주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 브레이크를 밟은 채 SET을 누르고 한쪽 깜박이를 켜면 시작하고, 브레이크를 떼면 멈춥니다.\n켜 둔 동안에는 openpilot이 운전하지 않습니다. 시동을 끄면 함께 꺼집니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "corner radar activation"
 msgstr "코너 레이더 활성화"
 

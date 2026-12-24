@@ -192,6 +192,11 @@ SETTINGS: tuple[Setting, ...] = (
                   "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
                   "Applies from the next drive."),
           visible=ioniq_9_long, blocked=car_off, applies=NEXT_DRIVE),
+  Setting("StandstillSteerTest", DRIVING, tr_noop("standstill steering test"),
+          tr_noop("Turns the steering wheel by itself, step by step up to 175 degrees each way, while the car stands still.\n"  # noqa: ISC002
+                  "Only in an empty flat lot with nobody near. Hold the brake, press SET, then use one turn signal. Release the brake to stop.\n"  # noqa: ISC002
+                  "While this is on, openpilot does not drive. It turns off with the car."),
+          visible=ioniq_9_long, blocked=disengaged),
   Setting("SmoothStop", DRIVING, tr_noop("smooth stop"),
           tr_noop("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                   "and hold firmly only after the car has stopped.\n"  # noqa: ISC002

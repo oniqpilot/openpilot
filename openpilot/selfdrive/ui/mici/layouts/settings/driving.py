@@ -295,6 +295,15 @@ class DrivingLayoutMici(NavScroller):
     standstill_engage_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
                                          ui_state.has_longitudinal_control)
     standstill_engage_toggle.set_enabled(lambda: not ui_state.started)
+    standstill_steer_toggle = BigParamControl(tr("standstill steering test"), "StandstillSteerTest",
+                                              description=tr("Turns the steering wheel by itself, step by step up to 175 degrees each way, "  # noqa: ISC002
+                                                             "while the car stands still.\n"  # noqa: ISC002
+                                                             "Only in an empty flat lot with nobody near. "  # noqa: ISC002
+                                                             "Hold the brake, press SET, then use one turn signal. Release the brake to stop.\n"  # noqa: ISC002
+                                                             "While this is on, openpilot does not drive. It turns off with the car."))
+    standstill_steer_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
+                                        ui_state.has_longitudinal_control)
+    standstill_steer_toggle.set_enabled(lambda: not ui_state.engaged)
     smooth_stop_toggle = BigParamControl(tr("smooth stop"), "SmoothStop",
                                          description=tr("With openpilot longitudinal, brake lightly in the last moment of a stop "  # noqa: ISC002
                                                         "and hold firmly only after the car has stopped.\n"  # noqa: ISC002
@@ -390,6 +399,7 @@ class DrivingLayoutMici(NavScroller):
       lane_change_icon_toggle,
       corner_radar_toggle,
       standstill_engage_toggle,
+      standstill_steer_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
       self._road_offset,
@@ -419,6 +429,7 @@ class DrivingLayoutMici(NavScroller):
       ("OniqLaneChangeIcon", lane_change_icon_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
       ("OniqStandstillEngage", standstill_engage_toggle),
+      ("StandstillSteerTest", standstill_steer_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),

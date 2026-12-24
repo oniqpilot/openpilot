@@ -178,6 +178,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowDebugInfo", {PERSISTENT, BOOL}},
     {"RouteCount", {PERSISTENT, INT, "0"}},
     {"SmoothStop", {PERSISTENT, BOOL, "1"}},  // oniq: smooth stop with openpilot long on Hyundai CAN FD (12.13 name; default on, user decision 2026-12-13)
+    {"StandstillSteerTest", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},  // oniq: parked-lot steering test at a standstill (opendbc hyundai standstill_steer_test.py); off at every ignition off
+    {"StandstillSteerRequest", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},  // oniq: an angle asked of that test over ssh (oniq/steer_test.py), good for 3 s
+    {"StandstillSteerStop", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},
     {"SnoozeUpdate", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"SpeedCameraSlowdown", {PERSISTENT, BOOL, "1"}},
     {"FollowRoadSpeedLimit", {PERSISTENT, BOOL, "1"}},
