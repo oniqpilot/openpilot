@@ -207,3 +207,6 @@ openpilot/cereal/log.capnp   # oniqGapView (was customReserved13)
 openpilot/cereal/services.py   # oniqGapView
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqCloseUp toggle, shown on the Ioniq 9 with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
+
+# Log compression (1.0.27): less work for loggerd on the comma, files grow by 7 to 8 %.
+openpilot/system/loggerd/logger.h   # LOG_COMPRESSION_LEVEL 10 -> 3
