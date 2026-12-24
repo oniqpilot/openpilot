@@ -125,6 +125,10 @@ def oniq_navi(started: bool, params: Params, CP: car.CarParams) -> bool:
                       (getattr(CP, "carFingerprint", "") == "HYUNDAI_IONIQ_9" and CP.openpilotLongitudinalControl and
                        params.get_bool("SpeedCameraSlowdown")))
 
+def oniq_garage(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: the car park camera check (oniq/garage), for the speed limit in the planner. Off with its setting, also while driving
+  return started and params.get_bool("OniqGarageSpeed") and CP.openpilotLongitudinalControl and CP.carFingerprint == "HYUNDAI_IONIQ_9"
+
 def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
   # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (OniqLaneChangeLamp, default on, or
   # OniqBlinkerPiggyback 2); it only publishes requests, card's owner decides the lamp. Never raises.
@@ -216,6 +220,7 @@ procs = [
   OptionalProcess("lanecenterd", "openpilot.oniq.lanecenter.lanecenterd", lane_center_shadow),  # oniq: shadow log only, never required
   OptionalProcess("navid", "openpilot.oniq.navi.navid", oniq_navi),  # oniq: stock navi receive, never required
   OptionalProcess("blinkerd", "openpilot.oniq.blinker.blinkerd", oniq_blinker),  # oniq: turn-lamp requests while driving, never required
+  OptionalProcess("garaged", "openpilot.oniq.garage.garaged", oniq_garage),  # oniq: car park check, never required: without it there is no car park limit
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
   LogsendProcess(),  # oniq: drive logs over the hotspot, opt-in, never required, at most one start per drive

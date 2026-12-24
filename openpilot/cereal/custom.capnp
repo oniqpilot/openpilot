@@ -332,7 +332,12 @@ struct OniqPlace @0xb057204d7deadf3f {
   }
 }
 
-struct CustomReserved15 @0xbd443b539493bc68 {
+# oniq: garaged (oniq/garage) -> planner: is the car in an underground or indoor car park. Reserved slot 15
+struct OniqGarage @0xbd443b539493bc68 {
+  inside @0 :Bool;
+  captureNs @1 :UInt64;     # monotonic ns, start of the camera frame
+  scores @2 :List(Float32); # oniq/garage/scene.py CLASSES
+  entitled @3 :Bool;        # came down a ramp and has not been outside since
 }
 
 struct CustomReserved16 @0xfc6241ed8877b611 {

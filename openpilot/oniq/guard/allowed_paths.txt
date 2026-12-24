@@ -247,3 +247,13 @@ openpilot/cereal/custom.capnp   # OniqPlace in reserved slot 14
 openpilot/cereal/log.capnp   # oniqPlace (was customReserved14)
 openpilot/cereal/services.py   # oniqPlace, rlog only: no qlog share, because qlogs leave the car
 openpilot/common/params_keys.h   # OniqPlaceLog (BOOL, default 1 = on)
+
+# Car park speed limit (user requests 2026-12-20 and 2026-12-24): oniq/garage. With OniqGarageSpeed off, everything below is as before.
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # GarageSpeed adds one lower-only candidate; it never raises the plan or asks for a stop
+openpilot/common/params_keys.h   # OniqGarageSpeed (BOOL, default 1), followed while driving
+openpilot/system/manager/process_config.py   # garaged (oniq/garage/garaged.py), an OptionalProcess, only onroad, on the Ioniq 9 with openpilot longitudinal and OniqGarageSpeed; publishes oniqGarage, sends nothing
+openpilot/cereal/custom.capnp   # OniqGarage in reserved slot 15
+openpilot/cereal/log.capnp   # oniqGarage (was customReserved15)
+openpilot/cereal/services.py   # oniqGarage
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqGarageSpeed toggle, shown on the Ioniq 9 with openpilot longitudinal
+.gitattributes   # car park speed limit: keep oniq/garage/weights.npz (15 kB) in Git without upstream LFS

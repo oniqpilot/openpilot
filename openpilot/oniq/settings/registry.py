@@ -226,6 +226,13 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                   "Keep watching the road and control speed when needed."),
           visible=has_long),
+  Setting("OniqGarageSpeed", DRIVING, tr_noop("slower in car parks"),
+          tr_noop("With openpilot longitudinal, drive at most 20 km/h in an underground car park, and slow to about 12 km/h by "  # noqa: ISC002
+                  "the foot of a down ramp.\n"  # noqa: ISC002
+                  "Never faster than openpilot would drive. It starts after you come down a ramp. "  # noqa: ISC002
+                  "A flat way in, or a start inside, is not recognised until the next down ramp.\n"  # noqa: ISC002
+                  "It does not see people or pillars. Watch the road yourself. The accelerator overrides it."),
+          visible=ioniq_9_long),
   Setting("OniqLaneCenterBias", DRIVING, tr_noop("lane centring"),
           tr_noop("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                   "Pauses in curves, while signalling or changing lanes, near a line and when you steer.")),
