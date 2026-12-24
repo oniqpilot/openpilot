@@ -395,7 +395,7 @@ def main(demo=False):
     carstate_valid = sm.all_alive(["carState"]) and sm.all_valid(["carState"])
     radar = fresh_radar(sm["radarTracks"], sm.seen["radarTracks"] and sm.valid["radarTracks"],
                         time.monotonic_ns() - sm.logMonoTime["radarTracks"])
-    corner = fresh_corner(sm["oniqSide"], now_ns)
+    corner = fresh_corner(sm["oniqSide"], sm.valid["oniqSide"], now_ns)
     DH.before_inference(sm["carState"], lever, now_ns, lateral_active=sm["carControl"].latActive,
                         carstate_valid=carstate_valid, navi=sm["oniqNavi"] if sm.valid["oniqNavi"] else None, radar=radar, corner=corner)
     desire = DH.desire

@@ -1,5 +1,6 @@
 """The gate for the lane beside us (side.py), through the lane-change helper modeld runs."""
 from types import SimpleNamespace as NS
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -113,7 +114,7 @@ class TestHole1CornerRadar:
     assert not reader.observe(can_list(1_000, skip=(3,)))  # never complete yet
     reader.observe(can_list(2_000))
     assert reader.observe(can_list(900_000_000, skip=(3,)))
-    assert reader.state.sampleNs == 2_000 and fresh_corner(reader.state, 900_000_000) is None
+    assert reader.state.sampleNs == 2_000 and fresh_corner(reader.state, True, 900_000_000) is None
 
 
 class TestHole2MissingData:
@@ -147,10 +148,20 @@ class TestHole2MissingData:
     r.errors.radarFault = True
     assert fresh_radar(r, True, 0) is None
     side = custom.OniqSide.new_message()
-    assert fresh_corner(side, 10) is None  # never received
+    assert fresh_corner(side, True, 10) is None  # never received
     side.sampleNs = 1_000
-    assert fresh_corner(side, 1_000 + DATA_FRESH_NS) is side
-    assert fresh_corner(side, 1_001 + DATA_FRESH_NS) is None and fresh_corner(side, 999) is None
+    assert fresh_corner(side, True, 1_000 + DATA_FRESH_NS) is side
+    assert fresh_corner(side, True, 1_001 + DATA_FRESH_NS) is None and fresh_corner(side, True, 999) is None
+
+  def test_unreadable_corner_message_is_missing_data(self):
+    good = {"x": 20., "y": 3., "vRel": 0.}
+    message = lambda *objects: custom.OniqSide.new_message(sampleNs=1_000, objects=list(objects))  # noqa: E731
+    assert fresh_corner(message(*[good] * SLOTS), True, 1_000) is not None
+    assert fresh_corner(message(), False, 1_000) is None
+    assert fresh_corner(message(*[good] * (SLOTS + 1)), True, 1_000) is None
+    for field in good:
+      for value in (float("nan"), float("inf")):
+        assert fresh_corner(message(good, good | {field: value}), True, 1_000) is None
 
 
 class TestHole3Vanished:
@@ -210,9 +221,57 @@ class TestHole3Vanished:
     d.step(10, left=True, lbsd=True, corner=corner((11.4, 3., 2.)))
     assert d.waits(40, left=True, corner=corner((12., 3., 2.)))
 
+  def test_only_the_same_car_seen_leaving_frees_the_lane(self):
+    # behind the blind-spot bit: a car 6 m ahead and leaving is another one
+    d = Ioniq9()
+    d.step(10, left=True, lbsd=True)
+    assert d.waits(UNSEEN + 20, left=True, corner=corner((6., 3., 4.)))
+    # a corner object that drops out, while another car leaves from 5 m further ahead
+    d = Ioniq9()
+    d.step(10, left=True, corner=corner((2., 3., 0.), (7., 3., 4.)))
+    assert d.waits(UNSEEN + 20, left=True, corner=corner((7.5, 3., 4.)))
+
+  def test_every_neighbour_has_to_be_seen_leaving(self):
+    d = Ioniq9()
+    d.step(10, left=True, lbsd=True, corner=corner((5.5, 3., 0.)))
+    for x in (6., 7., 8., 9., 10.):  # this one leaves; the bit was about something else
+      assert d.waits(5, left=True, corner=corner((x, 3., 4.)))
+    assert d.waits(UNSEEN + 20, left=True)
+
+  def test_two_radars_on_one_car_are_one_car(self):
+    # 2026-12-20 13:49:11: its speed jumps as it comes out from alongside; the front radar sees it further ahead, then loses it
+    d = Ioniq9()
+    d.step(3, left=True, corner=corner((1.1, 3.3, 1.4)))
+    assert d.waits(3, left=True, corner=corner((2.8, 3.5, 6.2)), radar=radar((5., 3., 6.), (7.5, 3.2, 6.)))
+    assert d.waits(3, left=True, corner=corner((4., 3.3, 6.2)))
+    assert d.waits(5, left=True, corner=corner((5.5, 3.3, 6.2)))
+    assert d.step(8, left=True, corner=corner((7., 3.3, 6.2))) == STARTING
+
+  @pytest.mark.parametrize("need_torque", [0, 1])
+  def test_torque_held_through_it_is_no_new_request(self, need_torque):
+    d = Ioniq9(need_torque=need_torque)
+    push = {"left": True, "pressed": True, "torque": 1.}
+    d.step(5, lbsd=True)
+    d.step(5, left=True, lbsd=True)
+    d.step(5, lbsd=True, **push)
+    assert d.waits(UNSEEN + 40, **push)
+    d.step(5, left=True)
+    assert d.step(2, **push) == STARTING
+
+  @pytest.mark.parametrize("beside", [{"corner": corner((0., 3., 0.))}, {"corner": None}, {"radar": None}])
+  def test_no_second_change_after_a_finished_one(self, beside):
+    d = Ioniq9()
+    push = {"left": True, "pressed": True, "torque": 1.}
+    d.step(2, left=True)
+    d.step(20, left=True, prob=.5)
+    assert d.step(left=True, prob=0.) == PRE  # done, lamp still on
+    d.step(5, left=True, **beside)
+    for _ in range(40):
+      assert d.step(**push, **beside) == PRE and d.dh.desire == log.Desire.none
+
 
 class TestHole4Screen:
-  def events(self, gate, direction=log.LaneChangeDirection.left, **state):
+  def events(self, gate, direction=log.LaneChangeDirection.left, alive=True, valid=True, **state):
     """selfdrived's own lane-change lines, on a gate message from modeld"""
     import ast
     import inspect
@@ -220,7 +279,9 @@ class TestHole4Screen:
     tree = ast.parse(textwrap.dedent(inspect.getsource(SelfdriveD.update_events)))
     lines = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and "preLaneChange" in ast.unparse(n.test))
     events = Events()
-    sm = {"modelV2": NS(meta=NS(laneChangeState=log.LaneChangeState.preLaneChange, laneChangeDirection=direction)), "oniqLaneGate": gate}
+    sm = MagicMock(alive={"oniqLaneGate": alive}, valid={"oniqLaneGate": valid})
+    sm.__getitem__.side_effect = {
+      "modelV2": NS(meta=NS(laneChangeState=log.LaneChangeState.preLaneChange, laneChangeDirection=direction)), "oniqLaneGate": gate}.get
     CS = car.CarState.new_message(**state)
     exec(compile(ast.Module([lines], []), "selfdrived", "exec"),
          {"self": NS(sm=sm, events=events), "CS": CS, "LaneChangeState": log.LaneChangeState, "LaneChangeDirection": log.LaneChangeDirection,
@@ -237,6 +298,12 @@ class TestHole4Screen:
     gate = custom.OniqLaneGate.new_message()
     assert self.events(gate) == [EventName.preLaneChangeLeft]
     assert self.events(gate, leftBlindspot=True) == [EventName.laneChangeBlocked]
+
+  @pytest.mark.parametrize("old", [{"alive": False}, {"valid": False}])
+  def test_the_banner_does_not_outlive_its_data(self, old):
+    gate = custom.OniqLaneGate.new_message(leftBlocked=VEHICLE)
+    assert self.events(gate, **old) == [EventName.preLaneChangeLeft]
+    assert self.events(gate, leftBlindspot=True, **old) == [EventName.laneChangeBlocked]
 
 
 class TestWithdrawn:
@@ -317,11 +384,17 @@ class TestZone:
 
   def test_vision_alone_can_block(self):
     lead = NS(prob=.9, x=[5.], y=[-3.], v=[0.])
-    assert self.blocked(m=lane_model(lead))[0] == STANDING
+    assert self.blocked(m=lane_model(lead))[0] == VEHICLE
     lead.y = [3.]
-    assert self.blocked(m=lane_model(lead))[1] == STANDING
+    assert self.blocked(m=lane_model(lead))[1] == VEHICLE
     lead.prob = .3
     assert self.blocked(m=lane_model(lead)) == (None, None)
+
+  def test_a_stopped_car_the_model_sees_is_no_rail(self):
+    # 0.3 m past the line and on the road edge: a rail for a radar, but the model reports cars only
+    m = lane_model(NS(prob=.9, x=[5.5], y=[-2.1], v=[0.]), edge_std=.1)
+    assert self.blocked(m=m)[0] == VEHICLE
+    assert self.blocked(m=lane_model(edge_std=.1), radar=radar((4., 2.1, -V)))[0] is None
 
   def test_gap(self):
     assert unsafe_gap(0., 0., 15.) and unsafe_gap(5., 3., 15.) and unsafe_gap(10., -4., 15.)

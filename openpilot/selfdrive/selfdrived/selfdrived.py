@@ -326,9 +326,11 @@ class SelfdriveD:
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection
-      gate = self.sm['oniqLaneGate']  # oniq: any reason the change may not start, not the blind-spot bit alone
-      if ((CS.leftBlindspot or gate.leftBlocked) and direction == LaneChangeDirection.left) or \
-         ((CS.rightBlindspot or gate.rightBlocked) and direction == LaneChangeDirection.right):
+      # oniq: any reason the change may not start, not the blind-spot bit alone
+      gate = self.sm['oniqLaneGate']
+      known = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate']
+      if ((CS.leftBlindspot or (known and gate.leftBlocked)) and direction == LaneChangeDirection.left) or \
+         ((CS.rightBlindspot or (known and gate.rightBlocked)) and direction == LaneChangeDirection.right):
         self.events.add(EventName.laneChangeBlocked)
       else:
         if direction == LaneChangeDirection.left:
@@ -538,7 +540,7 @@ class SelfdriveD:
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
     # oniq: a started lane change was withdrawn, and that alone does not bring the car back
-    hold_lane = self.sm.alive['oniqLaneGate'] and self.sm['oniqLaneGate'].holdLane
+    hold_lane = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate'] and self.sm['oniqLaneGate'].holdLane
     self.AM.current_alert = self.hold_lane_alert.update(hold_lane, self.enabled, self.AM.current_alert)
     # oniq: warn that the car isn't getting openpilot's steering. An alert only, no event
     lost = self.sm.alive['oniqSteering'] and self.sm['oniqSteering'].notSteering

@@ -156,6 +156,7 @@ class LeverDesireHelper(DesireHelper):
     self.bsm_wait_sec = DEFAULT_BSM_WAIT_SEC
     self._bsm_wait_since_ns: int | None = None
     self._asked_ns = 0  # the lamp edge of the request
+    self._pressed_ns = 0  # since when the driver holds torque
     self._bsm_start_pending = False
     self._torque_started = False
     self._blue_left = self._blue_right = False
@@ -391,6 +392,8 @@ class LeverDesireHelper(DesireHelper):
       self._withdraw(now_ns)
       return
 
+    if not carstate.steeringPressed:
+      self._pressed_ns = now_ns
     target = self.gate[carstate.leftBlinker]
     blocked = target.blocked(now_ns) is not None
     prev_state = self.lane_change_state
@@ -413,7 +416,8 @@ class LeverDesireHelper(DesireHelper):
     pre_min_speed = min(LANE_CHANGE_SPEED_MIN, self._lever_min_speed) if lever_request else LANE_CHANGE_SPEED_MIN
     # Waiting requests and low-speed lever requests still need clear target-side room.
     super()._update(carstate, lateral_active, lane_change_prob, pre_min_speed,
-                   allow_torque_start=(allow_torque_start and not blocked and not blue_veto and not waiting
+                   allow_torque_start=(allow_torque_start and not blocked and not target.lost_since(self._pressed_ns)
+                                       and not blue_veto and not waiting
                                        and carstate.vEgo >= LANE_CHANGE_SPEED_MIN))
     if prev_state != LaneChangeState.laneChangeStarting and self.lane_change_state == LaneChangeState.laneChangeStarting:
       self._torque_started = True
