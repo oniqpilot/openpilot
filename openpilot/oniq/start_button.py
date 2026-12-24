@@ -253,7 +253,8 @@ class StartButton:
       if self.stop is GENTLE and self.halting > SLOWING_TIME and cs.aEgo > SLOWING:
         self.brake = max(SOFT.accel, self.brake - HARDER*dt)
       self.accel = toward(self.accel, self.brake, self.stop.jerk*dt)
-      return Plan(self.accel, v < self.stop.speed)
+      # openpilot's own hard brake counts where it is harder
+      return Plan(min(self.accel, plan.accel) if plan.accel <= SOFT.accel else self.accel, v < self.stop.speed)
     return Plan(self.accel, False)
 
   def look(self, sm, around: Around) -> float | None:

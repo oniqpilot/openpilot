@@ -522,6 +522,18 @@ class TestStartButton(unittest.TestCase):
     r.step()
     self.assertEqual(r.on.start_button.stop, start_button.FIRM)
 
+  def test_a_forward_collision_alert_on_an_empty_road(self):
+    for phase in (Phase.wait, Phase.crawl):
+      with self.subTest(phase):
+        r = self.crawling() if phase == Phase.crawl else Road(goes).step(1.0)
+        real = r.on.start_button.update
+        r.on.start_button.update = lambda sm, dt, reset, fcw, plan, close, real=real: real(sm, dt, reset, True, plan, close)
+        r.press()
+        if phase == Phase.crawl:
+          self.assertEqual(r.on.start_button.stop, start_button.FIRM)
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold if phase == Phase.crawl else Phase.wait))
+
   def test_openpilot_brakes_while_it_takes_over(self):
     for hard in (False, True):
       with self.subTest(hard):
@@ -534,6 +546,7 @@ class TestStartButton(unittest.TestCase):
                                     real(sm, dt, reset, fcw, plan, close))
         r.step()
         self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, start_button.FIRM if hard else start_button.SOFT))
+        self.assertEqual(r.on.published_a_target <= -2.0, hard)
         r.step(4.0)
         self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
 
