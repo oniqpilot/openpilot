@@ -3,6 +3,9 @@ from openpilot.cereal import custom
 from openpilot.oniq.blinker.drive import LEVER_ADDR, parse_lever
 
 
+DASHED = (0, 5)  # line type beside the colour in 0x362, as CarrotPilot reads it: 0 dashed, 1 solid, 4 double solid, 5 double dashed
+
+
 class LeverVeto:
   def __init__(self):
     self.state = custom.OniqLever.new_message()
@@ -16,6 +19,7 @@ class LeverVeto:
           left, right = dat[6] & 0xF, dat[6] >> 4
           self.state.leftPaintColor = left if left in (1, 2, 3) else 0
           self.state.rightPaintColor = right if right in (1, 2, 3) else 0
+          self.state.leftDashed = left in (1, 2, 3) and (dat[5] & 0xF) in DASHED
           self.state.paintSampleNs = ns
           updated = True
         if addr != LEVER_ADDR or src != 0 or ns <= self.state.sampleNs:

@@ -138,6 +138,10 @@ HOLD_LANE_TEXTS = (
   tr_noop("Next Lane Not Clear"),
 )
 
+BLUE_LINE_TEXTS = (
+  tr_noop("Blue Line, No Lane Change"),
+)
+
 # oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)
 LEAD_DEPART_ALERT_TEXTS = (
   tr_noop("Lead Car Departed"),

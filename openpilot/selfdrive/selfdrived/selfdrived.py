@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.oniq.lead_depart import PARAM as LEAD_DEPART_PARAM, LeadDepartAlert
-from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert
+from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert, blue_line_alert
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
@@ -542,8 +542,11 @@ class SelfdriveD:
                                                                                 self.state_machine.soft_disable_timer, pers])
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
+    # oniq: say that a blue line keeps the lane change from starting
+    known = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate']
+    self.AM.current_alert = blue_line_alert(known and self.sm['oniqLaneGate'].blueLine, self.AM.current_alert)
     # oniq: a started lane change was withdrawn, and that alone does not bring the car back
-    hold_lane = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate'] and self.sm['oniqLaneGate'].holdLane
+    hold_lane = known and self.sm['oniqLaneGate'].holdLane
     self.AM.current_alert = self.hold_lane_alert.update(hold_lane, self.enabled, self.AM.current_alert)
     # oniq: warn that the car isn't getting openpilot's steering. An alert only, no event
     lost = self.sm.alive['oniqSteering'] and self.sm['oniqSteering'].notSteering

@@ -63,6 +63,8 @@ ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 
 LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
 SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
 HOLD_LANE_NS = 2_000_000_000  # how long the driver is told to hold the lane after we withdraw a started change
+KERB_EDGE = 4.0       # m to the right road edge: no lane fits between us and the kerb
+KERB_EDGE_STD = 1.0   # an edge less sure than this was not seen
 N_T = len(ModelConstants.T_IDXS)
 
 
@@ -96,6 +98,14 @@ def trajectories(model) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
   if not (np.isfinite(lines).all() and np.isfinite(edges).all() and np.isfinite(probs).all()):
     return None
   return lines, probs, edges
+
+
+def kerb_lane(model) -> bool:
+  """We drive in the lane beside the right kerb. A blue line on our left is then the edge of the bus lane we are in, and
+  crossing it takes us out. Not told apart: a road with one lane beside a median bus lane, if that line is dashed."""
+  stds = getattr(model, "roadEdgeStds", ())
+  geometry = trajectories(model)
+  return geometry is not None and len(stds) == 2 and stds[1] < KERB_EDGE_STD and 0 < geometry[2][1][0] < KERB_EDGE
 
 
 def room(sign: float, outer, outer_prob: float, current, edge) -> float:
@@ -160,6 +170,7 @@ class LeverDesireHelper(DesireHelper):
     self._bsm_start_pending = False
     self._torque_started = False
     self._blue_left = self._blue_right = False
+    self._blue_latched = False  # a blue line refused the start of this request
     self._bsm_torque_ready = False
     self._start_consumed = False
     self._start_veto_latched = False
@@ -299,6 +310,10 @@ class LeverDesireHelper(DesireHelper):
   def hold_lane(self, now_ns: int) -> bool:
     return self._withdrawn_ns is not None and 0 <= now_ns - self._withdrawn_ns <= HOLD_LANE_NS
 
+  @property
+  def blue_line(self) -> bool:
+    return self._blue_latched and self.lane_change_state == LaneChangeState.preLaneChange
+
   def _early_occupancy_veto(self, now_ns: int) -> bool:
     if self.lane_change_state != LaneChangeState.laneChangeStarting or self.lane_change_timer >= LANE_CHANGE_START_TIME:
       return False
@@ -309,12 +324,12 @@ class LeverDesireHelper(DesireHelper):
     A short quiet interval covers a delayed opposite lamp edge when the original side is already masked."""
     paint_ns = getattr(lever, "paintSampleNs", 0) if lever is not None else 0
     fresh_paint = 0 < paint_ns <= now_ns <= paint_ns + 500_000_000
-    self._blue_left = fresh_paint and lever.leftPaintColor == 3
     self._blue_right = fresh_paint and lever.rightPaintColor == 3
     last_check = self._last_check_ns
     self._last_check_ns = now_ns
     last_update = self._previous_update_ns
     model = self._last_model if last_update is not None and 0 <= now_ns - last_update <= DATA_FRESH_NS else None
+    self._blue_left = fresh_paint and lever.leftPaintColor == 3 and not (lever.leftDashed and kerb_lane(model))
     self.gate.update(now_ns, cs, model=model, radar=radar, corner=corner, carstate_valid=carstate_valid)
     if self._early_occupancy_veto(now_ns):
       self._withdraw(now_ns)
@@ -368,10 +383,11 @@ class LeverDesireHelper(DesireHelper):
     self._frame += 1
 
     if not (carstate.leftBlinker or carstate.rightBlinker):
-      self._start_veto_latched = False
+      self._start_veto_latched = self._blue_latched = False
     blue_veto = self.need_torque == 0 and ((carstate.leftBlinker and self._blue_left)
                                           or (carstate.rightBlinker and self._blue_right))
     if self.lane_change_state != LaneChangeState.laneChangeStarting:
+      self._blue_latched |= blue_veto
       self._start_veto_latched |= bool(blue_veto or navigation_turn_intent(carstate, navi, now_ns))
     start_veto = self.need_torque == 0 and (self._start_veto_latched or blue_veto or self._turn_veto(carstate, navi, now_ns))
 

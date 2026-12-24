@@ -133,3 +133,13 @@ class TestVeto(OpenpilotTestCase):
     assert self.veto.observe([(1000 * MS, [(0x362, bytes(raw), 1)])])
     assert self.veto.state.leftPaintColor == 2
     assert self.veto.state.rightPaintColor == 1
+
+  def test_dashed_needs_a_known_type_and_colour(self):
+    ns = 1000 * MS
+    for colour, kind, dashed in ((3, 0, True), (3, 5, True), (1, 0, True), (3, 1, False), (3, 4, False), (3, 2, False), (3, 15, False), (0, 0, False),
+                                 (0, 5, False), (4, 5, False)):
+      raw = bytearray(32)
+      raw[5], raw[6] = 0x10 | kind, 0x10 | colour  # the right line is solid
+      ns += MS
+      assert self.veto.observe([(ns, [(0x362, bytes(raw), 1)])])
+      assert self.veto.state.leftDashed == dashed, (colour, kind)
