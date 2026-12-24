@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import status
+from . import observer, status
 from .detect import boxes, crop, paired
 from .observer import SERVICE, SERVICES, GapWatch, Vote, healthy
 
@@ -34,6 +34,39 @@ class TestObserver(TestCase):
     self.assertTrue(watch.looking(11.1))  # the slowest spacing of results on 2026-12-24 was 1.0 s
     self.assertFalse(watch.looking(12.1))
     self.assertFalse(GapWatch(False, None).looking(10.))
+
+  def test_the_loop_takes_no_picture_while_the_gap_is_watched(self):
+    class Stop(Exception):
+      pass
+    plan = SimpleNamespace(action=SimpleNamespace(desiredAcceleration=-1., shouldStop=True), frameDropPerc=0.,
+                           position=SimpleNamespace(x=[0., 5.]), velocity=SimpleNamespace(x=[1., 0.]))
+
+    for looking, expected in ((False, 'picture'), (True, 'rest')):
+      class SubMaster(dict):
+        def __init__(self, services, looking=looking):
+          super().__init__(modelV2=plan, deviceState=SimpleNamespace(thermalStatus='ok'))
+          self.seen, self.logMonoTime = {SERVICE: looking}, {SERVICE: observer.time.monotonic()*1e9}
+
+        def update(self, timeout):
+          pass
+
+        def all_alive(self, services=None):
+          return True
+        all_valid = all_alive
+      did = []
+
+      def stop(what, did=did):
+        did.append(what)
+        raise Stop
+      client = SimpleNamespace(connect=lambda wait: True, recv=lambda stop=stop: stop('picture'))
+      with (patch('openpilot.cereal.messaging.SubMaster', SubMaster), patch('msgq.visionipc.VisionIpcClient', return_value=client),
+            patch.object(observer, 'load_session', return_value=SimpleNamespace(outputs_meta=[])),
+            patch.object(observer, 'Params', return_value=SimpleNamespace(get_bool=lambda key: True)),
+            patch.object(observer, 'signal'), patch.object(observer.time, 'sleep', side_effect=lambda s, stop=stop: stop('rest')),
+            patch.multiple(observer.os, create=True, nice=lambda n: 0, sched_setaffinity=lambda *a: None, sched_setscheduler=lambda *a: None,
+                           sched_param=lambda n: None, SCHED_IDLE=5)):
+        self.assertRaises(Stop, observer.run, None)
+      self.assertEqual(did, [expected])
 
   def test_vote_deadline(self):
     for age in [-1, 250_000_001]:

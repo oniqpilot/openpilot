@@ -95,6 +95,7 @@ class CloseUp:
     self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
     self.count = -1
+    self.travel = 0.0
     self.new_stop()
 
   @classmethod
@@ -105,19 +106,22 @@ class CloseUp:
     return cls(view_reader())
 
   def look(self, s: Scene):
-    """Keeps when the empty pictures in a row were taken."""
+    """Keeps when the empty pictures in a row were taken, and since when the car ahead has been where it is now. Another car or another
+    distance makes the pictures from before worthless, at rest and on the way."""
+    place = None if s.gap is None else s.gap + self.travel
+    if place is None or self.place is None or abs(place - self.place) > NEARER:
+      self.place, self.since = place, self.clock()
     if s.view is not None and s.view.count != self.count:
       self.count = s.view.count
       self.empty = [*self.empty, s.view.taken][-VIEWS:] if s.view.empty else []
 
-  def proven(self, s: Scene, since: float = -math.inf) -> bool:
-    """The last VIEWS pictures are all empty, all recent, and all taken after `since`."""
-    return len(self.empty) == VIEWS and s.view_age <= VIEW_AGE and self.clock() - self.empty[0] <= PROOF_AGE and self.empty[0] >= since
+  def proven(self, s: Scene) -> bool:
+    """The last VIEWS pictures are all empty, all recent, and all of the present place of the car ahead."""
+    return len(self.empty) == VIEWS and s.view_age <= VIEW_AGE and self.clock() - self.empty[0] <= PROOF_AGE and self.empty[0] >= self.since
 
   def new_stop(self):
-    self.rest = 0.0
-    self.rest_gap: float | None = None
-    self.rest_since = math.inf  # clock at the start of this rest
+    self.place: float | None = None  # m, the car ahead, from where our crawl began
+    self.since = math.inf  # clock, both cars at rest and it at that place
 
   def update(self, sm, dt: float, reset: bool, fcw: bool) -> Plan | None:
     cs = sm['carState']
@@ -129,7 +133,7 @@ class CloseUp:
     self.look(scene)
     self.driven += scene.v * dt
     if self.phase == Phase.wait:
-      if not self.ready(scene, dt):
+      if not self.ready(scene):
         return None
       self.start(scene)
     self.time += dt
@@ -151,25 +155,21 @@ class CloseUp:
     # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.
     return Plan(self.brake, self.brake > FIRM and scene.v < STOP_SPEED)
 
-  def ready(self, s: Scene, dt: float) -> bool:
+  def ready(self, s: Scene) -> bool:
     standing = (s.v < 0.02 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
                 and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
     if not standing:
       self.new_stop()
       return False
-    if self.rest_gap is None or abs(s.gap - self.rest_gap) > NEARER:  # a new rest, or another car or distance than before
-      self.new_stop()
-      self.rest_gap, self.rest_since = s.gap, self.clock()
-      return False
-    self.rest += dt
     allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
-    return allowed and self.rest >= REST_TIME and self.proven(s, self.rest_since)
+    return allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
 
   def start(self, s: Scene):
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.accel, self.top = s.gap, 0.0, 0.0, 0.0, 0.0
-    self.pause, self.pauses, self.longest = 0.0, 0, 0.0  # s of the present pause, how many, s of the longest
-    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.rest, 1))
+    self.place = s.gap
+    self.pause, self.pauses, self.longest, self.paused = 0.0, 0, 0.0, 0.0  # s of the present pause, how many, s of the longest, s of all
+    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.clock() - self.since, 1))
 
   def ends(self, s: Scene) -> tuple[str, float] | None:
     if s.view is not None and not s.view.empty:
@@ -187,7 +187,7 @@ class CloseUp:
       return "model brakes", FIRM
     if s.v > OVERSPEED:
       return "too fast", FIRM
-    if self.time > MAX_TIME or (self.time > STUCK_TIME and self.travel < 0.1):
+    if self.time > MAX_TIME or (self.time - self.paused > STUCK_TIME and self.travel < 0.1):
       return "no progress", SOFT
     if self.pause > MISSING_TIME:
       return "camera result missing", SOFT
@@ -204,6 +204,7 @@ class CloseUp:
     if s.view_age > VIEW_AGE or (self.pause > 0.0 and not self.proven(s)):
       self.pauses += self.pause == 0.0
       self.pause += dt
+      self.paused += dt
       self.longest = max(self.longest, self.pause)
       self.accel = 0.0
       return Plan(SOFT, s.v < 0.02)

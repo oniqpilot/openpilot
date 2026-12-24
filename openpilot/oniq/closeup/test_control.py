@@ -234,6 +234,33 @@ class TestCloseUp(unittest.TestCase):
     d.run(25.0)
     self.assertEqual(self.why(), ['arrived'])
 
+  def test_pictures_from_before_another_car_do_not_end_a_pause(self):
+    d = Drive(6.0).crawling()
+    self.late_camera(d, 0.1)
+    d.camera_on = False
+    changed = d.t
+    d.lead_x += 3.0
+    d.view = (changed - 0.2, d.view[1] + 1, True)  # taken before the change, delivered after it
+    self.assertEqual(d.step().accel, control.SOFT)
+    d.camera_on, taken = True, 0
+    for _ in range(round(3.0 / DT)):
+      count = d.view[1]
+      plan = d.step()
+      taken += d.view[1] != count
+      if plan.accel != control.SOFT:
+        break
+    self.assertEqual(taken, control.VIEWS)
+
+  def test_a_pause_is_not_a_lack_of_progress(self):
+    d = Drive(6.0)
+    while d.step() is None:
+      pass
+    d.camera_on, d.view = False, (d.t - control.VIEW_AGE, *d.view[1:])
+    d.run(3.7)
+    d.camera_on = True
+    d.run(25.0)
+    self.assertEqual(self.why(), ['arrived'])
+
   def test_dangers_end_a_pause(self):
     cases = {'radar nearer': {'radar_error': -0.6}, 'model nearer': {'camera_error': -2.0}, 'camera sees something': {'empty': False, 'camera_on': True}}
     for why, change in cases.items():
