@@ -99,11 +99,11 @@ class TestRule(unittest.TestCase):
       self.assertEqual(s.drive(3, v=1., camera=camera), [])
 
   def test_gap_limit_and_another_object(self):
-    for gap in (10., 11.5):
+    for gap in (10., 13., 14.5):
       s = Scene(gap=gap)
       s.drive(3)
       self.assertEqual(s.drive(1.5, v=1.), ["depart"])
-    for gap in (1.5, 12.5):
+    for gap in (1.5, 15.5):
       s = Scene(gap=gap)
       s.drive(3)
       self.assertEqual(s.drive(3, v=1.), [])
