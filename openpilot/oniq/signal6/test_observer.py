@@ -6,12 +6,19 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import observer, status
+from . import green, observer, status
 from .detect import boxes, crop, direction, paired
 from .observer import DISPLAY_GAP_NS, SERVICE, SERVICES, SHADOW_AGE_NS, SHADOW_GAP_NS, GapWatch, Vote, display_age, healthy
 
 
 class TestObserver(TestCase):
+  def setUp(self):
+    tmp = TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    light = patch.object(green, "PATH", Path(tmp.name)/"light")
+    light.start()
+    self.addCleanup(light.stop)
+
   def test_registered_services(self):
     import runpy
     registry = runpy.run_path(str(Path(__file__).parents[2] / 'cereal/services.py'))
@@ -97,8 +104,8 @@ class TestObserver(TestCase):
   def test_display_age(self):
     self.assertEqual([display_age(v) for v in (0., -.1, .29, .3, 10.)], [1_000_000_000]*3 + [600_000_000]*2)
 
-  def observe(self, age, v, pictures=3, steps=None, news=None):
-    """Run the loop on pictures that all show our red light, the next one taken once the last result is out.
+  def observe(self, age, v, pictures=3, steps=None, news=None, state=0):
+    """Run the loop on pictures that all show our light, red if not told otherwise, the next one taken once the last result is out.
 
     steps: camera frames before picture n, if not 8. news: what the messages say from ('result', n), read after its inference, or
     from ('picture', n), read before it is taken: a new speed, or alive=False for that one reading.
@@ -144,7 +151,7 @@ class TestObserver(TestCase):
       return np.zeros((1, 1, 1638, 12))
     image = np.zeros((192, 416, 3), np.uint8)
     image[61:65, 242:247, 2] = image[61:65, 382:387, 2] = 255
-    heads = [(240, 60, 270, 70, 0, .9), (380, 60, 410, 70, 0, .9)]
+    heads = [(240, 60, 270, 70, state, .9), (380, 60, 410, 70, state, .9)]
     with (patch('openpilot.cereal.messaging.SubMaster', SubMaster), patch('msgq.visionipc.VisionIpcClient', return_value=client),
           patch.object(client, 'recv', recv, create=True), patch.object(observer, 'crop', return_value=image),
           patch.object(observer, 'boxes', return_value=heads),
@@ -163,6 +170,13 @@ class TestObserver(TestCase):
       published, logged = self.observe(age, v)
       self.assertEqual(published, [0, 0, 10**10 + third*50_000_000 if third else 0], (age, v))
       self.assertTrue(all('shadow_confirmed=0 shadow_cap=None' in line for line in logged))
+
+  def test_the_light_for_the_go_count_is_written_while_standing(self):
+    for state, light in ((0, green.STOP), (2, green.PAIR)):
+      green.PATH.unlink(missing_ok=True)
+      published, _ = self.observe(352_000_000, 0., state=state)
+      self.assertEqual(green.PATH.read_text(), f"{10**10 + 24*50_000_000} {light} 3")
+      self.assertEqual(published[-1] > 0, state == 0)  # only red reaches the screen
 
   def test_the_braking_study_keeps_its_own_limit(self):
     _, logged = self.observe(250_000_000, 5.)

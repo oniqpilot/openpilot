@@ -50,7 +50,8 @@ def fill(sm: Sm, r: dict[str, np.ndarray], i: int) -> None:
   """The recorded messages of model frame i, as they stood when its radarState came out."""
   v, a, gas, brake, still, v_cruise, steer = (float(x) for x in r["car"][i])
   sm["carState"] = NS(vEgo=v, vEgoRaw=v, vEgoCluster=v, aEgo=a, vCruise=v_cruise, standstill=still > 0, gasPressed=gas > 0, brakePressed=brake > 0,
-                      cruiseState=NS(standstill=False), steeringAngleDeg=steer, leftBlindspot=False, rightBlindspot=False)
+                      cruiseState=NS(standstill=False), steeringAngleDeg=steer, leftBlinker=False, rightBlinker=False,
+                      leftBlindspot=False, rightBlindspot=False)
   sm["carControl"] = NS(longActive=bool(r["long"][i]))
   sm["controlsState"] = NS(forceDecel=bool(r["force"][i]), longControlState=LongCtrlState.pid if r["long"][i] else LongCtrlState.off)
   sm["radarState"] = NS(**{name: NS(**{k: (bool(x) if k in ("present", "radar") else float(x)) for k, x in zip(LEAD, r[name][i], strict=True)})

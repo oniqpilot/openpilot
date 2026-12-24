@@ -11,6 +11,7 @@ from openpilot.common.params import Params
 from openpilot.oniq.closeup.control import PARAM, SERVICE
 
 from .detect import boxes, crop, direction, paired
+from .green import Publisher
 from .status import publish
 
 BUNDLE = Path('/data/oniq/signal6')
@@ -118,6 +119,7 @@ def run(log):
     time.sleep(.2)
   gap_watch = GapWatch(Params().get_bool(PARAM), messaging)
   display, shadow = Vote(DISPLAY_GAP_NS), Vote(SHADOW_GAP_NS)
+  light = Publisher()
 
   def clear():
     if display.count:
@@ -172,6 +174,7 @@ def run(log):
     best = np.unravel_index(scores.argmax(), scores.shape)
     raw = list(boxes(output))
     red = paired(image, raw, center)
+    light.update(stamp, raw, center)
     sm.update(0)
     car, device, model = sm['carState'], sm['deviceState'], sm['modelV2']
     safe = sm.all_alive() and sm.all_valid() and healthy(device, model)

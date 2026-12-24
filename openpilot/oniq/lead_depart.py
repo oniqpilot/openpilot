@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from openpilot.common.realtime import DT_CTRL, DT_MDL
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.go_count import Seen, light_fields, missing
+from openpilot.oniq.signal6 import green
 from openpilot.oniq.signal6.status import visible_red
 from openpilot.selfdrive.selfdrived.events import Alert, AlertSize, AlertStatus, AudibleAlert, EmptyAlert, Priority, VisualAlert
 
@@ -96,6 +98,7 @@ class LeadDepart:
     self.rest: Rest | None = None
     self.departure: Departure | None = None
     self.last: tuple[float, float] | None = None  # time and range of the last usable lead
+    self.lead: tuple[float, float, float, float] | None = None  # the followed car in this sample (_continuous); None: lost, or another object
     self.t: float | None = None
 
   def update(self, s: Sample) -> dict | None:
@@ -104,7 +107,7 @@ class LeadDepart:
     self.t = s.t
     if self.rest is not None and self.last is not None and s.t - self.last[0] > LOST_S:
       self.rest.signs_since = None  # the wait counts only time with a usable lead
-    lead = self._continuous(s)
+    lead = self.lead = self._continuous(s)
     if self.departure is not None:
       return self._watch(self.departure, s, lead)
     if s.gas or not s.engaged or s.v_ego > REST_V or (self.last is not None and s.t - self.last[0] > LOST_S):
@@ -169,19 +172,26 @@ class LeadDepartAlert:
     self.frames_left = 0
     self.quiet_frames = 0  # since the last other sound
     self.shown = False
+    self.could_go: float | None = None  # after this many seconds of the open departure, for the log
+    self.why_not = ""  # what was missing at the last look
 
   def update(self, sm, CS, on: bool, current: Alert) -> Alert:
     """The alert to show: the current one, or ours in place of none."""
-    if sm.updated['radarState'] and (told := self.rule.update(Sample.read(sm, CS))) is not None:
-      if told["phase"] == "depart":
-        self.frames_left, self.shown = round((LATER_S + SHOW_S) / DT_CTRL), False
+    if sm.updated['radarState']:
+      sample = Sample.read(sm, CS)
+      if (told := self.rule.update(sample)) is not None:
         model, plan = sm['modelV2'], sm['longitudinalPlan']
-        told |= {"setting": on, "plan_stop": plan.shouldStop, "plan_source": str(plan.longitudinalPlanSource), "a_target": plan.aTarget,
-                 "model_stop": model.action.shouldStop, "force_decel": sm['controlsState'].forceDecel, "red_seen": visible_red(),
-                 "frame_id": model.frameId, "other_alert": current.alert_type}
-      else:
-        told |= {"shown": self.shown}
-      cloudlog.event(LOG_EVENT, **{k: round(v, 2) if isinstance(v, float) else v for k, v in told.items()})
+        if told["phase"] == "depart":
+          self.frames_left, self.shown = round((LATER_S + SHOW_S) / DT_CTRL), False
+          self.could_go, self.why_not = None, ""
+          told |= {"setting": on, "plan_stop": plan.shouldStop, "plan_source": str(plan.longitudinalPlanSource), "a_target": plan.aTarget,
+                   "model_stop": model.action.shouldStop, "force_decel": sm['controlsState'].forceDecel, "red_seen": visible_red(),
+                   "frame_id": model.frameId, "other_alert": current.alert_type}
+        else:
+          told |= {"shown": self.shown, "could_go": -1.0 if self.could_go is None else self.could_go, "why_not": self.why_not}
+        self._log(told | light_fields(green.latest()))
+      if self.rule.departure is not None and self.could_go is None:
+        self._count(sm, CS, sample, self.rule.departure)
 
     self.quiet_frames = self.quiet_frames + 1 if current.audible_alert == AudibleAlert.none else 0
     if self.frames_left == 0:
@@ -203,3 +213,21 @@ class LeadDepartAlert:
     elif self.shown:
       self.frames_left = 0  # something else took its place: told once is enough
     return current
+
+  def _count(self, sm, CS, s: Sample, departure: Departure) -> None:
+    """Logs once per departure that the driving model holds us although we could probably go. Changes nothing (see go_count.py)."""
+    lead, second = self.rule.lead, sm['radarState'].leadTwo
+    light = green.latest()
+    seen = Seen(lead_gap=lead[0] if lead else None, lead_still=departure.still_since is not None,
+                second_gap=second.dRel if second.present else None, model_stop=sm['modelV2'].action.shouldStop, plan_stop=s.held,
+                force_decel=sm['controlsState'].forceDecel, blinker=CS.leftBlinker or CS.rightBlinker, light=light)
+    self.why_not = ",".join(missing(seen))
+    if self.why_not or lead is None:
+      return
+    self.could_go, plan = s.t - departure.t, sm['longitudinalPlan']
+    self._log({"phase": "could_go", "after": self.could_go, "gap": departure.gap, "lead_gap": lead[0], "lead_v": lead[1],
+               "a_target": plan.aTarget, "plan_source": str(plan.longitudinalPlanSource), "frame_id": sm['modelV2'].frameId} | light_fields(light))
+
+  @staticmethod
+  def _log(fields: dict) -> None:
+    cloudlog.event(LOG_EVENT, **{k: round(v, 2) if isinstance(v, float) else v for k, v in fields.items()})
