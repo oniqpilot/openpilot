@@ -28,6 +28,7 @@ from openpilot.oniq.long.model_stop import SmoothModelStop  # oniq
 from openpilot.oniq.long.ramp_boost import RampBoostGate  # oniq
 from openpilot.oniq.long.blinker_yield import BlinkerYield  # oniq
 from openpilot.oniq.closeup.control import CloseUp  # oniq
+from openpilot.oniq.garage.speed import GarageSpeed  # oniq
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -110,6 +111,7 @@ class LongitudinalPlanner:
     self.early_decel = EarlyLeadDecel.create(CP, settings=settings)  # oniq: None unless EarlyLeadDecel (default on) and openpilot longitudinal
     self.road_speed_limit = RoadSpeedLimit.create(CP, settings=settings)  # oniq
     self.camera = SpeedCameraSlowdown.create(CP, settings=settings)  # oniq
+    self.garage = GarageSpeed.create(CP, settings)  # oniq: None outside plannerd, and unless Ioniq 9 and openpilot longitudinal
     self.model_stop = SmoothModelStop.create(CP, settings=settings)  # oniq: None unless SmoothModelStop (default off) and openpilot longitudinal
 
     self.blinker_yield = BlinkerYield.create(CP)  # oniq: None unless OniqBlinkerYield (default off) and openpilot longitudinal
@@ -137,6 +139,8 @@ class LongitudinalPlanner:
       self.model_stop.enabled = settings["SmoothModelStop"]
     if self.camera is not None:
       self.camera.enabled = settings["SpeedCameraSlowdown"]
+    if self.garage is not None:
+      self.garage.enabled = settings["OniqGarageSpeed"]
     if self.early_decel is not None:
       self.early_decel.enabled = settings["EarlyLeadDecel"]
 
@@ -296,6 +300,11 @@ class LongitudinalPlanner:
 
     if self.camera is not None:  # oniq: never relax another candidate or request a stop
       cap = self.camera.update(sm, v_ego, a_prev, self.dt, reset_state)
+      if cap is not None:
+        candidates.append((cap, LongitudinalPlanSource.cruise, False))
+
+    if self.garage is not None:  # oniq: lower-only speed limit in a car park (openpilot/oniq/garage/speed.py)
+      cap = self.garage.update(sm, v_ego, a_prev, self.dt, reset_state)
       if cap is not None:
         candidates.append((cap, LongitudinalPlanSource.cruise, False))
 

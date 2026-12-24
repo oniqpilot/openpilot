@@ -324,6 +324,14 @@ class DrivingLayoutMici(NavScroller):
                                           description=tr("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                                                          "Keep watching the road and control speed when needed."))
     speed_camera_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    garage_speed_toggle = BigParamControl(tr("slower in car parks"), "OniqGarageSpeed",
+                                          description=tr("With openpilot longitudinal, drive at most 20 km/h in an underground car park, "  # noqa: ISC002
+                                                         "and slow to about 12 km/h by the foot of a down ramp.\n"  # noqa: ISC002
+                                                         "Never faster than openpilot would drive. It starts after you come down a ramp. "  # noqa: ISC002
+                                                         "A flat way in, or a start inside, is not recognised until the next down ramp.\n"  # noqa: ISC002
+                                                         "It does not see people or pillars. Watch the road yourself. The accelerator overrides it."))
+    garage_speed_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
+                                    ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lane_center_toggle = BigParamControl(tr("lane centring"), "OniqLaneCenterBias",
                                          description=tr("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                                                         "Pauses in curves, while signalling or changing lanes, near a line and when you steer."))
@@ -419,6 +427,7 @@ class DrivingLayoutMici(NavScroller):
       self._road_limit_toggle,
       self._road_offset,
       speed_camera_toggle,
+      garage_speed_toggle,
       lane_center_toggle,
       steer_smooth_toggle,
       steady_hand_toggle,
@@ -450,6 +459,7 @@ class DrivingLayoutMici(NavScroller):
       ("StandstillSteerTest", standstill_steer_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
+      ("OniqGarageSpeed", garage_speed_toggle),
       ("OniqLaneCenterBias", lane_center_toggle),
       ("OniqSteerSmooth", steer_smooth_toggle),
       ("OniqSteadyHand", steady_hand_toggle),

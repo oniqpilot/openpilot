@@ -1890,6 +1890,16 @@ msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에 선 다음 시속 �
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "slower in car parks"
+msgstr "주차장에서 천천히"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, drive at most 20 km/h in an underground car park, and slow to about 12 km/h by the foot of a down ramp.\nNever faster than openpilot would drive. It starts after you come down a ramp. A flat way in, or a start inside, is not recognised until the next down ramp.\nIt does not see people or pillars. Watch the road yourself. The accelerator overrides it."
+msgstr "openpilot이 가감속할 때, 지하 주차장에서는 시속 20 km를 넘지 않고, 내리막 경사로가 끝날 때까지 시속 약 12 km로 줄입니다.\nopenpilot이 원래 가려던 것보다 빨리 가는 일은 없습니다. 경사로를 내려오면 시작합니다. 평평한 입구로 들어갔거나 주차장 안에서 출발했으면, 다음 내리막 경사로를 내려갈 때까지 알아보지 못합니다.\n사람이나 기둥은 보지 못합니다. 앞을 직접 보세요. 가속 페달을 밟으면 페달이 우선입니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
 

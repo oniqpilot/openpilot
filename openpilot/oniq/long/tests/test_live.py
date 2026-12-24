@@ -11,6 +11,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.oniq.garage import speed as garage_speed
 from openpilot.oniq.long import early_decel, model_stop, speed_camera
 from openpilot.oniq.long.live import long_settings
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, OFFSET_PARAM
@@ -24,7 +25,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J
 
 CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, carFingerprint="HYUNDAI_IONIQ_9")
 CLOSER = "CloserLeadStop"
-DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False}
+DEFAULTS = {FOLLOW_PARAM: False, OFFSET_PARAM: 0, model_stop.PARAM: False, speed_camera.PARAM: False, early_decel.PARAM: False, CLOSER: False,
+            garage_speed.PARAM: False}
 EPS = 1e-6
 
 
@@ -240,7 +242,7 @@ class CameraCar(Car):
       sm = lead_sm(lead(status=False), self.v, self.a)
       sm['carState'].vCruise = 90.
       sm['carState'].gasPressed = False
-      sm['carControl'] = NS(longActive=True)
+      sm['carControl'] = NS(longActive=True, orientationNED=[])
       self.step(sm)
 
 
@@ -503,7 +505,7 @@ def scenario(p):
       sm = model_sm(model_msg(max(1., 40. - 0.2 * (i - 450)), v, -0.6), radar(), v)
     sm['selfdriveState'].personality = log.LongitudinalPersonality.standard
     sm['carState'].gasPressed = 300 <= i < 320
-    sm['carControl'] = NS(longActive=True)
+    sm['carControl'] = NS(longActive=True, orientationNED=[])
     now = 1_000_000_000 + i * 50_000_000
     sm.logMonoTime = {'carState': now, 'modelV2': now, 'radarState': now}
     if i < 450:
@@ -562,7 +564,7 @@ class TestReader(OpenpilotTestCase):
     self.assertFalse(p.road_speed_limit.enabled)
     self.assertEqual(p.road_speed_limit.offset_kph, 15)
     self.assertTrue(p.model_stop.enabled)
-    for param, feature in ((speed_camera.PARAM, p.camera), (early_decel.PARAM, p.early_decel)):
+    for param, feature in ((speed_camera.PARAM, p.camera), (early_decel.PARAM, p.early_decel), (garage_speed.PARAM, p.garage)):
       for on in (False, True):
         params.put_bool(param, on, block=True)
         live.poll()
@@ -582,3 +584,4 @@ class TestReader(OpenpilotTestCase):
     self.assertIsNone(p.model_stop)
     self.assertIsNone(p.camera)
     self.assertIsNone(p.early_decel)
+    self.assertIsNone(p.garage)
