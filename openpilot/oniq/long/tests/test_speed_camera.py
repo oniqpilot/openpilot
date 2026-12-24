@@ -1,4 +1,5 @@
 import time
+from itertools import pairwise
 from types import SimpleNamespace as NS
 import unittest
 
@@ -31,6 +32,50 @@ class TestSpeedCamera(unittest.TestCase):
         self.assertGreater(v * 3.6, 95)
       self.assertAlmostEqual(controller.step(None, a, 0.05), a + 0.05)
       self.assertIsNone(controller.step(None, -2, 0.05))
+
+  def test_far_camera_does_not_hold_the_speed(self):
+    """2026-12-24 23:36: set 70, sign 50 + 15, held at 49 from 739 m before a camera nobody could see yet."""
+    for distance in (2000, 850, 401):
+      self.assertGreater(desired_accel(message(distance), 1, 49 / 3.6), 0.5)
+      self.assertGreaterEqual(desired_accel(message(distance), 1, 64 / 3.6), 0.0)
+    self.assertLess(desired_accel(message(200), 1, 64 / 3.6), -0.4)
+
+  def approach(self, speed, cruise, distance, kph=50):
+    """(distance left, speed, accel) with a car that follows at once and a cruise that asks for up to 1.5 m/s2."""
+    controller, nav, v, a, rows = SpeedCameraSlowdown(None), message(distance), speed / 3.6, 0.0, []
+    nav.controlCamera.kph = kph
+    while nav.controlCamera.distance > 0:
+      self.assertLess(len(rows), 10_000, "never reaches the camera")
+      cap = controller.step(desired_accel(nav, 1, v), a, 0.05)
+      a = min(a + 0.05, 1.5, cruise / 3.6 - v, cap)
+      v += a * 0.05
+      nav.controlCamera.distance -= v * 0.05
+      rows.append((nav.controlCamera.distance, v * 3.6, a))
+    return rows
+
+  def test_slows_once_gently_and_in_time(self):
+    for speed, cruise, distance, kph in ((39, 65, 870, 50), (65, 65, 2000, 50), (80, 80, 2000, 50), (110, 110, 2000, 60),
+                                         (65, 65, 390, 50), (40, 60, 240, 30)):
+      with self.subTest(speed=speed, distance=distance, kph=kph):
+        rows = self.approach(speed, cruise, distance, kph)
+        self.assertLessEqual(max(v for d, v, _ in rows if d < 80), kph)
+        self.assertGreater(min(a for _, _, a in rows), -0.55)
+        braking = [(d, a) for d, _, a in rows if a < 0]
+        self.assertLess(max(abs(a - b) for (_, a), (_, b) in pairwise(braking)), 0.026)  # 0.5 m/s3
+        self.assertLess(braking[0][0], (max(v for _, v, _ in rows) / 3.6) ** 2 + 100)  # at COMFORT_DECEL the room is less than v^2 + 85
+
+  def test_near_camera_does_not_speed_up_only_to_brake(self):
+    for speed, cruise, distance, kph in ((25, 45, 240, 30), (0, 65, 390, 50), (45, 65, 390, 50), (56, 65, 390, 50), (40, 60, 240, 30)):
+      with self.subTest(speed=speed, distance=distance, kph=kph):
+        rows = self.approach(speed, cruise, distance, kph)
+        self.assertLessEqual(max(v for _, v, _ in rows), max(speed, kph) + 0.1)
+        if speed < kph:
+          self.assertGreater(min(a for _, _, a in rows), -0.05)
+
+  def test_a_camera_ahead_does_not_hold_back_the_start(self):
+    controller = SpeedCameraSlowdown(None)
+    goal = desired_accel(message(1500), 1, 5)
+    self.assertGreater(controller.step(goal, 0.3, 0.05), 1.5)
 
   def test_stale_and_invalid(self):
     for key, value in (("controlStamp", 0), ("error", "bad"), ("version", 2), ("enabled", False)):
