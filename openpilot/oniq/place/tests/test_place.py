@@ -233,13 +233,13 @@ class TestLane(unittest.TestCase):
   def test_beside_the_centre_line(self):
     self.go(8, left=Y)
     self.assertEqual(self.lane(), (None, False))
-    self.go(6, left=Y)
+    self.go(26, left=Y)
     self.assertEqual(self.lane(), (1, False))
     self.go(50)                            # a turn lane opens on the left
     self.assertEqual(self.lane(), (1, False))
 
   def test_counts_our_lane_changes(self):
-    self.go(14, left=Y)
+    self.go(34, left=Y)
     self.shift(RIGHT)
     self.go(20)
     self.assertEqual(self.lane(), (2, False))
@@ -254,12 +254,53 @@ class TestLane(unittest.TestCase):
       for sideways in (0.5, 0.8, 1.2):
         with self.subTest(speed=speed, sideways=sideways):
           self.setUp()
-          self.go(14, left=Y)
+          self.go(34, left=Y)
           got = []
           for side in (RIGHT, RIGHT, LEFT):
             self.change(side, speed, sideways)
             got.append(self.lane())
           self.assertEqual(got, [(2, False), (3, False), (2, False)])
+
+  def test_a_short_yellow_line_is_no_centre_line(self):
+    """2026-12-24 23:39:19: 18 m of a painted island's edge on our left, two lanes from the centre line."""
+    self.go(20)
+    self.go(18, left=Y)
+    self.assertEqual(self.lane(), (1, False))   # nothing speaks against it yet
+    self.go(4)
+    self.assertEqual(self.lane(), (None, False))
+    self.go(18, left=Y)
+    self.go(4, left=0)                     # unsure says nothing
+    self.assertEqual(self.lane(), (1, False))
+    self.go(4, left=3)
+    self.assertEqual(self.lane(), (None, False))
+
+  def test_a_lane_change_away_from_a_short_yellow_line_is_not_counted(self):
+    self.go(18, left=Y)
+    self.shift(RIGHT)
+    self.go(20)
+    self.assertEqual(self.lane(), (None, False))
+
+  def test_an_island_beside_a_proven_centre_line_changes_nothing(self):
+    self.go(34, left=Y)
+    self.go(20)
+    self.go(18, left=Y)
+    self.go(20)
+    self.assertEqual(self.lane(), (1, False))
+
+  def test_an_alley_yellow_on_both_sides_is_no_answer(self):
+    self.go(14, right=Y)
+    self.assertEqual(self.lane(), (2, True))
+    self.go(12, left=Y, right=Y)
+    self.go(30, right=Y)
+    self.assertEqual(self.lane(), (None, False))
+    self.go(12, prob=0.1)                  # another road
+    self.go(14, right=Y)
+    self.assertEqual(self.lane(), (2, True))
+
+  def test_a_yellow_crosswalk_is_no_centre_line(self):
+    self.go(14, left=Y, right=Y)
+    self.go(20)
+    self.assertEqual(self.lane(), (None, False))
 
   def test_beside_the_kerb_is_two_or_more(self):
     self.go(14, right=Y)
@@ -273,7 +314,7 @@ class TestLane(unittest.TestCase):
     self.assertEqual(self.lane(), (None, False))
 
   def test_lines_gone_for_a_while_void_the_count_but_not_the_start(self):
-    self.go(14, left=Y)
+    self.go(34, left=Y)
     self.log.begin(self.t)
     self.go(6, prob=0.1)
     self.assertEqual(self.lane(), (1, False))

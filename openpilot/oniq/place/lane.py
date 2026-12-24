@@ -3,7 +3,7 @@ Raw numbers for the log: whoever reads it decides what counts as a wrong lane. N
 
 The entry lane is counted from the centre line among the lanes that go straight on (1 = beside it), from the paint colours
 of the car's own camera and our lane changes: a left-turn lane that opens beside us does not change it. It is often
-unknown: replayed over 60 labelled crossings 40 answers were right, 1 wrong, 19 missing.
+unknown: replayed over 60 labelled crossings 39 answers were right, 1 wrong, 20 missing.
 
 Signs: metres, + right. Heading: rad, + right.
 """
@@ -12,11 +12,12 @@ from collections import Counter, deque
 from typing import NamedTuple
 
 PAINT_ADDRESS, PAINT_BUS, PAINT_LEN = 0x362, 1, 32   # the front camera's lane lines
-WHITE, YELLOW = 1, 2
+UNSURE, WHITE, YELLOW = 0, 1, 2
 SURE = 2               # the camera's confidence, 0 to 3
 
 CELL = 2.0             # m, colours are voted over this
 RUN = 5                # cells with the same colours in a row before they count
+CENTRE_RUN = 15        # a yellow line that turns another colour sooner was no centre line: 18 m of island edge once passed for one
 LOST, LOST_M = 0.35, 8.0       # both inner lines below this for this far: a turn or a crossing, the count is void
 SHIFT_FRAMES = 12      # a lane change is a line that jumps from one side to the other within these model frames
 SHIFT_MPS = 1.5        # and only while moving
@@ -65,6 +66,8 @@ class EntryLane:
     self.lane: int | None = None
     self.at_least = False
     self.yellow_run = self.kerb_run = 0
+    self.unproven = False   # the count rests on a yellow line that has not lasted CENTRE_RUN yet
+    self.disputed = False   # such a line ended early: the kerb is no answer either, both sides of an alley are yellow
 
   def paint(self, paint: Paint) -> None:
     cell = int(self.odometer // CELL)
@@ -83,11 +86,15 @@ class EntryLane:
       return
     left, right = self.left.most_common(1)[0][0], self.right.most_common(1)[0][0]
     self._clear_votes()
+    if self.unproven and left not in (UNSURE, YELLOW):
+      self.forget()
+      self.disputed = True
     self.yellow_run = self.yellow_run + 1 if left == YELLOW else 0
     self.kerb_run = self.kerb_run + 1 if left == WHITE and right == YELLOW else 0
     if self.yellow_run >= RUN:
+      self.unproven = self.yellow_run < CENTRE_RUN and (self.unproven or self.lane != 1)
       self.lane, self.at_least = 1, False
-    elif self.kerb_run >= RUN and self.lane is None:   # the kerb is on our right and no centre line on our left
+    elif self.kerb_run >= RUN and self.lane is None and not self.disputed:   # the kerb is on our right and no centre line on our left
       self.lane, self.at_least = 2, True
 
   def drive(self, step: float, speed: float, left: float, right: float, prob: float) -> None:
