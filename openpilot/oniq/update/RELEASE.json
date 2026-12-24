@@ -5,24 +5,24 @@
   "notes_ko": [
     "새 설정 '조향 떨림 줄이기'와 '핸들이 떨려도 조향 유지'가 기본으로 켜져 있습니다. 조향 요청이 조금씩 튀는 것을 다듬어 조향이 약 0.1초 늦게 따라갑니다. 회전 중 핸들이 스스로 떨리는 것을 손으로 잘못 알고 조향을 놓던 일을 줄입니다. 핸들을 한쪽으로 밀면 지금처럼 양보합니다.",
     "조향 중 openpilot이 스스로 핸들을 놓아 가야 할 각도와 30도 넘게 차이 나면 '직접 조향하세요'가 화면과 소리로 나옵니다. 바로 핸들을 잡고 조향하세요. 손으로 돌리고 있으면 나오지 않습니다.",
-    "깜박이 쪽에 차로가 없으면 '왼쪽에 차로 없음'이나 '오른쪽에 차로 없음'이 나옵니다. 바로 옆에서 차선을 밟고 가는 차도 막힘으로 판단합니다. 차선 변경이 막 시작될 때 핸들을 반대로 밀면 바로 취소됩니다.",
+    "깜박이 쪽에 차로가 없으면 '왼쪽에 차로 없음'이나 '오른쪽에 차로 없음'이 나옵니다. 바로 옆에서 차선을 밟고 가는 차도 막힘으로 판단합니다. 차선 변경이 막 시작될 때 핸들을 반대로 밀면 취소됩니다. 핸들이 되튀며 잠깐 반대로 읽힌 것으로는 취소되지 않습니다.",
     "실험 기능 '옆 차로 빌 때까지 기다렸다 변경'이 새로 생겼습니다. 기본은 꺼짐입니다. 옆 차로가 비어 있지 않으면 깜박이를 켜 둔 채 조금 늦추며 최대 10초 기다립니다. 그 사이 약 3초 동안 비어 있으면 시속 30~70 km에서만 스스로 바꿉니다. 못 바꾸면 취소되니 깜박이를 다시 켜세요.",
     "이 기능은 사각지대 신호만 있었다면 꺼진 뒤 8초를 기다립니다. 그래서 신호가 2초 안에 꺼졌을 때만 스스로 바꿉니다. 뒤에서 오는 차까지의 거리는 모릅니다. 켜기 전과 바꾸는 동안 거울로 직접 확인하세요. 브레이크나 반대쪽 깜박이로 취소합니다.",
     "새 설정 '주차장에서 천천히'가 기본으로 켜져 있습니다. openpilot이 가감속할 때 지하 주차장에서는 시속 20 km를 넘지 않고, 내리막 경사로 끝까지 약 12 km로 줄입니다. 이번 주행에서 경사로를 내려온 뒤에만 작동합니다. 사람이나 기둥은 보지 못합니다. 가속 페달이 우선입니다.",
     "'앞차 출발' 알림이 1.5초 늦게 울립니다. 그 사이 내 차가 출발하거나 앞차가 다시 서면 울리지 않습니다. 빨간불에도 울릴 수 있으니 신호를 직접 확인하세요. 신호등 관측을 켜 두면, 서 있을 때도 우리 쪽 빨간불을 더 잘 알아보고 표시가 덜 끊깁니다. 관측은 기본으로 꺼져 있고 제동에는 쓰지 않습니다.",
-    "계기판의 차선 변경 아이콘이 운전대 표시와 함께 켜지고 꺼집니다. 멈춰 있을 때와 핸들을 직접 잡아 openpilot이 양보한 동안에는 꺼집니다.",
+    "계기판의 차선 변경 아이콘이 운전대 표시와 함께 켜지고 꺼집니다. 멈춰 있을 때와 핸들을 직접 잡아 openpilot이 양보한 동안에는 꺼집니다. 멀리 있는 과속카메라 때문에 속도가 미리 묶이지 않고, 줄여야 할 거리에서부터 부드럽게 줄입니다.",
     "Comma의 주행 기록에 차 위치(약 1초마다), 사거리를 통과할 때의 차선, 왼쪽 노란 선의 위치를 저장합니다. 신호등 관측을 켜면 앞차가 떠나고 초록불인데 멈춰 있는 순간도 저장합니다. 모두 기록만 하고 운전에는 쓰지 않습니다. 차 위치가 들어 있으니 기록을 다른 사람에게 줄 때 주의하세요.",
     "판다 펌웨어는 1.0.27과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다. 굽은 길에서 안쪽으로 붙는 것과 사거리에서 차로를 잘못 잡는 것은 이번에 고치지 않았습니다. GitHub에서 설치했다면 다음 버전부터 업데이트 화면에서 받을 수 있습니다."
   ],
   "notes_en": [
     "New settings 'smoother steering' (follows about 0.1 s later) and 'keep steering when the wheel shakes', both on by default. Steering still gives way when you push the wheel one way.",
     "If openpilot lets go of the wheel by itself more than 30 degrees from where it should be, 'Steer Now' shows with a sound. Steer at once. It stays quiet while you steer.",
-    "'No Lane on the Left / Right' shows when there is no lane on the side you signal. A car beside us on the line also blocks. Steering the other way at the very start cancels the change.",
+    "'No Lane on the Left / Right' shows if there is no lane on that side. A car beside us on the line also blocks. Steering the other way early cancels; the wheel springing back does not.",
     "New experimental 'wait for a gap to change lanes', off by default: waits up to 10 s, easing off. Goes by itself at 30 to 70 km/h once clear for about 3 s. If not, it ends: signal again.",
     "If only the blind-spot light was on, it needs 8 s clear, so that light must go out within 2 s. It cannot tell how far a car behind is: check your mirrors. Brake or tap the other side to cancel.",
     "New setting 'slower in car parks', on by default: at most 20 km/h, about 12 by the foot of a down ramp. Works only after a down ramp in this drive. It sees no people or pillars. The accelerator wins.",
     "The lead departure notice comes 1.5 s later, not at all if your car sets off or the lead stops again; it can sound on red. Traffic light observation (off by default) sees our red better, never brakes.",
-    "The lane change icons on the instrument cluster now go on and off with the steering wheel icon: off at a stop and while openpilot gives way to your hands.",
+    "Lane change icons on the cluster now follow the steering wheel icon: off at a stop and while you steer. A speed camera far ahead no longer holds the speed early; slowing starts where it has to.",
     "The drive log on the Comma now keeps the car's position, the lane at crossings, the yellow line on the left and, with light observation on, waits on green. Log only. Mind the position when sharing it.",
     "Panda firmware as in 1.0.27. Checked on recordings and in simulation only. Not fixed: bends driven too far inside, wrong lanes at crossings. GitHub installs get later versions on the update screen."
   ]
