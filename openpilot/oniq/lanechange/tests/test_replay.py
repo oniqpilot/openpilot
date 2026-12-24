@@ -10,7 +10,7 @@ from openpilot.common.test import OpenpilotTestCase
 from openpilot.oniq.lanechange.cancel_replay import audit
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.oniq.compat import logs
-from openpilot.oniq.lanechange.lever import BSD_HOLD_SEC
+from openpilot.oniq.lanechange.side import VANISH_HOLD
 from openpilot.oniq.lanechange.replay import replay, report, segment_files
 
 N_T = len(ModelConstants.T_IDXS)
@@ -160,17 +160,17 @@ class TestReplayInputs(OpenpilotTestCase):
     assert starts == []  # BSM observed between frames still inhibits automatic release
 
   def test_gap_keeps_the_blind_spot_hold(self):
-    # a blind-spot hit at 0.00 s, nothing logged until 1.10 s, then a clear lane, lamp from 1.30 s, model at 5 Hz
-    pts = [(0.0, False, True, True)] + [(t, t >= 1.3, False, True) for t in grid(1.1, 5.1, 0.2)]
+    # a blind-spot hit at 0.00 s, nothing logged until 1.10 s, then a clear lane, lamp from 5.30 s, model at 5 Hz
+    pts = [(0.0, False, True, True)] + [(t, t >= 5.3, False, True) for t in grid(1.1, 7.1, 0.2)]
     starts = self.starts(pts)
-    assert starts and starts[0] >= BSD_HOLD_SEC, starts
+    assert starts and starts[0] >= VANISH_HOLD, starts
 
   def test_model_gap_with_carstate_counts_the_hold_down(self):
-    # the same, but carState keeps coming (clear) through the model gap: the hold ends 2 s after the hit, not later
+    # the same, but carState keeps coming (clear) through the model gap: the hold ends VANISH_HOLD after the hit, not later
     pts = [(0.0, False, True, True)] + [(t, False, False, False) for t in grid(0.1, 1.0, 0.1)]
-    pts += [(t, t >= 1.3, False, True) for t in grid(1.1, 5.1, 0.2)]
+    pts += [(t, t >= 4.1, False, True) for t in grid(1.1, 7.1, 0.2)]
     starts = self.starts(pts)
-    assert starts and BSD_HOLD_SEC <= starts[0] <= BSD_HOLD_SEC + 0.3, starts
+    assert starts and VANISH_HOLD <= starts[0] <= VANISH_HOLD + 0.3, starts
 
   def test_no_start_inside_a_gap_after_the_lamp_edge(self):
     # 20 Hz, clear lane, the lamp comes on at 1.00 s and the log stops until 2.50 s
@@ -188,9 +188,9 @@ class TestReplayInputs(OpenpilotTestCase):
   def test_gap_starts_the_request_over(self):
     # the lamp edge at 1.00 s, the log stops until 2.50 s, the lamp is still on after it: the request from before the
     # gap is not carried over (a fresh helper needs a new lamp edge while engaged), so nothing starts after the gap.
-    # Up to 6 s: past the 2 s hold that the gap's unknown blind spot leaves.
+    # Up to 8 s: past the hold that the gap's unknown blind spot leaves.
     pts = [(t, t >= 1.0, False, True) for t in grid(0.0, 1.0, DT_MDL)]
-    pts += [(t, True, False, True) for t in grid(2.5, 6.0, DT_MDL)]
+    pts += [(t, True, False, True) for t in grid(2.5, 8.0, DT_MDL)]
     assert self.starts(pts) == []
 
   def test_lateral_disable_between_samples_is_seen(self):
