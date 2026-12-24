@@ -238,6 +238,18 @@ class TestHole3Vanished:
       assert d.waits(5, left=True, corner=corner((x, 3., 4.)))
     assert d.waits(UNSEEN + 20, left=True)
 
+  @pytest.mark.parametrize("v_rel", [0., 0.4])
+  def test_a_farther_reading_is_not_seen_leaving(self, v_rel):
+    # the two radars differ by up to 2.4 m on one car: 5 m on the corner radar, then only 7.5 m on the front one, no nearer to leaving
+    d = Ioniq9()
+    d.step(10, left=True, corner=corner((5., 3., 0.)))
+    assert d.waits(60, left=True, radar=radar((7.5, 3., v_rel)))
+    assert d.waits(UNSEEN + 20, left=True)  # and gone from there it is still unexplained
+    d = Ioniq9()
+    d.step(10, left=True, corner=corner((5., 3., 0.)))
+    d.step(5, left=True, radar=radar((7.5, 3., v_rel)))
+    assert d.step(12, left=True, radar=radar((8., 3., 1.))) == STARTING  # now it does leave
+
   def test_two_radars_on_one_car_are_one_car(self):
     # 2026-12-20 13:49:11: its speed jumps as it comes out from alongside; the front radar sees it further ahead, then loses it
     d = Ioniq9()

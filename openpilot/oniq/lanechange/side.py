@@ -28,6 +28,7 @@ MISSING, BLINDSPOT, VEHICLE, STANDING = "missing", "blindspot", "vehicle", "stan
 
 VANISH_HOLD = 4.0   # s; a car went unseen for 3.4 s between the blind-spot bit and the corner radar (2026-12-23 14:30:39)
 LEFT_HOLD = 0.3     # s after it was seen driving off ahead
+LEAVING = 0.5       # m/s; a farther reading alone can be the other radar on the same car
 MISSING_HOLD = 1.0  # s after the data came back
 FALLING_BACK = -2.0  # m/s; from here on we know it ends up behind us
 CLEAR_BEHIND = 12.0  # m; the length of a bus
@@ -142,7 +143,7 @@ class Sighting:
     if not 0 <= dt <= SAME_OBJECT:
       return False
     if self.x is None:
-      return v_rel > 0.5 and x <= BLINDSPOT_FRONT
+      return v_rel > LEAVING and x <= BLINDSPOT_FRONT
     if self.x > UNSETTLED_X and abs(v_rel - self.v_rel) > SAME_V:
       return False
     return -CAR_LENGTH <= x - self.x - self.v_rel * dt <= SAME_X and abs(y - self.y) <= SAME_Y
@@ -174,8 +175,12 @@ class SideWatch:
       before = len(self._unexplained)
       self._unexplained = [s for s in self._unexplained if not s.is_now(x, y, v_rel, now_ns)]
       if not unsafe_gap(x, v_rel, v_ego):
-        if len(self._unexplained) < before:
+        if len(self._unexplained) == before:
+          continue
+        if v_rel > LEAVING:
           self._hold(now_ns, LEFT_HOLD, VEHICLE)
+        else:  # still that car, and not on its way out
+          seen.append(Sighting(now_ns, x, y, v_rel))
       elif v_rel <= FALLING_BACK:
         back = max(back, min((max(x, 0.) + CLEAR_BEHIND) / -v_rel, VANISH_HOLD))
         standing_back &= standing
