@@ -66,6 +66,7 @@ class EntryLane:
     self.lane: int | None = None
     self.at_least = False
     self.yellow_run = self.kerb_run = 0
+    self.yellow_cells = 0   # like yellow_run, but unsure cells in between do not start it again
     self.unproven = False   # the count rests on a yellow line that has not lasted CENTRE_RUN yet
     self.disputed = False   # such a line ended early: the kerb is no answer either, both sides of an alley are yellow
 
@@ -90,12 +91,16 @@ class EntryLane:
       self.forget()
       self.disputed = True
     self.yellow_run = self.yellow_run + 1 if left == YELLOW else 0
+    if left != UNSURE:
+      self.yellow_cells = self.yellow_cells + 1 if left == YELLOW else 0
     self.kerb_run = self.kerb_run + 1 if left == WHITE and right == YELLOW else 0
     if self.yellow_run >= RUN:
-      self.unproven = self.yellow_run < CENTRE_RUN and (self.unproven or self.lane != 1)
+      self.unproven |= self.lane != 1
       self.lane, self.at_least = 1, False
     elif self.kerb_run >= RUN and self.lane is None and not self.disputed:   # the kerb is on our right and no centre line on our left
       self.lane, self.at_least = 2, True
+    if self.yellow_cells >= CENTRE_RUN:
+      self.unproven = False
 
   def drive(self, step: float, speed: float, left: float, right: float, prob: float) -> None:
     """One model frame: metres driven since the last one, speed, inner lines at the car, the better one's probability."""
@@ -120,7 +125,7 @@ class EntryLane:
       return
     self.lines.clear()                     # the same jump must not be seen again, at any speed
     self._clear_votes()                    # they belong to the lane we left
-    self.yellow_run = self.kerb_run = 0
+    self.yellow_run = self.yellow_cells = self.kerb_run = 0
     if self.lane is None:
       return
     if to_right:

@@ -274,6 +274,22 @@ class TestLane(unittest.TestCase):
     self.go(4, left=3)
     self.assertEqual(self.lane(), (None, False))
 
+  def test_an_unsure_piece_does_not_start_the_proof_again(self):
+    for then, lane in ((lambda: self.go(20), 1), (lambda: (self.shift(RIGHT), self.go(20)), 2)):
+      with self.subTest(lane=lane):
+        self.setUp()
+        self.go(20, left=Y)
+        self.go(2, left=0)
+        self.go(20, left=Y)
+        then()
+        self.assertEqual(self.lane(), (lane, False))
+
+  def test_two_islands_do_not_add_up(self):
+    for _ in range(3):
+      self.go(18, left=Y)
+      self.go(6)
+    self.assertEqual(self.lane(), (None, False))
+
   def test_a_lane_change_away_from_a_short_yellow_line_is_not_counted(self):
     self.go(18, left=Y)
     self.shift(RIGHT)
