@@ -43,6 +43,7 @@ SAME_X, SAME_Y, SAME_V = 3.0, 1.5, 3.0  # m, m, m/s off its course; the two rada
 FOLLOW_X, FOLLOW_Y, FOLLOW_V = 1.0, 0.5, 1.0  # m, m, m/s off its course, one radar on one car
 HALF_WIDTH = 1.25   # m; a bus. A return says nothing about how wide the vehicle is
 CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
+ALONGSIDE = 1.5     # m ahead: up to here a moving return on the line itself is a car beside us, not the one ahead of us
 UNSETTLED_X = 1.5   # m; the speed of a car just coming out from alongside jumps, 1.4 to 6.2 m/s in one list (2026-12-20 13:49:11)
 
 LINE_PROB = 0.5
@@ -142,6 +143,12 @@ class Lane:
       return False
     return near + 0.5 < y < far - 0.3
 
+  def on_line(self, x: float, y: float, now_ns: int) -> bool:
+    """Level with us and just over our line: too near the line for holds(). Nearer than the line it can be a car behind us in
+    our own lane, which the corner radar also puts at x=0."""
+    near = self._line(1 if self.left else 2, now_ns, x + CAMERA_TO_RADAR)
+    return x <= ALONGSIDE and 0 < y - (LINE_DEFAULT if near is None else near) <= 0.2
+
 
 @dataclass
 class Sighting:
@@ -152,6 +159,7 @@ class Sighting:
   v_rel: float = 0.
   v_ego: float = 0.
   driven: float = 0.  # m, our own way until then
+  on_line: bool = False
 
   @property
   def falling_back(self) -> bool:
@@ -219,8 +227,12 @@ class SideWatch:
     back, standing_back = 0.0, True  # s until everything falling back is behind us
     for x, y, v_rel, vision in objects:
       standing = abs(v_ego + v_rel) < 1.5 and not vision  # the model reports vehicles only
+      on_line = False
       if self.lane.holds(x, y, standing, now_ns):
         known = [s for s in self._unexplained if s.is_now(x, y, v_rel, now_ns)]
+      elif on_line := not standing and not vision and self.lane.on_line(x, y, now_ns):
+        # it adds to what we remember in that lane and never stands for it: that can be another car
+        known = [s for s in self._unexplained if s.on_line and s.is_now(x, y, v_rel, now_ns)]
       else:
         # A car of that lane, still seen but over the line: we move in behind it, or it moves in ahead of us (2026-12-24
         # 12:11:08). It counts as one in that lane until all of it is on our side.
@@ -236,13 +248,13 @@ class SideWatch:
         if v_rel > LEAVING or not unsafe_gap(x - SAME_X, v_rel, v_ego):
           self._hold(now_ns, LEFT_HOLD, VEHICLE)
         else:  # still that car, not on its way out, and the other radar may have it too near
-          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven))
+          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven, on_line))
       else:
         if v_rel <= FALLING_BACK:
           back = max(back, min((max(x, 0.) + CLEAR_BEHIND) / -v_rel, VANISH_HOLD))
           standing_back &= standing
         if v_rel > FALLING_BACK or not standing:
-          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven))
+          seen.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven, on_line))
     if back:
       self._hold(now_ns, back, STANDING if standing_back else VEHICLE)
     if missing:

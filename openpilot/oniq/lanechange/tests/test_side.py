@@ -225,6 +225,44 @@ class TestHole3Vanished:
               for i in range(300) for car in [((3.5 + .15 * (i - bit), 3., 3.),) if i >= bit else ()]]
     assert STARTING not in states
 
+  @pytest.mark.parametrize("x", [0., 1.5])
+  @pytest.mark.parametrize("y", [1.85, 1.9, 1.95])
+  @pytest.mark.parametrize("front", [False, True])
+  def test_a_car_level_with_us_on_the_line_is_beside_us(self, x, y, front):
+    # Codex wait r1: our line at 1.8 m, one car drives off, another stays level with us at 1.9 m
+    d, level = Ioniq9(), (x, y, 0.)
+    for i in range(160):
+      leaving = (4. + .15 * max(0, i - 20), 3., 3. if i >= 20 else 0.)
+      by_corner, by_front = ((leaving,), (leaving, level)) if front else ((leaving, level), (leaving,))
+      assert d.waits(1, left=True, corner=corner(*by_corner), radar=radar(*by_front)), i
+
+  @pytest.mark.parametrize("y", [1.5, 1.9, 1.95])
+  def test_a_car_on_the_line_does_not_stand_for_the_one_in_the_lane(self, y):
+    # Codex bit r1: the first one is not seen again, the second falls back along the line
+    d = Ioniq9()
+    assert d.waits(5, left=True, corner=corner((1.5, 2.6, 0.)))
+    assert d.waits(4, left=True, corner=corner((0., y, -8.)))
+    assert d.waits(180, left=True)
+
+  def test_a_line_close_to_us_does_not_open_the_lane(self):
+    # Codex bit r1: our line only 0.7 m out
+    m = lane_model()
+    m.laneLines[1].y = [-.7] * len(m.laneLines[1].y)
+    for y in (.75, .95, 1.5):
+      d = Ioniq9()
+      d.step(3, m=m, corner=corner((1.5, y, 0.)))
+      assert d.why() == VEHICLE, y
+
+  @pytest.mark.parametrize("side", [
+    {"radar": radar((1.5, 1.4, 0.))},
+    {"corner": corner((0., 1.4, 0.))},  # behind us: the corner radar says x=0 for that too
+    {"m": lane_model(lead=NS(prob=.9, x=[1. + 1.52], y=[-1.9], v=[0.]))},  # a stopped lead of the model
+  ])
+  def test_our_own_lane_is_not_beside_us(self, side):
+    d = Ioniq9()
+    d.step(3, **side)
+    assert d.why() is None and d.step(2, left=True, **side) == STARTING
+
   def test_goes_by_itself_once_it_fell_far_enough_behind(self):
     # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s, 1.8 s with the error of the reckoning
     d = Ioniq9()
