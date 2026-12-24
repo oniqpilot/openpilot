@@ -10,7 +10,7 @@ import pytest
 from opendbc.car.hyundai.steady_hand import SteadyHand
 from openpilot.common.params import Params
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
-from openpilot.oniq.steer_smooth import ALPHA, PARAM, PARAM_EVERY, SteerSmooth
+from openpilot.oniq.steer_smooth import PARAM, PARAM_EVERY, SteerSmooth
 from openpilot.selfdrive.car import card
 from openpilot.selfdrive.controls import controlsd
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
@@ -100,7 +100,7 @@ def test_jumps_are_smoothed_and_a_steady_request_is_reached(params):
 
 def test_time_constant(params):
   c = Controls(params)
-  c.step(0.)
+  c.step(0.)  # the start
   small = 1e-4  # inside clip_curvature's step, so only the filter is seen
   sent = [c.step(small) for _ in range(10)]
   assert sent[-1] / small == pytest.approx(1 - math.exp(-1), abs=1e-6)  # 0.10 s
@@ -119,17 +119,21 @@ def test_another_car_sends_what_stock_sends(params):
   assert [c.step(r) for r in requests] == c.as_stock(requests, 0.)
 
 
-def test_not_steering_follows_the_wheel_and_a_start_begins_there(params):
+@pytest.mark.parametrize("v", (3., 6., 12., 25.))
+def test_a_start_with_a_standing_request_is_as_stock(params, monkeypatch, v):
+  monkeypatch.setitem(globals(), "V", v)
   c = Controls(params)
   c.wheel = 10 * PER_DEG
-  for _ in range(10):
-    c.step(12 * PER_DEG, active=False)
-  assert c.c.desired_curvature == c.wheel
-  assert c.step(12 * PER_DEG) == pytest.approx((10 + ALPHA * 2) * PER_DEG)
+  for _ in range(2):  # and again after steering was off
+    for _ in range(10):
+      c.step(27 * PER_DEG, active=False)
+    last = c.c.desired_curvature
+    requests = [27 * PER_DEG] * 60
+    assert [c.step(r) for r in requests] == pytest.approx(c.as_stock(requests, last), abs=1e-12)
 
 
-@pytest.mark.parametrize("off,held", ((12, False), (16, False), (18, True), (40, True), (90, True)))
-def test_the_car_port_still_holds_a_start_far_from_the_wheel(off, held):
+@pytest.mark.parametrize("off,held", ((12, False), (14.8, False), (15.2, True), (17, True), (40, True)))
+def test_the_car_port_holds_a_standing_request_as_before(params, off, held):
   from opendbc.car.hyundai.tests.test_hyundai_ioniq9_controller import LFA_ALT, Loop, lfa_alt_fields, only
   loop = Loop()
   loop.set_speed(V)
@@ -137,9 +141,10 @@ def test_the_car_port_still_holds_a_start_far_from_the_wheel(off, held):
     loop.step()
   loop.engage()
   wheel = loop.measured()
-  request, levels = wheel, []
+  smooth, levels = SteerSmooth(NS(carFingerprint="HYUNDAI_IONIQ_9"), params), []
+  smooth.update(wheel, False)
   for _ in range(60):
-    request += ALPHA * (wheel + off - request)
+    request = smooth.update(wheel + off, True)
     levels.append(lfa_alt_fields(only(loop.step(enabled=True, lat_active=True, angle=request), LFA_ALT)[2])['lvl2'])
   assert (2 not in levels) == held
 
@@ -189,7 +194,7 @@ def test_never_faster_or_jerkier_than_stock(params, monkeypatch, v):
   turn = [140 * math.sin(math.pi * i / 80) for i in range(81)]
   jumpy = [d + (6 if i % 2 else -4) for i, d in enumerate(turn)]
   for degs in (JUMPS * 4, turn, jumpy, (0.,) * 5 + (30.,) * 20 + (-30.,) * 20):
-    requests = model_frames([d * min(1., 36 / v ** 2) for d in degs])
+    requests = [0.] + model_frames([d * min(1., 36 / v ** 2) for d in degs])  # the start, then the turn
     c = Controls(params)
     stock, sent = c.as_stock(requests, 0.), [c.step(r) for r in requests]
     steps = [[abs(b - a) for a, b in pairwise([0.] + x)] for x in (stock, sent)]

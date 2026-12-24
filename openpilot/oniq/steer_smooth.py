@@ -5,8 +5,9 @@ and in a turn that shaking was taken for a hand (opendbc hyundai steady_hand.py)
 100 Hz, as CarrotPilot has it (a8506841a, controlsd.py smooth_value and LANELESS_CURVATURE_SMOOTH_TAU), without its extra time
 constant below 30 km/h on straights. As there, the model is not told about the 0.10 s.
 
-While not steering controlsd follows the wheel, so every start begins there. The car port's start check (values.py START_AGREE_*:
-within 15 deg of the wheel for 0.2 s) then lets a request up to 17 deg off steer, and still holds one further off.
+A start begins at the request itself, not at the wheel (there CarrotPilot differs: it filters from the angle of the wheel). The car
+port's start check (values.py START_AGREE_*: within 15 deg of the wheel for 0.2 s) so sees a standing request as it is. Filtered from
+the wheel, one 17 deg off would pass and turn the wheel faster than 15 deg does without the filter.
 """
 import math
 
@@ -25,10 +26,11 @@ class SteerSmooth:
     self.car_ok = CP.carFingerprint in CARS
     self.params = params
     self.enabled = False
+    self.smoothed: float | None = None  # None: not smoothing, so the next one starts at the request
     self._frame = 0
 
-  def update(self, request: float, last: float, lat_active: bool) -> float:
-    """request: the curvature asked for. last: the one controlsd sent on the frame before. Returns the one to ask for."""
+  def update(self, request: float, lat_active: bool) -> float:
+    """request: the curvature asked for, on every controlsd frame. Returns the one to ask for."""
     if not self.car_ok:
       return request
     if self._frame % PARAM_EVERY == 0:
@@ -38,5 +40,7 @@ class SteerSmooth:
       self.enabled = enabled
     self._frame += 1
     if not self.enabled or not lat_active:
+      self.smoothed = None
       return request
-    return last + ALPHA * (request - last)
+    self.smoothed = request if self.smoothed is None else self.smoothed + ALPHA * (request - self.smoothed)
+    return self.smoothed

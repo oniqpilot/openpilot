@@ -131,7 +131,7 @@ class Controls:
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
       new_desired_curvature += self.lane_center_bias.update(self.sm, CS, CC.latActive)  # oniq: 0 unless on, bounded
-      new_desired_curvature = self.steer_smooth.update(new_desired_curvature, self.desired_curvature, CC.latActive)  # oniq: unchanged when off
+      new_desired_curvature = self.steer_smooth.update(new_desired_curvature, CC.latActive)  # oniq: unchanged when off
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
