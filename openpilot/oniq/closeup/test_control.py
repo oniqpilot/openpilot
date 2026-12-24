@@ -138,6 +138,23 @@ class TestCloseUp(unittest.TestCase):
     self.assertLess(top, control.OVERSPEED)
     self.assertGreater(d.gap, 6.5)
 
+  def test_the_jump_after_a_pause_is_caught_like_the_first(self):
+    d = Drive(9.0)
+    d.jump, d.let_go, d.silent, d.creep = 0.6, 0.45, 0.25, 0.05
+    d.run(6.0)
+    d.camera_on = False
+    d.run(4.0)
+    self.assertEqual(d.v, 0.0)
+    d.camera_on, first = True, len(d.plans)
+    speeds = []
+    for _ in range(round(30 / DT)):
+      d.step()
+      speeds.append(d.v)
+    asked = [p.accel for p in d.plans[first:] if p]
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertLessEqual(max(speeds), 0.45)
+    self.assertAlmostEqual(asked[next(k for k, x in enumerate(asked) if x > 0.0)], control.JERK*DT, places=3)
+
   def test_the_wheels_alone_still_stop_a_jump_the_sensor_does_not_show(self):
     d = Drive(8.0)
     d.jump, d.let_go, d.late, d.silent = 0.6, 0.45, 3, 0.25
