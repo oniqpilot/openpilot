@@ -2665,7 +2665,7 @@ struct Event {
     oniqBlinker @115 :Custom.OniqBlinker;  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd) (was customReserved8)
     oniqLever @116 :Custom.OniqLever;  # oniq: driver cancellation (was customReserved9)
     oniqSteering @136 :Custom.OniqSteering;  # oniq: openpilot's steering doesn't reach the car (was customReserved10)
-    customReserved11 @137 :Custom.CustomReserved11;
+    oniqGapView @137 :Custom.OniqGapView;  # oniq: camera check for closing up behind a standing car (was customReserved11)
     customReserved12 @138 :Custom.CustomReserved12;
     customReserved13 @139 :Custom.CustomReserved13;
     customReserved14 @140 :Custom.CustomReserved14;

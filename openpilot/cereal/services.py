@@ -102,6 +102,7 @@ _services: dict[str, tuple] = {
   "oniqLever": (True, 5., 1),  # oniq: raw lever vetoes from card, independent of lamp ownership
   "oniqSteering": (True, 5., 1),  # oniq: card, whether to tell the driver to steer; on change and at 5 Hz
   "oniqBlinker": (True, 20., 20),  # oniq: turn-lamp requests while driving (oniq/blinker blinkerd, OniqBlinkerPiggyback 2); qlog 1 Hz
+  "oniqGapView": (True, 0., 1),  # oniq: gapviewd (oniq/closeup, OniqCloseUp), at most 2.5 Hz and only while standing or crawling behind a car
   "hioniqFrame": (False, 10.),  # oniq: hioniq app frame, never logged (reserved, nothing publishes yet)
 }
 SERVICE_LIST = {name: Service(*vals) for

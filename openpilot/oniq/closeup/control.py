@@ -1,0 +1,227 @@
+"""Close up behind a standing car (param OniqCloseUp, default off, experimental).
+
+Stage 1 is openpilot's own stop, untouched. Stage 2, here, starts after the car has rested behind a car that also stands: it rolls the
+remaining distance at CRAWL_SPEED and stops about TARGET metres behind. While it rolls, its request replaces the plan's, which would
+hold the car where it is. The planner's own state never sees it, so letting go gives back exactly the plan openpilot had.
+
+It starts only when radar and the driving model agree on a standing lead and the camera has seen the space in between empty
+(view.py, watcher.py). It ends at once on a pedal, on anything nearer in radar, model or camera, and when the camera result is missing.
+After it ends it does not start again until openpilot has driven the car to another stop. Only when it had arrived is it enough that the
+car ahead rolls on and stands again.
+
+The camera can miss people and two-wheelers, and below the bonnet line it sees nothing. The low speed is what leaves the driver time:
+at 0.6 m/s, someone 1.5 m in front of the bumper leaves 2 s to brake."""
+from dataclasses import dataclass
+from enum import StrEnum
+import math
+
+from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
+
+PARAM = "OniqCloseUp"
+SERVICE = "oniqGapView"
+
+TARGET = 3.1  # m, radar distance at rest; the screen shows 3
+MIN_START, MAX_START = 3.9, 14.0  # m; nearer is not worth moving, farther is too long a crawl
+CRAWL_SPEED = 0.6  # m/s
+APPROACH_DECEL = 0.15  # m/s^2 of the speed profile toward the target
+ACCEL_MAX, ACCEL_MIN = 0.35, -0.5  # m/s^2 while following that profile
+JERK = 0.6  # m/s^3, start
+GAIN = 1.5  # 1/s
+STOP_SPEED = 0.3  # m/s; the planner's own limit for asking for a stop
+COAST = 0.25  # m the car still rolls after the stop request at STOP_SPEED
+
+REST_TIME = 1.0  # s both cars stand before it may start
+OWN_STOP = 0.5  # m openpilot must have driven to this stop, so that engaging at rest does not start it
+LEAD_ROLLED = 1.0  # m; or the car ahead must have rolled on this far since the last closing step
+LEAD_STILL, CAMERA_STILL = 0.2, 0.5  # m/s
+LEAD_LEAVES = 0.4  # m/s; back to openpilot, which follows it
+CAMERA_PROB = 0.8
+CAMERA_SHORT = 1.0  # m the driving model may see the lead nearer than radar (radar can sit on a truck's axle); more: do not start
+VIEWS = 3  # empty results in a row
+VIEW_AGE = 0.9  # s since the picture was taken
+
+NEARER = 0.4  # m radar may be short of the expected distance
+CAMERA_NEARER = 1.6  # m the same for the driving model, whose distance wanders
+MODEL_BRAKE = -1.2  # m/s^2; its ordinary request for the stop it already made is weaker
+OVERSPEED = 0.9  # m/s
+STUCK_TIME = 4.0  # s without moving
+MAX_TIME = 30.0  # s
+FIRM, SOFT = -1.5, -0.5  # m/s^2; ends
+
+
+class Phase(StrEnum):
+  wait = "wait"  # for openpilot to stop behind a standing car
+  crawl = "crawl"
+  halt = "halt"  # stopping after an end, until the car rests
+
+
+@dataclass(frozen=True)
+class Plan:
+  accel: float
+  should_stop: bool
+
+
+@dataclass(frozen=True)
+class View:
+  """The newest camera result."""
+  age: float  # s since the picture
+  count: int  # results so far, to tell a new one from an old one
+  empty: bool
+
+
+@dataclass(frozen=True)
+class Scene:
+  """What one planner frame knows about the space in front."""
+  v: float
+  gap: float | None  # radar distance to the lead, None without a radar lead
+  lead_v: float
+  camera_gap: float | None  # the driving model's distance to the same car
+  camera_v: float
+  model_accel: float
+  view: View | None
+
+
+class CloseUp:
+  def __init__(self, read_view=lambda: None):
+    self.read_view = read_view
+    self.phase = Phase.wait
+    self.driven = 0.0  # m driven by openpilot since the last end
+    self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
+    self.new_stop()
+
+  @classmethod
+  def create(cls, CP) -> 'CloseUp | None':
+    from opendbc.car.hyundai.values import CAR as HYUNDAI
+    if not CP.openpilotLongitudinalControl or not Params().get_bool(PARAM) or CP.carFingerprint != HYUNDAI.HYUNDAI_IONIQ_9:
+      return None
+    return cls(view_reader())
+
+  def new_stop(self):
+    self.rest = 0.0
+    self.rest_gap = math.nan
+    self.empty = 0  # empty camera results in a row
+    self.count = -1
+
+  def update(self, sm, dt: float, reset: bool, fcw: bool) -> Plan | None:
+    cs = sm['carState']
+    if reset or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel:
+      self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
+      self.phase = Phase.wait
+      return None
+    scene = read_scene(sm, self.read_view())
+    self.driven += scene.v * dt
+    if self.phase == Phase.wait:
+      if not self.ready(scene, dt):
+        return None
+      self.start(scene)
+    if self.phase == Phase.crawl:
+      self.time += dt
+      self.travel += scene.v * dt
+      end = ("fcw", FIRM) if fcw else self.ends(scene)
+      if end is None:
+        return self.crawl(scene, dt)
+      why, self.brake = end
+      self.finish(why, scene)
+      if self.phase == Phase.wait:
+        return None
+    if scene.v < 0.02:
+      self.phase = Phase.wait
+      return None
+    return Plan(self.brake, scene.v < STOP_SPEED)
+
+  def ready(self, s: Scene, dt: float) -> bool:
+    standing = (s.v < 0.02 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
+                and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
+    if not standing or abs(s.gap - self.rest_gap) > NEARER:
+      self.new_stop()
+      self.rest_gap = s.gap if standing else math.nan
+      return False
+    self.rest += dt
+    if s.view is None or s.view.age > VIEW_AGE or not s.view.empty:
+      self.empty = 0
+    elif s.view.count != self.count:
+      self.empty += 1
+    self.count = self.count if s.view is None else s.view.count
+    allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
+    return allowed and self.rest >= REST_TIME and self.empty >= VIEWS
+
+  def start(self, s: Scene):
+    self.phase = Phase.crawl
+    self.start_gap, self.time, self.travel, self.accel, self.top = s.gap, 0.0, 0.0, 0.0, 0.0
+    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.rest, 1))
+
+  def ends(self, s: Scene) -> tuple[str, float] | None:
+    if s.view is None or s.view.age > VIEW_AGE:
+      return "camera result missing", SOFT
+    if not s.view.empty:
+      return "camera sees something", FIRM
+    if s.gap is None:
+      return "radar lost the car", SOFT
+    expected = self.start_gap - self.travel
+    if s.gap < expected - NEARER:
+      return "radar nearer", FIRM
+    if s.lead_v > LEAD_LEAVES:
+      return "car ahead leaves", 0.0
+    if s.camera_gap is None or s.camera_gap < expected - CAMERA_NEARER:
+      return "model nearer", FIRM
+    if s.v > 0.2 and s.model_accel < MODEL_BRAKE:
+      return "model brakes", FIRM
+    if s.v > OVERSPEED:
+      return "too fast", FIRM
+    if self.time > MAX_TIME or (self.time > STUCK_TIME and self.travel < 0.1):
+      return "no progress", SOFT
+    return None
+
+  def crawl(self, s: Scene, dt: float) -> Plan:
+    self.top = max(self.top, s.v)
+    # The odometer guards against radar reading too far, radar against the odometer.
+    room = max(0.0, min(s.gap, self.start_gap - self.travel + NEARER) - TARGET - COAST)
+    if room == 0.0 and s.v < STOP_SPEED:
+      self.finish("arrived", s)
+      self.brake = SOFT
+      return Plan(-0.1, True)
+    wanted = min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
+    accel = min(ACCEL_MAX, max(ACCEL_MIN, GAIN*(wanted - s.v)))
+    self.accel = min(accel, self.accel + JERK*dt)
+    return Plan(self.accel, False)
+
+  def finish(self, why: str, s: Scene | None = None):
+    if self.phase == Phase.crawl:
+      gap = None if s is None or s.gap is None else round(s.gap, 2)
+      cloudlog.event("oniq_close_up", state="end", why=why, start_gap=round(self.start_gap, 2), gap=gap, travel=round(self.travel, 2),
+                     time=round(self.time, 1), top_speed=round(self.top, 2))
+      self.phase = Phase.wait if why == "car ahead leaves" else Phase.halt
+      self.arrived_gap = gap if why == "arrived" else None
+    elif why == "pedal":
+      self.arrived_gap = None
+    self.driven = 0.0
+    self.new_stop()
+
+
+def read_scene(sm, view: View | None) -> Scene:
+  lead, model = sm['radarState'].leadOne, sm['modelV2']
+  radar = sm.valid['radarState'] and lead.present and lead.radar and all(map(math.isfinite, (lead.dRel, lead.vLead))) and lead.dRel > 0
+  seen = model.leadsV3[0] if len(model.leadsV3) and model.leadsV3[0].prob >= CAMERA_PROB else None
+  return Scene(v=sm['carState'].vEgo, gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
+               camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],
+               model_accel=model.action.desiredAcceleration, view=view)
+
+
+RADAR_TO_CAMERA = 1.52  # m, as in radard
+
+
+def view_reader():
+  """The newest camera result through a subscriber of its own, so that the planner's inputs stay as they are."""
+  import time
+
+  from openpilot.cereal import messaging
+  sm = messaging.SubMaster([SERVICE])
+
+  def read() -> View | None:
+    sm.update(0)
+    if not sm.seen[SERVICE] or not sm.valid[SERVICE]:
+      return None
+    msg = sm[SERVICE]
+    return View(age=time.monotonic() - msg.captureNs*1e-9, count=msg.count, empty=msg.empty)
+  return read
