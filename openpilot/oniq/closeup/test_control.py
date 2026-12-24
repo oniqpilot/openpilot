@@ -10,6 +10,7 @@ from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 DT = 0.05
+STANDING = -0.05  # m/s^2, the plan's request at rest: the median of 139,682 recorded plans, never below -0.68
 
 
 class Drive:
@@ -55,15 +56,16 @@ class Drive:
       logMonoTime = {s: self.stopped.get(s, self.t)*1e9 for s in control.INPUTS}
     self.heard = self.v > self.silent or (self.heard and self.v > 0.0)
     wheels = self.v if self.heard else 0.01
+    command = -2.0 if self.v == 0.0 else self.asked + self.added  # LongControl's hold at rest; the plan does not ask for that
     sm = SM(carState=NS(vEgo=wheels, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake),
             controlsState=NS(forceDecel=self.force_decel, longControlState=self.state),
-            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature, actuators=NS(accel=self.asked + self.added)))
+            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature, actuators=NS(accel=command)))
     plan = self.close_up.update(sm, DT, self.reset, self.fcw, self.asked)
     self.plans.append(plan)
     if self.own and accel is None:
       if plan is None and self.v > 0.0:
         accel = self.own(self.v)
-      self.asked = accel if plan is None and accel is not None else -2.0 if plan is None else plan.accel
+      self.asked = accel if plan is None and accel is not None else STANDING if plan is None else plan.accel
       self.state = LongCtrlState.stopping if (self.v < 0.3 if plan is None else plan.should_stop) else LongCtrlState.pid
     a = accel if accel is not None else 0.0 if plan is None else plan.accel
     v = self.v
@@ -496,6 +498,103 @@ class TestCloseUp(unittest.TestCase):
         for k, v in normal.items():
           setattr(d, k, v)
         self.assertEqual(set(d.run(8.0)), {None})
+
+  def closing_up(self, how):
+    """A car that closes up: on the frame after it took over, a second later, or having started from rest."""
+    if how == 'from rest':
+      return Drive(8.0).crawling()
+    d = rolling_in()
+    while d.step() is None:
+      self.assertGreater(d.v, 0.0)
+    d.run(0.0 if how == 'just taken over' else 1.0)
+    return d
+
+  def test_openpilots_own_hard_brake_goes_out_at_once_and_stays(self):
+    for how in ('just taken over', 'a second later', 'from rest'):
+      for own in (-1.0, -2.0, -3.5):
+        for slowly in (False, True):
+          with self.subTest(how=how, own=own, slowly=slowly):
+            self.events.clear()
+            d = self.closing_up(how)
+            d.own, asked = None, -0.3
+            while d.v > 0.0:
+              before, asked = d.plans[-1].accel, max(own, asked - 0.1) if slowly else own
+              d.asked = asked
+              plan = d.step()
+              if plan is None:  # it stands
+                break
+              if asked <= control.OWN_BRAKE:
+                self.assertLessEqual(plan.accel, asked)
+                self.assertLessEqual(plan.accel, before)
+                self.assertFalse(plan.should_stop)  # with it LongControl would build up its own brake at 1 m/s^3
+            self.assertLess(d.v, 0.02)
+            if self.why() != ['openpilot brakes']:
+              self.assertTrue(slowly)  # it stood before the request got there
+              self.assertGreater(asked, control.OWN_BRAKE)
+
+  def test_openpilots_hard_brake_is_not_eased_by_a_later_request_and_does_not_start_again(self):
+    d = self.closing_up('a second later')
+    d.own, d.asked = None, -1.4
+    d.step()
+    d.asked = -0.2
+    while (plan := d.step()) is not None:
+      self.assertLessEqual(plan.accel, -1.4)
+    self.assertEqual(d.v, 0.0)
+    self.assertEqual(set(d.run(12.0)), {None})
+    self.assertEqual(self.why(), ['openpilot brakes'])
+
+  def test_while_it_holds_openpilots_brake_more_goes_out_at_once_and_pedals_and_cancel_end_it(self):
+    for change in ('more', 'gas', 'brake', 'reset', 'force_decel'):
+      with self.subTest(change):
+        d = self.closing_up('from rest')
+        d.asked = -1.0
+        self.assertEqual(d.step().accel, -1.0)
+        self.assertGreater(d.v, 0.02)
+        if change == 'more':
+          d.asked = -3.0
+          self.assertEqual(d.step().accel, -3.0)
+        else:
+          setattr(d, change, True)
+          self.assertIsNone(d.step())
+
+  def test_after_openpilots_brake_a_car_that_leaves_does_not_start_it_before_openpilot_drove(self):
+    d = self.closing_up('from rest')
+    d.asked = -2.0
+    d.run(1.0)
+    self.assertEqual(d.v, 0.0)
+    d.asked, d.lead_v = -0.3, 1.0
+    d.run(2.0)
+    d.lead_v = 0.0
+    self.assertEqual(set(d.run(12.0)), {None})
+    d.v = 1.0
+    for _ in range(round(1.0 / DT)):
+      d.step(accel=0.0)
+    d.v = 0.0
+    self.assertNotEqual(set(d.run(4.0)), {None})
+
+  def test_it_brakes_for_the_firmer_of_openpilot_and_a_danger(self):
+    for own, firmest in ((-1.2, control.FIRM), (-2.5, -2.5)):
+      for first in ('danger', 'openpilot'):
+        with self.subTest(own=own, first=first):
+          d = self.closing_up('from rest')
+          d.fcw, d.asked = first == 'danger', own if first == 'openpilot' else -0.3
+          d.step()
+          d.fcw, d.asked = True, own
+          self.assertEqual(d.step().accel, firmest)
+
+  def test_openpilots_ordinary_requests_do_not_end_it(self):
+    # Up to -0.50 was recorded while closing up. Noise short of the limit changes nothing at all.
+    plain, noisy = self.closing_up('from rest'), self.closing_up('from rest')
+    self.events.clear()
+    for k in range(60):
+      noisy.asked = control.OWN_BRAKE + (0.001, 0.05, 0.6)[k % 3]
+      self.assertEqual(plain.step(), noisy.step())
+    self.assertEqual(self.why(), [])
+    noisy.asked = control.OWN_BRAKE - 0.001
+    noisy.step()
+    noisy.asked = control.OWN_BRAKE + 0.001
+    self.assertLess(noisy.step().accel, control.OWN_BRAKE)
+    self.assertEqual(self.why(), ['openpilot brakes'])
 
   def test_the_brake_reaches_the_car_below_the_stop_speed(self):
     # The last metre is rolled below 0.3 m/s, where a stop request would make LongControl ramp up from almost nothing.

@@ -6,9 +6,9 @@ While it rolls, its request replaces the plan's. The planner's own state never s
 openpilot had.
 
 It starts only when radar and the driving model agree on a standing lead, the way there is nearly straight and the camera has seen the
-space in between empty (view.py, watcher.py). It ends at once on a pedal, on anything nearer in radar, model or camera, and when an input
-stops coming. Whenever the newest picture is older than VIEW_AGE or a result never arrived, it slows to a stop, and it goes on only with the
-same proof from the camera as at the start; without that for MISSING_TIME it ends.
+space in between empty (view.py, watcher.py). It ends at once on a pedal, on anything nearer in radar, model or camera, when openpilot
+itself would brake hard, and when an input stops coming. Whenever the newest picture is older than VIEW_AGE or a result never arrived, it
+slows to a stop, and it goes on only with the same proof from the camera as at the start; without that for MISSING_TIME it ends.
 When the brake lets go the car jumps: it gains 0.7-1.0 m/s^2 whatever little is asked, and the wheels report nothing before about 0.3 m/s,
 0.4 s later (31 recorded starts). So the acceleration sensor supplies the speed until the wheels do (rolling), and the request is taken
 back as soon as the car moves. If the wheels stay silent it gives up; it never asks for more to get the car going.
@@ -74,6 +74,7 @@ REAR_AXLE = 4.0  # m from the bumper; the way bends from there
 NEARER = 0.4  # m radar may be short of the expected distance
 CAMERA_NEARER = 1.6  # m the same for the driving model, whose distance wanders
 MODEL_BRAKE = -1.2  # m/s^2; its ordinary request for the stop it already made is weaker
+OWN_BRAKE = -1.0  # m/s^2 of openpilot's own request; while closing up it never went below -0.50 (14,699 recorded plans)
 OVERSPEED = 0.75  # m/s
 JUMPED = 0.55  # m/s; it set off harder than the request could catch, so it stops there
 SPEED_UP = 0.1  # m/s it may gain where it took over at more than that
@@ -210,13 +211,13 @@ class CloseUp:
       if not reasons:
         return self.crawl(scene, dt)
       self.brake = brake
-      self.alone = brake <= FIRM or (waits and brake < ARRIVE)
+      self.alone = brake <= OWN_BRAKE or (waits and brake < ARRIVE)
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
     elif reasons:  # while already stopping
       self.brake = min(self.brake, *(brake for _, brake in reasons))
-      self.alone |= self.brake <= FIRM
+      self.alone |= self.brake <= OWN_BRAKE
     if scene.v < 0.02:
       self.phase = Phase.wait
       self.new_stop()  # the rest begins now, not while it still rolled
@@ -278,6 +279,7 @@ class CloseUp:
       ("radar nearer", FIRM, s.gap is not None and s.gap < expected - NEARER),
       ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER),
       ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
+      ("openpilot brakes", s.asked, s.asked <= OWN_BRAKE),  # sent from here until the car stands: with openpilot's stop request it would build up slowly
       ("too fast", FIRM, speed > OVERSPEED),
       ("jumped", SOFT, speed > self.limit),
       ("model lost the car", FIRM, s.camera_gap is None),

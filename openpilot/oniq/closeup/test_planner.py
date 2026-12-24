@@ -11,7 +11,7 @@ from openpilot.oniq import start_button
 from openpilot.oniq.closeup import control
 from openpilot.oniq.closeup.control import CloseUp, Motion, View
 from openpilot.selfdrive.controls.lib import longitudinal_planner
-from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.system.manager import process_config
@@ -166,6 +166,46 @@ class TestPlanner(unittest.TestCase):
     self.assertIsNotNone(on.close_up_plan)
     self.assertLess(off.queue_brake, -0.05)
     self.assertAlmostEqual(on.published_a_target, off.output_a_target + off.queue_brake, delta=control.JERK*DT + 1e-6)
+
+  def commands(self, speed, own):
+    """What LongControl sends from the frame on which openpilot, while closing up at that speed, wants own m/s^2. A cap on its request stands
+    for whatever makes it brake; the model, the lead and the camera report nothing."""
+    clock, cap, v, gap = [0], 0.0, 1.0, 7.0
+    planner = LongitudinalPlanner(CP, init_v=1.0)
+    planner.close_up = CloseUp(lambda: View(1 + clock[0]*DT - 0.3, clock[0]//8, True), lambda: Motion(0.0, 1 + clock[0]*DT),
+                               clock=lambda: 1 + clock[0]*DT)
+    planner.blinker_yield = NS(update=lambda sm, a_target, *_: min(a_target, cap))
+    lc = LongControl(NS(openpilotLongitudinalControl=False, carFingerprint='', stopAccel=-2.0, longitudinalTuning=NS(kiBP=[0.0], kiV=[0.0])))
+
+    def step():
+      planner.update(frame(clock[0], v, gap))
+      clock[0] += 1
+      cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, brakePressed=False, gasPressed=False, cruiseState=NS(standstill=False))
+      return [lc.update(True, cs, planner.published_a_target, planner.published_should_stop, (-3.5, 2.0)) for _ in range(5)][-1]
+
+    while planner.close_up_plan is None or v > speed:
+      self.assertLess(clock[0], 100)
+      before = step()
+      v = max(speed, v - 0.17*DT)
+      gap -= v * DT
+    self.assertGreater(before, -0.6)
+    sent, back = [], 0
+    while back < 20:  # and until a second after the car, standing again, went back to openpilot
+      cap = own if len(sent) < 3 else 0.0
+      sent.append(step())
+      v = max(0.0, v + own*DT)
+      gap -= v * DT
+      back += planner.close_up_plan is None
+    self.assertTrue(planner.published_should_stop)
+    return sent
+
+  def test_openpilots_own_hard_brake_reaches_the_car_at_once_and_is_never_eased(self):
+    for speed in (0.4, 0.28):  # above and below the speed at which openpilot asks for a stop
+      for own in (-1.0, -2.0, -3.5):
+        with self.subTest(speed=speed, own=own):
+          sent = self.commands(speed, own)
+          self.assertLessEqual(sent[0], own + 1e-6)
+          self.assertEqual(sent, sorted(sent, reverse=True))
 
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
