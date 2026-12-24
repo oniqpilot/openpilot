@@ -1,9 +1,17 @@
-"""Lower-only Ioniq 9 camera candidate, in SI units except for posted limits."""
+"""Lower-only Ioniq 9 camera candidate, in SI units except for posted limits.
+
+With a destination set the navigation reports a camera from 2 km away. There is no limit until the slowdown has to begin:
+the speed allowed at a distance is the one from which COMFORT_DECEL still reaches the target BUFFER_M before the camera.
+Nearer than NEAR_M the speed no longer rises above the target."""
+import math
 import time
 
 PARAM = "SpeedCameraSlowdown"
 
 MAX_DECEL = 1.2
+COMFORT_DECEL = 0.5
+EASE_GAIN = 0.25
+NEAR_M = 400.0  # without a destination cameras are reported only from here on
 JERK = 1.0
 BUFFER_M = 85.0
 
@@ -25,10 +33,17 @@ def desired_accel(nav, now, speed):
     target = (limit - 1) / 3.6
     # Reserve space for the jerk ramps. Taper the last m/s of excess speed.
     remaining = max(1.0, distance - BUFFER_M - speed * MAX_DECEL / JERK)
-    if speed < target:
-      accel = (target - speed) * 0.8
+    taper = (speed - target) * 0.9
+    allowed = math.sqrt(target ** 2 + 2 * COMFORT_DECEL * remaining)
+    if speed > allowed:
+      accel = -min(MAX_DECEL, (speed ** 2 - target ** 2) / (2 * remaining), taper)
     else:
-      accel = -min(MAX_DECEL, (speed ** 2 - target ** 2) / (2 * remaining), (speed - target) * 0.9)
+      # The allowed speed falls at COMFORT_DECEL on the way there. Ease off toward it rather than speed up only to brake.
+      accel = (allowed - speed) * EASE_GAIN - max(0.0, min(COMFORT_DECEL * speed / allowed, taper))
+      if distance < NEAR_M:
+        accel = min(accel, 0.0)  # near: no speeding up only to brake
+      if speed < target:
+        accel = max(accel, (target - speed) * 0.8)
     cap = accel if cap is None else min(cap, accel)
   return cap
 
@@ -69,7 +84,7 @@ class SpeedCameraSlowdown:
       # Release only if our candidate actually governed the last frame.
       self.cap = self.cap + delta if self.cap is not None and previous >= self.cap - 1e-5 and self.cap < 2.0 else None
     else:
-      start = max(previous, 0.0) if self.cap is None else self.cap
+      start = max(previous, goal) if self.cap is None else self.cap  # a limit above the plan does not hold it back
       # When the lead brakes harder, let that controller own the recovery.
       if previous < start and goal < start:
         start = max(previous, goal)
