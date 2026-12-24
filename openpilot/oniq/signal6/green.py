@@ -13,13 +13,14 @@ PATH = Path('/dev/shm/oniq-signal6-light')
 # The model's classes. 5 is a dark head, 6 a pedestrian light.
 RED, YELLOW, GREEN, RED_LEFT, GREEN_LEFT = range(5)
 WIDTH_MIN = 10  # px, a head some 130 m away
+STREAK_GAP_NS = 2_500_000_000  # between two pictures; after a longer pause of the observer the older one proves nothing
 STATES = NOTHING, STOP, ONE, PAIR = 'nothing', 'stop', 'one', 'pair'
 
 
 class Reading(NamedTuple):
   capture_ns: int
   state: str
-  streak: int  # results in a row with this state
+  streak: int  # results in a row with this state, none more than STREAK_GAP_NS after the one before
 
 
 def read_light(boxes, center):
@@ -45,7 +46,8 @@ class Publisher:
 
   def update(self, capture_ns, boxes, center):
     state = read_light(boxes, center)
-    self.last = Reading(capture_ns, state, self.last.streak + 1 if state == self.last.state else 1)
+    goes_on = state == self.last.state and capture_ns - self.last.capture_ns <= STREAK_GAP_NS
+    self.last = Reading(capture_ns, state, self.last.streak + 1 if goes_on else 1)
     tmp = PATH.with_suffix('.tmp')
     tmp.write_text(' '.join(map(str, self.last)))
     tmp.replace(PATH)

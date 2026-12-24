@@ -98,6 +98,7 @@ class LeadDepart:
     self.rest: Rest | None = None
     self.departure: Departure | None = None
     self.last: tuple[float, float] | None = None  # time and range of the last usable lead
+    self.lead: tuple[float, float, float, float] | None = None  # the followed car in this sample (_continuous); None: lost, or another object
     self.t: float | None = None
 
   def update(self, s: Sample) -> dict | None:
@@ -106,7 +107,7 @@ class LeadDepart:
     self.t = s.t
     if self.rest is not None and self.last is not None and s.t - self.last[0] > LOST_S:
       self.rest.signs_since = None  # the wait counts only time with a usable lead
-    lead = self._continuous(s)
+    lead = self.lead = self._continuous(s)
     if self.departure is not None:
       return self._watch(self.departure, s, lead)
     if s.gas or not s.engaged or s.v_ego > REST_V or (self.last is not None and s.t - self.last[0] > LOST_S):
@@ -215,16 +216,16 @@ class LeadDepartAlert:
 
   def _count(self, sm, CS, s: Sample, departure: Departure) -> None:
     """Logs once per departure that the driving model holds us although we could probably go. Changes nothing (see go_count.py)."""
-    second = sm['radarState'].leadTwo
+    lead, second = self.rule.lead, sm['radarState'].leadTwo
     light = green.latest()
-    seen = Seen(lead_gap=s.radar[0] if s.radar and s.camera else None, lead_still=departure.still_since is not None,
+    seen = Seen(lead_gap=lead[0] if lead else None, lead_still=departure.still_since is not None,
                 second_gap=second.dRel if second.present else None, model_stop=sm['modelV2'].action.shouldStop, plan_stop=s.held,
                 force_decel=sm['controlsState'].forceDecel, blinker=CS.leftBlinker or CS.rightBlinker, light=light)
     self.why_not = ",".join(missing(seen))
-    if self.why_not:
+    if self.why_not or lead is None:
       return
     self.could_go, plan = s.t - departure.t, sm['longitudinalPlan']
-    self._log({"phase": "could_go", "after": self.could_go, "gap": departure.gap, "lead_gap": seen.lead_gap, "lead_v": s.radar[1] if s.radar else 0.0,
+    self._log({"phase": "could_go", "after": self.could_go, "gap": departure.gap, "lead_gap": lead[0], "lead_v": lead[1],
                "a_target": plan.aTarget, "plan_source": str(plan.longitudinalPlanSource), "frame_id": sm['modelV2'].frameId} | light_fields(light))
 
   @staticmethod

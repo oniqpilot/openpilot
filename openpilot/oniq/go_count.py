@@ -14,7 +14,7 @@ NEARER = 1.0  # m; a second radar object this much nearer than the lead
 @dataclass(frozen=True)
 class Seen:
   """What was known when a radarState arrived, while the lead is leaving."""
-  lead_gap: float | None  # radar and camera both follow it, else None
+  lead_gap: float | None  # radar and camera both still follow the car that left, else None
   lead_still: bool
   second_gap: float | None  # the other radar object in our path
   model_stop: bool

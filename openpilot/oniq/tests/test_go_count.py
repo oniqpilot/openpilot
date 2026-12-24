@@ -10,7 +10,7 @@ from unittest import mock
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq import lead_depart
 from openpilot.oniq.go_count import LIGHT_AGE_MAX, Seen, missing
-from openpilot.oniq.lead_depart import LeadDepartAlert, Sample
+from openpilot.oniq.lead_depart import LeadDepartAlert
 from openpilot.oniq.signal6 import green
 from openpilot.oniq.signal6.green import GREEN, GREEN_LEFT, NOTHING, ONE, PAIR, RED, RED_LEFT, STOP, YELLOW, Reading, Publisher, read_light
 from openpilot.selfdrive.selfdrived.events import EmptyAlert
@@ -64,6 +64,13 @@ class TestFile(LightFile):
       self.assertEqual(light, Reading(now - 10**9 + i, state, streak))
       self.assertTrue(1. <= age < 5.)
 
+  def test_a_pause_starts_the_streak_over(self):
+    for pause, streak in ((green.STREAK_GAP_NS, 2), (green.STREAK_GAP_NS + 1, 1)):
+      p = Publisher()
+      for capture in (10**9, 10**9 + pause):
+        p.update(capture, PAIR_BOXES, 208.)
+      self.assertEqual(p.last.streak, streak)
+
   def test_unusable_file(self):
     for text in ("", "1 pair", "x pair 2", "1 blue 2", f"{time.monotonic_ns() + 10**12} pair 2"):
       green.PATH.write_text(text)
@@ -89,24 +96,29 @@ class TestConditions(unittest.TestCase):
 
 
 class TestLogged(LightFile):
-  def play(self, light, setting=True, seconds=4.):
-    """A lead 5 m ahead that leaves at 1.5 m/s after 3 s while the model holds us; then the driver presses the gas. Returns alerts and log."""
+  def play(self, light, setting=True, seconds=4., change=None):
+    """A lead 5 m ahead that leaves at 1.5 m/s after 3 s while the model holds us; then the driver presses the gas. Returns alerts and log.
+    With change, the light shows a stop until 5 s, when the departure is open; from then on change(sm, CS) edits the messages."""
     alert, out, log, d = LeadDepartAlert(), [], [], 5.
     green.PATH.unlink(missing_ok=True)
-    sm = {"radarState": NS(leadTwo=NS(present=False, dRel=0.)), "modelV2": NS(action=NS(shouldStop=True), frameId=7),
-          "longitudinalPlan": NS(shouldStop=True, longitudinalPlanSource="e2e", aTarget=.02), "controlsState": NS(forceDecel=False),
-          "carControl": NS(longActive=True)}
 
     class Sm(dict):
-      updated = {"radarState": True}
+      updated = valid = {"radarState": True}
     with mock.patch.object(lead_depart.cloudlog, "event", side_effect=lambda _, **x: log.append(x)):
       for i in range(round((3 + seconds) / .05)):
-        v, gas = (1.5 if i >= 60 else 0.), i >= round((3 + seconds) / .05) - 2
+        v, gas, changed = (1.5 if i >= 60 else 0.), i >= round((3 + seconds) / .05) - 2, change is not None and i >= 100
         d += v * .05
+        sm = Sm(radarState=NS(leadOne=NS(present=True, radar=True, dRel=d, vLead=v, vRel=v), leadTwo=NS(present=False, dRel=0.)),
+                modelV2=NS(action=NS(shouldStop=True), frameId=7, leadsV3=[NS(x=[d + lead_depart.RADAR_TO_CAMERA], v=[v], prob=1.)]),
+                longitudinalPlan=NS(shouldStop=True, longitudinalPlanSource="e2e", aTarget=.02), controlsState=NS(forceDecel=False),
+                carControl=NS(longActive=True))
+        sm.logMonoTime = {"radarState": round((100 + i * .05) * 1e9)}
+        CS = NS(gasPressed=gas, vEgo=0., leftBlinker=False, rightBlinker=False)
+        if changed:
+          change(sm, CS)
         if light is not None:
-          green.PATH.write_text(f"{time.monotonic_ns() - 10**9} {light} 3")
-        with mock.patch.object(Sample, "read", return_value=Sample(100 + i * .05, 0., gas, True, True, (d, v, v), (d, v))):
-          out.append(alert.update(Sm(sm), NS(gasPressed=gas, vEgo=0., leftBlinker=False, rightBlinker=False), setting, EmptyAlert).alert_type)
+          green.PATH.write_text(f"{time.monotonic_ns() - 10**9} {light if change is None or changed else STOP} 3")
+        out.append(alert.update(sm, CS, setting, EmptyAlert).alert_type)
     return out, log
 
   def test_logged_once_with_the_light(self):
@@ -122,6 +134,36 @@ class TestLogged(LightFile):
       _, log = self.play(light)
       self.assertEqual([x["phase"] for x in log], ["depart", "end"])
       self.assertEqual((log[1]["could_go"], log[1]["why_not"]), (-1., why))
+
+  def test_each_input_reaches_the_count(self):
+    def swapped(d):  # another car, standing, in place of the lead
+      def change(sm, CS):
+        vars(sm["radarState"].leadOne).update(dRel=d, vLead=0., vRel=0.)
+        vars(sm["modelV2"].leadsV3[0]).update(x=[d + lead_depart.RADAR_TO_CAMERA], v=[0.])
+      return change
+
+    def second(d):
+      return lambda sm, CS: vars(sm["radarState"].leadTwo).update(present=True, dRel=d)
+
+    def lead_stands(sm, CS):
+      vars(sm["radarState"].leadOne).update(vLead=0., vRel=0.)
+    for name, change, why in (
+      ("nothing changed", lambda sm, CS: None, ""), ("second object behind the lead", second(20.), ""),
+      ("second object nearer", second(4.), "lane"),
+      ("left blinker", lambda sm, CS: vars(CS).update(leftBlinker=True), "blinker"),
+      ("right blinker", lambda sm, CS: vars(CS).update(rightBlinker=True), "blinker"),
+      ("forced brake", lambda sm, CS: vars(sm["controlsState"]).update(forceDecel=True), "holder"),
+      ("model does not stop us", lambda sm, CS: vars(sm["modelV2"].action).update(shouldStop=False), "holder"),
+      ("plan does not stop us", lambda sm, CS: vars(sm["longitudinalPlan"]).update(shouldStop=False), "holder"),
+      ("lead stands again", lead_stands, "lead"),
+      ("camera lost it", lambda sm, CS: vars(sm["modelV2"].leadsV3[0]).update(prob=.5), "lead"),
+      ("radar lost it", lambda sm, CS: vars(sm["radarState"].leadOne).update(present=False), "lead"),
+      ("a car standing 4 m ahead", swapped(4.), "lead"), ("a car standing 25 m ahead", swapped(25.), "lead"),
+    ):
+      with self.subTest(name):
+        _, log = self.play(PAIR, change=change)
+        self.assertEqual([x["phase"] for x in log], ["depart", "end"] if why else ["depart", "could_go", "end"])
+        self.assertEqual(log[-1]["why_not"], why)
 
   def test_changes_no_alert(self):
     for setting in (True, False):
