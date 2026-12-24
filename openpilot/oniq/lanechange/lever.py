@@ -155,6 +155,7 @@ class LeverDesireHelper(DesireHelper):
     self._previous_update_ns: int | None = None
     self.bsm_wait_sec = DEFAULT_BSM_WAIT_SEC
     self._bsm_wait_since_ns: int | None = None
+    self._asked_ns = 0  # the lamp edge of the request
     self._bsm_start_pending = False
     self._torque_started = False
     self._blue_left = self._blue_right = False
@@ -440,6 +441,7 @@ class LeverDesireHelper(DesireHelper):
     elif prev_state == LaneChangeState.off and state == LaneChangeState.preLaneChange:
       # A lamp edge while already engaged. Engaging with the lamp already on keeps the stock torque rule.
       self.lever_armed = prev_lateral_active
+      self._asked_ns = now_ns
     elif prev_state == LaneChangeState.laneChangeStarting and state == LaneChangeState.preLaneChange:
       # The lever is still held after a change: the next lane needs torque (12.16 next_lane_change).
       self.lever_armed = False
@@ -462,7 +464,7 @@ class LeverDesireHelper(DesireHelper):
       elif prev_state == LaneChangeState.preLaneChange:
         # A waiting request goes by itself once the neighbour was seen leaving. If it only stopped being seen, the driver
         # asks again: a new flick, or deliberate torque at the stock speed.
-        ask_again = wait_since_ns is not None and target.lost_since(wait_since_ns)
+        ask_again = target.lost_since(self._asked_ns)
         if not np.isfinite(carstate.vEgo) or carstate.vEgo < LANE_CHANGE_SPEED_MIN:
           self._bsm_torque_ready = False
         elif not carstate.steeringPressed:

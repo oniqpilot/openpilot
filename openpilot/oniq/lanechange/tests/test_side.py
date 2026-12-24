@@ -54,6 +54,10 @@ class Ioniq9:
       self.dh.update(c, True, prob, lane_model() if m is None else m, now_ns=self.now, **kw)
     return self.dh.lane_change_state
 
+  def waits(self, n=1, **kw):
+    """every one of the frames, because a change that started can be back in PRE at the end"""
+    return all(self.step(1, **kw) == PRE for _ in range(n))
+
   def why(self, left=True):
     return self.dh.gate[left].blocked(self.now)
 
@@ -81,8 +85,8 @@ class TestHole1CornerRadar:
     # 2026-12-20 21:41:21: alongside (x = 0), blind-spot bit off, nothing on the front radar
     d = Ioniq9(need_torque)
     push = {"pressed": True, "torque": 1.} if need_torque else {}
-    assert d.step(left=True, corner=corner((0., 3.8, -1.))) == PRE
-    assert d.step(30, left=True, corner=corner((0., 3.8, -1.)), **push) == PRE
+    assert d.waits(left=True, corner=corner((0., 3.8, -1.)))
+    assert d.waits(30, left=True, corner=corner((0., 3.8, -1.)), **push)
     assert d.why() == VEHICLE and d.why(left=False) is None
 
   def test_from_can_to_the_gate(self):
@@ -122,13 +126,13 @@ class TestHole2MissingData:
 
   def test_goes_once_the_data_is_back(self):
     d = Ioniq9()
-    assert d.step(10, left=True, corner=None) == PRE
-    assert d.step(10, left=True) == PRE
+    assert d.waits(10, left=True, corner=None)
+    assert d.waits(10, left=True)
     assert d.step(15, left=True) == STARTING
 
   def test_no_blindspot_sensor_in_the_fingerprint(self):
     d = Ioniq9(has_blindspot=False)
-    assert d.step(40, left=True) == PRE and d.why() == MISSING
+    assert d.waits(40, left=True) and d.why() == MISSING
 
   def test_other_cars_keep_working_without_them(self):
     dh = LeverDesireHelper(need_torque=0, lever_min_kph=20.)
@@ -153,15 +157,21 @@ class TestHole3Vanished:
   def test_held_blinker_does_not_start_when_the_neighbour_drops_out_of_view(self):
     # 2026-12-23 14:30:39 and 12-22 15:22:31: blind-spot bit off, nothing else sees it
     d = Ioniq9()
-    assert d.step(10, left=True, lbsd=True) == PRE
-    assert d.step(UNSEEN + 60, left=True) == PRE  # never by itself, however long the lane looks empty
+    assert d.waits(10, left=True, lbsd=True)
+    assert d.waits(UNSEEN + 60, left=True)  # never by itself, however long the lane looks empty
+
+  def test_neighbour_lost_while_carstate_was_invalid(self):
+    d = Ioniq9()
+    d.step(5, lbsd=True)
+    assert d.waits(UNSEEN + 5, left=True, valid=False)  # the wait only starts once the data is back
+    assert d.waits(60, left=True)
 
   def test_wheel_nudge_does_not_skip_the_hold_but_asks_again_after_it(self):
     d = Ioniq9()
     push = {"left": True, "pressed": True, "torque": 1.}
     d.step(5, left=True, lbsd=True)
     d.step(5, left=True)
-    assert d.step(60, **push) == PRE
+    assert d.waits(60, **push)
     d.step(20, left=True)
     assert d.step(**push) == STARTING
 
@@ -169,7 +179,7 @@ class TestHole3Vanished:
     d = Ioniq9()
     d.step(5, left=True, lbsd=True)
     d.step(20)
-    assert d.step(30, left=True) == PRE
+    assert d.waits(30, left=True)
     d.step(UNSEEN)
     assert d.step(2, left=True) == STARTING
 
@@ -177,28 +187,28 @@ class TestHole3Vanished:
     d = Ioniq9()
     d.step(10, left=True, lbsd=True)
     for x in (0., 1., 2.5, 4., 5.5):
-      assert d.step(3, left=True, corner=corner((x, 3., 4.))) == PRE
-    assert d.step(4, left=True, corner=corner((6.5, 3., 4.))) == PRE  # LEFT_HOLD
+      assert d.waits(3, left=True, corner=corner((x, 3., 4.)))
+    assert d.waits(4, left=True, corner=corner((6.5, 3., 4.)))  # LEFT_HOLD
     assert d.step(5, left=True, corner=corner((8., 3., 4.))) == STARTING
 
   def test_goes_by_itself_once_it_fell_far_enough_behind(self):
     # 2026-12-19 10:48:21: overtaken at 8 m/s; 12 m behind us after 1.5 s
     d = Ioniq9()
-    assert d.step(3, left=True, corner=corner((2., 3., -8.))) == PRE
-    assert d.step(3, left=True, corner=corner((0., 3., -8.))) == PRE
-    assert d.step(28, left=True) == PRE
+    assert d.waits(3, left=True, corner=corner((2., 3., -8.)))
+    assert d.waits(3, left=True, corner=corner((0., 3., -8.)))
+    assert d.waits(28, left=True)
     assert d.step(6, left=True) == STARTING
 
   def test_slow_drop_back_is_not_a_way_out(self):
     d = Ioniq9()
     d.step(5, left=True, corner=corner((0., 3., -1.)))
-    assert d.step(UNSEEN + 10, left=True) == PRE
+    assert d.waits(UNSEEN + 10, left=True)
 
   def test_another_car_leaving_ahead_does_not_clear_the_one_beside_us(self):
     # 2026-12-20 21:44:08: one car 11 m ahead and leaving, another beside us
     d = Ioniq9()
     d.step(10, left=True, lbsd=True, corner=corner((11.4, 3., 2.)))
-    assert d.step(40, left=True, corner=corner((12., 3., 2.))) == PRE
+    assert d.waits(40, left=True, corner=corner((12., 3., 2.)))
 
 
 class TestHole4Screen:
