@@ -12,13 +12,13 @@ from openpilot.oniq.blinker.tests.test_drive import STEP, FakeParams, can_list, 
 from openpilot.oniq.blinker.triggers import LEFT, NONE, RIGHT
 from openpilot.oniq.ko.event_texts import LANE_WAIT_TEXTS
 from openpilot.oniq.lanechange.cancel import LeverVeto
-from openpilot.oniq.lanechange.lever import GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, VANISHED_CLEAR_NS, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, LeverDesireHelper
 from openpilot.oniq.lanechange.tests.test_lever import OFF, PRE, STARTING, UNSEEN, cs
 from openpilot.oniq.lanechange.tests.test_side import FRAME, V, corner, lane_model, radar
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 CLEAR = GAP_CLEAR_NS // FRAME  # frames
-OUTWAIT = VANISHED_CLEAR_NS // FRAME
+OUTWAIT = 160  # frames, 8 s: the time the user chose, so not read from the code
 ONE_TOUCH, TAKEOVER = 92, 40   # frames the driver's lamp flashes, and until card takes it over (blinker/drive.py)
 BESIDE = corner((0., 3.8, 0.))
 
