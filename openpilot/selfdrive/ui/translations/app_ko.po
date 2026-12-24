@@ -1812,6 +1812,16 @@ msgstr "openpilot이 가감속할 때, 가파른 오르막을 저속으로 올�
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "creep closer after stopping (experimental)"
+msgstr "정차 뒤 더 붙이기 (실험)"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 2 km/h. Starts only when the camera sees no person or two-wheeler in between.\nExperimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\nPressing the brake or accelerator ends it at once. Applies from the next drive."
+msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에 선 다음 시속 2 km로 천천히 다가가 약 3 m까지 붙입니다. 카메라에 앞차와의 사이에 사람 · 두 바퀴 차가 없을 때만 시작합니다.\n실험 기능입니다. 차 사이의 사람 · 자전거를 카메라가 놓칠 수 있고 밤에는 더 자주 놓칩니다. 범퍼 앞 낮은 물체는 보지 못합니다. 정지선 · 횡단보도는 알아보지 못해 넘어갈 수 있습니다. 앞을 보면서 언제든 브레이크를 밟을 준비를 하세요.\n브레이크나 가속 페달을 밟으면 바로 끝납니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
 

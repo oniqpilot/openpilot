@@ -352,6 +352,15 @@ class DrivingLayoutMici(NavScroller):
                                                           "The car cannot see what is behind you. Check behind you before signalling.\n"  # noqa: ISC002
                                                           "Applies from the next drive. It can also act when you signal for a turn."))
     blinker_yield_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    close_up_toggle = BigParamControl(tr("creep closer after stopping (experimental)"), "OniqCloseUp",
+                                      description=tr("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 2 km/h. "  # noqa: ISC002
+                                                     "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
+                                                     "Experimental. The camera can miss people and bikes between the cars, more often at night, "  # noqa: ISC002
+                                                     "and cannot see low objects near the bumper. "  # noqa: ISC002
+                                                     "It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\n"  # noqa: ISC002
+                                                     "Pressing the brake or accelerator ends it at once. Applies from the next drive."))
+    close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
+                                ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     enable_openpilot = BigParamControl(tr("enable openpilot"), "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description=tr("Enable to use openpilot driver assistance.\n"  # noqa: ISC002
                                                       "Disable to use your car's stock driver assistance."))
@@ -382,6 +391,7 @@ class DrivingLayoutMici(NavScroller):
       model_stop_toggle,
       ramp_boost_toggle,
       blinker_yield_toggle,
+      close_up_toggle,
       enable_openpilot,
     ])
 
@@ -407,6 +417,7 @@ class DrivingLayoutMici(NavScroller):
       ("SmoothModelStop", model_stop_toggle),
       ("OniqRampBoostGate", ramp_boost_toggle),
       ("OniqBlinkerYield", blinker_yield_toggle),
+      ("OniqCloseUp", close_up_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )
 
