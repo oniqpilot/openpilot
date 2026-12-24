@@ -1,7 +1,7 @@
 """Display-only view of the next turn (oniqNavi.turnPreview): one rule for the Comma's screen and the Hioniq app."""
 
 TURN_SHOW_M = 1000.0
-TURN_PAST_M = 10.0  # the navigation counts to the near side of the junction, the car turns a little later
+TURN_PAST_M = 10.0  # the navigation counts to the near side of the crossing, the car turns a little later
 TURN_MAX_AGE_NS = 1_000_000_000
 
 

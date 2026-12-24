@@ -88,7 +88,7 @@ class TestNaviView(OpenpilotTestCase):
       return NS(valid=valid, direction=direction, distance=distance)
     self.assertEqual(preview_turn(navi(turnPreview=turn(230.0))), ("right", 230.0))
     self.assertEqual(preview_turn(navi(turnPreview=turn(230.0, 0))), ("left", 230.0))
-    self.assertEqual(preview_turn(navi(turnPreview=turn(-8.0))), ("right", 0.0))  # in the junction
+    self.assertEqual(preview_turn(navi(turnPreview=turn(-8.0))), ("right", 0.0))  # in the crossing
     for hidden in (navi(turnPreview=turn(-12.0)), navi(turnPreview=turn(1200.0)), navi(turnPreview=turn(230.0, valid=False)),
                    navi(turnPreview=turn(230.0), enabled=False), navi(turnPreview=turn(230.0), error="boom"), None):
       self.assertIsNone(preview_turn(hidden))

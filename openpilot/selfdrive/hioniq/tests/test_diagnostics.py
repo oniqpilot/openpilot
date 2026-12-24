@@ -125,7 +125,7 @@ class TestNextTurn(unittest.TestCase):
   def test_side_and_distance(self):
     self.assertEqual(self.nav(), Nav(maneuver="right", distance=187.3))
     self.assertEqual(self.nav(direction="left", distance=40.0), Nav(maneuver="left", distance=40.0))
-    self.assertEqual(self.nav(distance=-8.0), Nav(maneuver="right", distance=0.0))  # in the junction
+    self.assertEqual(self.nav(distance=-8.0), Nav(maneuver="right", distance=0.0))  # in the crossing
 
   def test_limit_and_road_name_stay(self):
     held = Nav(speedLimit=60, roadName="road", remainingDistanceM=900)
