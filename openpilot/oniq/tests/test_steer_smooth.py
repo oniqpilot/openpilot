@@ -169,6 +169,22 @@ def test_switched_while_driving(params):
   assert [c.step(r) for r in requests] == c.as_stock(requests, last)
 
 
+@pytest.mark.parametrize("stop", ("steering off", "setting off", "maneuver"))
+def test_nothing_is_left_of_the_request_before_a_stop(params, stop):
+  c = Controls(params)
+  for _ in range(PARAM_EVERY):
+    c.step(60 * PER_DEG)
+  if stop == "setting off":
+    params.put_bool(PARAM, False, block=True)
+  for _ in range(3 * PARAM_EVERY):  # the wheel comes back to the middle
+    c.step(0., active=stop != "steering off", maneuver=stop == "maneuver")
+  params.put_bool(PARAM, True, block=True)
+  assert [c.step(0.) for _ in range(PARAM_EVERY + 10)] == [0.] * (PARAM_EVERY + 10)
+  assert c.c.steer_smooth.enabled
+  small = 1e-4  # and it smooths again
+  assert 0 < c.step(small) < small / 5
+
+
 def test_card_switches_the_hand_detector(tmp_path):
   p = Params(str(tmp_path))
   p.put_bool("OniqSteadyHand", True, block=True)

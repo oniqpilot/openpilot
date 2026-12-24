@@ -128,6 +128,7 @@ class Controls:
     if self.sm.valid['lateralManeuverPlan']:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
       self.lane_center_bias.suspend()  # oniq: no bias on a maneuver plan; fresh lines needed after it
+      self.steer_smooth.update(new_desired_curvature, False)  # oniq: not smoothed; the filter begins anew after it
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
       new_desired_curvature += self.lane_center_bias.update(self.sm, CS, CC.latActive)  # oniq: 0 unless on, bounded
