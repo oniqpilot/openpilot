@@ -3,9 +3,11 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from openpilot.oniq.closeup import control
 from openpilot.oniq.closeup.control import CloseUp, Motion, View
-from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 DT = 0.05
 
@@ -24,6 +26,8 @@ class Drive:
     self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
     self.let_go, self.released, self.heard = 0.0, 0.0, True  # s from the first request until the brake lets go
     self.sensor_error, self.sensor_on = 0.0, True
+    self.asked, self.state = 0.0, LongCtrlState.pid  # the request in force
+    self.own = None  # openpilot's request by speed, while it rolls to its stop
     self.close_up = CloseUp(lambda: self.view and View(*self.view), lambda: Motion(self.a + self.sensor_error, self.t) if self.sensor_on else None,
                             clock=lambda: self.t)
     self.plans = []
@@ -50,10 +54,16 @@ class Drive:
       logMonoTime = {s: self.stopped.get(s, self.t)*1e9 for s in control.INPUTS}
     self.heard = self.v > self.silent or (self.heard and self.v > 0.0)
     wheels = self.v if self.heard else 0.01
-    sm = SM(carState=NS(vEgo=wheels, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
-            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature))
+    sm = SM(carState=NS(vEgo=wheels, aEgo=self.a, gasPressed=self.gas, brakePressed=self.brake),
+            controlsState=NS(forceDecel=self.force_decel, longControlState=self.state),
+            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature, actuators=NS(accel=self.asked)))
     plan = self.close_up.update(sm, DT, self.reset, self.fcw)
     self.plans.append(plan)
+    if self.own and accel is None:
+      if plan is None and self.v > 0.0:
+        accel = self.own(self.v)
+      self.asked = accel if plan is None and accel is not None else -2.0 if plan is None else plan.accel
+      self.state = LongCtrlState.stopping if (self.v < 0.3 if plan is None else plan.should_stop) else LongCtrlState.pid
     a = accel if accel is not None else 0.0 if plan is None else plan.accel
     v = self.v
     if v == 0.0 and accel is None:
@@ -79,6 +89,14 @@ class Drive:
     return self
 
 
+def rolling_in(gap=8.6, firmer=1.0):
+  """openpilot on the way to its own stop, as recorded on 2026-12-24: it would rest 5.4 m behind."""
+  d = Drive(gap, approach=0.0)
+  d.v, d.own = 1.5, lambda v: firmer * float(np.interp(v, (0.3, 0.5, 0.6, 0.9, 1.5), (-0.14, -0.25, -0.31, -0.45, -0.6)))
+  d.asked = d.own(d.v)
+  return d
+
+
 class TestCloseUp(unittest.TestCase):
   def setUp(self):
     self.events = []
@@ -101,6 +119,118 @@ class TestCloseUp(unittest.TestCase):
       self.assertLess(max(speeds), 0.35)
       self.assertEqual(self.why(), ['arrived'])
       self.assertIsNone(d.plans[-1])
+
+  def test_it_stops_only_once_when_it_can_take_over_from_openpilots_stop(self):
+    for gap in (7.6, 8.6, 9.4):
+      with self.subTest(gap=gap):
+        self.events.clear()
+        d = rolling_in(gap)
+        way = []
+        for _ in range(round(30 / DT)):
+          before = d.asked
+          plan = d.step()
+          if plan:
+            way.append((d.v, d.gap, d.asked - before))
+        self.assertEqual(self.why(), ['arrived'])
+        self.assertGreater(self.events[0]['speed'], control.STOP_SPEED)
+        self.assertGreater(min(v for v, g, _ in way if g > 3.6), 0.25)
+        self.assertLessEqual(max(abs(step) for *_, step in way), 1.5 * control.JERK * DT)  # from the first request on
+        self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+        self.assertEqual(d.v, 0.0)
+
+  def test_openpilot_finishes_a_stop_that_is_firm_or_far_or_not_proven_empty(self):
+    cases = {
+      'firm': lambda: rolling_in(6.6, firmer=3.0),
+      'far, perhaps at a line': lambda: rolling_in(11.5),
+      'someone there': lambda: self.changed(empty=False),
+      'camera off': lambda: self.changed(camera_on=False),
+      'the car ahead still rolls': lambda: self.changed(lead_v=0.3),
+      'camera and radar disagree': lambda: self.changed(camera_error=-1.2),
+      'a bend': lambda: self.changed(curvature=0.02),
+    }
+    for name, make in cases.items():
+      with self.subTest(name):
+        d = make()
+        while d.v > 0.0:
+          self.assertIsNone(d.step())
+
+  def changed(self, **values):
+    d = rolling_in()
+    for name, value in values.items():
+      setattr(d, name, value)
+    return d
+
+  def test_it_does_not_take_over_once_the_stop_request_is_out(self):
+    d = rolling_in()
+    update = d.close_up.update
+
+    def stopping(sm, *rest):
+      sm['controlsState'].longControlState = LongCtrlState.stopping
+      return update(sm, *rest)
+    d.close_up.update = stopping
+    while d.v > 0.0:
+      self.assertIsNone(d.step())
+
+  def test_taking_over_late_goes_on_from_the_request_in_force(self):
+    d = rolling_in()
+    d.camera_on = False
+    self.roll_to(d, 0.55)
+    d.camera_on = True
+    plan = None
+    while plan is None:
+      self.assertGreater(d.v, 0.0)
+      before, plan = d.asked, d.step()
+    self.assertLess(d.v, 0.45)
+    self.assertAlmostEqual(plan.accel, before + control.JERK*DT, places=6)
+
+  def roll_to(self, d, v):
+    for _ in range(round(20 / DT)):
+      if d.v <= v:
+        return
+      d.step()
+    self.fail('it did not slow down')
+
+  def test_another_car_on_the_way_in_voids_the_pictures(self):
+    d = rolling_in()
+    self.roll_to(d, 0.75)
+    d.lead_x -= 0.6
+    changed = d.t
+    while d.step() is None:
+      self.assertGreater(d.v, 0.0)
+    self.assertGreaterEqual(d.t - DT - changed, control.REST_TIME - DT)
+
+  def test_a_stop_it_could_not_take_over_is_closed_up_after_a_rest(self):
+    d = rolling_in()
+    d.camera_on = False
+    self.roll_to(d, 0.3)
+    d.camera_on = True
+    while d.v > 0.0:
+      self.assertIsNone(d.step())
+    rested = d.t
+    while d.step() is None:
+      self.assertLess(d.t, 20.0)
+    self.assertGreaterEqual(d.t - rested, control.REST_TIME - 4*DT)  # it counts from 0.02 m/s on
+    d.run(25.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_a_danger_right_after_taking_over_brakes_firmly(self):
+    d = rolling_in()
+    while d.step() is None:
+      self.assertGreater(d.v, 0.0)
+    d.empty = False
+    d.run(0.5)
+    self.assertEqual(d.plans[-1].accel, control.FIRM)
+    self.assertEqual(self.why(), ['camera sees something'])
+
+  def test_a_car_that_speeds_up_after_taking_over_is_stopped(self):
+    d = rolling_in()
+    while d.step() is None:
+      self.assertGreater(d.v, 0.0)
+    d.run(3.0)
+    d.v = 0.58
+    d.step()
+    self.assertEqual(self.why(), ['jumped'])
 
   def jumpy(self, gap, jump=0.6, let_go=0.45, late=3, silent=0.25):
     """A car as recorded on 2026-12-24: the brake lets go late, then it gains more than asked and the wheels are silent at first."""

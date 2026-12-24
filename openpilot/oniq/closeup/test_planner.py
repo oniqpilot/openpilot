@@ -18,7 +18,7 @@ DT = 0.05
 CP = NS(openpilotLongitudinalControl=True, carFingerprint=CAR.HYUNDAI_IONIQ_9, longitudinalActuatorDelay=0.5, radarUnavailable=False)
 
 
-def frame(k, v, gap):
+def frame(k, v, gap, asked=0.0):
   """Rolling toward a standing car, or standing behind it; the driving model wants to stop here."""
   now = 10**9 + int(k * DT * 1e9)
   lead = NS(present=True, status=True, radar=True, radarTrackId=5, dRel=gap, yRel=0.0, vLead=0.0, vLeadK=0.0, vRel=-v, aLeadK=0.0, aLeadTau=1.5, modelProb=1.0)
@@ -36,7 +36,7 @@ def frame(k, v, gap):
       return True
   cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, vEgoCluster=v, vCruise=60.0, standstill=v < 0.01, gasPressed=False, brakePressed=False, steeringAngleDeg=0.0)
   state = LongCtrlState.pid if v > 0.3 else LongCtrlState.stopping
-  return SM(carState=cs, carControl=NS(currentCurvature=0.0), modelV2=model,
+  return SM(carState=cs, carControl=NS(currentCurvature=0.0, actuators=NS(accel=asked)), modelV2=model,
             radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
             controlsState=NS(forceDecel=False, longControlState=state), selfdriveState=NS(personality=log.LongitudinalPersonality.aggressive, enabled=True))
 
@@ -96,6 +96,26 @@ class TestPlanner(unittest.TestCase):
         self.assertFalse(on.published_should_stop)
         self.assertGreater(on.published_a_target, off.published_a_target)
     self.assertGreater(crept, 10)
+
+  def test_it_takes_over_while_openpilot_rolls_to_its_stop(self):
+    clock = [0]
+    off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), lambda: Motion(0.0, 1 + clock[0] * DT), clock=lambda: 1 + clock[0] * DT)
+    gap = 7.0
+    for k in range(60):
+      clock[0] = k
+      v = 1.0 - 0.5*k*DT/3.0
+      gap -= v * DT
+      sm = frame(k, v, gap, asked=-0.3)
+      off.update(sm)
+      on.update(sm)
+      self.assertEqual((off.output_a_target, off.output_should_stop), (on.output_a_target, on.output_should_stop))
+      if on.close_up_plan is not None:
+        break
+    self.assertIsNotNone(on.close_up_plan)
+    self.assertGreater(v, 0.5)
+    self.assertFalse(on.published_should_stop)
+    self.assertAlmostEqual(on.published_a_target, -0.3, delta=control.JERK*DT + 1e-6)
 
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)

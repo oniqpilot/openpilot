@@ -1,8 +1,9 @@
 """Close up behind a standing car (param OniqCloseUp, experimental; its default is in params_keys.h).
 
-Stage 1 is openpilot's own stop, untouched. Stage 2, here, starts after the car has rested behind a car that also stands: it rolls the
-remaining distance at CRAWL_SPEED and stops about TARGET metres behind. While it rolls, its request replaces the plan's, which would
-hold the car where it is. The planner's own state never sees it, so letting go gives back exactly the plan openpilot had.
+openpilot stops 4 to 6 m behind. This rolls the remaining distance at CRAWL_SPEED and stops about TARGET metres behind. If it can, it takes
+over while openpilot still rolls to its stop, so that the car stops only once (takes_over); else it starts after the car has rested.
+While it rolls, its request replaces the plan's. The planner's own state never sees it, so letting go gives back exactly the plan
+openpilot had.
 
 It starts only when radar and the driving model agree on a standing lead, the way there is nearly straight and the camera has seen the
 space in between empty (view.py, watcher.py). It ends at once on a pedal, on anything nearer in radar, model or camera, and when an input
@@ -24,6 +25,7 @@ import time
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 
 PARAM = "OniqCloseUp"
 SERVICE = "oniqGapView"
@@ -48,7 +50,10 @@ LONG_STOP, FIRMER = 2.5, 0.1  # s of a pause after which the brake grows, m/s^3,
 STOP_SPEED = 0.3  # m/s; the planner's own limit for asking for a stop
 COAST = 0.25  # m the car still rolls after the stop request at STOP_SPEED
 
-REST_TIME = 1.0  # s both cars stand before it may start
+APPROACH = 1.5  # m/s; from here on it watches the stop, as the watcher does
+TAKE_OVER_GAP = 7.5  # m. A stop farther away may be one at a line; openpilot finishes that one
+ROLLS_ON = 0.15  # m/s
+REST_TIME = 1.0  # s both cars stand before it may start from rest; when it takes over, the car ahead
 OWN_STOP = 0.5  # m openpilot must have driven to this stop, so that engaging at rest does not start it
 LEAD_ROLLED = 1.0  # m; or the car ahead must have rolled on this far since the last closing step
 LEAD_STILL, CAMERA_STILL = 0.2, 0.5  # m/s
@@ -70,6 +75,7 @@ CAMERA_NEARER = 1.6  # m the same for the driving model, whose distance wanders
 MODEL_BRAKE = -1.2  # m/s^2; its ordinary request for the stop it already made is weaker
 OVERSPEED = 0.75  # m/s
 JUMPED = 0.55  # m/s; it set off harder than the request could catch, so it stops there
+SPEED_UP = 0.1  # m/s it may gain where it took over at more than that
 MAX_TIME = 60.0  # s; from the farthest start with pauses 31-38, on a 1 % climb up to 51
 FIRM, SOFT = -1.5, -0.5  # m/s^2; ends
 ARRIVE = -0.1  # m/s^2; where the car stands with nothing wrong. With the stop request the car layer keeps it light (oniq/long/smooth_stop.py)
@@ -108,6 +114,8 @@ class Scene:
   v: float  # m/s, CloseUp.rolling
   wheels: float
   a: float
+  asked: float  # m/s^2, the request in force
+  stopping: bool  # the stop request is out: the brake closes and lets go only with a jump
   gap: float | None  # radar distance to the lead, None without a radar lead
   lead_v: float
   camera_gap: float | None  # the driving model's distance to the same car
@@ -128,7 +136,7 @@ class CloseUp:
     self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
     self.count = -1
-    self.travel = 0.0
+    self.travel = 0.0  # m since the last start, also while waiting
     self.new_stop()
 
   @classmethod
@@ -150,8 +158,8 @@ class CloseUp:
     return self.v
 
   def look(self, s: Scene):
-    """Keeps when the empty pictures in a row were taken, and since when the car ahead has been where it is now. Another car or another
-    distance makes the pictures from before worthless, at rest and on the way."""
+    """Keeps when the empty pictures in a row were taken, and since when the car ahead has been where it is now, by our own odometer.
+    Another car or another place makes the pictures from before worthless, at rest and on the way."""
     place = None if s.gap is None else s.gap + self.travel
     if place is None or self.place is None or abs(place - self.place) > NEARER:
       self.place, self.since = place, self.clock()
@@ -166,7 +174,8 @@ class CloseUp:
 
   def new_stop(self):
     self.place: float | None = None  # m, the car ahead, from where our crawl began
-    self.since = math.inf  # clock, both cars at rest and it at that place
+    self.since = math.inf  # clock, it at that place and we near our stop
+    self.rested = 0.0  # s at rest
 
   def update(self, sm, dt: float, reset: bool, fcw: bool) -> Plan | None:
     cs = sm['carState']
@@ -177,13 +186,13 @@ class CloseUp:
     motion = self.read_motion()
     scene = read_scene(sm, self.read_view(), motion, self.clock(), self.rolling(cs.vEgo, motion, dt))
     self.look(scene)
+    self.travel += scene.v * dt
     if self.phase == Phase.wait:
       self.driven += scene.v * dt  # our own crawl and stop are not openpilot's driving
-      if not self.ready(scene):
+      if not self.ready(scene, dt):
         return None
       self.start(scene)
     self.time += dt
-    self.travel += scene.v * dt
     reasons = self.reasons(scene, fcw)
     self.measure_creep(scene, dt)
     if self.phase == Phase.crawl:
@@ -211,29 +220,42 @@ class CloseUp:
     # a pause already asked for. Those ends ask for the brake alone until the car stands; the planner's own stop request takes over there.
     return Plan(self.brake, not self.alone and scene.v < STOP_SPEED)
 
-  def ready(self, s: Scene) -> bool:
-    standing = (s.fresh and s.v < 0.02 and s.bend <= BEND
+  def ready(self, s: Scene, dt: float) -> bool:
+    standing = (s.fresh and s.v <= APPROACH and s.bend <= BEND
                 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
                 and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
     if not standing:
       self.new_stop()
       return False
+    self.rested = self.rested + dt if s.v < 0.02 else 0.0
     allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
-    return allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
+    return (allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
+            and (self.rested >= REST_TIME or self.takes_over(s)))
+
+  def takes_over(self, s: Scene) -> bool:
+    """openpilot brakes gently to its stop and the crawl would brake no harder: from here the request goes on without a step. Not if the car
+    would all but stand by the time the brake has eased at JERK."""
+    return (s.wheels > STOP_SPEED and not s.stopping and s.gap <= TAKE_OVER_GAP
+            and ACCEL_MIN <= s.asked <= GAIN*(wanted_speed(s.gap - TARGET - COAST) - s.v) and s.v - s.asked**2/(2*JERK) >= ROLLS_ON)
 
   def start(self, s: Scene):
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.top = s.gap, 0.0, 0.0, 0.0
     self.place = s.gap
-    self.set_off()
+    if s.v < 0.02:
+      self.set_off()
+    else:
+      self.set_off(s.v, s.asked)
     self.brake, self.alone = 0.0, False  # of the end: m/s^2, and whether it goes without a stop request
     self.pause, self.pauses, self.longest, self.paused = 0.0, 0, 0.0, 0.0  # s of the present pause, how many, s of the longest, s of all
-    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.clock() - self.since, 1))
+    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), speed=round(s.v, 2),
+                   stood=round(self.clock() - self.since, 1))
 
-  def set_off(self):
-    """From rest, also after a pause."""
-    self.v, self.accel = 0.0, 0.0
-    self.moved, self.silent = False, 0.0  # whether the car has moved since, s of silent wheels since
+  def set_off(self, v: float = 0.0, accel: float = 0.0):
+    """From rest, also after a pause, or from openpilot's stop with its speed and request."""
+    self.v, self.accel = v, accel
+    self.moved, self.silent = v > 0.0, 0.0  # whether the car has moved since, s of silent wheels since
+    self.limit = max(JUMPED, v + SPEED_UP)  # m/s
     self.asked: list[float] = []  # requests of the last RESPONSE seconds
     self.creep = 0.0  # m/s^2
 
@@ -242,6 +264,7 @@ class CloseUp:
     log among equals. 0.0 gives the car back to openpilot at once."""
     expected = self.start_gap - self.travel
     speed = max(s.v, s.wheels)  # whatever the sensor says
+    self.limit = max(JUMPED, min(self.limit, speed + SPEED_UP))
     checks = (
       ("fcw", FIRM, fcw),
       ("camera sees something", FIRM, s.view is not None and not s.view.empty),
@@ -249,7 +272,7 @@ class CloseUp:
       ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER),
       ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
       ("too fast", FIRM, speed > OVERSPEED),
-      ("jumped", SOFT, speed > JUMPED),
+      ("jumped", SOFT, speed > self.limit),
       ("model lost the car", FIRM, s.camera_gap is None),
       ("old input", SOFT, not s.fresh),
       ("radar lost the car", SOFT, s.gap is None),
@@ -301,9 +324,7 @@ class CloseUp:
     self.pause = 0.0
     self.silent = self.silent + dt if s.wheels < WHEELS else 0.0
     self.moved |= self.v > 0.0
-    room = self.room(s)
-    wanted = min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
-    accel = min(SET_OFF if self.silent > 0.0 else ACCEL_MAX, max(ACCEL_MIN, GAIN*(wanted - s.v) - self.creep))
+    accel = min(SET_OFF if self.silent > 0.0 else ACCEL_MAX, max(ACCEL_MIN, GAIN*(wanted_speed(self.room(s)) - s.v) - self.creep))
     self.accel = min(accel, self.accel + JERK*dt)
     return Plan(self.accel, False)
 
@@ -320,6 +341,11 @@ class CloseUp:
     self.new_stop()
 
 
+def wanted_speed(room: float) -> float:
+  """m/s with that many metres still to roll."""
+  return min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
+
+
 def read_scene(sm, view: View | None, motion: Motion | None, now: float, v: float) -> Scene:
   lead, model = sm['radarState'].leadOne, sm['modelV2']
   radar = sm.valid['radarState'] and lead.present and lead.radar and all(map(math.isfinite, (lead.dRel, lead.vLead))) and lead.dRel > 0
@@ -327,7 +353,8 @@ def read_scene(sm, view: View | None, motion: Motion | None, now: float, v: floa
   bend = abs(sm['carControl'].currentCurvature) * (lead.dRel + REAR_AXLE)**2 / 2 if radar else 0.0
   fresh = (motion is not None and now - motion.made <= FRESH
            and all(sm.valid[s] and now - sm.logMonoTime[s]*1e-9 <= FRESH for s in INPUTS))
-  return Scene(v=v, wheels=sm['carState'].vEgo, a=0.0 if motion is None else motion.accel,
+  return Scene(v=v, wheels=sm['carState'].vEgo, a=0.0 if motion is None else motion.accel, asked=sm['carControl'].actuators.accel,
+               stopping=sm['controlsState'].longControlState == LongCtrlState.stopping,
                gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
                camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],
                model_accel=model.action.desiredAcceleration, bend=bend, fresh=fresh, view=view,
