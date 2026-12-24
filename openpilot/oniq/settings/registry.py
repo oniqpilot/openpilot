@@ -250,7 +250,7 @@ SETTINGS: tuple[Setting, ...] = (
                   "Applies from the next drive. It can also act when you signal for a turn."),
           visible=has_long, applies=NEXT_DRIVE),
   Setting("OniqCloseUp", DRIVING, tr_noop("creep closer after stopping (experimental)"),
-          tr_noop("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 2 km/h. "  # noqa: ISC002
+          tr_noop("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 1.5 km/h. "  # noqa: ISC002
                   "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                   "Experimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. "  # noqa: ISC002
                   "It does not see stop lines or crosswalks and may cross them. Watch the gap and be ready to brake.\n"  # noqa: ISC002

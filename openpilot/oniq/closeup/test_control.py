@@ -78,7 +78,7 @@ class TestCloseUp(unittest.TestCase):
         d.step()
         speeds.append(d.v)
       self.assertTrue(2.9 < d.gap < 3.4, (gap, d.gap))
-      self.assertLess(max(speeds), 0.65)
+      self.assertLess(max(speeds), 0.45)
       self.assertEqual(self.why(), ['arrived'])
       self.assertIsNone(d.plans[-1])
 

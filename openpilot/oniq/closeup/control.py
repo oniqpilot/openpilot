@@ -10,7 +10,7 @@ After it ends it does not start again until openpilot has driven the car to anot
 car ahead rolls on and stands again.
 
 The camera can miss people and two-wheelers, and below the bonnet line it sees nothing. The low speed is what leaves the driver time:
-at 0.6 m/s, someone 1.5 m in front of the bumper leaves 2 s to brake."""
+at 0.4 m/s, someone 1 m in front of the bumper leaves 2 s to brake."""
 from dataclasses import dataclass
 from enum import StrEnum
 import math
@@ -23,7 +23,7 @@ SERVICE = "oniqGapView"
 
 TARGET = 3.1  # m, radar distance at rest; the screen shows 3
 MIN_START, MAX_START = 3.9, 14.0  # m; nearer is not worth moving, farther is too long a crawl
-CRAWL_SPEED = 0.6  # m/s
+CRAWL_SPEED = 0.4  # m/s; at 0.6 the driver had under 2 s for someone 1 m in front of the bumper
 APPROACH_DECEL = 0.15  # m/s^2 of the speed profile toward the target
 ACCEL_MAX, ACCEL_MIN = 0.35, -0.5  # m/s^2 while following that profile
 JERK = 0.6  # m/s^3, start
@@ -44,9 +44,9 @@ VIEW_AGE = 0.9  # s since the picture was taken
 NEARER = 0.4  # m radar may be short of the expected distance
 CAMERA_NEARER = 1.6  # m the same for the driving model, whose distance wanders
 MODEL_BRAKE = -1.2  # m/s^2; its ordinary request for the stop it already made is weaker
-OVERSPEED = 0.9  # m/s
+OVERSPEED = 0.75  # m/s
 STUCK_TIME = 4.0  # s without moving
-MAX_TIME = 30.0  # s
+MAX_TIME = 45.0  # s
 FIRM, SOFT = -1.5, -0.5  # m/s^2; ends
 
 

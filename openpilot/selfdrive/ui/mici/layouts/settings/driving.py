@@ -353,7 +353,7 @@ class DrivingLayoutMici(NavScroller):
                                                           "Applies from the next drive. It can also act when you signal for a turn."))
     blinker_yield_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     close_up_toggle = BigParamControl(tr("creep closer after stopping (experimental)"), "OniqCloseUp",
-                                      description=tr("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 2 km/h. "  # noqa: ISC002
+                                      description=tr("With openpilot longitudinal, after stopping behind a stopped car, creep closer to about 3 m at 1.5 km/h. "  # noqa: ISC002
                                                      "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                                                      "Experimental. The camera can miss people and bikes between the cars, more often at night, "  # noqa: ISC002
                                                      "and cannot see low objects near the bumper. "  # noqa: ISC002
