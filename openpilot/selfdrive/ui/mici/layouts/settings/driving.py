@@ -289,9 +289,9 @@ class DrivingLayoutMici(NavScroller):
                                                          "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."))
     corner_radar_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     corner_radar_toggle.set_enabled(changeable_in_park)
-    standstill_engage_toggle = BigParamControl(tr("engage at a stop"), "OniqStandstillEngage",
-                                               description=tr("While stopped, one press of SET or RES engages even if cruise is off.\n"  # noqa: ISC002
-                                                              "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
+    standstill_engage_toggle = BigParamControl(tr("engage when stopped or slow"), "OniqStandstillEngage",
+                                               description=tr("One press of SET or RES engages even if cruise is off, stopped or moving.\n"  # noqa: ISC002
+                                                              "The car may speed up at once to the set speed, at least 40 km/h. "  # noqa: ISC002
                                                               "Applies after the car is turned off and on."))
     standstill_engage_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
                                          ui_state.has_longitudinal_control)

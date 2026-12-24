@@ -31,7 +31,7 @@ class Selfdrive:
     self.no_left, self.no_right, self.push_ignored = False, False, False
     self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost, holdLane=self.hold_lane, blueLine=self.blue_line,
                                                                  noLeftLane=self.no_left, noRightLane=self.no_right, waitSide=0,
-                                                                 pushIgnored=self.push_ignored)
+                                                                 pushIgnored=self.push_ignored, cruiseLost=False)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
                              steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,
@@ -180,7 +180,8 @@ class TestCard(unittest.TestCase):
     CC = car.CarControl.new_message()
     CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=lost), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None, steady_hand=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=None, smooth_stop=None,
+                        steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
     for i in range(1, 101):
@@ -189,12 +190,28 @@ class TestCard(unittest.TestCase):
     got = [(f, messaging.log_from_bytes(m.to_bytes()).oniqSteering.notSteering) for s, f, m in sent if s == 'oniqSteering']
     self.assertEqual(got, [(20, False), (33, True), (40, True), (47, False), (60, False), (80, False), (100, False)])
 
+  def test_an_engagement_without_effect_is_sent_at_once(self):
+    sent, main_off = [], SimpleNamespace(lost=False)
+    CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=SimpleNamespace(alert=False)),
+                         apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
+    sm = mock.MagicMock()
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=main_off, smooth_stop=None,
+                        steady_hand=None,
+                        blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
+                        pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
+    for i in range(1, 41):
+      sm.frame, main_off.lost = i, 7 <= i < 13
+      Car.controls_update(c, car.CarState.new_message(), car.CarControl.new_message())
+    got = [(f, messaging.log_from_bytes(m.to_bytes()).oniqSteering) for s, f, m in sent if s == 'oniqSteering']
+    self.assertEqual([(f, m.notSteering, m.cruiseLost) for f, m in got], [(7, False, True), (13, False, False), (20, False, False), (40, False, False)])
+
   def test_a_car_without_it(self):
     sent = []
     CI = SimpleNamespace(CC=SimpleNamespace(), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
     sm.frame = 20
-    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, not_steering=False, smooth_stop=None, steady_hand=None,
+    c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False), main_off_engage=None, smooth_stop=None,
+                        steady_hand=None,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append(s)))
     Car.controls_update(c, car.CarState.new_message(), car.CarControl.new_message())

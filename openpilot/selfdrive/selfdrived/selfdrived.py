@@ -440,6 +440,9 @@ class SelfdriveD:
       self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
       if self.cruise_mismatch_counter > int(6. / DT_CTRL):
         self.events.add(EventName.cruiseMismatch)
+    # oniq: engaged with the camera's MAIN off, and the car doesn't follow or shows a fault (oniq/main_off_engage.py)
+    if self.sm.alive['oniqSteering'] and self.sm['oniqSteering'].cruiseLost:
+      self.events.add(EventName.cruiseDisabled)
 
     # Send a "steering required alert" if saturation count has reached the limit
     if CS.steeringPressed:
