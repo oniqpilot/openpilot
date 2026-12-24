@@ -269,9 +269,7 @@ def follow_request(pending: PendingRequest | None, updater_state: str, done: int
 
 
 def installed_build_text(params) -> str:
-  branch = params.get("GitBranch") or ""
-  channel = channel_name(branch)
-  branch_text = f"{channel} ({branch})" if channel.casefold() != branch.casefold() else channel  # not "Release (release)"
+  branch_text = channel_name(params.get("GitBranch"))
   commit = (params.get("GitCommit") or "")[:7]
   try:
     timestamp = int((params.get("GitCommitDate") or "").strip("'").split()[0])

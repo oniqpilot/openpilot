@@ -15,6 +15,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, T
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.selfdrive.hioniq.bridged import IFACE, iface_ipv4, usable_ipv4
 from openpilot.oniq.update.home import release_line
+from openpilot.oniq.update.policy import ONIQ_CHANNEL
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
@@ -213,7 +214,7 @@ class MiciHomeLayout(Widget):
   def _get_version_text(self) -> str:
     branch = ui_state.params.get("GitBranch")
     # The installer checks out the flattened release as oniq-device.
-    channel = "release" if branch == "oniq-device" else branch
+    channel = ONIQ_CHANNEL if branch == "oniq-device" else branch
     return release_line(channel, ui_state.params.get("Version")) or "-"
 
   def _render(self, _):

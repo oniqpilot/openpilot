@@ -20,7 +20,7 @@ def doc(**kw):
 def test_this_tree_carries_a_release_for_the_channel():
   release = local_release()
   assert release is not None
-  assert release.channel == ONIQ_CHANNEL
+  assert release.channel == "release"  # the name our release tool checks, not the branch
   assert release.version.count(".") == 2 and release.notes_ko and release.notes_en
 
 
