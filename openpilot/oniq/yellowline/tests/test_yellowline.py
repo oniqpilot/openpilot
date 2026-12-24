@@ -194,7 +194,6 @@ class Device:
   def recv(self):
     self.now = (math.floor(self.now/.05 + 1e-6) + 1)*.05
     self.frame = round(self.now/.05)
-    self.cpu += self.state['cpu_per_read']
     self.buf.frame_id = self.frame + self.state['overwritten']
     return self.buf
 
@@ -221,6 +220,7 @@ class Device:
 
   def send(self, name, msg):
     assert name == recorder.SERVICE
+    self.cpu += self.state['cpu_per_read']
     self.sent.append(log.Event.from_bytes(msg.to_bytes()).__enter__())
 
 
@@ -258,8 +258,7 @@ class TestRecorder(unittest.TestCase):
 
   def test_slows_down_to_its_share_of_a_core(self):
     got = self.run_with(seconds=60., cpu_per_read=.010)   # 5 % at 5 Hz
-    self.assertEqual(got[0].frames, 4)
-    self.assertGreater(got[-1].frames, 4)
+    self.assertEqual([k for k, _ in itertools.groupby(m.frames for m in got)], [4, 6, 8])
     self.assertLessEqual(got[-1].coreShare, recorder.Budget.SHARE)
 
   def test_ends_when_the_slowest_rate_costs_too_much(self):
