@@ -149,7 +149,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqLaneChangeIcon", {PERSISTENT, BOOL, "1"}},  // oniq: the cluster's lane change icons while openpilot drives (default on, user decision 2026-12-24)
     {"OniqLeadDepartAlert", {PERSISTENT, BOOL, "1"}},  // oniq: say that the car ahead has left while ours stands, alert and log only (oniq/lead_depart.py; default on, user decision 2026-12-24)
     {"OniqLeadSmooth", {PERSISTENT, BOOL, "0"}},
-    {"OniqStandstillEngage", {PERSISTENT, BOOL, "0"}},
     {"OniqHudExtras", {PERSISTENT, BOOL, "0"}},  // oniq: Carrot-style driving-screen extras (clock, lead gap, blind-spot bars), display only, default off
     {"OniqHotspotLogs", {PERSISTENT, BOOL, "0"}},  // oniq: send light drive logs over the phone hotspot while parked or off (oniq/logsend), default off
     {"OniqLaneCenterBias", {PERSISTENT, BOOL, "1"}},  // oniq: hold the lane centre with a bounded curvature bias (oniq/lanecenter/bias.py); Ioniq 9 only, default on

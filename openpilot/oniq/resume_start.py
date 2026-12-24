@@ -1,5 +1,5 @@
-"""RES with no set speed starts one as SET does, instead of being refused as a resume with nothing to resume (card.py, only with
-OniqStandstillEngage). A press openpilot did not engage on leaves no set speed behind: a later RES would go back to it."""
+"""RES with no set speed starts one as SET does, instead of being refused as a resume with nothing to resume (card.py, where a press
+engages with the camera's MAIN off). A press openpilot did not engage on leaves no set speed behind: a later RES would go back to it."""
 from opendbc.car.structs import car
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
 

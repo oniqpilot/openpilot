@@ -1,4 +1,4 @@
-"""SET / RES with the camera's MAIN off: card's opt-in, the set speed, and the real events and state machine."""
+"""SET / RES with the camera's MAIN off: card arms both sides by itself, the set speed, and the real events and state machine."""
 import ast
 import unittest
 from pathlib import Path
@@ -32,12 +32,12 @@ def card_block(function: str, source: str, file: str = CARD):
 
 
 class TestOptIn(unittest.TestCase):
-  def opt_in(self, *, param=0xEC0D, on=True, fingerprint=CAR.HYUNDAI_IONIQ_9, long_control=True, controller=True):
+  def opt_in(self, *, param=0xEC0D, fingerprint=CAR.HYUNDAI_IONIQ_9, long_control=True, controller=True):
     CP = NS(carFingerprint=fingerprint, openpilotLongitudinalControl=long_control, alternativeExperience=0,
             safetyConfigs=[NS(safetyParam=param)])
     card = NS(CP=CP, CI=NS(CS=NS(standstill_engage=StandstillEngage())), standstill_engage=None, main_off_engage=None,
-              resume_start=None, params=NS(get_bool=lambda key: {"OniqStandstillEngage": on}[key]))
-    exec(card_block("__init__", "OniqStandstillEngage"),
+              resume_start=None)  # no params: there is no setting to read
+    exec(card_block("__init__", "CANFD_ALT_BUTTONS"),
          {"self": card, "controller_available": controller, "HyundaiCar": CAR, "HyundaiSafetyFlags": HyundaiSafetyFlags,
           "ALTERNATIVE_EXPERIENCE": ALTERNATIVE_EXPERIENCE, "MainOffEngage": MainOffEngage, "ResumeStart": ResumeStart})
     # both sides together, never one of them
@@ -51,7 +51,7 @@ class TestOptIn(unittest.TestCase):
   def test_opt_in(self):
     for param in (0x040D, 0x640D, 0xEC0D):
       self.assertEqual(FLAG, self.opt_in(param=param))
-    for kw in ({"on": False}, {"fingerprint": CAR.HYUNDAI_IONIQ_5}, {"long_control": False}, {"controller": False}, {"param": 0x000D},
+    for kw in ({"fingerprint": CAR.HYUNDAI_IONIQ_5}, {"long_control": False}, {"controller": False}, {"param": 0x000D},
                {"param": 0x640D | HyundaiSafetyFlags.CANFD_ALT_BUTTONS}):
       self.assertEqual(0, self.opt_in(**kw), kw)
 
@@ -158,7 +158,7 @@ class TestEngage(unittest.TestCase):
     for kph, set_speed in ((0, 40), (30, 40), (72, 72)):
       kw = {"standstill": kph == 0, "vEgo": kph / 3.6}
       off = self.press(1, Drive(camera_main=True, on=False), **kw)
-      self.assertEqual((State.disabled, True), (off.state.state, off.blocked), "as before, with the setting off")
+      self.assertEqual((State.disabled, True), (off.state.state, off.blocked), "as before, where it is not armed")
       drive = self.press(1, Drive(camera_main=True), **kw)
       self.assertEqual(State.enabled, drive.state.state, kph)
       for _ in range(100):

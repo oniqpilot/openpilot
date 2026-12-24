@@ -198,11 +198,6 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Request stock corner radar display data. Applies after the car is turned off and on. "  # noqa: ISC002
                   "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."),
           visible=ioniq_9, blocked=in_park, applies=NEXT_IGNITION),
-  Setting("OniqStandstillEngage", DRIVING, tr_noop("engage when stopped or slow"),
-          tr_noop("One press of SET or RES engages even if cruise is off, stopped or moving.\n"  # noqa: ISC002
-                  "The car may speed up at once to the set speed, at least 40 km/h. "  # noqa: ISC002
-                  "Applies after the car is turned off and on."),
-          visible=ioniq_9_long, blocked=in_park, applies=NEXT_IGNITION),
   Setting("StandstillSteerTest", DRIVING, tr_noop("standstill steering test"),
           tr_noop("Turns the steering wheel by itself, step by step up to 175 degrees each way, while the car stands still.\n"  # noqa: ISC002
                   "Only in an empty flat lot with nobody near. Hold the brake, press SET, then use one turn signal. Release the brake to stop.\n"  # noqa: ISC002

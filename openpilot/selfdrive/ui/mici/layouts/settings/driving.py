@@ -289,13 +289,6 @@ class DrivingLayoutMici(NavScroller):
                                                          "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."))
     corner_radar_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     corner_radar_toggle.set_enabled(changeable_in_park)
-    standstill_engage_toggle = BigParamControl(tr("engage when stopped or slow"), "OniqStandstillEngage",
-                                               description=tr("One press of SET or RES engages even if cruise is off, stopped or moving.\n"  # noqa: ISC002
-                                                              "The car may speed up at once to the set speed, at least 40 km/h. "  # noqa: ISC002
-                                                              "Applies after the car is turned off and on."))
-    standstill_engage_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
-                                         ui_state.has_longitudinal_control)
-    standstill_engage_toggle.set_enabled(changeable_in_park)
     standstill_steer_toggle = BigParamControl(tr("standstill steering test"), "StandstillSteerTest",
                                               description=tr("Turns the steering wheel by itself, step by step up to 175 degrees each way, "  # noqa: ISC002
                                                              "while the car stands still.\n"  # noqa: ISC002
@@ -435,7 +428,6 @@ class DrivingLayoutMici(NavScroller):
       lead_smooth_toggle,
       lane_change_icon_toggle,
       corner_radar_toggle,
-      standstill_engage_toggle,
       standstill_steer_toggle,
       smooth_stop_toggle,
       self._road_limit_toggle,
@@ -470,7 +462,6 @@ class DrivingLayoutMici(NavScroller):
       ("OniqLeadSmooth", lead_smooth_toggle),
       ("OniqLaneChangeIcon", lane_change_icon_toggle),
       ("OniqCornerRadarActivate", corner_radar_toggle),
-      ("OniqStandstillEngage", standstill_engage_toggle),
       ("StandstillSteerTest", standstill_steer_toggle),
       ("SmoothStop", smooth_stop_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),

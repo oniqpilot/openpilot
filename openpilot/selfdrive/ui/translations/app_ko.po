@@ -3135,16 +3135,6 @@ msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 �
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "engage when stopped or slow"
-msgstr "정차 · 저속에서 바로 켜기"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "One press of SET or RES engages even if cruise is off, stopped or moving.\nThe car may speed up at once to the set speed, at least 40 km/h. Applies after the car is turned off and on."
-msgstr "크루즈가 꺼져 있어도 SET이나 RES를 한 번 누르면 켜집니다. 멈춰 있을 때도, 달리는 중에도 됩니다.\n켜지면 바로 설정 속도(최소 40km/h)까지 가속할 수 있습니다. 앞을 확인하고 누르세요. 시동을 껐다 켜면 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "standstill steering test"
 msgstr "정차 조향 시험"
 

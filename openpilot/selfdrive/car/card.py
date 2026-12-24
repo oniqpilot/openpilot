@@ -176,13 +176,14 @@ class Car:
         if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
             and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
           config.safetyParam |= corner_radar_flag
-    # oniq: SET / RES engages with the camera's MAIN off, stopped or moving. The panda decides; both sides are set here, once per drive
+    # oniq: SET / RES engages with the camera's MAIN off, stopped or moving, on every Ioniq 9 with openpilot longitudinal. The panda decides;
+    # both sides are set here, once per drive
     self.standstill_engage = None
     self.main_off_engage = None
     self.resume_start = None
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING
-        and not self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS and self.params.get_bool("OniqStandstillEngage")):
+        and not self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_STANDSTILL_ENGAGE
       self.standstill_engage = self.CI.CS.standstill_engage
       self.standstill_engage.enabled = True

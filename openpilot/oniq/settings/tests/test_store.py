@@ -305,7 +305,7 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
   assert params.get("LongitudinalPersonality") == 2
 
 
-PARK_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
+PARK_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate",
              "HioniqRoadVideo", "AdbEnabled")
 CAR_OFF_KEYS = (*PARK_KEYS, *MODES)
 
@@ -346,8 +346,8 @@ def test_engaged_wins_over_a_parked_that_is_not_yet_withdrawn(params):
 def test_leaving_park_while_the_write_waits_for_the_lock(params):
   driving(params)
   params.put_bool("OniqParked", True, block=True)
-  assert while_waiting(params, reader(params), "OniqStandstillEngage", True, {"OniqParked": b"0"}) == IN_PARK
-  assert not params.get_bool("OniqStandstillEngage")
+  assert while_waiting(params, reader(params), "OniqLeadSmooth", True, {"OniqParked": b"0"}) == IN_PARK
+  assert not params.get_bool("OniqLeadSmooth")
 
 
 def test_parked_is_written_on_a_change_only_and_survives_a_failure(params, monkeypatch):
@@ -368,7 +368,7 @@ def test_parked_is_written_on_a_change_only_and_survives_a_failure(params, monke
 
 def test_what_changes_in_park_and_waits_for_the_ignition_says_so(params):
   r = reader(params)
-  for key in PARK_KEYS[:6]:
+  for key in PARK_KEYS[:5]:
     assert BY_KEY[key].applies == NEXT_IGNITION and not BY_KEY[key].restart
     assert "after the car is turned off and on" in store.item(BY_KEY[key], r.ctx, r.values[key])["description"]
 
