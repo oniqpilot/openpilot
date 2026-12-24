@@ -264,3 +264,8 @@ openpilot/cereal/log.capnp   # oniqYellowLine (was customReserved16)
 openpilot/cereal/services.py   # oniqYellowLine, at most 5 Hz, rlog only
 openpilot/common/params_keys.h   # OniqYellowLineLog (BOOL, default 1 = on)
 openpilot/system/manager/process_config.py   # yellowlined, one start per drive, only onroad and only with OniqYellowLineLog
+
+# Alley speed limit (user request 2026-12-24): oniq/alley. With OniqAlleySpeed off, everything below is as before.
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # AlleySpeed adds one lower-only candidate; it never raises the plan or asks for a stop
+openpilot/common/params_keys.h   # OniqAlleySpeed (BOOL, default 1), followed while driving
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqAlleySpeed toggle, shown on the Ioniq 9 with openpilot longitudinal

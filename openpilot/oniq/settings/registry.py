@@ -234,6 +234,13 @@ SETTINGS: tuple[Setting, ...] = (
                   "A flat way in, or a start inside, is not recognised until the next down ramp.\n"  # noqa: ISC002
                   "It does not see people or pillars. Watch the road yourself. The accelerator overrides it."),
           visible=ioniq_9_long),
+  Setting("OniqAlleySpeed", DRIVING, tr_noop("slower in alleys"),
+          tr_noop("With openpilot longitudinal, drive at most 20 km/h in narrow alleys and on steep car park ramps, and speed up gently there.\n"  # noqa: ISC002
+                  "Never faster than openpilot would drive. It starts about 15 m into the alley, from how narrow the camera sees the way. "  # noqa: ISC002
+                  "It can miss an alley, or take a narrow one-lane road for one.\n"  # noqa: ISC002
+                  "It does not see people or cars coming out of a side street. Watch the road yourself. "  # noqa: ISC002
+                  "Pressing the accelerator above 24 km/h turns it off until the end of the alley."),
+          visible=ioniq_9_long),
   Setting("OniqLaneCenterBias", DRIVING, tr_noop("lane centring"),
           tr_noop("Slowly nudge the car toward the middle of the lane, up to about 20 cm.\n"  # noqa: ISC002
                   "Pauses in curves, while signalling or changing lanes, near a line and when you steer.")),

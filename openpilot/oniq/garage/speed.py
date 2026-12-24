@@ -42,12 +42,44 @@ def wanted(limit, v):
   return (limit - v)*GAIN if v < limit else -min(MAX_DECEL, (v - limit)*GAIN)
 
 
-class GarageSpeed:
-  def __init__(self, sm, enabled=True):
-    self.sm = sm
+class PlaceLimit:
+  """The accel cap toward a limit that holds in one kind of place. Also used by oniq/alley."""
+  def __init__(self, enabled=True):
     self.enabled = enabled  # may change while driving
-    self.ramp = RampLimit()
     self.cap = None
+
+  def toward(self, limit, sm, v, previous, dt, reset):
+    """This frame's cap, or None. limit: None outside such a place."""
+    cc, cs = sm["carControl"], sm["carState"]
+    if reset or cs.standstill or cs.gasPressed or cs.brakePressed or not cc.longActive:
+      self.cap = None
+      return None
+    # a late message only lets go, evenly; dropping the limit at once would be a step in the plan
+    active = limit is not None and self.enabled and v >= CRAWL and sm.all_checks(["carControl", "carState"])
+    return self.step(self.wanted(limit, v) if active else None, previous, dt, CRAWL_JERK if v < CRAWL else JERK)
+
+  def wanted(self, limit, v):
+    return wanted(limit, v)
+
+  def step(self, goal, previous, dt, let_go):
+    """Toward the goal at JERK. Without one: let go at let_go, but only if this limit was the plan's accel in the last frame."""
+    if goal is None:
+      self.cap = self.cap + let_go*dt if self.cap is not None and previous >= self.cap - 1e-5 and self.cap < 2. else None
+    else:
+      change = JERK*dt
+      start = max(previous, goal)  # a new limit above the plan does not hold it back
+      if self.cap is not None:
+        # another candidate brakes harder: follow it, so that taking over from it is no step
+        start = min(self.cap, start)
+      self.cap = max(-MAX_DECEL, start - change, min(goal, start + change))
+    return self.cap
+
+
+class GarageSpeed(PlaceLimit):
+  def __init__(self, sm, enabled=True):
+    super().__init__(enabled)
+    self.sm = sm
+    self.ramp = RampLimit()
 
   @classmethod
   def create(cls, CP, settings):
@@ -68,25 +100,7 @@ class GarageSpeed:
     """This frame's accel limit, or None. previous: the plan's accel of the last frame."""
     if not self.enabled and self.cap is None:
       return None
-    cc, cs = sm["carControl"], sm["carState"]
+    cc = sm["carControl"]
     pitch = math.degrees(cc.orientationNED[1]) if len(cc.orientationNED) == 3 else 0.
     limit = self.ramp.update(v, pitch, dt)
-    if reset or cs.standstill or cs.gasPressed or cs.brakePressed or not cc.longActive:
-      self.cap = None
-      return None
-    # a late message only lets go, evenly; dropping the limit at once would be a step in the plan
-    active = self.enabled and v >= CRAWL and sm.all_checks(["carControl", "carState"]) and self.inside(time.monotonic())
-    return self.step(wanted(limit, v) if active else None, previous, dt, CRAWL_JERK if v < CRAWL else JERK)
-
-  def step(self, goal, previous, dt, let_go):
-    """Toward the goal at JERK. Without one: let go at let_go, but only if this limit was the plan's accel in the last frame."""
-    if goal is None:
-      self.cap = self.cap + let_go*dt if self.cap is not None and previous >= self.cap - 1e-5 and self.cap < 2. else None
-    else:
-      change = JERK*dt
-      start = max(previous, goal)  # a new limit above the plan does not hold it back
-      if self.cap is not None:
-        # another candidate brakes harder: follow it, so that taking over from it is no step
-        start = min(self.cap, start)
-      self.cap = max(-MAX_DECEL, start - change, min(goal, start + change))
-    return self.cap
+    return self.toward(limit if self.inside(time.monotonic()) else None, sm, v, previous, dt, reset)
