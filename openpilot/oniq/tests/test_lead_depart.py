@@ -99,7 +99,11 @@ class TestRule(unittest.TestCase):
       self.assertEqual(s.drive(3, v=1., camera=camera), [])
 
   def test_gap_limit_and_another_object(self):
-    for gap in (1.5, 7.5):
+    for gap in (10., 11.5):
+      s = Scene(gap=gap)
+      s.drive(3)
+      self.assertEqual(s.drive(1.5, v=1.), ["depart"])
+    for gap in (1.5, 12.5):
       s = Scene(gap=gap)
       s.drive(3)
       self.assertEqual(s.drive(3, v=1.), [])
@@ -178,6 +182,28 @@ class TestAlert(unittest.TestCase):
       change()
       self.assertEqual([self.update() is LEAD_DEPART_ALERT for _ in range(200)].count(True), 0)
       self.assertFalse(self.a.shown)
+
+  def test_a_notice_that_waits_outlives_one_slow_radar_frame_but_not_a_stopped_lead(self):
+    for slow_frames, last_v, expected in ((1, 1., True), (4, 1., True), (1, 0., False)):
+      with self.subTest(slow_frames=slow_frames, last_v=last_v):
+        self.setUp()
+        s = Scene()
+        s.drive(3)
+        self.assertEqual(s.drive(1.2, v=1.), ["depart"])
+        self.a.rule = s.rule
+        self.update(STEER_ALERT)
+        shown = []
+        for i in range(50):
+          v, camera_v = (.25, 1.) if i < slow_frames else (last_v, last_v)
+          s.drive(STEP, v=v, camera_v=camera_v)
+          shown += [self.update() is LEAD_DEPART_ALERT for _ in range(5)]
+        self.assertEqual(any(shown), expected)
+
+  def test_a_notice_is_not_shown_while_the_lead_reads_as_standing(self):
+    self.a.rule.departure.still_since = 1.
+    self.assertIs(self.update(), EmptyAlert)
+    self.a.rule.departure.still_since = None
+    self.assertIs(self.update(), LEAD_DEPART_ALERT)
 
   def test_gone_at_once_when_we_move_or_the_driver_acts(self):
     for change in (lambda: setattr(self.CS, "vEgo", .2), lambda: setattr(self.CS, "gasPressed", True), lambda: setattr(self, "engaged", False)):

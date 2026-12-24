@@ -22,7 +22,7 @@ REST_V = 0.1  # m/s, ours
 STAND_S = 1.5  # both at rest
 STILL_V = 0.3  # m/s, the lead's radar speed at rest
 STILL_RANGE = 0.3  # m; a range that keeps moving is not a standing lead
-GAP_MIN, GAP_MAX = 2.0, 7.0  # m at rest
+GAP_MIN, GAP_MAX = 2.0, 12.0  # m at rest, for the alert and the log
 OPEN = 0.5  # m, by radar and by camera (wander at rest, p95: 0.23 radar, 0.73 camera, so speed is needed as well)
 RADAR_V, CAMERA_V = 0.3, 0.25  # m/s
 CAMERA_PROB = 0.9
@@ -145,11 +145,6 @@ class LeadDepart:
     return {"phase": "depart", "gap": r.gap, "camera_gap": r.camera_gap, "stood": t - r.since, "opened": opened, "camera_opened": camera_opened,
             "lead_v": v, "camera_v": camera_v}
 
-  @property
-  def left(self) -> bool:
-    """A told departure still stands: the lead is leaving or out of sight, not stopped again."""
-    return self.departure is not None and self.departure.still_since is None
-
   def _watch(self, dep: Departure, s: Sample, lead) -> dict | None:
     if lead is None:
       dep.still_since = None
@@ -193,8 +188,10 @@ class LeadDepartAlert:
     self.frames_left -= 1
     if not on or CS.gasPressed or CS.vEgo > REST_V or not sm['carControl'].longActive:
       self.frames_left = 0
-    elif not self.shown and not (self.rule.left and sm['longitudinalPlan'].shouldStop):
+    elif not self.shown and (self.rule.departure is None or not sm['longitudinalPlan'].shouldStop):
       self.frames_left = 0  # out of date before it could be shown
+    elif not self.shown and self.rule.departure.still_since is not None:
+      pass  # one slow radar frame, or the lead stands again: the rule knows after STOPPED_S
     elif current is EmptyAlert and self.quiet_frames > QUIET_S / DT_CTRL:
       self.shown = True
       return LEAD_DEPART_ALERT
