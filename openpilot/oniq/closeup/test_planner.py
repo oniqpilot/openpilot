@@ -9,6 +9,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
 from openpilot.oniq.closeup import control
 from openpilot.oniq.closeup.control import CloseUp, Motion, View
+from openpilot.selfdrive.controls.lib import longitudinal_planner
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -116,6 +117,26 @@ class TestPlanner(unittest.TestCase):
     self.assertGreater(v, 0.5)
     self.assertFalse(on.published_should_stop)
     self.assertAlmostEqual(on.published_a_target, off.published_a_target, delta=control.JERK*DT + 1e-6)
+
+  def test_it_takes_over_the_queue_brake_too(self):
+    clock = [0]
+    off, on = LongitudinalPlanner(CP, init_v=0.9), LongitudinalPlanner(CP, init_v=0.9)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), lambda: Motion(0.0, 1 + clock[0] * DT), clock=lambda: 1 + clock[0] * DT)
+    gap = 5.2
+    # At these speeds the real guard adds .02 at most, too little to tell; the rest of its way into the request is the planner's own.
+    with patch.object(longitudinal_planner, 'queue_stop_guard', side_effect=lambda a_target, *_: a_target - 0.4):
+      for k in range(60):
+        clock[0] = k
+        v = 0.9 - 0.3*k*DT
+        gap -= v * DT
+        sm = frame(k, v, gap)
+        off.update(sm)
+        on.update(sm)
+        if on.close_up_plan is not None:
+          break
+    self.assertIsNotNone(on.close_up_plan)
+    self.assertLess(off.queue_brake, -0.05)
+    self.assertAlmostEqual(on.published_a_target, off.output_a_target + off.queue_brake, delta=control.JERK*DT + 1e-6)
 
   def test_the_watcher_runs_only_with_the_setting(self):
     self.assertEqual(process_config.OBSERVERS['gapviewd'][1], control.PARAM)
