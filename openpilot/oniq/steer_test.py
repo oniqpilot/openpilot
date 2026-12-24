@@ -63,12 +63,13 @@ def read_status(path: Path) -> dict | None:
     return None
 
 
-def read_link(path: Path = LINK_PATH) -> int:
-  """When the sender was last heard (monotonic ns); 0 when never"""
+def read_link(path: Path = LINK_PATH) -> tuple[int, int]:
+  """A request and when its sender was last heard (monotonic ns); zeros when never"""
   try:
-    return int(path.read_bytes()[:32])
+    request, heard_ns = path.read_bytes()[:64].split()
+    return int(request), int(heard_ns)
   except (OSError, ValueError):
-    return 0
+    return 0, 0
 
 
 def heard() -> bool:
@@ -101,8 +102,6 @@ def follow(sent_ns: int, angle: float, path: Path, link: Path) -> int:
   begun = time.monotonic()
   seen, answered = 0, False
   while (passed := time.monotonic() - begun) < (RUN_S if answered else ANSWER_S):
-    if heard():
-      link.write_text(str(time.monotonic_ns()))
     status = read_status(path)
     if status is not None and status["answer"] and status["answer"][0] == sent_ns and not answered:
       if status["answer"][1] != "accepted":
@@ -121,6 +120,11 @@ def follow(sent_ns: int, angle: float, path: Path, link: Path) -> int:
       if not status["running"]:
         print(f"ended: {status['end']}; wheel {status['wheel']} deg, faults {fault_names(status['faults'])}")
         return 1
+      if status["request"] != sent_ns:
+        print("replaced by a newer request")
+        return 1
+      if heard():
+        link.write_text(f"{sent_ns} {time.monotonic_ns()}")
       if time.monotonic_ns() - status["t"] > STALE_NS:
         print("the car stopped answering")
         return 1

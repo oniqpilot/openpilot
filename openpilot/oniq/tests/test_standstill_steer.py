@@ -155,7 +155,7 @@ class Device:
         self.rig.card.live.poll()
         self.status.write(self.rig.test.status)
         if self.rig.test.running:
-          self.rig.test.link_ns = read_link(self.link)
+          self.rig.test.link = read_link(self.link)
       for t in [t for t in self.at if t * 100 <= self.frames]:
         self.at.pop(t)()
       self.rig.frame()
@@ -196,6 +196,22 @@ class TestSentAngle(unittest.TestCase):
     code, out = device.run("max", "left")
     assert code == 1 and "ended: done" in out, out
     assert max(f["angle"] for f in device.rig.lfa) == 500 and abs(device.rig.measured()) < 1
+
+  def test_replaced_by_another_script(self):
+    device = self.ready()
+    device.at = {3.: lambda: device.params.put(REQUEST, f"{device.rig.bench.t} 175.0", block=True)}
+    code, out = device.run("to", "90", "left")
+    assert code == 1 and "replaced by a newer request" in out, out
+    # and its line on stdin no longer speaks for anyone
+    assert read_link(device.link)[0] != device.rig.test.run_request
+    device.sleep(20)
+    assert max(f["angle"] for f in device.rig.lfa) <= 500 and not device.rig.test.running
+
+  def test_file_cleared_while_running(self):
+    device = self.ready()
+    device.at = {5.: lambda: device.params.remove("StandstillSteerTest")}
+    code, out = device.run("to", "90", "left")
+    assert code == 1 and "ended: setting_off" in out, out
 
   def test_nobody_on_stdin(self):
     device = self.ready()
@@ -335,7 +351,7 @@ class TestStandstillSteer(unittest.TestCase):
   def test_openpilot_cannot_engage_without_the_brake_while_armed(self):
     rig = Rig().frame(20).set_button().frame(20)
     assert rig.machine.state == State.disabled
-    rig.set_speed(5.)
+    rig.set_speed(2.5)
     rig.frame(100).set_button().frame(20)
     assert rig.machine.state == State.disabled
 
@@ -348,6 +364,87 @@ class TestStandstillSteer(unittest.TestCase):
     rig.setting = True
     rig.frame(100)
     assert rig.machine.state == State.enabled and not rig.test.armed
+
+  def test_turned_off_right_after_set(self):
+    # card does not know yet that this SET was accepted: the brake is released onto it
+    for frames in range(1, 12):
+      with self.subTest(frames=frames):
+        rig = Rig().frame(20).brake(True).frame(20)
+        rig.bench.values["CRUISE_BUTTONS"]["CRUISE_BUTTONS"] = Buttons.SET_DECEL
+        rig.frame(10)
+        rig.bench.values["CRUISE_BUTTONS"]["CRUISE_BUTTONS"] = Buttons.NONE
+        rig.frame(frames)
+        rig.setting = False
+        rig.frame(1).brake(False).frame(300)
+        assert State.enabled not in rig.states and set(rig.scc) == {(0, 0, 0)} and not rig.test.armed
+
+  def test_turned_off_and_back_to_normal(self):
+    rig = Rig().ready()
+    rig.setting = False
+    rig.frame(90)
+    assert rig.machine.state == State.disabled and rig.test.armed
+    rig.set_button()  # a press starts the second anew, and is not taken
+    rig.frame(90)
+    assert rig.machine.state == State.disabled and rig.test.armed
+    rig.frame(20)
+    assert not rig.test.armed
+    rig.set_button()
+    assert rig.machine.state == State.preEnabled
+
+  def drive_off(self, rig, kph):
+    for speed in range(1, kph + 1):
+      rig.set_speed(speed / 3.6)
+      rig.frame(20)
+    return rig.frame(100)
+
+  def after_a_run(self):
+    rig = Rig().ready().lamp(left=True).frame(300)
+    rig.brake(False).frame(50)
+    rig.bench.values["BLINKERS"]["LEFT_LAMP_ALT"] = 0
+    return rig
+
+  def test_driving_off_ends_the_test(self):
+    rig = self.after_a_run()
+    self.drive_off(rig, 9).set_button().frame(20)  # creeping: still the test's, no engagement
+    assert rig.machine.state == State.disabled and rig.test.armed and set(rig.scc) == {(0, 0, 0)}
+    self.drive_off(rig, 12)
+    assert not rig.test.armed and rig.machine.state == State.disabled and set(rig.scc) == {(0, 0, 0)}  # not by itself
+    rig.set_button().frame(20)
+    assert rig.machine.state == State.enabled and max(accel for _, accel, _ in rig.scc) > 0
+
+  def test_after_driving_off_a_stop_is_as_without_the_test(self):
+    # 12 km/h, stop, SET with the brake held, brake released: as with the setting off (test_without_the_gate_...)
+    rig = self.drive_off(self.after_a_run(), 12)
+    rig.set_speed(0.)
+    rig.brake(True).frame(300)
+    assert rig.machine.state == State.disabled and not rig.test.armed
+    rig.set_button().frame(20)
+    assert rig.machine.state == State.preEnabled
+    rig.lamp(left=True).frame(200)
+    assert not rig.test.running  # nor does the test start
+    rig.brake(False).frame(100)
+    assert rig.machine.state == State.enabled
+
+  def test_after_driving_off_only_off_and_on_arms_again(self):
+    rig = self.drive_off(self.after_a_run(), 12)
+    rig.set_speed(0.)
+    rig.brake(True).frame(300)
+    assert not rig.test.armed
+    rig.setting = False
+    rig.frame(5)
+    rig.setting = True
+    rig.frame(5)
+    assert rig.test.armed
+
+  def test_creeping_and_stopping_keeps_it_armed(self):
+    rig = self.drive_off(self.after_a_run(), 9)
+    rig.set_speed(0.)
+    rig.brake(True).frame(100).set_button().frame(20)
+    assert rig.test.armed and rig.machine.state == State.preEnabled
+    rig.scc.clear()
+    rig.states.clear()
+    rig.brake(False).frame(300)
+    assert State.enabled not in rig.states and set(rig.scc) == {(0, 0, 0)}
 
   def test_turned_off_during_a_run_disengages(self):
     rig = Rig().ready().lamp(left=True).frame(300)

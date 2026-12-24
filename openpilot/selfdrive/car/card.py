@@ -152,7 +152,7 @@ class Car:
     self.live = LiveSettings(self.params, {**{key: (lambda key=key: self.params.get_bool(key), parse_bool)
                                               for key in ("SmoothStop", "StandstillSteerTest")},
                                            REQUEST: (lambda: None, parse_request), STOP: (lambda: None, int)},
-                             absent=("StandstillSteerTest", REQUEST, STOP))
+                             absent={"StandstillSteerTest": False, REQUEST: None, STOP: None})
     self.smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
     if self.smooth_stop is not None:
       self.smooth_stop.enabled = self.live.values["SmoothStop"]
@@ -353,7 +353,7 @@ class Car:
       if self.standstill_steer is not None:
         steer_status.write(self.standstill_steer.status)
         if self.standstill_steer.running:
-          self.standstill_steer.link_ns = read_link()
+          self.standstill_steer.link = read_link()
       time.sleep(0.1)
 
   def card_thread(self):
