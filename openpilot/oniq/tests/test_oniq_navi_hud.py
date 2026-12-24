@@ -80,6 +80,8 @@ class TestNaviView(OpenpilotTestCase):
 
   def test_turn_distance_steps_like_the_navigation(self):
     self.assertEqual([turn_distance_text(m) for m in (4.0, 37.0, 234.0, 296.0, 340.0, 960.0)], ["0m", "40m", "230m", "300m", "300m", "1.0km"])
+    # Halves go up, as in the app.
+    self.assertEqual([turn_distance_text(m) for m in (5.0, 45.0, 295.0, 350.0, 450.0, 950.0)], ["10m", "50m", "300m", "400m", "500m", "1.0km"])
 
   def test_preview_turn(self):
     def turn(distance, direction=1, valid=True):

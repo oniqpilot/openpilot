@@ -5,6 +5,7 @@ parts whose own `valid` flag is true: an absent part is not a zero. Display only
 OniqNavi field names, so it is tested on plain namespaces. Carrot did this from its own navi message (hud_renderer
 `_draw_set_speed` speed-limit sign and turn box); here the source is the factory navi.
 """
+import math
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -83,8 +84,10 @@ def distance_text(metres: float) -> str:
 
 
 def turn_distance_text(metres: float) -> str:
-  """In the steps of the stock navigation, 100 m and then 10 m: the place is not known better than that."""
-  return distance_text(round(metres, -2) if metres >= 300 else round(metres, -1))
+  """In the steps of the stock navigation, 100 m and then 10 m: the place is not known better than that.
+  Halves go up, as in the Hioniq app (scene/Nav.kt turnDistanceStep)."""
+  step = 100 if metres >= 300 else 10
+  return distance_text(math.floor(metres / step + 0.5) * step)
 
 
 class OniqNaviHud:
