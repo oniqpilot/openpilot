@@ -188,3 +188,12 @@ openpilot/selfdrive/car/card.py   # lane change side check: publish the corner-r
 openpilot/selfdrive/modeld/modeld.py   # lane change side check: corner objects into LeverDesireHelper, its answer out as oniqLaneGate
 openpilot/selfdrive/selfdrived/selfdrived.py   # lane change side check: laneChangeBlocked for any reason the change may not start; the hold-your-lane alert after a withdrawn start
 openpilot/selfdrive/selfdrived/events.py   # lane change side check: the blocked alert's text no longer names a car in the blind spot, because missing sensor data blocks too
+
+# Lead departure alert (user decision 2026-12-24, "알림을 넣고 기록도 남기기"): oniq/lead_depart.py shows and logs it; nothing moves the car.
+openpilot/selfdrive/selfdrived/selfdrived.py   # lead departure alert: LeadDepartAlert takes an empty alert slot only, after every other alert; no event; the setting is read by params_thread
+openpilot/selfdrive/ui/soundd.py   # lead departure alert: gives the stock, unused AudibleAlert.complete a sound of its own (lead_depart.wav, once), so any warning still starts its own sound over it
+openpilot/selfdrive/assets/sounds/lead_depart.wav   # lead departure alert: its sound, three quick soft notes, unlike the driver monitoring chime (PM decision 2026-12-24)
+.gitattributes   # lead departure alert: keep that sound in Git without upstream LFS
+openpilot/common/params_keys.h   # lead departure alert: OniqLeadDepartAlert (BOOL, default 1 = on)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead departure alert: the 앞차 출발 알림 toggle (OniqLeadDepartAlert) and its refresh entry, shown with openpilot longitudinal
+openpilot/selfdrive/ui/translations/app_ko.po   # lead departure alert: Korean for the alert, the toggle and its description

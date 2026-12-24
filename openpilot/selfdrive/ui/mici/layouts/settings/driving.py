@@ -345,6 +345,13 @@ class DrivingLayoutMici(NavScroller):
                                                        "What openpilot itself asks for is unchanged.\n"  # noqa: ISC002
                                                        "Applies from the next drive. It does not slow the car for the top of a ramp."))
     ramp_boost_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
+    lead_depart_toggle = BigParamControl(tr("lead departure alert"), "OniqLeadDepartAlert",
+                                         description=tr("When the car ahead leaves and yours is still stopped, show a notice and play a short sound. "  # noqa: ISC002
+                                                        "Works while openpilot controls the speed.\n"  # noqa: ISC002
+                                                        "The car does not start by itself. It can also sound when only the car ahead leaves on a red light. "  # noqa: ISC002
+                                                        "Check the traffic light yourself.\n"  # noqa: ISC002
+                                                        "Turned off, these moments are still recorded."))
+    lead_depart_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
     blinker_yield_toggle = BigParamControl(tr("make room when signalling"), "OniqBlinkerYield",
                                            description=tr("With openpilot longitudinal, if a car is beside you when you signal, "  # noqa: ISC002
                                                           "stop accelerating and slow down slightly for a few seconds. "  # noqa: ISC002
@@ -381,6 +388,7 @@ class DrivingLayoutMici(NavScroller):
       closer_stop_toggle,
       model_stop_toggle,
       ramp_boost_toggle,
+      lead_depart_toggle,
       blinker_yield_toggle,
       enable_openpilot,
     ])
@@ -406,6 +414,7 @@ class DrivingLayoutMici(NavScroller):
       ("CloserLeadStop", closer_stop_toggle),
       ("SmoothModelStop", model_stop_toggle),
       ("OniqRampBoostGate", ramp_boost_toggle),
+      ("OniqLeadDepartAlert", lead_depart_toggle),
       ("OniqBlinkerYield", blinker_yield_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )

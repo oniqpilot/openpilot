@@ -435,6 +435,7 @@ def _alerts() -> list:
   # Both tables: the comma four's (events.py replaces some alerts there) first, then the PC's.
   from openpilot.cereal import log
   from openpilot.oniq.ko.event_texts import DEVICE_TYPES, events_on, runtime_alerts
+  from openpilot.oniq.lead_depart import LEAD_DEPART_ALERT
   from openpilot.oniq.steer_alert import STEER_ALERT
   sides = {"preLaneChangeLeft": (None,), "preLaneChangeRight": (None,),
            "laneChange": (IconSide.left, IconSide.right), "laneChangeBlocked": (IconSide.left, IconSide.right)}
@@ -444,7 +445,7 @@ def _alerts() -> list:
     events = events_on(device)
     table += sorted((f"{events.EVENT_NAME[event]}/{kind}", alert) for event, kinds in events.EVENTS.items()
                     for kind, alert in kinds.items() if isinstance(alert, events.Alert))
-  table.append((STEER_ALERT.alert_type, STEER_ALERT))
+  table += [(alert.alert_type, alert) for alert in (STEER_ALERT, LEAD_DEPART_ALERT)]
   for alert_type, alert in table:
     name = alert_type.split("/")[0]
     key = (alert.alert_text_1, alert.alert_text_2, name if name in sides else None)
