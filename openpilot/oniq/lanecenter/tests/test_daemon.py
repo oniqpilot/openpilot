@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from unittest import mock
 
+from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
@@ -16,6 +17,7 @@ from openpilot.oniq.lanecenter import lanecenterd
 from openpilot.oniq.lanecenter.estimator import CAL_CALIBRATED, CAL_RECALIBRATING, DT
 from openpilot.oniq.lanecenter.oem import ADDR, BUS
 from openpilot.oniq.lanecenter.tests.helpers import LINE_X, fr_cmr_03, isclose
+from openpilot.oniq.place import recorder
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -276,6 +278,45 @@ class TestLive(OpenpilotTestCase):
       proc.send_signal(signal.SIGINT)
       proc.wait(10)
     assert len(got) >= 5 and all(isclose(x, -0.08, 1e-4) for x in got), got
+
+  def test_place_log_on_real_sockets(self):
+    """main()'s wiring for the place log. It takes the radarState subscription and the oniqPlace publisher: without
+    either, the log switches itself off at the first full set of inputs and laneCenterShadow still looks fine."""
+    Params().put_bool(recorder.PARAM_ON, True, block=True)   # the manager writes the default at boot
+    Params().put("CarParams", car.CarParams.new_message(carFingerprint=recorder.CAR).to_bytes(), block=True)
+    pm = messaging.PubMaster(["modelV2", "carState", "carControl", "extrinsicsCalibration", "radarState", "can"])
+    sub = messaging.sub_sock(recorder.SERVICE, timeout=0)
+    proc = subprocess.Popen([sys.executable, "-m", "openpilot.oniq.lanecenter.lanecenterd"], cwd=ROOT, env=os.environ.copy())
+    got = 0
+    try:
+      deadline = time.monotonic() + 30
+      while time.monotonic() < deadline and got < 20:   # far more than fit in before the first full set
+        sm = FakeSM()
+        drive_frame(sm, 0.0)
+        for which in ("carState", "carControl", "extrinsicsCalibration", "radarState"):
+          msg = messaging.new_message(which, valid=True)
+          if which != "radarState":
+            setattr(msg, which, sm[which])
+          pm.send(which, msg)
+        can = messaging.new_message("can", 1, valid=True)
+        can.can[0].address, can.can[0].src = recorder.ADDRESS, recorder.BUS
+        can.can[0].dat = (40_000_000).to_bytes(4, "little") + (100_000_000).to_bytes(4, "little")  # made up
+        pm.send("can", can)
+        msg = messaging.new_message("modelV2", valid=True)
+        msg.modelV2 = sm["modelV2"]
+        pm.send("modelV2", msg)
+        time.sleep(DT)
+        got += len(messaging.drain_sock(sub))
+      assert proc.poll() is None, "lanecenterd exited"
+    finally:
+      proc.send_signal(signal.SIGINT)
+      try:
+        proc.wait(10)
+      except subprocess.TimeoutExpired:   # a shell's background job ignores SIGINT: leave nothing running
+        proc.kill()
+        proc.wait(10)
+        raise
+    assert got >= 20, got
 
 
 class TestNothingSteersFromIt(OpenpilotTestCase):

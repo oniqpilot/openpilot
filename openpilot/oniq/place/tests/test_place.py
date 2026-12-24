@@ -286,7 +286,7 @@ class TestRecorder(unittest.TestCase):
     for lamp, outcome, side in ((True, "corrected", LEFT), (False, "onLine", LEFT)):
       with tempfile.TemporaryDirectory() as d:
         rec, pm = self.recorder(d)
-        for k, f in enumerate(frames(exit_offset=0.9)):
+        for k, f in enumerate(frames(exit_offset=0.9, v=7.0)):
           t = round(f.t * S)
           rec.tick(sm_at(t, late=4_000_000, f=f, leftBlinker=lamp and 80 <= k < 150), [])
         got = [m.oniqPlace.crossing for m in pm.sent if m.oniqPlace.crossing.outcome]
