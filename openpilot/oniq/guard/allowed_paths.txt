@@ -257,3 +257,10 @@ openpilot/cereal/log.capnp   # oniqGarage (was customReserved15)
 openpilot/cereal/services.py   # oniqGarage
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqGarageSpeed toggle, shown on the Ioniq 9 with openpilot longitudinal
 .gitattributes   # car park speed limit: keep oniq/garage/weights.npz (15 kB) in Git without upstream LFS
+
+# Yellow line log (PM decision 2026-12-24, log only): oniq/yellowline. Nothing steers by it.
+openpilot/cereal/custom.capnp   # OniqYellowLine in reserved slot 16
+openpilot/cereal/log.capnp   # oniqYellowLine (was customReserved16)
+openpilot/cereal/services.py   # oniqYellowLine, at most 5 Hz, rlog only
+openpilot/common/params_keys.h   # OniqYellowLineLog (BOOL, default 1 = on)
+openpilot/system/manager/process_config.py   # yellowlined, one start per drive, only onroad and only with OniqYellowLineLog

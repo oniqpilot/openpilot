@@ -340,7 +340,34 @@ struct OniqGarage @0xbd443b539493bc68 {
   entitled @3 :Bool;        # came down a ramp and has not been outside since
 }
 
-struct CustomReserved16 @0xfc6241ed8877b611 {
+# oniq: yellowlined (oniq/yellowline), a log only: the yellow line on our left, and the gentle push it would have asked for.
+# Offsets in metres from the model's planned path 8 m ahead, + right. Reserved slot 16
+struct OniqYellowLine @0xfc6241ed8877b611 {
+  version @0 :UInt8;
+  captureNs @1 :UInt64;     # monotonic ns, start of the frame
+  count @2 :UInt32;         # pictures since start
+  found @3 :Bool;           # false: unknown, offset is 0
+  offset @4 :Float32;       # middle of the yellow line
+  left @5 :Stripe;          # nearest clear stripe on the left, whatever its colour
+  right @6 :Stripe;
+  modelLeft @7 :Float32;    # the model's lane lines
+  modelRight @8 :Float32;
+  speed @9 :Float32;        # m/s, the model's
+  bend @10 :Float32;        # 1/m, the model's request, + right
+  pushCurvature @11 :Float32;  # 1/m, + right: what the push would have added. Nothing uses it
+  pushAccel @12 :Float32;   # m/s2, the same at this speed
+  cpuMs @13 :Float32;       # processor time for this picture
+  ageMs @14 :Float32;       # the picture's age when the result was ready
+  coreShare @15 :Float32;   # of one core, the whole process over the last full 10 s
+  frames @16 :UInt8;        # camera frames between pictures: 4 is 5 Hz
+
+  struct Stripe {
+    seen @0 :Bool;
+    offset @1 :Float32;
+    contrast @2 :Float32;   # brighter than the road beside it, share of the road's light
+    tint @3 :Float32;       # white near 0, yellow from 0.3
+    rows @4 :Float32;       # share of the strip that shows it
+  }
 }
 
 struct CustomReserved17 @0xa30662f84033036c {
