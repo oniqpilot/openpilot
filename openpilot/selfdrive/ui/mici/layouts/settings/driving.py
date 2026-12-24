@@ -9,6 +9,7 @@ from openpilot.oniq.driver_style.ui import ManualReferenceButton
 from openpilot.oniq.long.road_speed_limit import (FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, MIN_ROAD_TARGET_KPH,
                                                  read_offset_kph, supports_road_speed_limit)
 
+from openpilot.oniq.settings.ui import changeable_in_park
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
@@ -260,41 +261,40 @@ class DrivingLayoutMici(NavScroller):
                                                        "Display only. Does not change how the car drives."))
     signal_shadow_toggle = BigParamControl(tr("traffic light observation"), "OniqSignalShadow",
                                            description=tr("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
-                                                          "Does not control braking. Applies from the next drive."))
-    signal_shadow_toggle.set_enabled(lambda: not ui_state.started)
+                                                          "Does not control braking. Applies after the car is turned off and on."))
+    signal_shadow_toggle.set_enabled(changeable_in_park)
     person_shadow_toggle = BigParamControl(tr("pedestrian slowdown record"), "OniqPersonShadow",
                                            description=tr("Record where the car would have slowed gently for people. "  # noqa: ISC002
-                                                          "Records only. Does not slow the car. Applies from the next drive."))
-    person_shadow_toggle.set_enabled(lambda: not ui_state.started)
+                                                          "Records only. Does not slow the car. Applies after the car is turned off and on."))
+    person_shadow_toggle.set_enabled(changeable_in_park)
     cluster_cars_toggle = BigParamControl(tr("cluster car icons"), "OniqClusterCars",
                                           description=tr("Show vehicles ahead and beside you as car icons on the instrument cluster."  # noqa: ISC002
                                                          " Applies from the next drive."))
     cluster_cars_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     lead_smooth_toggle = BigParamControl(tr("steady lead display"), "OniqLeadSmooth",
                                          description=tr("Keep the car ahead from blinking on the instrument cluster. "  # noqa: ISC002
-                                                        "Works with cluster car icons on. Applies from the next drive."))
+                                                        "Works with cluster car icons on. Applies after the car is turned off and on."))
     lead_smooth_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
-    lead_smooth_toggle.set_enabled(lambda: not ui_state.started)
+    lead_smooth_toggle.set_enabled(changeable_in_park)
     lane_change_icon_toggle = BigParamControl(tr("cluster lane change icon"), "OniqLaneChangeIcon",
                                               description=tr("Show the lane change icons on the instrument cluster. "  # noqa: ISC002
                                                              "Green while openpilot is driving, gray on the side with a car in the blind spot. "  # noqa: ISC002
                                                              "Green does not mean that the next lane is clear. Always check the lane yourself. "  # noqa: ISC002
-                                                             "On by default. Changes apply from the next drive."))
+                                                             "On by default. Changes apply after the car is turned off and on."))
     lane_change_icon_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
-    lane_change_icon_toggle.set_enabled(lambda: not ui_state.started)
+    lane_change_icon_toggle.set_enabled(changeable_in_park)
     corner_radar_toggle = BigParamControl(tr("corner radar activation"), "OniqCornerRadarActivate",
-                                          toggle_callback=restart_needed_callback,
-                                          description=tr("Request stock corner radar display data. Applies from the next drive. "  # noqa: ISC002
+                                          description=tr("Request stock corner radar display data. Applies after the car is turned off and on. "  # noqa: ISC002
                                                          "Turn off if the stock HDA display, navigation or warning lights change unexpectedly."))
     corner_radar_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
-    corner_radar_toggle.set_enabled(lambda: not ui_state.started)
+    corner_radar_toggle.set_enabled(changeable_in_park)
     standstill_engage_toggle = BigParamControl(tr("engage at a stop"), "OniqStandstillEngage",
                                                description=tr("While stopped, one press of SET or RES engages even if cruise is off.\n"  # noqa: ISC002
                                                               "The car may set off at once if the road ahead is clear. "  # noqa: ISC002
-                                                              "Applies from the next drive."))
+                                                              "Applies after the car is turned off and on."))
     standstill_engage_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and
                                          ui_state.has_longitudinal_control)
-    standstill_engage_toggle.set_enabled(lambda: not ui_state.started)
+    standstill_engage_toggle.set_enabled(changeable_in_park)
     standstill_steer_toggle = BigParamControl(tr("standstill steering test"), "StandstillSteerTest",
                                               description=tr("Turns the steering wheel by itself, step by step up to 175 degrees each way, "  # noqa: ISC002
                                                              "while the car stands still.\n"  # noqa: ISC002

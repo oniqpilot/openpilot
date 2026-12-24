@@ -3042,8 +3042,8 @@ msgstr "앞차 표시 안정화"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Keep the car ahead from blinking on the instrument cluster. Works with cluster car icons on. Applies from the next drive."
-msgstr "계기판에서 앞차가 깜박이지 않게 합니다. 계기판 차 모양을 켜야 작동하며, 다음 주행부터 적용됩니다."
+msgid "Keep the car ahead from blinking on the instrument cluster. Works with cluster car icons on. Applies after the car is turned off and on."
+msgstr "계기판에서 앞차가 깜박이지 않게 합니다. 계기판 차 모양을 켜야 작동하며, 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -3052,8 +3052,8 @@ msgstr "계기판 차선 변경 아이콘"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show the lane change icons on the instrument cluster. Green while openpilot is driving, gray on the side with a car in the blind spot. Green does not mean that the next lane is clear. Always check the lane yourself. On by default. Changes apply from the next drive."
-msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 주행하는 동안 초록이고, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 직접 확인하세요. 기본으로 켜져 있습니다. 바꾸면 다음 주행부터 적용됩니다."
+msgid "Show the lane change icons on the instrument cluster. Green while openpilot is driving, gray on the side with a car in the blind spot. Green does not mean that the next lane is clear. Always check the lane yourself. On by default. Changes apply after the car is turned off and on."
+msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 주행하는 동안 초록이고, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 직접 확인하세요. 기본으로 켜져 있습니다. 바꾼 값은 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -3062,8 +3062,8 @@ msgstr "정차 중 바로 켜기"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "While stopped, one press of SET or RES engages even if cruise is off.\nThe car may set off at once if the road ahead is clear. Applies from the next drive."
-msgstr "멈춘 상태에서 크루즈가 꺼져 있어도 SET이나 RES를 한 번 누르면 켜집니다.\n앞이 비어 있으면 바로 출발할 수 있습니다. 다음 주행부터 적용됩니다."
+msgid "While stopped, one press of SET or RES engages even if cruise is off.\nThe car may set off at once if the road ahead is clear. Applies after the car is turned off and on."
+msgstr "멈춘 상태에서 크루즈가 꺼져 있어도 SET이나 RES를 한 번 누르면 켜집니다.\n앞이 비어 있으면 바로 출발할 수 있습니다. 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -3082,8 +3082,8 @@ msgstr "코너 레이더 활성화"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Request stock corner radar display data. Applies from the next drive. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
-msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 다음 주행부터 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
+msgid "Request stock corner radar display data. Applies after the car is turned off and on. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
+msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 시동을 껐다 켜면 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -3110,8 +3110,8 @@ msgstr "신호등 관측"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies from the next drive."
-msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 다음 주행부터 적용됩니다."
+msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies after the car is turned off and on."
+msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
 msgid "observed"
@@ -3136,6 +3136,14 @@ msgstr "다음 업데이트 확인부터 적용됩니다."
 #: openpilot/oniq/settings/registry.py
 msgid "Can be changed with the car off."
 msgstr "시동을 끄면 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Can be changed in Park."
+msgstr "P에서 바꿀 수 있습니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Applies after the car is turned off and on."
+msgstr "시동을 껐다 켜면 적용"
 
 #: openpilot/oniq/settings/registry.py
 msgid "Disengage openpilot to change this."
@@ -3180,8 +3188,8 @@ msgstr "보행자 감속 기록"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Record where the car would have slowed gently for people. Records only. Does not slow the car. Applies from the next drive."
-msgstr "사람 때문에 살짝 감속했을 순간을 기록합니다. 기록만 하며 차를 감속하지 않습니다. 다음 주행부터 적용됩니다."
+msgid "Record where the car would have slowed gently for people. Records only. Does not slow the car. Applies after the car is turned off and on."
+msgstr "사람 때문에 살짝 감속했을 순간을 기록합니다. 기록만 하며 차를 감속하지 않습니다. 시동을 껐다 켜면 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/logsend/ui.py

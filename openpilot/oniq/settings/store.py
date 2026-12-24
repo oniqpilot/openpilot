@@ -145,13 +145,14 @@ def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None
         cloudlog.exception(f"{setting.key}: temporary file could not be removed")
 
 
-CONTEXT_KEYS = ("IsOffroad", "IsEngaged", "CarParamsPersistent", "IsReleaseBranch", "PrimeType")
+CONTEXT_KEYS = ("IsOffroad", "OniqParked", "IsEngaged", "CarParamsPersistent", "IsReleaseBranch", "PrimeType")
 
 
 @dataclass
 class ParamsContext:
   """The rules' inputs from params alone, for a process without the UI's state. Unknown reads as driving, not as parked."""
   offroad: bool = False
+  parked: bool = False
   engaged: bool = False
   CP: Any = None
   has_long: bool = False
@@ -189,6 +190,7 @@ class ParamsReader:
       ctx.CP = self._car_params()
     if changed:
       ctx.offroad, ctx.engaged = drive_state(params)
+      ctx.parked = params.get("OniqParked") is True  # parked.py
       ctx.release = params.get_bool("IsReleaseBranch")
       prime = params.get("PrimeType")
       ctx.full_prime = isinstance(prime, int) and prime > 0 and prime != 2  # ui/lib/prime_state.py is_full_prime

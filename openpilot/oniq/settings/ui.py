@@ -16,12 +16,20 @@ from typing import Any
 
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.oniq.settings.store import KEYS, Watch
+from openpilot.oniq.settings.registry import in_park
+from openpilot.oniq.settings.store import KEYS, ParamsContext, Watch
+from openpilot.oniq.update.vehicle import parked_disengaged
 from openpilot.selfdrive.ui.mici.widgets.button import BigCircleParamControl, BigMultiParamToggle, BigParamControl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 
 POLL_S = 0.25
+
+
+def changeable_in_park() -> bool:
+  """The registry's rule for the comma's own toggles, on what this process receives."""
+  started = ui_state.started
+  return in_park(ParamsContext(offroad=not started, engaged=ui_state.engaged, parked=started and parked_disengaged(ui_state.sm))) is None
 
 
 class SettingsTick:

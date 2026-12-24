@@ -7,6 +7,7 @@ import raylib_nb as rl
 from openpilot.common.params import Params
 from openpilot.common.qrcode import make_texture
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.settings.ui import changeable_in_park
 from openpilot.selfdrive.hioniq import link_identity
 from openpilot.selfdrive.hioniq.bridged import IFACE, PORT, iface_ipv4, usable_ipv4
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
@@ -171,7 +172,8 @@ class HioniqLayoutMici(NavScroller):
     enabled = self._params.get_bool("HioniqFrame")
     self._bridge.refresh()
     self._video.refresh()
-    self._video.set_enabled(enabled and (not ui_state.started or self._params.get_bool("HioniqRoadVideo")))
+    on = self._params.get_bool("HioniqRoadVideo")
+    self._video.set_enabled(lambda: enabled and (on or changeable_in_park()))
     status = self._params.get("HioniqBridgeStatus") or {}
     if not isinstance(status, dict):
       status = {}

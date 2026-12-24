@@ -11,8 +11,10 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
+from openpilot.oniq.settings.parked import ParkedParam
 from openpilot.oniq.settings.registry import BY_KEY, FLAGS, ON_COMMA
 from openpilot.oniq.settings.tests.test_store import another, car_params
+from openpilot.oniq.update.tests.fakes import FakeSM
 
 UI_DIRS = ("openpilot/selfdrive/ui/mici/layouts/settings", "openpilot/oniq/update/ui")
 # What the settings pages write that is not a setting for the phone: secrets, one-time actions, requests to other processes.
@@ -43,6 +45,15 @@ def ui():
     finally:
       del gui_app._nav_stack[:]
       gui_app.close()
+
+
+def messages(ui_state, started, engaged, gear="park", **state):
+  """What the car says now, for the comma screen and, through the manager, for the phone."""
+  sm = FakeSM(started=started, ignition=started, gear=gear, **state)
+  sm["selfdriveState"].enabled = engaged
+  for part in ("data", "logMonoTime", "valid", "seen"):
+    getattr(ui_state.sm, part).update(getattr(sm, part))
+  ParkedParam().tick(sm, ui_state.params)
 
 
 def pages():
@@ -104,6 +115,7 @@ def test_every_toggle_is_registered_with_its_text(ui, monkeypatch):
     assert asked.get("title", getattr(widget, "text", setting.title)) == setting.title, key
 
 
+DRIVES = ((False, False, "park"), (True, False, "drive"), (True, False, "park"), (True, False, "unknown"), (True, True, "drive"))  # started, engaged, gear
 COMMA_ONLY = {"HioniqFrame": ON_COMMA}  # a phone may only look at it
 CARS = {
   "none": None,
@@ -121,7 +133,7 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
   params = ui_state.params
   params.put("CarParamsPersistent", car_params(**CARS[car]), block=True) if CARS[car] is not None else params.remove("CarParamsPersistent")
   params.put_bool("IsReleaseBranch", release, block=True)
-  for (started, engaged), locked, on, prime in itertools.product(((False, False), (True, False), (True, True)), (False, True), (False, True), (0, 1)):
+  for (started, engaged, gear), locked, on, prime in itertools.product(DRIVES, (False, True), (False, True), (0, 1)):
     for key in (*FLAGS,):
       params.put_bool(key, locked, block=True)
     for key in ("FollowRoadSpeedLimit", "HioniqFrame", "HioniqRoadVideo", "AlphaLongitudinalEnabled"):
@@ -129,6 +141,7 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
     params.put("PrimeType", prime, block=True)
     params.put_bool("IsOffroad", not started, block=True)
     params.put_bool("IsEngaged", engaged, block=True)
+    messages(ui_state, started, engaged, gear)
     reader = store.ParamsReader(params)
     reader.refresh()
     ctx = reader.ctx
@@ -142,9 +155,10 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
         page._update_toggles()
     shown[1]._update_state()
     shown[2]._update_state()
+    messages(ui_state, started, engaged, gear)  # fresh
     for key, widget in setting_widgets(shown).items():
       setting = BY_KEY[key]
-      case = (key, car, release, started, engaged, locked, on, prime)
+      case = (key, car, release, started, engaged, gear, locked, on, prime)
       assert setting.visible(ctx) == bool(widget.is_visible), case
       if widget.is_visible:
         reason = setting.blocked(ctx)
@@ -153,8 +167,8 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
 
 
 @pytest.mark.parametrize("car", ["ioniq9", "alpha"])
-@pytest.mark.parametrize("started,engaged", [(False, False), (True, False), (True, True)])
-def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, engaged):
+@pytest.mark.parametrize("started,engaged,gear", DRIVES)
+def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, engaged, gear):
   """The real toggle on one side, the write path of the bridge on the other, for every setting."""
   ui_state, state = ui
   params = ui_state.params
@@ -178,6 +192,7 @@ def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, enga
     for page in shown[1:3]:
       page._update_state()
     widget = setting_widgets(shown)[key]
+    messages(ui_state, started, engaged, gear)
     reader = store.ParamsReader(params)
     reader.refresh()
     value = another(setting, reader)
@@ -191,7 +206,19 @@ def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, enga
     assert (reason is None) == allowed, (key, reason)
     assert store.same(store.read(params, setting), value if allowed else reader.values[key]), key
     assert params.get_bool("OnroadCycleRequested") == (allowed and setting.restart), key
-  assert min(answers.values()) >= (1 if not started else 10), answers
+  assert min(answers.values()) >= (1 if not started else 3 if gear == "park" else 10), answers
+
+
+@pytest.mark.parametrize("state,allowed", [({}, True), ({"speed": 0.3}, False), ({"car_age_s": 1.0}, False), ({"car_state": False}, False),
+                                           ({"car_valid": False}, False), ({"gear": "reverse"}, False), ({"gear": "unknown"}, False)])
+def test_the_screen_in_park(ui, state, allowed):
+  from openpilot.oniq.settings.ui import changeable_in_park
+  ui_state, engaged = ui
+  ui_state.started, engaged["engaged"] = True, False
+  messages(ui_state, True, False, **state)
+  assert changeable_in_park() is allowed
+  engaged["engaged"] = True
+  assert not changeable_in_park()
 
 
 def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):

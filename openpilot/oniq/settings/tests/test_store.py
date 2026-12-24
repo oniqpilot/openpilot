@@ -12,8 +12,10 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
-from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, LOCKED, NOT_AVAILABLE,
-                                              ON_COMMA, SETTINGS, STALE)
+from openpilot.oniq.settings.parked import ParkedParam
+from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, IN_PARK, LOCKED, NOT_AVAILABLE,
+                                              NEXT_IGNITION, ON_COMMA, SETTINGS, STALE)
+from openpilot.oniq.update.tests.fakes import FakeSM
 from openpilot.system.hardware.hardwared import take_cycle_request
 
 OFFSET, FOLLOW, IONIQ_9 = "SpeedLimitOffsetKph", "FollowRoadSpeedLimit", "HYUNDAI_IONIQ_9"
@@ -192,7 +194,8 @@ def test_what_a_setting_needs_was_switched_off_on_the_comma_before_the_write(par
 
 def test_car_off_settings_are_refused_with_the_car_on(params):
   driving(params)
-  assert change(params, "OniqSignalShadow", True) == CAR_OFF
+  assert change(params, "OniqSignalShadow", True) == IN_PARK
+  assert change(params, "JoystickDebugMode", True) == CAR_OFF
   driving(params, engaged=True)
   assert change(params, "OpenpilotEnabledToggle", False) == DISENGAGE
   assert change(params, "SmoothStop", not reader(params).values["SmoothStop"]) is None
@@ -302,8 +305,9 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
   assert params.get("LongitudinalPersonality") == 2
 
 
-CAR_OFF_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
-                "HioniqRoadVideo", "AdbEnabled", *MODES)
+PARK_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate", "OniqStandstillEngage",
+             "HioniqRoadVideo", "AdbEnabled")
+CAR_OFF_KEYS = (*PARK_KEYS, *MODES)
 
 
 def test_the_settings_a_phone_changes_only_with_the_car_off(params):
@@ -311,6 +315,62 @@ def test_the_settings_a_phone_changes_only_with_the_car_off(params):
   car_off = [s for s in SETTINGS if s.phone_blocked(r.ctx) is None
              and s.phone_blocked(store.ParamsContext(CP=r.ctx.CP, flags=r.ctx.flags | {FOLLOW: True})) is not None]
   assert {s.key for s in car_off} == set(CAR_OFF_KEYS)
+  assert {s.key for s in car_off if s.phone_blocked(store.ParamsContext(parked=True, CP=r.ctx.CP, flags=r.ctx.flags)) is None} == set(PARK_KEYS)
+
+
+@pytest.mark.parametrize("key", CAR_OFF_KEYS)
+@pytest.mark.parametrize("state,allowed", [({}, True), ({"gear": "drive"}, False), ({"gear": "neutral"}, False), ({"gear": "reverse"}, False),
+                                           ({"gear": "unknown"}, False), ({"speed": 0.3}, False), ({"car_age_s": 1.0}, False),
+                                           ({"car_state": False}, False), ({"car_valid": False}, False), ("engaged", False)])
+def test_in_park_the_phone_may_change_them(params, key, state, allowed):
+  """The way of the manager and the bridge: its messages, OniqParked, the rule, the write."""
+  driving(params, engaged=state == "engaged")
+  sm = FakeSM(started=True, ignition=True, **({} if state == "engaged" else state))
+  sm["selfdriveState"].enabled = state == "engaged"
+  ParkedParam().tick(sm, params)
+  value = reader(params).values[key]
+  if allowed and key in PARK_KEYS:
+    assert change(params, key, not value) is None
+    assert reader(params).values[key] is (not value) and not params.get_bool("OnroadCycleRequested")  # nothing restarts
+  else:
+    assert change(params, key, not value) == (CAR_OFF if key in MODES else IN_PARK)
+    assert reader(params).values[key] is value
+
+
+def test_engaged_wins_over_a_parked_that_is_not_yet_withdrawn(params):
+  driving(params, engaged=True)
+  params.put_bool("OniqParked", True, block=True)
+  assert change(params, "OniqSignalShadow", True) == IN_PARK
+
+
+def test_leaving_park_while_the_write_waits_for_the_lock(params):
+  driving(params)
+  params.put_bool("OniqParked", True, block=True)
+  assert while_waiting(params, reader(params), "OniqStandstillEngage", True, {"OniqParked": b"0"}) == IN_PARK
+  assert not params.get_bool("OniqStandstillEngage")
+
+
+def test_parked_is_written_on_a_change_only_and_survives_a_failure(params, monkeypatch):
+  written, put_bool = [], params.put_bool
+  monkeypatch.setattr(params, "put_bool", lambda key, value, **kwargs: (written.append(value), put_bool(key, value, **kwargs)))
+  parked = ParkedParam()
+  for gear in ("park", "park", "drive", "drive", "park"):
+    parked.tick(FakeSM(started=True, ignition=True, gear=gear), params)
+  assert written == [True, False, True]
+  parked.tick({}, params)  # no messages at all
+  assert params.get("OniqParked") is False
+  monkeypatch.setattr(params, "put_bool", lambda *_, **__: (_ for _ in ()).throw(OSError("disk")))
+  parked.tick(FakeSM(started=True, ignition=True), params)
+  monkeypatch.setattr(params, "put_bool", put_bool)
+  parked.tick(FakeSM(started=True, ignition=True), params)  # tried again
+  assert params.get("OniqParked") is True
+
+
+def test_what_changes_in_park_and_waits_for_the_ignition_says_so(params):
+  r = reader(params)
+  for key in PARK_KEYS[:6]:
+    assert BY_KEY[key].applies == NEXT_IGNITION and not BY_KEY[key].restart
+    assert "after the car is turned off and on" in store.item(BY_KEY[key], r.ctx, r.values[key])["description"]
 
 
 @pytest.mark.parametrize("key", CAR_OFF_KEYS)
@@ -328,7 +388,7 @@ def test_the_car_turned_on_before_the_write_never_shows_a_car_off_value(params, 
   thread = threading.Thread(target=drive_process)
   thread.start()
   try:
-    assert store.change(params, r.ctx, key, not r.values[key], r.values[key]) == CAR_OFF
+    assert store.change(params, r.ctx, key, not r.values[key], r.values[key]) == (CAR_OFF if key in MODES else IN_PARK)
   finally:
     stop.set()
     thread.join()
@@ -375,12 +435,12 @@ def test_video_switched_off_on_the_comma_cannot_be_switched_on_again_while_drivi
   driving(params)
   r = reader(params)
   params.put_bool("HioniqRoadVideo", False, block=True)
-  assert store.change(params, r.ctx, "HioniqRoadVideo", True, False) == CAR_OFF
+  assert store.change(params, r.ctx, "HioniqRoadVideo", True, False) == IN_PARK
   assert not params.get_bool("HioniqRoadVideo")
 
 
 def test_the_car_turned_on_while_the_write_waits_for_the_lock(params):
-  assert while_waiting(params, reader(params), "OniqSignalShadow", True, {"IsOffroad": b"0"}) == CAR_OFF
+  assert while_waiting(params, reader(params), "OniqSignalShadow", True, {"IsOffroad": b"0"}) == IN_PARK
   assert not params.get_bool("OniqSignalShadow")
 
 

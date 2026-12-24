@@ -12,7 +12,7 @@
     "실험 기능 '정차 조향 시험'이 새로 생겼습니다. 기본은 꺼짐이고 시동을 끄면 꺼집니다. 차가 멈춘 채 핸들이 최대 175도까지 스스로 돌아갑니다. 주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 켜 둔 동안 openpilot은 운전하지 않습니다.",
     "계기판의 차선 변경 아이콘이 기본으로 켜집니다. openpilot이 주행하는 동안 초록, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 계기판에 실제로 나오는지는 아직 확인하지 못했습니다.",
     "신호등 관측은 꺼집니다. 부담이 크고 결과가 제때 나오지 않아 쓰지 못했습니다. 스위치는 그대로 있습니다. 주행 기록 저장과 차 통신 읽기 방식을 바꾸어 Comma의 부담을 줄입니다. 기록 파일은 7~8% 커집니다.",
-    "판다 펌웨어는 1.0.26과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다."
+    "시동을 꺼야 바꿀 수 있던 설정을 이제 P에서도 바꿀 수 있습니다. 시동을 껐다 켜면 적용됩니다. 판다 펌웨어는 1.0.26과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다."
   ],
   "notes_en": [
     "A lane change starts only when the next lane is known to be clear. Otherwise 'Next Lane Not Clear' shows. After a car beside us drops out of view it can stay blocked for up to 10 s. Then signal again.",
@@ -24,6 +24,6 @@
     "New experimental 'standstill steering test', off by default and at each ignition off: while standing still the wheel turns by itself up to 175 degrees. Only in an empty flat lot. openpilot does not drive.",
     "The lane change icons on the cluster are on by default: green while openpilot drives, gray on the side with a car in the blind spot. Green does not mean a clear lane. Not seen on the cluster yet.",
     "Traffic light observation is off: costly, and its results came too late. Its switch stays. Lighter log compression and CAN reading take load off the Comma; log files grow by 7 to 8 %.",
-    "The panda firmware is the same as in 1.0.26. All new functions were checked on recordings and in simulation only, not yet in a real car."
+    "Settings that needed the car off can now be changed in Park. The panda firmware is the same as in 1.0.26. All new functions were checked on recordings and in simulation only, not yet in a real car."
   ]
 }

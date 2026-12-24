@@ -11,6 +11,8 @@ from openpilot.system.manager.process import PythonProcess
 class TestObserverProcess(TestCase):
   def setUp(self):
     self.registry = dict(pc.managed_processes)
+    pc._at_start.clear()
+    self.addCleanup(pc._at_start.clear)
     patch.dict(pc.managed_processes).start()
     self.addCleanup(patch.stopall)
 
@@ -33,6 +35,16 @@ class TestObserverProcess(TestCase):
     self.assertEqual({k: pc.managed_processes[k] for k in self.registry}, self.registry)
     pc.sync_observers(False, self.params('OniqPersonShadow'))
     self.assertEqual(pc.managed_processes, self.registry)
+
+  def test_a_change_in_park_applies_from_the_next_ignition(self):
+    pc.sync_observers(True, self.params('OniqPersonShadow'))
+    swapped = self.params('OniqSignalShadow')  # one switched off, the other on
+    pc.sync_observers(True, swapped)
+    self.assertEqual(pc.managed_processes.keys() - self.registry.keys(), {'persond'})
+    self.assertTrue(pc.managed_processes['persond'].should_run(True, swapped, None))
+    pc.sync_observers(False, swapped)
+    pc.sync_observers(True, swapped)
+    self.assertEqual(pc.managed_processes.keys() - self.registry.keys(), {'signal6d'})
 
   def test_the_two_observers_are_independent(self):
     pc.sync_observers(True, self.params('OniqSignalShadow'))

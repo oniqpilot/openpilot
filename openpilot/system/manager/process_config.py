@@ -28,7 +28,7 @@ class ObserverProcess(PythonProcess):
       self._attempted = False
       self._reported = False
       return False
-    return params.get_bool(self._param)
+    return observer_wanted(self.name, self._param, started, params)
 
   def start(self) -> None:
     if self._attempted:
@@ -246,12 +246,27 @@ OBSERVERS = {  # oniq: never required
 }
 
 
+AT_START = ("signal6d", "persond")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
+_at_start: dict[str, bool] = {}
+
+
+def observer_wanted(name: str, param: str, started: bool, params: Params) -> bool:
+  if not started:
+    _at_start.pop(name, None)
+    return False
+  if name not in AT_START:
+    return params.get_bool(param)
+  if name not in _at_start:
+    _at_start[name] = params.get_bool(param)
+  return _at_start[name]
+
+
 def sync_observers(started: bool, params: Params) -> None:
   # Keep the default registry and managerState identical when the options are off.
   for name, (module, param) in OBSERVERS.items():
-    observer = managed_processes.get(name)
+    observer, wanted = managed_processes.get(name), observer_wanted(name, param, started, params)
     if observer is None:
-      if started and params.get_bool(param):
+      if wanted:
         managed_processes[name] = ObserverProcess(name, module, param)
     elif not started and observer.proc is None:
       del managed_processes[name]

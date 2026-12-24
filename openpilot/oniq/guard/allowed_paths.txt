@@ -215,3 +215,12 @@ openpilot/system/loggerd/logger.h   # LOG_COMPRESSION_LEVEL 10 -> 3
 openpilot/selfdrive/car/card.py   # arms opendbc's StandstillSteerTest from the setting while disengaged, and takes cruise away on the carState that shows the brake released; passes on an angle sent with oniq/steer_test.py and its status; unchanged when off
 openpilot/common/params_keys.h   # StandstillSteerTest (BOOL, no default = off), StandstillSteerRequest and StandstillSteerStop (STRING); all cleared on manager start and ignition off
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the 정차 조향 시험 toggle, locked while engaged
+
+# Settings that could be changed only with the car off may be changed in P too (user request 2026-12-24: the comma loses its power with the ignition)
+openpilot/system/manager/manager.py   # parked_param.tick writes OniqParked on a change (oniq/settings/parked.py), for the phone's settings; exception-guarded
+openpilot/system/manager/process_config.py   # signal6d and persond follow their setting as it was when the drive began, so a change in P applies from the next ignition
+openpilot/common/params_keys.h   # OniqParked, cleared on manager start
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # six toggles ask oniq/settings/ui.py changeable_in_park instead of "not started"; corner radar no longer restarts the drive
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # ADB asks the same; joystick and the maneuver modes stay locked while the car is on
+openpilot/selfdrive/ui/mici/layouts/settings/hioniq.py   # turning the road video on asks the same
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for "Can be changed in Park." and "Applies after the car is turned off and on."

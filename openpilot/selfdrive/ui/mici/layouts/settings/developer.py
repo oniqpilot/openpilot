@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
+from openpilot.oniq.settings.ui import changeable_in_park
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
@@ -113,7 +114,6 @@ class DeveloperLayoutMici(NavScroller):
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
     )
-    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
     engaged_blocked_toggles = (self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle)
 
@@ -122,8 +122,8 @@ class DeveloperLayoutMici(NavScroller):
       item.set_visible(not ui_state.is_release)
 
     # Disable toggles that require offroad
-    for item in onroad_blocked_toggles:
-      item.set_enabled(lambda: ui_state.is_offroad())
+    self._joystick_toggle.set_enabled(lambda: ui_state.is_offroad())
+    self._adb_toggle.set_enabled(changeable_in_park)  # oniq: or in P
 
     # Disable toggles that require not engaged
     for item in engaged_blocked_toggles:

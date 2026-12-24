@@ -93,17 +93,18 @@ PARK_SPEED_EPS = 0.01
 PARK_CONTROL_MAX_AGE_NS = 250_000_000
 
 
-def native_park_allowed(sm) -> bool:
-  """Fresh, recognized physical P with all driving authority disabled. Update apply only."""
+def _current(sm, name: str, now_ns: int, max_age_ns: int) -> bool:
+  stamp = sm.logMonoTime[name]
+  return bool(sm.seen[name] and sm.valid[name] and 0 < stamp <= now_ns and now_ns - stamp <= max_age_ns)
+
+
+def parked_disengaged(sm) -> bool:
+  """The car is on, in P with the wheels at 0, and openpilot is not driving. Anything unknown or stale is False."""
   now = time.monotonic_ns()
-  panda_now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
-  for name, ttl in (("carState", CAR_STATE_MAX_AGE_NS), ("carControl", PARK_CONTROL_MAX_AGE_NS),
-                    ("selfdriveState", PARK_CONTROL_MAX_AGE_NS), ("deviceState", 1_000_000_000),
-                    ("carParams", 60_000_000_000), ("pandaStates", 250_000_000)):
-    stamp = sm.logMonoTime[name]
-    clock_now = panda_now if name == "pandaStates" else now
-    if not sm.seen[name] or not sm.valid[name] or not 0 < stamp <= clock_now or clock_now - stamp > ttl:
-      return False
+  if not all(_current(sm, name, now, ttl) for name, ttl in (("carState", CAR_STATE_MAX_AGE_NS), ("carControl", PARK_CONTROL_MAX_AGE_NS),
+                                                           ("selfdriveState", PARK_CONTROL_MAX_AGE_NS), ("deviceState", 1_000_000_000),
+                                                           ("carParams", 60_000_000_000))):
+    return False
   cp, cs, cc, sd = (sm[s] for s in ("carParams", "carState", "carControl", "selfdriveState"))
   if not cp.brand or cp.brand == "mock" or not cp.carFingerprint:
     return False
@@ -111,7 +112,13 @@ def native_park_allowed(sm) -> bool:
     return False
   if any(not math.isfinite(v) or abs(v) > PARK_SPEED_EPS for v in (cs.vEgo, cs.vEgoRaw)):
     return False
-  if any((cs.cruiseState.enabled, cc.enabled, cc.latActive, cc.longActive, sd.enabled, sd.active)) or str(sd.state) != "disabled":
+  return not any((cs.cruiseState.enabled, cc.enabled, cc.latActive, cc.longActive, sd.enabled, sd.active)) and str(sd.state) == "disabled"
+
+
+def native_park_allowed(sm) -> bool:
+  """parked_disengaged and a healthy panda that allows no controls. Update apply only."""
+  panda_now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+  if not _current(sm, "pandaStates", panda_now, 250_000_000) or not parked_disengaged(sm):
     return False
   boards = tuple(sm["pandaStates"])
   return bool(boards) and all(str(p.pandaType) != "unknown" and str(p.harnessStatus) in ("normal", "flipped")

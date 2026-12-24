@@ -19,6 +19,7 @@ from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_I
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
+from openpilot.oniq.settings.parked import parked_param  # oniq
 from openpilot.oniq.update.gate import SERVICES as UPDATE_SERVICES, manager_gate  # oniq: device update stack
 from openpilot.system.updated.updated import FINALIZED  # oniq
 
@@ -151,6 +152,7 @@ def manager_thread() -> None:
     # oniq: when updated runs (update screen, Park, ignition-off evidence), see oniq/update/gate.py
     ui = managed_processes["ui"].proc if "ui" in managed_processes else None
     manager_gate.tick(sm, params, ui is not None and ui.is_alive())
+    parked_param.tick(sm, params)  # oniq: which settings the phone may change in P
     sync_observers(started, params)
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
     updater = managed_processes["updated"].proc if "updated" in managed_processes else None
