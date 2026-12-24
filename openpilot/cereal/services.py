@@ -107,6 +107,7 @@ _services: dict[str, tuple] = {
   "oniqGapView": (True, 0., 1),  # oniq: gapviewd (oniq/closeup, OniqCloseUp), at most 2.5 Hz and only while standing or crawling behind a car
   "oniqPlace": (True, 1.),  # oniq: lanecenterd (oniq/place), the car's position and its crossings; rlog only on purpose, the qlog leaves the car
   "oniqGarage": (True, 1., 1),  # oniq: garaged (oniq/garage, OniqGarageSpeed), once a second
+  "oniqYellowLine": (True, 0.),  # oniq: yellowlined (oniq/yellowline, OniqYellowLineLog), at most 5 Hz and only while openpilot steers at 15-60 km/h; rlog only
   "hioniqFrame": (False, 10.),  # oniq: hioniq app frame, never logged (reserved, nothing publishes yet)
 }
 SERVICE_LIST = {name: Service(*vals) for

@@ -164,6 +164,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqNoAutoOnMetered", {PERSISTENT, BOOL, "1"}},  // oniq update: no automatic download on a metered network (phone hotspot), default on
     {"OniqSteadyHand", {PERSISTENT, BOOL, "1"}},  // oniq: the Ioniq 9 lets go for a hand, not for the wheel shaking (opendbc hyundai steady_hand.py), read by card; default on
     {"OniqSteerSmooth", {PERSISTENT, BOOL, "1"}},  // oniq: 0.10 s filter on the model curvature request, Ioniq 9 (oniq/steer_smooth.py), read by controlsd; default on
+    {"OniqYellowLineLog", {PERSISTENT, BOOL, "1"}},  // oniq: record where the yellow line on our left is (oniq/yellowline), a log only, default on
     {"OniqUpdateApplyRequest", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {time, branch, commit} of the user's 재부팅해서 적용, consumed by the manager
     {"OniqUpdateAuto", {PERSISTENT, BOOL, "0"}},  // oniq update: 1 = download automatically when parked or off; anything else = manual (check, then 받기)
     {"OniqUpdateRequest", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {id, kind: check|fetch, pick} from the update screen

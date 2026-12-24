@@ -248,10 +248,11 @@ OBSERVERS = {  # oniq: never required
   "signal6d": ("openpilot.oniq.signal6.observer", "OniqSignalShadow"),
   "persond": ("openpilot.oniq.person.observer", "OniqPersonShadow"),
   "gapviewd": ("openpilot.oniq.closeup.watcher", "OniqCloseUp"),  # without its result the planner does not close up
+  "yellowlined": ("openpilot.oniq.yellowline.recorder", "OniqYellowLineLog"),  # a log only
 }
 
 
-AT_START = ("signal6d", "persond")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
+AT_START = ("signal6d", "persond", "yellowlined")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
 _at_start: dict[str, bool] = {}
 
 

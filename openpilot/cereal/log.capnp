@@ -2670,7 +2670,7 @@ struct Event {
     oniqGapView @139 :Custom.OniqGapView;  # oniq: camera check for closing up behind a standing car (was customReserved13)
     oniqPlace @140 :Custom.OniqPlace;  # oniq: the car's position and its crossings, a private log (was customReserved14)
     oniqGarage @141 :Custom.OniqGarage;  # oniq: is the car in a car park (oniq/garage) (was customReserved15)
-    customReserved16 @142 :Custom.CustomReserved16;
+    oniqYellowLine @142 :Custom.OniqYellowLine;  # oniq: the yellow line on our left, a log only (was customReserved16)
     customReserved17 @143 :Custom.CustomReserved17;
     customReserved18 @144 :Custom.CustomReserved18;
     customReserved19 @145 :Custom.CustomReserved19;
