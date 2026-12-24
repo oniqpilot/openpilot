@@ -44,7 +44,6 @@ FOLLOW_X, FOLLOW_Y, FOLLOW_V = 1.0, 0.5, 1.0  # m, m, m/s off its course, one ra
 HALF_WIDTH = 1.25   # m; a bus. A return says nothing about how wide the vehicle is
 CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
 UNSETTLED_X = 1.5   # m; the speed of a car just coming out from alongside jumps, 1.4 to 6.2 m/s in one list (2026-12-20 13:49:11)
-BLINDSPOT_FRONT = 4.0  # m; cars leaving ahead as the bit went off: 43 within 3 m, none at 3-5 m, 28 further on (other cars)
 
 LINE_PROB = 0.5
 LINE_MEMORY = 2.0   # s a faded line is still trusted
@@ -181,7 +180,7 @@ class Sighting:
     if not 0 <= dt <= SAME_OBJECT:
       return False
     if self.x is None:
-      return v_rel > LEAVING and x <= BLINDSPOT_FRONT
+      return False  # the bit does not say where: a car seen now may be another one than the one still beside us
     if self.x > UNSETTLED_X and abs(v_rel - self.v_rel) > SAME_V:
       return False
     return -CAR_LENGTH <= x - self.x - self.v_rel * dt <= SAME_X and abs(y - self.y) <= SAME_Y
