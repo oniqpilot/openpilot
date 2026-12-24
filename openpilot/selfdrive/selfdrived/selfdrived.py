@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.oniq.lead_depart import PARAM as LEAD_DEPART_PARAM, LeadDepartAlert
-from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert, refused_alert
+from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, START_HOLD_ALERT, SteerAlert, refused_alert
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
@@ -84,7 +84,7 @@ class SelfdriveD:
     # TODO: de-couple selfdrived with card/conflate on carState without introducing controls mismatches
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
-    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan', 'oniqSteering', 'oniqLaneGate']
+    ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan', 'oniqSteering', 'oniqLaneGate', 'oniqStart']
     if SIMULATION:
       ignore += ['cabinCameraState', 'managerState']
     if REPLAY:
@@ -94,7 +94,7 @@ class SelfdriveD:
                                    'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                                    'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
                                    'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
-                                   'lateralManeuverPlan', 'oniqSteering', 'oniqLaneGate'] + \
+                                   'lateralManeuverPlan', 'oniqSteering', 'oniqLaneGate', 'oniqStart'] + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
@@ -556,8 +556,11 @@ class SelfdriveD:
     # oniq: warn that the car isn't getting openpilot's steering. An alert only, no event
     lost = self.sm.alive['oniqSteering'] and self.sm['oniqSteering'].notSteering
     self.AM.current_alert = self.steer_alert.update(lost, self.enabled, self.AM.current_alert)
-    # oniq: the car ahead has left. Last, because it only takes an empty screen. No event either
+    # oniq: the car ahead has left. It only takes an empty screen. No event either
     self.AM.current_alert = self.lead_depart.update(self.sm, CS, self.lead_depart_on, self.AM.current_alert)
+    # oniq: a start by button holds the car. Last, so that the alert above comes through. Only an empty screen, no event
+    if self.enabled and self.sm.alive['oniqStart'] and self.sm['oniqStart'].holding and self.AM.current_alert.alert_size == log.SelfdriveState.AlertSize.none:
+      self.AM.current_alert = START_HOLD_ALERT
 
   def publish_selfdriveState(self, CS):
     # selfdriveState

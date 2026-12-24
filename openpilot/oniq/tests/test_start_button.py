@@ -1,6 +1,5 @@
 """RES at a standstill: the presses card counts, and the start in the real planner."""
 import itertools
-import math
 import time
 from types import SimpleNamespace as NS
 import unittest
@@ -19,6 +18,7 @@ from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.selfdrive.controls.radard import KalmanParams, Track, get_lead
 
 RES, SET = ButtonType.accelCruise, ButtonType.decelCruise
 
@@ -76,8 +76,9 @@ class Road:
     self.model, self.push = model, push  # push: what the car adds by itself, m/s^2, more downhill
     self.on, self.off = LongitudinalPlanner(CP), LongitudinalPlanner(CP)
     self.on.close_up = self.off.close_up = None
+    self.told = []
     self.around = {'presses': 0, 'attentive': True, 'points': (), 'corners': ()}
-    self.on.start_button = StartButton(lambda: Around(**self.around))
+    self.on.start_button = StartButton(lambda: Around(**self.around), self.told.append)
     self.k = self.free = 0
     self.v = self.a = self.way = 0.0
     self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
@@ -99,7 +100,7 @@ class Road:
       action.shouldStop = self.v < 0.3 and action.desiredAcceleration < 0.1
       sm['controlsState'].longControlState = LongCtrlState.stopping if self.stop else LongCtrlState.pid
       self.scene(sm)
-      for planner in (self.on, self.off):
+      for planner in {self.on, self.off}:
         planner.update(sm)
       self.stop = self.on.published_should_stop
       self.asked.append(max(-2.0, min(self.asked[-1], 0.0) - DT) if self.stop else self.on.published_a_target)
@@ -143,7 +144,7 @@ class TestStartButton(unittest.TestCase):
         self.assertLess(r.way, 2.1)
         self.assertLess(max(v for v, _, _ in r.log), 0.8)
         self.assertNotIn(Phase.go, [p for _, _, p in r.log])
-        self.assertEqual((r.v, r.phase, r.on.published_should_stop), (0.0, Phase.wait, True))
+        self.assertEqual((r.v, r.phase, r.on.published_should_stop), (0.0, Phase.hold, True))
         first = next(k for k, (_, _, p) in enumerate(r.log) if p == Phase.halt)
         until = next(k for k in range(first, len(r.log)) if r.log[k][0] < start_button.GENTLE.speed)
         asked = [a for _, a, _ in r.log[first - 1:until]]
@@ -161,7 +162,7 @@ class TestStartButton(unittest.TestCase):
       with self.subTest(push):
         r = Road(push=push).step(1.0)
         r.press(12.0)
-        self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
         self.assertLess(r.way, most)
 
   def test_a_gentle_stop_without_radar_grows_too(self):
@@ -196,13 +197,13 @@ class TestStartButton(unittest.TestCase):
     for _ in range(round((start_button.STILL_TIME + 0.2)/DT)):
       r.v = 0.0
       r.step()
-    self.assertEqual(r.phase, Phase.wait)
+    self.assertEqual(r.phase, Phase.hold)
 
   def test_the_model_opens_and_closes_again(self):
     r = Road(lambda road: -0.1 if road.v < 0.3 or road.phase == Phase.halt or road.v >= 0.75 else 0.3).step(1.0)
     r.press(8.0)
     phases = [p for p, _ in itertools.groupby(p for _, _, p in r.log)]
-    self.assertEqual(phases, [Phase.wait, Phase.crawl, Phase.go, Phase.halt, Phase.wait])
+    self.assertEqual(phases, [Phase.wait, Phase.crawl, Phase.go, Phase.halt, Phase.hold])
     self.assertEqual(r.v, 0.0)
     self.assertLess(r.way, 3.5)
 
@@ -211,7 +212,7 @@ class TestStartButton(unittest.TestCase):
     r.press(start_button.CRAWL_TIME - 0.2)
     self.assertEqual(r.phase, Phase.crawl)
     r.step(0.3)
-    self.assertEqual((r.way, r.phase, r.on.published_should_stop), (0.0, Phase.wait, True))
+    self.assertEqual((r.way, r.phase, r.on.published_should_stop), (0.0, Phase.hold, True))
     r = Road().step(1.0)
     r.press()
     while r.phase == Phase.crawl and r.k < 400:
@@ -255,10 +256,10 @@ class TestStartButton(unittest.TestCase):
         r.around.update(points=(), corners=())
         r.model = goes
         r.step(5.0)
-        self.assertEqual((r.v, r.phase), (0.0, Phase.wait if 'lead' in name else Phase.hold))
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
         self.assertLess(r.way - way, 0.6 if stop is start_button.FIRM else 1.7)
 
-  def test_after_a_stop_for_something_openpilot_does_not_see_it_holds(self):
+  def test_after_a_stop_it_holds(self):
     """The model may have opened as the car moved. It knows nothing of the object and would drive on."""
     for name, change in (('object', {'points': ((9, 5.0, 0.5),)}), ('driver', {'attentive': False}), ('radar', {'points': None})):
       with self.subTest(name):
@@ -361,88 +362,6 @@ class TestStartButton(unittest.TestCase):
     r.step(3.0)
     self.assertEqual(r.way, 0.0)
 
-  def lead(self, r, gap, camera=True):
-    """As the car gives it: the lead is one of several radar points of that car, and the corner radars see it too."""
-    r.gap, r.lead_v = gap, 0.0
-
-    def scene(sm):
-      r.gap += (r.lead_v - r.v)*DT
-      if r.gap < 60.0:
-        sm['radarState'].leadOne = NS(**{**vars(sm['radarState'].leadOne), 'present': True, 'status': True, 'radar': True, 'radarTrackId': 7, 'dRel': r.gap,
-                                         'vLead': r.lead_v, 'vLeadK': r.lead_v, 'vRel': r.lead_v - r.v, 'modelProb': 1.0})
-        sm['modelV2'].leadsV3[0].prob, sm['modelV2'].leadsV3[0].x = 0.95 if camera else 0.0, [r.gap + 2.5]*6
-      r.around['points'] = ((7, r.gap, 0.1), (8, r.gap + 0.7, -0.8), (9, r.gap - 0.4, 1.2)) if r.gap < 60.0 else ()
-      r.around['corners'] = ((r.gap + 0.5, 0.6),) if r.gap < 12.0 else ()
-    r.scene = scene
-
-  def test_a_near_lead_is_followed_as_without_the_setting(self):
-    for gap, late in ((8.0, False), (4.0, False), (8.0, True)):
-      with self.subTest(gap=gap, late=late):
-        r = self.crawling()
-        if late:  # radard takes a moment to make it the lead
-          r.around['points'] = ((7, gap, 0.1),)
-          r.step(0.3)
-          self.assertEqual(r.on.start_button.why, start_button.OBJECT)
-        self.lead(r, gap)
-        r.step(6.0)
-        self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
-        way = r.way
-        r.model, r.lead_v = lambda road: 0.8, 4.0
-        for _ in range(100):
-          r.step()
-          self.assertEqual((r.on.published_a_target, r.on.published_should_stop), (r.off.published_a_target, r.off.published_should_stop))
-        self.assertGreater(r.way, way + 5.0)
-
-  def test_something_in_front_of_the_lead_is_not_the_lead(self):
-    for name, change in (('radar', {'points': ((3, 5.0, 1.3), (7, 9.0, 0.0))}), ('corner', {'corners': ((3.0, 1.0), (9.3, 0.5))})):
-      with self.subTest(name):
-        r = self.crawling()
-        self.lead(r, 9.0)
-        scene = r.scene
-
-        def both(sm, r=r, scene=scene, change=change):
-          scene(sm)
-          r.around.update(change)
-        r.scene = both
-        r.step(5.0)
-        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
-
-  def test_a_radar_lead_the_model_does_not_see_is_an_object(self):
-    """radard makes any point near the middle the lead at this speed, a person too. When it steps aside nobody is followed."""
-    r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
-    self.lead(r, 6.0, camera=False)
-    r.step(5.0)
-    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
-    way = r.way
-    r.scene = lambda sm: None
-    for points in (((7, 5.0, 1.3),), ()):
-      r.around.update(points=points, corners=())
-      r.step(3.0)
-      self.assertEqual((r.way, r.phase), (way, Phase.hold))
-
-  def test_a_car_the_model_sees_farther_on_does_not_explain_a_near_radar_lead(self):
-    r = self.crawling()
-    self.lead(r, 6.0)
-    scene = r.scene
-    r.scene = lambda sm: (scene(sm), setattr(sm['modelV2'].leadsV3[0], 'x', [20.0]*6))
-    r.step(5.0)
-    self.assertEqual((r.v, r.phase, r.on.start_button.why), (0.0, Phase.hold, start_button.OBJECT))
-
-  def test_a_soft_disable_of_one_frame_counts(self):
-    for first in ('lead', 'nothing'):
-      with self.subTest(first):
-        r = self.crawling()
-        self.lead(r, 8.0)
-        scene = r.scene
-        r.scene = (lambda sm, scene=scene: (scene(sm), self.disabling(sm))) if first == 'lead' else self.disabling
-        r.step()
-        r.scene = lambda sm: None
-        r.around['points'] = ((7, 8.0, 0.1),)  # then an object, which then is a car
-        r.step(0.2)
-        r.scene = scene
-        r.step(5.0)
-        self.assertEqual((r.v, r.phase, r.on.start_button.why), (0.0, Phase.hold, start_button.DISABLING))
-
   def test_something_comes_up_during_a_soft_disable(self):
     r = self.crawling()
     r.scene = self.disabling
@@ -452,65 +371,171 @@ class TestStartButton(unittest.TestCase):
     r.step()
     self.assertEqual((r.on.published_a_target, r.on.start_button.stop), (start_button.FIRM.accel, start_button.FIRM))
 
-  def test_a_soft_disable_behind_a_near_lead_holds(self):
-    r = self.crawling()
-    self.lead(r, 8.0)
-    scene = r.scene
-    r.scene = lambda sm: (scene(sm), self.disabling(sm))
-    r.step(1.0)
-    self.assertEqual(r.on.start_button.stop, start_button.FIRM)
-    r.scene = scene
-    r.step(4.0)
-    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
-    r.press()
-    self.assertEqual((r.phase, r.on.start_plan), (Phase.wait, None))  # behind the lead, openpilot has the car
+  def standing(self, *things, corners=True):
+    """What the car is told of these things: radar and corner radar points, and the leads by radard's own rule. Each is a dict: x m from
+    the bumper on the road, y, v, and car: the driving model sees a car there. A car has several points."""
+    def scene(sm, r=self.r):
+      points, tracks = [], {}
+      cars = []
+      for n, thing in enumerate(things):
+        thing['x'] += thing.get('v', 0.0)*DT
+        x = thing['x'] - r.way
+        for i, (dx, dy) in enumerate(((0.0, 0.0), (0.7, -0.8), (-0.4, 0.8)) if thing.get('car') else ((0.0, 0.0),)):
+          points.append((10*n + i, x + dx, thing['y'] + dy))
+          tracks[10*n + i] = Track(10*n + i, 0.0, KalmanParams(DT))
+          tracks[10*n + i].update(x + dx, thing['y'] + dy, thing.get('v', 0.0) - r.v, thing.get('v', 0.0))
+        if thing.get('car'):
+          cars.append((x + start_button.RADAR_TO_CAMERA, thing))
+      cars.sort(key=lambda c: c[0])
+      seen = [NS(prob=0.0, x=[0.0]*6, y=[0.0]*6, v=[0.0]*6, a=[0.0]*6, xStd=[1.0]*6, yStd=[1.0]*6, vStd=[1.0]*6) for _ in range(2)]
+      for lead, (x, thing) in zip(seen, cars, strict=False):
+        lead.prob, lead.x, lead.y, lead.v = 0.95, [x]*6, [-thing['y']]*6, [thing.get('v', 0.0)]*6
+      sm['modelV2'].leadsV3 = seen + list(sm['modelV2'].leadsV3[2:])
+      empty = vars(sm['radarState'].leadTwo)
+      for name, lead, low in (('leadOne', seen[0], True), ('leadTwo', seen[1], False)):
+        found = get_lead(r.v, True, tracks, lead, r.v, lead.prob, low_speed_override=low)
+        setattr(sm['radarState'], name, NS(**{**empty, **found}))
+      r.around['points'] = tuple(points)
+      r.around['corners'] = tuple((x, y) for _, x, y in points if x < 12.0) if corners else ()
+    self.r.scene = scene
 
-  def test_a_lead_does_not_undo_another_reason_to_hold(self):
-    for name in ('soft disable', 'object beside the way', 'object after the lead'):
-      with self.subTest(name):
-        r = self.crawling()
-        if name == 'soft disable':
-          r.around['points'] = ((7, 8.0, 0.1),)
+  def stays(self, seconds):
+    r, way = self.r, self.r.way
+    for _ in range(round(seconds/DT)):
+      r.step()
+      self.assertEqual((r.way, r.phase, r.on.published_should_stop, r.told[-1]), (way, Phase.hold, True, True))
+    scene = r.scene
+    r.scene = lambda sm: (scene(sm), self.disabling(sm))  # openpilot nearly switches off, and does not
+    r.step(1.0)
+    r.scene = scene
+    r.step(1.0)
+    self.assertEqual((r.way, r.phase), (way, Phase.hold))
+
+  def test_nobody_who_leaves_lets_the_car_go(self):
+    """A person, with a car close behind or without one, near and far, there from some moment of the start on: the car stops and stays,
+    whoever leaves first, and the driver's press counts only with the way free."""
+    model = lambda road: 0.5 if road.way > 0.3 else -0.1  # noqa: E731  the model would drive on
+    for n, (x, behind, phase) in enumerate(itertools.product((3.7, 5.7, 8.0, 15.0, 20.0, 30.0), (None, 2.5, 2.9, 8.0), (Phase.crawl, Phase.go, Phase.halt))):
+      corners = n % 2 == 0
+      with self.subTest(x=x, behind=behind, corners=corners, phase=phase):
+        self.r = r = self.crawling(model if phase != Phase.halt else lambda road: -0.1)
+        r.off = r.on  # nothing here looks at the other planner
+        while r.phase != phase:
           r.step()
-          r.scene = self.disabling
-          r.step(0.1)
-          self.lead(r, 8.0)
-        elif name == 'object beside the way':
-          r.around['points'] = ((3, 4.0, 1.3),)
-          r.step(0.1)
-          self.lead(r, 20.0)
-        else:
-          self.lead(r, 8.0)
-          r.step()
+        r.model = model
+        person = {'x': r.way + x, 'y': 0.3}
+        others = [] if behind is None else [{'x': person['x'] + behind, 'y': 0.0, 'car': True}]
+        self.standing(person, *others, corners=corners)
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+        self.assertGreater(person['x'] - r.way, x - 1.6)
+        self.stays(2.0)
+        for car_ in others:
+          car_['v'] = 4.0
+        self.stays(3.0)
+        person['y'] = 1.3  # a step aside, still in the way
+        self.stays(3.0)
+        r.around['presses'] += 1
+        self.stays(3.0)
+        self.standing()
+        self.stays(5.0)
+        way = r.way
+        r.press(3.0)
+        self.assertGreater(r.way, way + 0.5)
+        self.assertFalse(r.told[-1])
+
+  def test_a_car_that_comes_up_during_the_hold_does_not_end_it(self):
+    self.r = r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+    person, car_ = {'x': r.way + 5.7, 'y': 0.3}, {'x': r.way + 30.0, 'y': 0.0, 'v': -4.0, 'car': True}
+    self.standing(person, car_)
+    r.step(5.3)
+    car_['v'] = 0.0
+    self.stays(4.0)
+    car_['v'] = 4.0
+    person['y'] = 1.3
+    self.stays(8.0)
+
+  def test_a_real_car_ahead_that_leaves(self):
+    """One more press, once it is far enough. The accelerator goes at once, and then openpilot follows."""
+    for x in (5.0, 11.0, 20.0, 35.0):
+      with self.subTest(x):
+        self.r = r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+        lead = {'x': r.way + x, 'y': 0.0, 'car': True}
+        self.standing(lead)
+        r.step(5.0)
+        self.stays(2.0)
+        lead['v'] = 5.0
+        self.stays(3.0)
+        r.press()
+        self.assertEqual(r.phase, Phase.hold if lead['x'] - r.way < start_button.AHEAD else Phase.crawl)
+        r.step(8.0)
+        way = r.way
+        if r.phase == Phase.hold:
           scene = r.scene
-          r.scene = lambda sm, r=r, scene=scene: (scene(sm), r.around.update(points=((3, 4.0, 1.3),)))
+          r.scene = lambda sm, scene=scene: (scene(sm), setattr(sm['carState'], 'gasPressed', True))
           r.step()
           r.scene = scene
-        r.step(6.0)
-        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
-        way = r.way
-        r.model, r.lead_v = lambda road: 0.8, 4.0
-        r.step(5.0)
-        self.assertEqual(r.way, way)
+          self.assertEqual(r.phase, Phase.wait)
+          self.assertFalse(r.told[-1])
+          for _ in range(60):
+            r.step()
+            self.assertEqual((r.on.published_a_target, r.on.published_should_stop), (r.off.published_a_target, r.off.published_should_stop))
+          self.assertGreater(r.way, way + 1.0)
 
-  def test_a_crossing_car_that_was_the_lead_for_a_moment(self):
-    """It passes; the next one may come. The hold stays."""
-    r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
-    for k in range(80):
-      y = 6.0 - 3.0*k*DT
-      r.around['points'] = ((4, 7.0, y),) if y > -8.0 else ()
-      self.lead(r, 7.0)
-      scene = r.scene
-      points = r.around['points']
-      if abs(y) < 1.0:
-        r.scene = lambda sm, scene=scene, points=points: (scene(sm), r.around.update(points=points, corners=()))
-      else:
-        r.scene = lambda sm: None
-      r.step()
-    r.scene = lambda sm: None
-    r.around.update(points=(), corners=())
-    r.step(3.0)
+  def test_a_crossing_car_that_stops_in_front_and_drives_off(self):
+    self.r = r = self.crawling(lambda road: 0.5 if road.way > 0.3 else -0.1)
+    car_ = {'x': r.way + 7.0, 'y': 6.0, 'car': True}
+    self.standing(car_)
+    for speed, seconds in ((-3.0, 2.0), (0.0, 4.0), (-3.0, 4.0)):
+      for _ in range(round(seconds/DT)):
+        car_['y'] += speed*DT
+        r.step()
     self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+    self.assertLess(r.way, 1.6)
+    self.stays(5.0)
+
+  def test_a_person_there_at_the_press(self):
+    """The start is refused at every distance, and the plan is openpilot's own."""
+    for x, y in itertools.product((3.0, 12.5, 15.0, 20.0, 30.0, 39.0), (0.3, 1.5)):
+      with self.subTest(x=x, y=y):
+        self.r = r = Road(goes).step(1.0)
+        self.standing({'x': x, 'y': y})
+        r.press(3.0)
+        self.assertEqual((r.way, r.phase, any(r.told)), (0.0, Phase.wait, False))
+
+  def test_without_a_press_nothing_changes(self):
+    """Behind a car that stops and leaves, the setting on: what openpilot does by itself, to the last digit."""
+    self.r = r = Road(lambda road: 0.5)
+    lead = {'x': 6.0, 'y': 0.0, 'car': True}
+    self.standing(lead)
+    for k in range(400):
+      lead['v'] = 3.0 if 100 < k < 200 else 0.0
+      r.step()
+      self.assertEqual((r.on.published_a_target, r.on.published_should_stop, r.phase), (r.off.published_a_target, r.off.published_should_stop, Phase.wait))
+    self.assertGreater(r.way, 3.0)
+    self.assertFalse(any(r.told))
+
+  def test_a_forward_collision_alert_far_off_brakes_firmly(self):
+    self.r = r = self.crawling()
+    self.standing({'x': r.way + 20.0, 'y': 0.0})
+    r.on.start_button.update, real = (lambda sm, dt, reset, fcw, plan, close: real(sm, dt, reset, True, plan, close)), r.on.start_button.update
+    r.step()
+    self.assertEqual(r.on.start_button.stop, start_button.FIRM)
+
+  def test_openpilot_brakes_while_it_takes_over(self):
+    for hard in (False, True):
+      with self.subTest(hard):
+        r = Road(goes).step(1.0)
+        r.press()
+        while r.phase != Phase.hand:
+          r.step()
+        plan = start_button.Plan(-2.0, False) if hard else start_button.Plan(0.1, True)
+        r.on.start_button.update = (lambda sm, dt, reset, fcw, _, close, plan=plan, real=r.on.start_button.update:
+                                    real(sm, dt, reset, fcw, plan, close))
+        r.step()
+        self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, start_button.FIRM if hard else start_button.SOFT))
+        r.step(4.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
 
   def test_a_pedal_or_switching_off_ends_the_hold(self):
     for change in (lambda sm: setattr(sm['carState'], 'gasPressed', True), lambda sm: setattr(sm['carState'], 'brakePressed', True),
@@ -570,7 +595,7 @@ class TestStartButton(unittest.TestCase):
       r.step()
     r.model = lambda road: -0.1
     r.step(6.0)
-    self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
+    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
 
   def test_what_blocks_a_start(self):
     def lead(sm):
@@ -663,17 +688,6 @@ class TestStartButton(unittest.TestCase):
     self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
     self.assertLess(r.way - way, 1.0)
 
-  def test_a_car_far_ahead_is_left_to_openpilot(self):
-    r = Road(goes).step(1.0)
-    r.press()
-    while r.v < 0.5:
-      r.step()
-    r.scene = lambda sm: sm['radarState'].__dict__.update(leadOne=NS(**{**vars(sm['radarState'].leadOne), 'present': True, 'status': True, 'radar': True,
-                                                                      'dRel': 30.0, 'vLead': 5.0, 'vLeadK': 5.0, 'vRel': 4.5}))
-    r.step(3.0)
-    self.assertGreaterEqual(min(a for _, a, _ in r.log[-60:]), 0.0)
-    self.assertEqual(r.phase, Phase.wait)
-
   def test_a_pedal_ends_it_at_once(self):
     for pedal in ('gasPressed', 'brakePressed'):
       with self.subTest(pedal):
@@ -715,8 +729,8 @@ class TestCrossing(unittest.TestCase):
       with self.subTest(y0=y0, speed=speed):
         c, near = Crossing(), None
         for k in range(12):
-          near = c.update(((1, 9.0, y0 + speed*k*DT),), k*DT, math.inf)
-        self.assertEqual(near is not None, hit)
+          near = c.update(((1, 9.0, y0 + speed*k*DT),), k*DT)
+        self.assertEqual(near, [9.0] if hit else [])
 
 
 class TestSetting(unittest.TestCase):
@@ -750,6 +764,17 @@ class TestSetting(unittest.TestCase):
     state.alertLevel = 'one'
     self.assertFalse(is_attentive(state))
     self.assertIsNone(start_button.around_reader()().presses)
+
+  def test_selfdrived_hears_the_hold(self):
+    tell, sm = start_button.hold_sender(), messaging.SubMaster(['oniqStart'])
+    for holding in (True, False):
+      for _ in range(40):
+        tell(holding)
+        time.sleep(0.02)
+        sm.update(0)
+        if sm.seen['oniqStart'] and sm['oniqStart'].holding == holding:
+          break
+      self.assertEqual((sm['oniqStart'].holding, sm.valid['oniqStart']), (holding, True))
 
   def test_the_reader_hears_the_real_messages(self):
     services = ['oniqSteering', 'driverMonitoringState', 'radarTracks', 'oniqSide']

@@ -1,8 +1,8 @@
 """Tells the driver to steer: when the car isn't getting openpilot's steering (opendbc hyundai steer_watch.py, sent by card as
 oniqSteering), or when a started lane change was withdrawn (oniqLaneGate.holdLane from modeld). Also says that a blue line or
-a missing lane keeps a lane change from starting (oniqLaneGate). It only warns: it is no event, so openpilot's state machine never sees it,
-and it replaces only an alert that asks the cluster for nothing (VisualAlert.none, as its own), because the cluster and LFAHDA
-copies on CAN depend on that."""
+a missing lane keeps a lane change from starting (oniqLaneGate), and what ends the hold after a start by button (oniqStart).
+It only warns: it is no event, so openpilot's state machine never sees it, and it replaces only an alert that asks the cluster for
+nothing (VisualAlert.none, as its own), because the cluster and LFAHDA copies on CAN depend on that."""
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
@@ -19,6 +19,10 @@ HOLD_LANE_ALERT = Alert("Hold Your Lane", "Next Lane Not Clear",
                         log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.mid,
                         Priority.LOW, VisualAlert.none, log.SelfdriveState.AudibleAlert.promptRepeat, SHOW_FRAMES * DT_CTRL)
 HOLD_LANE_ALERT.alert_type = "oniqHoldLane/warning"
+
+START_HOLD_ALERT = Alert("Press RES or the Accelerator", "", log.SelfdriveState.AlertStatus.normal, log.SelfdriveState.AlertSize.small,
+                         Priority.LOWEST, VisualAlert.none, log.SelfdriveState.AudibleAlert.none, DT_CTRL)
+START_HOLD_ALERT.alert_type = "oniqStartHold/permanent"
 
 
 def _refused(text: str, name: str) -> Alert:
