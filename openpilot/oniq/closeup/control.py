@@ -42,6 +42,7 @@ SET_OFF = 0.2  # m/s^2 asked for until the car moves; at JERK that is what it wa
 MOVES = 0.2  # m/s^2 of the sensor that mean the car moves; at rest it wobbles by up to 0.07
 WHEELS = 0.05  # m/s; below this the wheels report nothing
 WHEEL_TIME = 0.3  # s in which the speed goes over from the sensor to the wheels
+QUIET_TIME = 1.0  # s of silent wheels under the brake: it stands. After a set-off they are silent for 0.5 s at most
 SILENT_TIME = 2.0  # s of rolling, or trying to, without the wheels: give up
 RESPONSE = 0.3  # s the car answers later than asked
 CREEP_MAX, CREEP_TIME = 0.9, 0.3  # m/s^2 the car adds to a request by itself (Ioniq 9 0.12-0.22, more downhill), s to measure it
@@ -130,7 +131,7 @@ class Scene:
 class CloseUp:
   def __init__(self, read_view=lambda: None, read_motion=lambda: None, clock=time.monotonic):
     self.read_view, self.read_motion, self.clock = read_view, read_motion, clock
-    self.v = 0.0  # m/s, rolling()
+    self.v, self.quiet = 0.0, 0.0  # m/s, rolling(), and s of silent wheels under the brake
     self.phase = Phase.wait
     self.driven = 0.0  # m driven by openpilot since the last end
     self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
@@ -147,13 +148,17 @@ class CloseUp:
     return cls(view_reader(), motion_reader())
 
   def rolling(self, wheels: float, motion: Motion | None, dt: float) -> float:
-    """m/s. The sensor carries the speed on while the wheels are silent, and the wheels correct it when they are not."""
-    if self.phase == Phase.wait or motion is None:
+    """m/s. The sensor carries the speed on while the wheels are silent, and the wheels correct it when they are not. Whether the car
+    stands is for the wheels to say: under the brake they are believed after QUIET_TIME, whatever the sensor reads."""
+    braking = self.phase == Phase.halt or (self.phase == Phase.crawl and self.pause > 0.0)
+    self.quiet = self.quiet + dt if braking and wheels < WHEELS else 0.0
+    if self.phase == Phase.wait or self.quiet > QUIET_TIME:
       self.v = wheels
       return self.v
-    if self.v > 0.0 or wheels >= WHEELS or motion.accel > MOVES:
-      self.v = max(0.0, self.v + motion.accel*dt)
-    if wheels >= WHEELS or self.phase == Phase.halt or self.pause > 0.0:  # silent wheels under the brake: it comes to rest
+    accel = motion.accel if motion is not None and self.clock() - motion.made <= FRESH else 0.0
+    if self.v > 0.0 or wheels >= WHEELS or accel > MOVES:
+      self.v = max(0.0, self.v + accel*dt)
+    if wheels >= WHEELS or braking:  # silent wheels under the brake: it comes to rest
       self.v += (wheels - self.v)*min(1.0, dt/WHEEL_TIME)
     return self.v
 
@@ -391,7 +396,7 @@ def motion_reader():
     sm.update(0)
     if sm.updated[MOTION]:
       accel = sm[MOTION].accelerationDevice
-      good = sm.valid[MOTION] and accel.valid and math.isfinite(accel.x)
+      good = sm.valid[MOTION] and sm[MOTION].sensorsOK and accel.valid and math.isfinite(accel.x)
       motion = Motion(accel.x, sm.logMonoTime[MOTION]*1e-9) if good else None
     return motion
   return read
