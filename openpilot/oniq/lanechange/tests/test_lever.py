@@ -242,6 +242,9 @@ class TestModeldWiring(OpenpilotTestCase):
     call = next(i for i, x in enumerate(lines) if x.startswith("DH.update("))
     publish = next(i for i, x in enumerate(lines) if x.startswith("modelv2_send.modelV2.meta.laneChangeState = DH.model_lane_change_state"))
     assert fill < call < publish
+    # the screen learns from this frame's answer whether a push would count
+    ignored = lines.index("gate_send.oniqLaneGate.pushIgnored = DH.push_ignored")
+    assert call < ignored < lines.index("pm.send('oniqLaneGate', gate_send)")
 
 
 class TestLeverMinSpeed(OpenpilotTestCase):
