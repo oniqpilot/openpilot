@@ -121,6 +121,22 @@ class TestDaemon(OpenpilotTestCase):
     with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(t, kw.get("offset", -0.08), counter, lag)):
       d.tick()
 
+  def test_place_log_gets_its_can_frames_and_its_fault_stays_there(self):
+    d, sm, pm = self.make()
+    position = messaging.new_message("can", 1, valid=True)
+    position.can[0].address, position.can[0].src, position.can[0].dat = 0x374, 0, bytes(8)
+    seen = []
+    d.place._tick = lambda sm, batches: seen.append([c.address for b in batches for c in b.can])
+    drive_frame(sm, 10.0)
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(10.0, -0.08, 0) + [position.to_bytes()]):
+      d.tick()
+    assert 0x374 in seen[0] and ADDR in seen[0]
+    d.place._tick = mock.Mock(side_effect=RuntimeError("bug"))
+    for i in range(1, 300):
+      self.tick(d, sm, 10 + i * DT, i)
+    assert d.place.off and d.place._tick.call_count == 1 and d.errors == 0
+    assert len(pm.sent) == 300 and pm.sent[-1].laneCenterShadow.windows > 0
+
   def test_camera_frame_newer_than_the_model_frame_counts(self):
     # live, `can` is drained after modelV2 arrives: the newest 0x1B5 can be stamped after the model frame
     d, sm, pm = self.make()

@@ -13,6 +13,7 @@ from typing import NamedTuple
 ADDRESS = 0x374
 BUS = 0
 TIMEOUT_S = 2.5
+EARLY_S = 0.25          # a sample may be stamped this much after the model frame it is read with
 LAG_S = 0.85
 SAMPLES = 3            # consistent samples before a fix is valid
 FROZEN_M = 15.0        # driven while the point stays the same
@@ -110,7 +111,7 @@ class VehiclePosition:
     return True
 
   def fix(self, now_ns: int) -> Fix:
-    fresh = self.point is not None and 0 <= (now_ns - self.sample_ns) * 1e-9 <= TIMEOUT_S
+    fresh = self.point is not None and -EARLY_S <= (now_ns - self.sample_ns) * 1e-9 <= TIMEOUT_S
     valid = fresh and self.runs >= SAMPLES and self.same_m <= FROZEN_M
     return Fix(self.available, valid, self.point, self.sample_ns, self.heading if valid else None, self.since_m)
 

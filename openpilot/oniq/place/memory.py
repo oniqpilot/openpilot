@@ -48,14 +48,20 @@ class Memory:
         raise ValueError("bad place in memory")
     self.places = places[-MAX_PLACES:]
 
-  def save(self) -> None:
+  def text(self) -> str:
+    return json.dumps({"version": VERSION, "places": [asdict(p) for p in self.places]})
+
+  def write(self, text: str) -> None:
     self.path.parent.mkdir(parents=True, exist_ok=True)
     tmp = self.path.with_suffix(".tmp")
     with open(tmp, "w") as f:
-      json.dump({"version": VERSION, "places": [asdict(p) for p in self.places]}, f)
+      f.write(text)
       f.flush()
       os.fsync(f.fileno())
     os.replace(tmp, self.path)
+
+  def save(self) -> None:
+    self.write(self.text())
 
   def find(self, point: Point, heading: float) -> Place | None:
     best = None

@@ -10,6 +10,9 @@ never reports shouldBeRunning, so selfdrived's processNotRunning never names it,
 It still keeps itself up: every frame's work is caught (a failed frame publishes reason=error with the exception
 text, the in-progress window is dropped, the next frame starts clean) and a failed setup idles instead of exiting.
 
+It also carries the place log (oniq/place/recorder.py), which has no process of its own to save the Comma a second reader
+of the same messages. That log guards itself: a fault there switches it off for the drive and is not seen here.
+
 Inputs a producer marked invalid (Event.valid) count as absent. The learned record has one writer, Saver.
 """
 import json
@@ -24,6 +27,7 @@ from openpilot.oniq.can_table import CanTable
 from openpilot.oniq.lanecenter.estimator import Gate, LaneCenterShadow, Learner, Output, Windows
 from openpilot.oniq.lanecenter.messages import SERVICE, build_frame, fill
 from openpilot.oniq.lanecenter.oem import ADDR, OemDecoder
+from openpilot.oniq.place import recorder
 
 PARAM_ON = "LaneCenterShadow"
 PARAM_STATE = "LaneCenterShadowState"
@@ -32,7 +36,7 @@ FLUSH_RETRY_S = 0.05    # pause between final-save attempts on a failing volume
 FLUSH_TIMEOUT_S = 4.5   # the last save as the process stops; the manager's blocking stop sends SIGKILL after 5 s
 NS = 1e-9
 INPUTS = ("carState", "carControl", "extrinsicsCalibration")
-TABLE = CanTable((ADDR,))
+TABLE = CanTable((ADDR, recorder.ADDRESS))
 
 
 def load(params: Params) -> Learner:
@@ -140,17 +144,20 @@ class Daemon:
     self.last_save = time.monotonic()
     self.saved_resets = self.core.learner.resets
     self.errors = 0
+    self.place = recorder.Recorder(pm, params)
+    self.batches: list = []   # this frame's `can` messages, for the place log
 
   def record(self) -> dict:
     return self.core.learner.to_dict(time.time())  # noqa: TID251  (see load)
 
   def _step(self) -> Output:
-    for ev in [TABLE.read(raw) for raw in messaging.drain_sock_raw(self.can_sock)]:
-      if not ev.valid:
-        continue
+    self.batches = []
+    self.batches = [ev for ev in [TABLE.read(raw) for raw in messaging.drain_sock_raw(self.can_sock)] if ev.valid]
+    for ev in self.batches:
       t = ev.logMonoTime * NS
       for c in ev.can:
-        self.decoder.feed(c.address, c.dat, c.src, t)
+        if c.address == ADDR:
+          self.decoder.feed(c.address, c.dat, c.src, t)
     sm = self.sm
     # the newest message of each input, or nothing when there is none yet or its producer marked it invalid
     usable = {k: sm.recv_frame[k] > 0 and sm.valid[k] for k in INPUTS}
@@ -191,6 +198,7 @@ class Daemon:
         self.saver.request(self.core.generation, self.record())
       except Exception:
         cloudlog.exception("lanecenterd: could not snapshot state")
+    self.place.tick(self.sm, self.batches)
 
   def stop(self) -> None:
     """The last save, after any periodic one still in flight; a failed periodic save is retried here."""
@@ -223,10 +231,12 @@ def idle() -> None:
 
 def main() -> None:
   try:
-    sm = messaging.SubMaster(["modelV2", "carState", "carControl", "extrinsicsCalibration"], poll="modelV2")
+    params = Params()
+    place = params.get_bool(recorder.PARAM_ON)
+    sm = messaging.SubMaster(["modelV2", *INPUTS] + ([recorder.EXTRA_INPUT] if place else []), poll="modelV2")
     can_sock = messaging.sub_sock("can", timeout=0)
-    pm = messaging.PubMaster([SERVICE])
-    daemon = Daemon(sm, can_sock, pm, Params())
+    pm = messaging.PubMaster([SERVICE] + ([recorder.SERVICE] if place else []))
+    daemon = Daemon(sm, can_sock, pm, params)
   except Exception:
     cloudlog.exception("lanecenterd: setup failed, idling")
     idle()

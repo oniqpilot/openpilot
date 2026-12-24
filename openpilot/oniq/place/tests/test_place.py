@@ -1,4 +1,4 @@
-"""placed without a car. The positions are round made-up numbers; never put a real one here, this repository is public."""
+"""The place log without a car. The positions are round made-up numbers; never put a real one here, this repository is public."""
 import json
 import math
 import re
@@ -6,13 +6,15 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.basedir import BASEDIR
 from openpilot.oniq.can_table import CanBatch
 from openpilot.oniq.can_table import Frame as CanFrame
-from openpilot.oniq.place import placed
+from openpilot.oniq.place import recorder
 from openpilot.oniq.place.crossing import LEFT, RIGHT, Crossing, CrossingWatch, Frame
 from openpilot.oniq.place.memory import Memory
 from openpilot.oniq.place.position import LAG_S, Point, VehiclePosition, decode, moved, offset
@@ -98,6 +100,29 @@ def frames(gap_s=4.0, exit_offset=0.0, lead=None, v=10.0, after_s=3.0, **change)
   for i, kw in change.get("at", {}).items():
     out[n0 + i] = out[n0 + i]._replace(**kw)
   return out
+
+
+def sm_at(t, late=0, f=None, **change):
+  """A SubMaster at model stamp t (ns), its other messages stamped `late` ns after it."""
+  f = f if f is not None else Frame(t / S, 7.0, 0.0, True, 0, False, -1.5, 1.5, 0.9, 0.9)
+  model = messaging.new_message("modelV2").modelV2
+  model.init("laneLines", 4)
+  for line, y in zip(model.laneLines, (-5.0, f.left, f.right, 5.0), strict=True):
+    line.y = [y] * 33
+  model.laneLineProbs = [0.1, f.left_prob, f.right_prob, 0.1]
+  cs, cc = messaging.new_message("carState").carState, messaging.new_message("carControl").carControl
+  cs.vEgo, cc.latActive, cc.enabled, cc.angularVelocity = f.v, True, True, [0.0, 0.0, f.yaw_rate]
+  for key, value in change.items():
+    setattr(cc if key == "latActive" else cs, key, value)
+  radar = messaging.new_message("radarState").radarState
+  radar.leadOne.present, radar.leadOne.dRel, radar.leadOne.yRel = True, 10.0, 1.0
+
+  class SM(dict):
+    pass
+  sm = SM(modelV2=model, carState=cs, carControl=cc, radarState=radar)
+  sm.recv_frame, sm.valid = dict.fromkeys(sm, 1), dict.fromkeys(sm, True)
+  sm.logMonoTime = {name: t if name == "modelV2" else t + late for name in sm}
+  return sm
 
 
 def run(fs):
@@ -199,12 +224,12 @@ class TestMemory(unittest.TestCase):
       self.assertEqual(self.path.read_text(), text)
 
 
-class TestPlaced(unittest.TestCase):
+class TestRecorder(unittest.TestCase):
   def test_second_pass_says_what_it_would_have_asked(self):
     with tempfile.TemporaryDirectory() as d:
       memory = Memory(Path(d) / "crossings.json")
       for go, (outcome, would) in enumerate((("onLine", 0), ("fine", LEFT))):
-        log = placed.PlaceLog(memory)
+        log = recorder.PlaceLog(memory)
         done = None
         for k, f in enumerate(frames(exit_offset=0.8 if go == 0 else 0.0)):
           t = int(f.t * 1e9)
@@ -214,47 +239,113 @@ class TestPlaced(unittest.TestCase):
             batch = CanBatch(t, True, [CanFrame(0x374, bytes(8), 130), CanFrame(0x374, dat, 0)])
             self.assertTrue(log.can([batch]))
           done = log.frame(f) or done
-        event = placed.build(log, t, done)
+        event = recorder.build(log, t, done)
         msg = messaging.log_from_bytes(event.to_bytes()).oniqPlace
         self.assertTrue(msg.valid and msg.headingKnown and msg.crossing.placed)
         self.assertEqual((msg.crossing.outcome, msg.crossing.wouldAsk), (outcome, would))
         self.assertAlmostEqual(msg.odometer, (len(frames()) - 1) * 0.5, delta=1)
       self.assertEqual([(p.bad, p.good) for p in memory.places], [(1, 1)])
-      self.assertTrue(memory.path.is_file())
+      self.assertTrue(log.changed)
 
   def test_works_without_memory_and_without_position(self):
-    log = placed.PlaceLog(None)
+    log = recorder.PlaceLog(None)
     done = [d for d in map(log.frame, frames(exit_offset=0.8)) if d]
-    msg = placed.build(log, 5 * S, done[0]).oniqPlace
+    msg = recorder.build(log, 5 * S, done[0]).oniqPlace
     self.assertFalse(msg.available or msg.valid or msg.crossing.placed)
     self.assertEqual((msg.crossing.outcome, msg.crossing.wouldAsk), ("onLine", 0))
 
-  def test_stale_messages_are_not_used(self):
-    class SM(dict):
-      seen = valid = dict.fromkeys(placed.SERVICES, True)
-      logMonoTime = dict.fromkeys(placed.SERVICES, S)
-    model = messaging.new_message("drivingModelData").drivingModelData
-    model.meta.laneChangeState, model.meta.laneChangeDirection = "preLaneChange", "right"
-    radar = messaging.new_message("radarState").radarState
-    radar.leadOne.present, radar.leadOne.dRel, radar.leadOne.yRel = True, 10.0, 1.0
-    state = messaging.new_message("selfdriveState").selfdriveState
-    state.active = True
-    sm = SM(drivingModelData=model, radarState=radar, selfdriveState=state, deviceMotion=messaging.new_message("deviceMotion").deviceMotion)
-    f = placed.to_frame(sm, S)
-    self.assertEqual((f.active, f.blinker, f.lead[1]), (True, RIGHT, -1.0))
-    f = placed.to_frame(sm, 2 * S)
-    self.assertEqual((f.active, f.lead), (False, None))
-    self.assertFalse(f.finite)
+  def test_stamped_just_after_the_model_counts_and_old_does_not(self):
+    ms = 1_000_000
+    for late in (0, 2 * ms, 8 * ms, -40 * ms):
+      f = recorder.to_frame(sm_at(5 * S, late=late), 5 * S)
+      self.assertEqual((f.active, f.finite, f.lead), (True, True, (10.0 + recorder.RADAR_TO_CAMERA, -1.0)), late)
+    for old in (-S, S):
+      f = recorder.to_frame(sm_at(5 * S, late=old), 5 * S)
+      self.assertEqual((f.active, f.finite, f.lead), (False, False, None), old)
 
-  def test_runs_on_the_ioniq_9_only_and_can_be_switched_off(self):
-    from openpilot.system.manager.process_config import managed_processes, oniq_place
-    params = SimpleNamespace(get_bool=lambda key: key == "OniqPlaceLog")
-    off = SimpleNamespace(get_bool=lambda key: False)
-    car = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9")
-    self.assertTrue(oniq_place(True, params, car))
-    for args in ((False, params, car), (True, off, car), (True, params, SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5"))):
-      self.assertFalse(oniq_place(*args))
-    self.assertFalse(managed_processes["placed"].get_process_state_msg().shouldBeRunning)
+  def test_invalid_model_or_input_drops_the_frame(self):
+    for name in ("modelV2", "carState", "carControl"):
+      sm = sm_at(5 * S)
+      sm.valid[name] = False
+      self.assertFalse(recorder.to_frame(sm, 5 * S).finite, name)
+    sm = sm_at(5 * S)
+    sm.valid["radarState"] = False
+    f = recorder.to_frame(sm, 5 * S)
+    self.assertTrue(f.finite and f.lead is None)
+
+  def test_reads_the_lamp_and_the_standing_car(self):
+    for (left, right), want in {(True, False): LEFT, (False, True): RIGHT, (True, True): 0, (False, False): 0}.items():
+      self.assertEqual(recorder.to_frame(sm_at(S, leftBlinker=left, rightBlinker=right), S).blinker, want)
+    self.assertFalse(recorder.to_frame(sm_at(S, latActive=False), S).active)
+    self.assertTrue(recorder.to_frame(sm_at(S, latActive=False, standstill=True), S).active)
+    self.assertTrue(recorder.to_frame(sm_at(S, latActive=False, vEgo=0.3), S).active)
+    self.assertEqual(recorder.forward_speed(sm_at(S, gearShifter="reverse"), S), -7.0)
+
+  def test_a_signalled_crossing_at_25_kmh_keeps_the_drivers_side(self):
+    """Review r1: the lane-change state is off below 32 km/h, the lamp is not. Every input stamped 4 ms after the model."""
+    for lamp, outcome, side in ((True, "corrected", LEFT), (False, "onLine", LEFT)):
+      with tempfile.TemporaryDirectory() as d:
+        rec, pm = self.recorder(d)
+        for k, f in enumerate(frames(exit_offset=0.9)):
+          t = round(f.t * S)
+          rec.tick(sm_at(t, late=4_000_000, f=f, leftBlinker=lamp and 80 <= k < 150), [])
+        got = [m.oniqPlace.crossing for m in pm.sent if m.oniqPlace.crossing.outcome]
+        self.assertEqual([(c.outcome, c.side) for c in got], [(outcome, side)])
+
+  def recorder(self, d, fingerprint="HYUNDAI_IONIQ_9", on=True):
+    pm = SimpleNamespace(sent=[])
+    pm.send = lambda service, msg: pm.sent.append(messaging.log_from_bytes(msg.to_bytes()))
+    cp = car.CarParams.new_message(carFingerprint=fingerprint).to_bytes()
+    params = SimpleNamespace(get_bool=lambda key: key == "OniqPlaceLog" and on, get=lambda key: cp)
+    return recorder.Recorder(pm, params, Memory(Path(d) / "crossings.json")), pm
+
+  def drive(self, rec, exit_offset=0.8):
+    """One crossing with the position frames, 4 ms after the model."""
+    for k, f in enumerate(frames(exit_offset=exit_offset)):
+      t = round(f.t * S)
+      can = [CanBatch(t + 4_000_000, True, [CanFrame(0x374, raw(moved(HOME, 0.0, k * 0.5)), 0)])] if k % 20 == 0 else []
+      rec.tick(sm_at(t, late=4_000_000, f=f), can)
+
+  def test_records_and_remembers_on_disk(self):
+    with tempfile.TemporaryDirectory() as d:
+      rec, pm = self.recorder(d)
+      self.drive(rec)
+      rec.writer.join(5)
+      again = Memory(Path(d) / "crossings.json")
+      again.load()
+      self.assertEqual([(p.side, p.bad) for p in again.places], [(LEFT, 1)])
+      self.assertTrue(pm.sent[-1].oniqPlace.valid)
+      self.assertEqual(sum(bool(m.oniqPlace.crossing.placed) for m in pm.sent), 1)
+
+  def test_other_cars_and_the_switch(self):
+    with tempfile.TemporaryDirectory() as d:
+      for kw in ({"fingerprint": "HYUNDAI_IONIQ_5"}, {"on": False}):
+        rec, pm = self.recorder(d, **kw)
+        self.drive(rec)
+        self.assertEqual((pm.sent, rec.off), ([], True))
+
+  def test_a_fault_is_logged_once_and_ends_the_log(self):
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(recorder.cloudlog, "exception") as logged:
+      rec, pm = self.recorder(d)
+      with mock.patch.object(recorder.PlaceLog, "frame", side_effect=RuntimeError("bug")):
+        self.drive(rec)
+      sent = len(pm.sent)
+      self.drive(rec)
+      self.assertEqual((logged.call_count, rec.off, len(pm.sent)), (1, True, sent))
+
+  def test_a_full_disk_still_publishes(self):
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(recorder.cloudlog, "exception") as logged, \
+         mock.patch.object(Memory, "write", side_effect=OSError("full")):
+      rec, pm = self.recorder(d)
+      self.drive(rec)
+      rec.writer.join(5)
+      rec._save()
+      self.assertEqual([m.oniqPlace.crossing.outcome for m in pm.sent if m.oniqPlace.crossing.outcome], ["onLine"])
+      self.assertEqual((logged.call_count, rec.off), (1, False))
+
+  def test_no_process_of_its_own(self):
+    from openpilot.system.manager.process_config import managed_processes
+    self.assertNotIn("placed", managed_processes)
 
 
 class TestPrivate(unittest.TestCase):
@@ -275,7 +366,7 @@ class TestPrivate(unittest.TestCase):
       self.assertNotIn("oniqPlace", path.read_text(errors="ignore"), name)
 
   def test_does_not_log_a_position_as_text_or_send_anything_to_the_car(self):
-    for path in Path(placed.__file__).parent.glob("*.py"):
+    for path in Path(recorder.__file__).parent.glob("*.py"):
       text = path.read_text()
       self.assertNotIn("sendcan", text)
       for call in re.findall(r"cloudlog\.\w+\((.*)\)", text):

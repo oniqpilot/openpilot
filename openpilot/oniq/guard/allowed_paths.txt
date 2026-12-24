@@ -230,4 +230,3 @@ openpilot/cereal/custom.capnp   # OniqPlace in reserved slot 14
 openpilot/cereal/log.capnp   # oniqPlace (was customReserved14)
 openpilot/cereal/services.py   # oniqPlace, rlog only: no qlog share, because qlogs leave the car
 openpilot/common/params_keys.h   # OniqPlaceLog (BOOL, default 1 = on)
-openpilot/system/manager/process_config.py   # placed (oniq/place/placed.py), an OptionalProcess on the Ioniq 9 only

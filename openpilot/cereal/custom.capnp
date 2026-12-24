@@ -291,7 +291,7 @@ struct OniqGapView @0xcd96dafb67a082d0 {
   inferenceMs @7 :Float32;
 }
 
-# oniq: placed (oniq/place), a log only: the car's own position (CAN 0x374, 1 Hz) and how it came through each crossing.
+# oniq: oniq/place, run by lanecenterd, a log only: the car's own position (CAN 0x374, 1 Hz) and how it came through each crossing.
 # Private: rlog only, never in the qlog or the app bridge. Offsets in metres, + right. Reserved slot 14
 struct OniqPlace @0xb057204d7deadf3f {
   version @0 :UInt8;
@@ -304,7 +304,7 @@ struct OniqPlace @0xb057204d7deadf3f {
   headingKnown @7 :Bool;
   heading @8 :Float32;      # rad, clockwise from north, from the last two samples
   sinceSample @9 :Float32;  # m driven since the sample
-  odometer @10 :Float64;    # m driven since placed started
+  odometer @10 :Float64;    # m driven since the log started
   crossing @11 :Crossing;   # only in the message that ends one
 
   struct Crossing {
