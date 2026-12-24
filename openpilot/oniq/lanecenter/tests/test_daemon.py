@@ -87,7 +87,7 @@ def can_events(t: float, offset: float, counter: int, lag: float = 0.02, valid: 
     ev.can[i].address = ADDR
     ev.can[i].src = src
     ev.can[i].dat = fr_cmr_03(-1.8 - offset, 1.8 - offset, counter % 256)
-  return [messaging.log_from_bytes(ev.to_bytes())]
+  return [ev.to_bytes()]
 
 
 class TestGate(OpenpilotTestCase):
@@ -118,7 +118,7 @@ class TestDaemon(OpenpilotTestCase):
 
   def tick(self, d, sm, t, counter, lag=0.02, **kw):
     drive_frame(sm, t, **kw)
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, kw.get("offset", -0.08), counter, lag)):
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(t, kw.get("offset", -0.08), counter, lag)):
       d.tick()
 
   def test_camera_frame_newer_than_the_model_frame_counts(self):
@@ -148,7 +148,7 @@ class TestDaemon(OpenpilotTestCase):
     with mock.patch.object(d.core, "step", side_effect=RuntimeError("boom")):
       for i in range(200, 205):
         self.tick(d, sm, 10 + i * DT, i)
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=OSError("socket")):
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", side_effect=OSError("socket")):
       drive_frame(sm, 10 + 205 * DT)
       d.tick()
     bad = pm.sent[-6:]
@@ -175,7 +175,7 @@ class TestDaemon(OpenpilotTestCase):
     pm = FakePM()
     d = lanecenterd.Daemon(sm, None, pm, Params())
     counter = iter(range(10**6))
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
          mock.patch.object(lanecenterd.time, "sleep"):
       with self.assertRaises(KeyboardInterrupt):
         d.run()
@@ -279,7 +279,7 @@ class TestReviewR1Inputs(OpenpilotTestCase):
     for i in range(n):
       t = 10 + i * DT
       drive_frame(sm, t, **kw)
-      with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, -0.08, i, valid=can_valid)):
+      with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(t, -0.08, i, valid=can_valid)):
         d.tick()
     return d, [e.laneCenterShadow for e in pm.sent]
 
@@ -305,7 +305,7 @@ class TestReviewR1Inputs(OpenpilotTestCase):
     sm = d.sm
     for i in range(400, 420):
       drive_frame(sm, 10 + i * DT, cal=CAL_RECALIBRATING, invalid=("extrinsicsCalibration",))
-      with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=[]):
+      with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=[]):
         d.tick()
     assert d.core.learner.resets == 0 and d.core.learner.n == n
 
@@ -336,7 +336,7 @@ class TestReviewR1Persistence(OpenpilotTestCase):
     for i in range(400):
       t = 10 + i * DT
       drive_frame(d.sm, t)
-      with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, -0.08, i)):
+      with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(t, -0.08, i)):
         d.tick()
     assert d.core.learner.n > 0
     return d
@@ -348,7 +348,7 @@ class TestReviewR1Persistence(OpenpilotTestCase):
     d.saver.request(d.core.generation, d.record())
     assert params.stalled.wait(5)
     drive_frame(d.sm, 100.0, cal=CAL_RECALIBRATING)
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=[]):
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=[]):
       d.tick()
     assert d.core.learner.resets == 1 and d.core.learner.n == 0
     threading.Timer(0.3, params.release.set).start()
@@ -417,7 +417,7 @@ class TestReviewR1Persistence(OpenpilotTestCase):
     sm = FakeSM([frame] * 200 + [readonly] + [frame] * 200 + [restore_and_stop])
     d = holder["d"] = lanecenterd.Daemon(sm, None, FakePM(), Params())
     try:
-      with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
+      with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
            mock.patch.object(lanecenterd, "SAVE_EVERY_S", 0.0):
         with self.assertRaises(KeyboardInterrupt):
           d.run()
@@ -540,7 +540,7 @@ class DelayedParams:
 
 def feed(d, t: float, i: int, **kw) -> None:
   drive_frame(d.sm, t, **kw)
-  with mock.patch.object(lanecenterd.messaging, "drain_sock", return_value=can_events(t, kw.get("offset", -0.08), i)):
+  with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", return_value=can_events(t, kw.get("offset", -0.08), i)):
     d.tick()
 
 
@@ -630,7 +630,7 @@ class TestReviewR2(OpenpilotTestCase):
 
     sm = FakeSM([frame] * 400 + [check])
     d = holder["d"] = lanecenterd.Daemon(sm, None, FakePM(), Params())
-    with mock.patch.object(lanecenterd.messaging, "drain_sock", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
+    with mock.patch.object(lanecenterd.messaging, "drain_sock_raw", side_effect=lambda s: can_events(t[0], -0.08, next(counter))), \
          mock.patch.object(lanecenterd, "SAVE_EVERY_S", 0.0), mock.patch.object(lanecenterd.Daemon, "stop") as stop:
       with self.assertRaises(KeyboardInterrupt):
         d.run()

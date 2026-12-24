@@ -20,9 +20,10 @@ import traceback
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.can_table import CanTable
 from openpilot.oniq.lanecenter.estimator import Gate, LaneCenterShadow, Learner, Output, Windows
 from openpilot.oniq.lanecenter.messages import SERVICE, build_frame, fill
-from openpilot.oniq.lanecenter.oem import OemDecoder
+from openpilot.oniq.lanecenter.oem import ADDR, OemDecoder
 
 PARAM_ON = "LaneCenterShadow"
 PARAM_STATE = "LaneCenterShadowState"
@@ -31,6 +32,7 @@ FLUSH_RETRY_S = 0.05    # pause between final-save attempts on a failing volume
 FLUSH_TIMEOUT_S = 4.5   # the last save as the process stops; the manager's blocking stop sends SIGKILL after 5 s
 NS = 1e-9
 INPUTS = ("carState", "carControl", "extrinsicsCalibration")
+TABLE = CanTable((ADDR,))
 
 
 def load(params: Params) -> Learner:
@@ -143,13 +145,12 @@ class Daemon:
     return self.core.learner.to_dict(time.time())  # noqa: TID251  (see load)
 
   def _step(self) -> Output:
-    for ev in messaging.drain_sock(self.can_sock):
+    for ev in [TABLE.read(raw) for raw in messaging.drain_sock_raw(self.can_sock)]:
       if not ev.valid:
         continue
       t = ev.logMonoTime * NS
       for c in ev.can:
-        if c.address == 0x1B5:
-          self.decoder.feed(c.address, c.dat, c.src, t)
+        self.decoder.feed(c.address, c.dat, c.src, t)
     sm = self.sm
     # the newest message of each input, or nothing when there is none yet or its producer marked it invalid
     usable = {k: sm.recv_frame[k] > 0 and sm.valid[k] for k in INPUTS}
