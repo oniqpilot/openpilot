@@ -33,14 +33,14 @@ NO_LEFT_LANE_ALERT = _refused("No Lane on the Left", "oniqNoLeftLane")
 NO_RIGHT_LANE_ALERT = _refused("No Lane on the Right", "oniqNoRightLane")
 
 
-def refused_alert(gate, CS, current: Alert) -> Alert:
-  """Why a lane change does not start, in place of the alert that asks the driver to steer into the next lane. No lane there
-  also goes before "Next Lane Not Clear": radar takes posts and rails for a vehicle. A lit blind spot keeps that alert."""
-  asks = current.alert_type.startswith("preLaneChange")
-  blindspot = CS.leftBlindspot if gate.noLeftLane else CS.rightBlindspot
-  if (gate.noLeftLane or gate.noRightLane) and (asks or (current.alert_type.startswith("laneChangeBlocked") and not blindspot)):
+def refused_alert(gate, current: Alert) -> Alert:
+  """Why a lane change does not start, in place of the alert that asks the driver to steer into the next lane and of no other:
+  "Next Lane Not Clear" stays, whatever sees or remembers something there."""
+  if not current.alert_type.startswith("preLaneChange"):
+    return current
+  if gate.noLeftLane or gate.noRightLane:
     return NO_LEFT_LANE_ALERT if gate.noLeftLane else NO_RIGHT_LANE_ALERT
-  return BLUE_LINE_ALERT if gate.blueLine and asks else current
+  return BLUE_LINE_ALERT if gate.blueLine else current
 
 
 class SteerAlert:

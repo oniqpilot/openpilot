@@ -545,7 +545,7 @@ class SelfdriveD:
     # oniq: say why the lane change does not start
     known = self.sm.alive['oniqLaneGate'] and self.sm.valid['oniqLaneGate']
     if known:
-      self.AM.current_alert = refused_alert(self.sm['oniqLaneGate'], CS, self.AM.current_alert)
+      self.AM.current_alert = refused_alert(self.sm['oniqLaneGate'], self.AM.current_alert)
     # oniq: a started lane change was withdrawn, and that alone does not bring the car back
     hold_lane = known and self.sm['oniqLaneGate'].holdLane
     self.AM.current_alert = self.hold_lane_alert.update(hold_lane, self.enabled, self.AM.current_alert)

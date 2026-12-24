@@ -40,8 +40,8 @@ FALLING_BACK = -2.0  # m/s; from here on we know it ends up behind us
 CLEAR_BEHIND = 12.0  # m; the length of a bus
 SAME_OBJECT = 0.35  # s between two sightings read as one object
 SAME_X, SAME_Y, SAME_V = 3.0, 1.5, 3.0  # m, m, m/s off its course; the two radars differ by up to 2.4 m on one car
-FOLLOW_X, FOLLOW_Y = 2.5, 0.5  # m; nearer to its course than this no other car fits
-OUR_PATH = 0.7      # m; a car seen this near to our centre, ahead of us, is in our own lane
+FOLLOW_X, FOLLOW_Y, FOLLOW_V = 1.0, 0.5, 1.0  # m, m, m/s off its course, one radar on one car
+HALF_WIDTH = 1.25   # m; a bus. A return says nothing about how wide the vehicle is
 CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
 UNSETTLED_X = 1.5   # m; the speed of a car just coming out from alongside jumps, 1.4 to 6.2 m/s in one list (2026-12-20 13:49:11)
 BLINDSPOT_FRONT = 4.0  # m; cars leaving ahead as the bit went off: 43 within 3 m, none at 3-5 m, 28 further on (other cars)
@@ -117,14 +117,19 @@ class Lane:
       if len(x) == len(y) > 1 and np.isfinite(x).all() and np.isfinite(y).all():
         self._edge = (x, y)
 
-  def near(self, x: float, now_ns: int) -> float:
-    line = self._line(1 if self.left else 2, now_ns, x + CAMERA_TO_RADAR)
-    return LINE_DEFAULT if line is None else line
+  def out_of(self, x: float, y: float, now_ns: int) -> bool:
+    """Is a vehicle centred here wholly on our side of the line at its own distance? Only a line the model sees now can tell."""
+    inner = 1 if self.left else 2
+    seen_now = inner in self._lines and self._lines[inner][0] == self._model_ns
+    near = self._line(inner, now_ns, x + CAMERA_TO_RADAR) if seen_now else None
+    return near is not None and y + HALF_WIDTH < near
 
   def holds(self, x: float, y: float, standing: bool, now_ns: int) -> bool:
     at = x + CAMERA_TO_RADAR
     inner, outer = (1, 0) if self.left else (2, 3)
-    near = self.near(x, now_ns)
+    near = self._line(inner, now_ns, at)
+    if near is None:
+      near = LINE_DEFAULT
     far = self._line(outer, now_ns, at)
     if far is None or far < near + 2.5:
       far = near + LANE_WIDTH
@@ -181,10 +186,10 @@ class Sighting:
       return False
     return -CAR_LENGTH <= x - self.x - self.v_rel * dt <= SAME_X and abs(y - self.y) <= SAME_Y
 
-  def came_over_to(self, x: float, y: float, now_ns: int) -> bool:
-    """Is this what we see now at x, on our side of the line?"""
+  def continues_at(self, x: float, y: float, v_rel: float, now_ns: int) -> bool:
+    """Is this, for certain, what we see now at x? Place and speed both have to fit."""
     dt = (now_ns - self.ns) * 1e-9
-    return (self.x is not None and 0 <= dt <= SAME_OBJECT and x > UNSETTLED_X
+    return (self.x is not None and 0 <= dt <= SAME_OBJECT and x > UNSETTLED_X and abs(v_rel - self.v_rel) <= FOLLOW_V
             and abs(x - self.x - self.v_rel * dt) <= FOLLOW_X and abs(y - self.y) <= FOLLOW_Y)
 
 
@@ -206,15 +211,6 @@ class SideWatch:
     if until >= self._until_ns:
       self._until_ns, self._why = until, why
 
-  def _follow(self, now_ns: int, x: float, y: float, v_rel: float, v_ego: float) -> None:
-    """A car that was in that lane is on our side of its line now: we moved in behind it, or it moved in ahead of us
-    (2026-12-24 12:11:08). It stays known where it is, until it is straight ahead of us and so no longer beside."""
-    if y >= self.lane.near(x, now_ns) + 0.2 or not any(s.came_over_to(x, y, now_ns) for s in self._unexplained):
-      return
-    self._unexplained = [s for s in self._unexplained if not s.came_over_to(x, y, now_ns)]
-    if abs(y) > OUR_PATH:
-      self._unexplained.append(Sighting(now_ns, x, y, v_rel, v_ego, self._driven))
-
   def update(self, now_ns: int, v_ego: float, blindspot: bool, missing: bool, objects: Iterable[tuple[float, float, float, bool]]) -> None:
     last_ns = self._now_ns or now_ns
     self._now_ns = now_ns
@@ -224,14 +220,19 @@ class SideWatch:
     back, standing_back = 0.0, True  # s until everything falling back is behind us
     for x, y, v_rel, vision in objects:
       standing = abs(v_ego + v_rel) < 1.5 and not vision  # the model reports vehicles only
-      if not self.lane.holds(x, y, standing, now_ns):
-        if not standing and not vision:
-          self._follow(now_ns, x, y, v_rel, v_ego)
+      if self.lane.holds(x, y, standing, now_ns):
+        known = [s for s in self._unexplained if s.is_now(x, y, v_rel, now_ns)]
+      else:
+        # A car of that lane, still seen but over the line: we move in behind it, or it moves in ahead of us (2026-12-24
+        # 12:11:08). It counts as one in that lane until all of it is on our side.
+        known = [] if standing or vision else [s for s in self._unexplained if s.continues_at(x, y, v_rel, now_ns)]
+        if not known:
+          continue
+      self._unexplained = [s for s in self._unexplained if s not in known]
+      if self.lane.out_of(x, y, now_ns):
         continue
-      before = len(self._unexplained)
-      self._unexplained = [s for s in self._unexplained if not s.is_now(x, y, v_rel, now_ns)]
       if not unsafe_gap(x, v_rel, v_ego):
-        if len(self._unexplained) == before:
+        if not known:
           continue
         if v_rel > LEAVING or not unsafe_gap(x - SAME_X, v_rel, v_ego):
           self._hold(now_ns, LEFT_HOLD, VEHICLE)

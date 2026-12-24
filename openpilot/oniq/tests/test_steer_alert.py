@@ -140,9 +140,9 @@ class TestSteerAlert(unittest.TestCase):
     s.blue_line = False
     self.assertNotIn(s.step(EventName.preLaneChangeLeft).alertText1, ('', 'Blue Line, No Lane Change'))
 
-  def test_no_lane_goes_before_steer_and_not_clear_but_not_before_a_blind_spot(self):
-    for side, bit, event, text in (("no_left", "leftBlindspot", EventName.preLaneChangeLeft, "No Lane on the Left"),
-                                   ("no_right", "rightBlindspot", EventName.preLaneChangeRight, "No Lane on the Right")):
+  def test_no_lane_goes_before_steer_but_never_hides_a_blocked_lane(self):
+    for side, event, text in (("no_left", EventName.preLaneChangeLeft, "No Lane on the Left"),
+                              ("no_right", EventName.preLaneChangeRight, "No Lane on the Right")):
       s = Selfdrive()
       s.step(EventName.buttonEnable)
       for _ in range(400):
@@ -152,8 +152,7 @@ class TestSteerAlert(unittest.TestCase):
       self.assertEqual(s.step(event).alertText1, text)
       for _ in range(50):
         s.step()
-      self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, text)
-      setattr(s.CS, bit, True)
+      # held back by radar, the model or memory: no blind-spot bit
       self.assertEqual(s.step(EventName.laneChangeBlocked).alertText1, "Next Lane Not Clear")
 
 

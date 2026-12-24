@@ -250,6 +250,55 @@ class TestHole3Vanished:
     assert d.why() == VEHICLE
     assert d.waits(UNSEEN + 10, left=True)
 
+  @staticmethod
+  def line_at(near):
+    m = lane_model()
+    m.laneLines[1].y = [-near] * len(m.laneLines[1].y)
+    m.laneLines[0].y = [-near - 3.7] * len(m.laneLines[0].y)
+    return m
+
+  def test_a_car_straddling_the_line_is_still_in_that_lane(self):
+    # Codex follow r1: the line is 0.85 m from our centre there, a car centred at 0.65 m reaches well over it
+    d, m = Ioniq9(), self.line_at(.85)
+    for y in (1.10, .90, .75, .65):
+      assert d.waits(1, left=True, m=m, corner=corner((7., y, .2)))
+    assert d.waits(100, left=True, m=m, corner=corner((7., .65, .2)))
+
+  def test_another_faster_car_does_not_explain_a_lost_neighbour(self):
+    # Codex follow r1
+    d, m = Ioniq9(), self.line_at(.85)
+    for seen in ((7., 1.10, -1.), (7., .93, -1.)):
+      assert d.waits(1, left=True, m=m, corner=corner(seen))
+    assert d.waits(1, left=True, m=m)
+    for i in range(40):
+      assert d.waits(1, left=True, m=m, corner=corner((9. + .2 * i, .65, 4.)))
+    assert d.waits(UNSEEN, left=True, m=m)
+
+  def test_the_same_with_the_other_car_all_on_our_side(self):
+    d, m = Ioniq9(), self.line_at(2.2)
+    d.step(3, m=m, corner=corner((7., 2.5, -1.)))
+    d.step(m=m, corner=corner((7., 2.2, -1.)))
+    d.step(m=m)
+    assert d.waits(UNSEEN, left=True, m=m, corner=corner((7.5, .9, 4.)))
+
+  def test_a_car_well_ahead_and_leaving_does_not_keep_the_lane_blocked(self):
+    # Codex follow r1: 1.8 m to the line, it stays at 0.8 m and pulls away at 2 m/s
+    d, x = Ioniq9(), 4.
+    for y in (2.1, 1.85, 1.5, 1.2, .9):
+      d.step(corner=corner((x, y, 2.)))
+      x += .1
+    while x < 27.9:
+      d.step(corner=corner((x, .8, 2.)))
+      x += .1
+    assert d.step(2, left=True, corner=corner((x, .8, 2.))) == STARTING
+
+  def test_without_a_line_in_sight_nothing_is_cleared(self):
+    d = self.comes_over(*np.arange(2.8, 1.5, -.1))
+    m = lane_model(probs=(.1, .1, .1, .1))
+    for y in np.arange(1.5, .3, -.1):
+      d.step(m=m, corner=corner((7., y, .2)), radar=radar((8.3, y - .2, .2)))
+    assert d.waits(40, left=True, m=m, corner=corner((7., .3, .2)), radar=radar((8.3, .1, .2)))
+
   @pytest.mark.parametrize("lead", [(7., .4, .2), (5., .9, .2), (0., 1.2, .2)])
   def test_the_car_ahead_of_us_does_not_explain_a_neighbour(self, lead):
     d = Ioniq9()
