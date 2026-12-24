@@ -46,10 +46,13 @@ class LiveSettings:
   takes the reference once per frame and touches no file. A file that is missing or cannot be read keeps the last value.
 
   settings: for each key, how it is read at start (what the process always did) and how a changed file is parsed.
+  absent: keys that normally have no file, each with its value then; also when the file goes away while running.
   """
 
-  def __init__(self, params: Any, settings: dict[str, tuple[Callable[[], Any], Callable[[bytes], Any]]]) -> None:
+  def __init__(self, params: Any, settings: dict[str, tuple[Callable[[], Any], Callable[[bytes], Any]]],
+               absent: dict[str, Any] | None = None) -> None:
     self._params = params
+    self._absent = absent or {}
     self._parse = {key: parse for key, (_, parse) in settings.items()}
     self._watch = Watch(params, tuple(settings))
     self._watch.poll()  # before the first read, so a change in between is seen by the next poll
@@ -79,6 +82,10 @@ class LiveSettings:
           raise ValueError("too long")
         new[key] = self._parse[key](raw)
       except (OSError, ValueError) as e:  # tried again on the next poll
+        if key in self._absent and isinstance(e, FileNotFoundError):
+          new[key] = self._absent[key]
+          self._unread.discard(key)  # its stamp changes when it appears
+          continue
         if key not in self._failed:
           cloudlog.warning(f"{key}: re-read failed, keeping {self.values[key]} ({type(e).__name__}): {e}")
           self._failed.add(key)

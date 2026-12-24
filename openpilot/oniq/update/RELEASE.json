@@ -9,6 +9,7 @@
     "앞차가 떠났는데 내 차가 서 있으면 '앞차 출발'을 화면과 짧은 소리로 알립니다. 차는 스스로 출발하지 않습니다. 빨간불에도 울릴 수 있으니 신호를 직접 확인하세요.",
     "실험 기능 '정차 뒤 더 붙이기'가 기본으로 켜져 있습니다. 멈춘 앞차 뒤에 선 다음 시속 1.5 km로 약 3 m까지 다가갑니다. 끄려면 Comma의 설정 > 주행 또는 하이오닉 앱의 설정에서 끄세요.",
     "'정차 뒤 더 붙이기'는 낮에, 주변에 사람이 없을 때만 쓰세요. 다가가는 동안 발을 브레이크 위에 두세요. 사람과 두 바퀴 차를 놓칠 수 있고, 정지선과 범퍼 앞 낮은 물체는 보지 못합니다.",
+    "실험 기능 '정차 조향 시험'이 새로 생겼습니다. 기본은 꺼짐이고 시동을 끄면 꺼집니다. 차가 멈춘 채 핸들이 최대 175도까지 스스로 돌아갑니다. 주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 켜 둔 동안 openpilot은 운전하지 않습니다.",
     "계기판의 차선 변경 아이콘이 기본으로 켜집니다. openpilot이 주행하는 동안 초록, 사각지대에 차가 있으면 그쪽이 회색입니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 계기판에 실제로 나오는지는 아직 확인하지 못했습니다.",
     "신호등 관측은 꺼집니다. 부담이 크고 결과가 제때 나오지 않아 쓰지 못했습니다. 스위치는 그대로 있습니다. 주행 기록 저장과 차 통신 읽기 방식을 바꾸어 Comma의 부담을 줄입니다. 기록 파일은 7~8% 커집니다.",
     "판다 펌웨어는 1.0.26과 같습니다. 새 기능은 모두 기록과 모의 시험으로만 확인했고, 실제 차에서는 확인 전입니다."
@@ -20,6 +21,7 @@
     "When the car ahead has left and yours still stands, a notice and a short sound tell you. The car does not start by itself. It can sound on a red light too.",
     "Experimental 'creep closer after stopping' is on by default: it creeps to about 3 m behind a stopped car at 1.5 km/h. Switch it off in Settings > Driving on the Comma or in the Hioniq app.",
     "Use 'creep closer after stopping' only by day, with nobody around, and with your foot over the brake. It can miss people and two-wheelers and does not see stop lines or low objects near the bumper.",
+    "New experimental 'standstill steering test', off by default and at each ignition off: while standing still the wheel turns by itself up to 175 degrees. Only in an empty flat lot. openpilot does not drive.",
     "The lane change icons on the cluster are on by default: green while openpilot drives, gray on the side with a car in the blind spot. Green does not mean a clear lane. Not seen on the cluster yet.",
     "Traffic light observation is off: costly, and its results came too late. Its switch stays. Lighter log compression and CAN reading take load off the Comma; log files grow by 7 to 8 %.",
     "The panda firmware is the same as in 1.0.26. All new functions were checked on recordings and in simulation only, not yet in a real car."

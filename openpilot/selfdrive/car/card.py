@@ -26,6 +26,7 @@ from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
 from openpilot.oniq.lanechange.corner import CornerReader
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
+from openpilot.oniq.steer_test import REQUEST, STOP, StatusFile, parse_request, read_link
 
 REPLAY = "REPLAY" in os.environ
 
@@ -148,7 +149,10 @@ class Car:
     # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
     self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
     # oniq: smooth stop (opendbc hyundai smooth_stop.py), re-read by params_thread; off sends exactly what stock sends
-    self.live = LiveSettings(self.params, {"SmoothStop": (lambda: self.params.get_bool("SmoothStop"), parse_bool)})
+    self.live = LiveSettings(self.params, {**{key: (lambda key=key: self.params.get_bool(key), parse_bool)
+                                              for key in ("SmoothStop", "StandstillSteerTest")},
+                                           REQUEST: (lambda: None, parse_request), STOP: (lambda: None, int)},
+                             absent={"StandstillSteerTest": False, REQUEST: None, STOP: None})
     self.smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
     if self.smooth_stop is not None:
       self.smooth_stop.enabled = self.live.values["SmoothStop"]
@@ -186,6 +190,11 @@ class Car:
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get_bool("OniqLaneChangeIcon")):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LCA_ICON
       self.CI.CC.lca_icon = True
+    # oniq: the standstill steering test (opendbc hyundai standstill_steer_test.py), armed from the setting while disengaged
+    self.standstill_steer = None
+    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
+        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
+      self.standstill_steer = self.CI.CC.standstill_steer
     self.not_steering = False  # oniq: the last oniqSteering sent
     self.lever_veto = LeverVeto() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
     self.corner_reader = CornerReader() if self.CP.carFingerprint == "HYUNDAI_IONIQ_9" else None
@@ -241,6 +250,11 @@ class Car:
     if can_rcv_valid and REPLAY:
       self.can_log_mono_time = messaging.log_from_bytes(can_strs[0]).logMonoTime
 
+    if self.standstill_steer is not None:  # oniq
+      live = self.live.values
+      self.standstill_steer.requested, self.standstill_steer.request, self.standstill_steer.stop = live["StandstillSteerTest"], live[REQUEST], live[STOP]
+      if not self.standstill_steer.available(CS, self.sm['carControl'].enabled):
+        CS.cruiseState.available = False  # disengages on this carState: the car must not set off when the brake is released
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
     if self.standstill_engage is not None:  # oniq
       if self.standstill_engage.started:
@@ -331,10 +345,15 @@ class Car:
     self.CS_prev = CS
 
   def params_thread(self, evt):
+    steer_status = StatusFile()  # oniq
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       self.live.poll()  # oniq
+      if self.standstill_steer is not None:
+        steer_status.write(self.standstill_steer.status)
+        if self.standstill_steer.running:
+          self.standstill_steer.link = read_link()
       time.sleep(0.1)
 
   def card_thread(self):
