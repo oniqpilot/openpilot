@@ -280,7 +280,7 @@ class TestLive(OpenpilotTestCase):
     assert len(got) >= 5 and all(isclose(x, -0.08, 1e-4) for x in got), got
 
   def test_place_log_on_real_sockets(self):
-    """main()'s wiring for the place log. It takes the radarState subscription and the oniqPlace publisher: without
+    """main()'s wiring for the place log. It takes the radarState subscription and the publisher of recorder.SERVICE: without
     either, the log switches itself off at the first full set of inputs and laneCenterShadow still looks fine."""
     Params().put_bool(recorder.PARAM_ON, True, block=True)   # the manager writes the default at boot
     Params().put("CarParams", car.CarParams.new_message(carFingerprint=recorder.CAR).to_bytes(), block=True)
