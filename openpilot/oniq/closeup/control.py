@@ -27,7 +27,7 @@ SERVICE = "oniqGapView"
 
 TARGET = 3.1  # m, radar distance at rest; the screen shows 3
 MIN_START, MAX_START = 3.9, 14.0  # m; nearer is not worth moving, farther is too long a crawl
-CRAWL_SPEED = 0.3  # m/s; someone the camera sees step in 0.5 m ahead was touched in 20 of 78 simulated runs at 0.4, in 1 at 0.3
+CRAWL_SPEED = 0.3  # m/s; someone the camera sees step in 0.5 m ahead was hit in 20 of 78 simulated runs at 0.4, in 1 at 0.3
 APPROACH_DECEL = 0.15  # m/s^2 of the speed profile toward the target
 ACCEL_MAX, ACCEL_MIN = 0.25, -0.5  # m/s^2 while following that profile
 JERK = 0.4  # m/s^3, of setting off, pausing, going on and arriving; the driver's own gentle stops peak at 0.37

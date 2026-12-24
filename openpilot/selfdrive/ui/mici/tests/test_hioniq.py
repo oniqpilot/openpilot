@@ -3,6 +3,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from openpilot.oniq.settings import ui as settings_ui
+from openpilot.oniq.update.tests.fakes import FakeSM
 from openpilot.selfdrive.hioniq import link_identity
 from openpilot.selfdrive.ui.mici.layouts.settings import hioniq
 
@@ -69,9 +71,30 @@ def test_status_is_what_a_running_bridge_says_parked_or_not_and_never_a_stale_on
   assert hioniq.bridge_status({"state": "serving", "clients": 0}, True, True) == "Waiting for a connection"
 
 
-def test_no_qr_while_the_bridge_is_off_or_has_no_identity(page, link):
+def test_no_qr_while_the_bridge_is_off(page):
   assert refresh(page, enabled=False) is None
-  page._video.set_enabled.assert_called_once_with(False)
+  assert not page._video.set_enabled.call_args.args[0]()
+
+
+@pytest.mark.parametrize("bridge,on,car,allowed", [
+  (True, False, None, True), (True, False, {}, True),  # car off, P
+  (True, False, {"gear": "drive"}, False), (True, False, {"speed": 0.3}, False), (True, False, {"gear": "unknown"}, False),
+  (True, False, {"car_age_s": 1.0}, False),
+  (True, True, {"gear": "drive"}, True),  # once on it can always be switched off
+  (False, False, {}, False), (False, True, None, False)])
+def test_the_road_video_is_switched_on_only_with_the_car_off_or_in_p(page, monkeypatch, bridge, on, car, allowed):
+  refresh(page)
+  page._next_refresh = 0
+  page._params.get_bool.side_effect = {"HioniqFrame": bridge, "HioniqRoadVideo": on}.__getitem__
+  with patch.object(hioniq.NavScroller, "_update_state"), patch.object(hioniq, "iface_ipv4", return_value=None), \
+       patch.object(hioniq, "ui_state", manager(True)):
+    page._update_state()
+  sm = FakeSM(started=car is not None, ignition=car is not None, **(car or {}))
+  monkeypatch.setattr(settings_ui, "ui_state", SimpleNamespace(started=car is not None, engaged=False, sm=sm))
+  assert bool(page._video.set_enabled.call_args.args[0]()) is allowed
+
+
+def test_no_qr_without_an_identity(page, link):
   assert refresh(page) == hioniq.pairing_code("192.168.1.12", link)
   link.pem.unlink()
   assert refresh(page) is None
