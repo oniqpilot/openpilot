@@ -20,7 +20,8 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, LaneCha
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.oniq.lanechange.side import VANISH_HOLD
 from openpilot.oniq.lanechange.lever import (
-  NO_LANE_FRAMES, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_READ_FRAMES, LeverDesireHelper,
+  COUNTER_PUSH_FRAMES, NO_LANE_FRAMES, PARAM, PARAM_BSM_TIMEOUT, PARAM_LEVER_ONLY, PARAM_MIN_KPH,
+  PARAM_READ_FRAMES, LeverDesireHelper,
 )
 
 OFF, PRE, STARTING = LaneChangeState.off, LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting
@@ -410,7 +411,7 @@ class TestCancel(OpenpilotTestCase):
     d = Drive()
     d.warm()
     d.step(carstate=cs(left=True))
-    assert d.step(carstate=cs(left=True, pressed=True, torque=-1.0)) == OFF
+    assert d.step(COUNTER_PUSH_FRAMES, carstate=cs(left=True, pressed=True, torque=-300.)) == OFF
     assert d.step(40, carstate=cs(left=True)) == OFF  # lamp still on: ignored
     d.step(carstate=cs())
     assert d.step(2, carstate=cs(left=True)) == STARTING  # a new flick works
@@ -420,16 +421,17 @@ class TestCancel(OpenpilotTestCase):
     d.warm()
     assert d.step(2, carstate=cs(right=True)) == STARTING
     d.step(5, carstate=cs(right=True), prob=0.5)
-    assert d.step(carstate=cs(right=True, pressed=True, torque=1.0), prob=0.5) == OFF
+    assert d.step(COUNTER_PUSH_FRAMES - 1, carstate=cs(right=True, pressed=True, torque=300.), prob=0.5) == STARTING
+    assert d.step(carstate=cs(right=True, pressed=True, torque=300.), prob=0.5) == OFF
     assert d.dh.desire == log.Desire.none
     assert d.step(40, carstate=cs(right=True), prob=0.5) == OFF
 
   def test_opposite_press_held_since_before_engage_blocks_and_cancels(self):
     # stock ignores a press that began before engaging; the cancel must not
     d = Drive()
-    d.step(30, carstate=cs(pressed=True, torque=-1.0), lat=False)
-    d.step(int(1.0 / DT_MDL), carstate=cs(pressed=True, torque=-1.0))
-    assert d.step(10, carstate=cs(left=True, pressed=True, torque=-1.0)) == OFF
+    d.step(30, carstate=cs(pressed=True, torque=-300.), lat=False)
+    d.step(int(1.0 / DT_MDL), carstate=cs(pressed=True, torque=-300.))
+    assert d.step(10, carstate=cs(left=True, pressed=True, torque=-300.)) == OFF
     assert d.dh.desire == log.Desire.none
 
   def test_setting_change_clears_arm(self):
