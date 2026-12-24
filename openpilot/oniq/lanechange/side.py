@@ -40,7 +40,7 @@ FALLING_BACK = -2.0  # m/s; from here on we know it ends up behind us
 CLEAR_BEHIND = 12.0  # m; the length of a bus
 SAME_OBJECT = 0.35  # s between two sightings read as one object
 SAME_X, SAME_Y, SAME_V = 3.0, 1.5, 3.0  # m, m, m/s off its course; the two radars differ by up to 2.4 m on one car
-CAR_LENGTH = 5.0    # m; a return this far ahead of a car's rear is that car, no other one fits there
+CAR_LENGTH = 5.0    # m; a return this far ahead of a car's back end is that car, no other one fits there
 UNSETTLED_X = 1.5   # m; the speed of a car just coming out from alongside jumps, 1.4 to 6.2 m/s in one list (2026-12-20 13:49:11)
 BLINDSPOT_FRONT = 4.0  # m; cars leaving ahead as the bit went off: 43 within 3 m, none at 3-5 m, 28 further on (other cars)
 
@@ -163,8 +163,8 @@ class Sighting:
       return True
     if self.x is None or dt > UNSEEN_MAX:
       return False
-    rear, front = self.place(now_ns, driven)
-    return front >= -CLEAR_BEHIND and (self.falling_back or rear <= CAR_LENGTH)
+    hindmost, foremost = self.place(now_ns, driven)
+    return foremost >= -CLEAR_BEHIND and (self.falling_back or hindmost <= CAR_LENGTH)
 
   def is_now(self, x: float, y: float, v_rel: float, now_ns: int) -> bool:
     """Is this what we see now at x? Only then does the way it goes tell us about this one."""
