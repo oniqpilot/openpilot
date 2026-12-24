@@ -502,6 +502,7 @@ def scenario(p):
     if i < 450:
       sm = lead_sm(lead(max(8., 140. - 0.3 * i), 0., v, status=i > 60), v)
       sm['carState'].vCruise = 90.
+      sm['modelV2'].roadEdges, sm['modelV2'].laneLineProbs = [], []
     else:
       sm = model_sm(model_msg(max(1., 40. - 0.2 * (i - 450)), v, -0.6), radar(), v)
     sm['selfdriveState'].personality = log.LongitudinalPersonality.standard

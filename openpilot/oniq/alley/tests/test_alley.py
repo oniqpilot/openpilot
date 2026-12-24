@@ -48,7 +48,7 @@ class TestAlley(OpenpilotTestCase):
       with self.subTest(name):
         w = Way()
         w.go(100, **ROAD)
-        self.assertFalse(w.go(200, kph=kph, **how))
+        self.assertFalse(any(w.go(kph/3.6*DT_MDL, kph=kph, **how) for _ in range(600)))  # at no moment
 
   def test_speeding_up_far_beyond_ends_it(self):
     w = Way()
