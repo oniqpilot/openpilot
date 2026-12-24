@@ -66,17 +66,18 @@ class TestStartPress(unittest.TestCase):
 
 class Road:
   """The real planner on a car that answers its request 0.3 s later and rolls off with a jump, as recorded."""
-  def __init__(self, model=lambda road: -0.1):
-    self.model = model
+  def __init__(self, model=lambda road: -0.1, push=0.1):
+    self.model, self.push = model, push  # push: what the car adds by itself, m/s^2, more downhill
     self.on, self.off = LongitudinalPlanner(CP), LongitudinalPlanner(CP)
     self.on.close_up = self.off.close_up = None
     self.around = {'presses': 0, 'attentive': True, 'points': (), 'corners': ()}
     self.on.start_button = StartButton(lambda: Around(**self.around))
     self.k = self.free = 0
     self.v = self.a = self.way = 0.0
+    self.silent = 0.0  # m/s below which the wheels report nothing as it sets off
     self.asked, self.stop = [-2.0]*6, True
     self.scene = lambda sm: None
-    self.log = []
+    self.log, self.stops = [], []
 
   @property
   def phase(self):
@@ -84,7 +85,7 @@ class Road:
 
   def step(self, seconds=DT):
     for _ in range(round(seconds/DT)):
-      sm = frame(self.k, self.v, 100.0)
+      sm = frame(self.k, 0.0 if self.v < self.silent and self.phase in (Phase.wait, Phase.crawl) else self.v, 100.0)
       sm['radarState'].leadOne = sm['radarState'].leadTwo
       sm['modelV2'].leadsV3[0].prob = 0.0
       action = sm['modelV2'].action
@@ -99,11 +100,12 @@ class Road:
       self.free = 0 if self.stop and self.v < 0.02 else self.free + 1
       self.v *= self.free > 0
       t = self.free*DT - 1.0
-      self.a = 0.0 if t < 0 else self.asked[-7] + 0.1 + 2.718**(-t/0.6)
+      self.a = 0.0 if t < 0 else self.asked[-7] + self.push + 2.718**(-t/0.6)
       self.v = max(0.0, self.v + self.a*DT)
       self.way += self.v*DT
       self.k += 1
       self.log.append((self.v, self.asked[-1], self.phase))
+      self.stops.append(self.stop if self.on.start_plan is not None else None)
     return self
 
   def press(self, seconds=DT):
@@ -122,22 +124,206 @@ class TestStartButton(unittest.TestCase):
     self.assertEqual(r.phase, Phase.wait)
     self.assertGreater(r.v, 3.0)
     self.assertIsNone(r.on.start_plan)
-    asked = [a for _, a, p in r.log if p in (Phase.go, Phase.hand)]
-    self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(asked)), start_button.JERK*DT + 1e-6)
+    asked = [a for _, a, p in r.log if p != Phase.wait]
+    self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(asked)), start_button.CRAWL_JERK*DT + 1e-6)
 
-  def test_the_model_wants_to_stay_and_the_car_stops_again(self):
+  def test_a_press_at_a_red_light(self):
+    """The model wants to stay: a crawl of about 2 m, then the car stands again."""
     for answer in (-0.1, -0.4, 0.1):
       with self.subTest(answer):
         r = Road(lambda road, answer=answer: answer if road.v > 0.3 else -0.1).step(1.0)
         r.press(8.0)
         self.assertGreater(r.way, 0.5)
-        self.assertLess(r.way, 3.5)
+        self.assertLess(r.way, 2.1)
+        self.assertLess(max(v for v, _, _ in r.log), 0.8)
+        self.assertNotIn(Phase.go, [p for _, _, p in r.log])
         self.assertEqual((r.v, r.phase, r.on.published_should_stop), (0.0, Phase.wait, True))
+        first = next(k for k, (_, _, p) in enumerate(r.log) if p == Phase.halt)
+        until = next(k for k in range(first, len(r.log)) if r.log[k][0] < start_button.GENTLE.speed)
+        asked = [a for _, a, _ in r.log[first - 1:until]]
+        self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(asked)), start_button.GENTLE.jerk*DT + 1e-6)
+        self.assertTrue(r.stops[until + 1])
         way = r.way
         r.step(5.0)
         self.assertEqual(r.way, way)  # one press, one start
         r.press(3.0)
         self.assertGreater(r.way, way)
+
+  def test_a_press_at_a_red_light_downhill(self):
+    """Where the car pushes on by itself, the gentle brake grows until the car slows."""
+    for push, most in ((0.2, 2.6), (0.3, 3.5), (0.5, 3.0), (0.7, 5.0)):
+      with self.subTest(push):
+        r = Road(push=push).step(1.0)
+        r.press(12.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
+        self.assertLess(r.way, most)
+
+  def test_a_gentle_stop_without_radar_grows_too(self):
+    r = Road(push=0.3).step(1.0)
+    r.press()
+    while r.v < 0.3:
+      r.step()
+    r.around['points'] = None
+    r.step(6.0)
+    self.assertEqual(r.v, 0.0)
+
+  def test_a_firm_stop_stays_firm_without_radar(self):
+    r = self.crawling()
+    r.around['points'] = ((9, 5.0, 0.5),)
+    r.step()
+    r.around['points'] = None
+    r.step()
+    self.assertEqual(r.on.start_button.stop, start_button.FIRM)
+
+  def test_one_yes_at_a_crawl_is_not_enough(self):
+    r = Road(lambda road: 0.8 if 0.35 < road.v < 0.4 else -0.1).step(1.0)
+    r.press(8.0)
+    self.assertIn(0.8, [r.model(NS(v=v)) for v, _, p in r.log if p == Phase.crawl])
+    self.assertNotIn(Phase.go, [p for _, _, p in r.log])
+
+  def test_it_does_not_wait_for_a_car_that_got_stuck_after_the_crawl(self):
+    r = Road(goes).step(1.0)
+    r.press()
+    while r.phase != Phase.go:
+      r.step()
+    self.assertEqual((r.on.start_button.time, r.on.start_button.way), (0.0, 0.0))
+    for _ in range(round((start_button.STILL_TIME + 0.2)/DT)):
+      r.v = 0.0
+      r.step()
+    self.assertEqual(r.phase, Phase.wait)
+
+  def test_the_model_opens_and_closes_again(self):
+    r = Road(lambda road: -0.1 if road.v < 0.3 or road.phase == Phase.halt or road.v >= 0.75 else 0.3).step(1.0)
+    r.press(8.0)
+    phases = [p for p, _ in itertools.groupby(p for _, _, p in r.log)]
+    self.assertEqual(phases, [Phase.wait, Phase.crawl, Phase.go, Phase.halt, Phase.wait])
+    self.assertEqual(r.v, 0.0)
+    self.assertLess(r.way, 3.5)
+
+  def test_the_crawl_has_a_time_limit(self):
+    r = Road(push=-5.0).step(1.0)  # against something: it does not move
+    r.press(start_button.CRAWL_TIME - 0.2)
+    self.assertEqual(r.phase, Phase.crawl)
+    r.step(0.3)
+    self.assertEqual((r.way, r.phase, r.on.published_should_stop), (0.0, Phase.wait, True))
+    r = Road().step(1.0)
+    r.press()
+    while r.phase == Phase.crawl and r.k < 400:
+      r.v = min(r.v, 0.12)  # hardly moves
+      r.step()
+    self.assertEqual(r.phase, Phase.halt)
+    self.assertAlmostEqual(r.on.start_button.time, start_button.CRAWL_TIME, delta=2*DT)
+    self.assertLess(r.on.start_button.way, start_button.CRAWL_WAY)
+
+  def crawling(self, model=lambda road: -0.1):
+    r = Road(model).step(1.0)
+    r.press()
+    while r.v < 0.4:
+      r.step()
+    self.assertEqual(r.phase, Phase.crawl)
+    return r
+
+  def test_the_brake_during_the_crawl(self):
+    r = self.crawling()
+    r.scene = lambda sm: setattr(sm['carState'], 'brakePressed', True)
+    r.step()
+    self.assertEqual((r.phase, r.on.start_plan), (Phase.wait, None))
+    self.assertEqual((r.on.published_a_target, r.on.published_should_stop), (r.off.published_a_target, r.off.published_should_stop))
+
+  def test_what_comes_up_during_the_crawl(self):
+    def lead(distance):
+      return lambda sm: sm['radarState'].__dict__.update(leadOne=NS(**{**vars(sm['radarState'].leadOne), 'present': True, 'status': True, 'radar': True,
+                                                                       'dRel': distance}))
+    for name, scene, around, stop in (('near lead', lead(8.0), {}, start_button.FIRM), ('far lead', lead(25.0), {}, start_button.GENTLE),
+                                      ('object', None, {'points': ((9, 5.0, 0.5),)}, start_button.FIRM),
+                                      ('corner', None, {'corners': ((2.0, 1.0),)}, start_button.FIRM),
+                                      ('no radar', None, {'points': None}, start_button.GENTLE)):
+      with self.subTest(name):
+        r = self.crawling()
+        r.scene = scene or r.scene
+        r.around.update(around)
+        way = r.way
+        r.step()
+        self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, stop))
+        r.scene = lambda sm: None  # gone again: it stops all the same
+        r.around.update(points=(), corners=())
+        r.model = goes
+        r.step(5.0)
+        self.assertEqual((r.v, r.phase), (0.0, Phase.wait if 'lead' in name else Phase.hold))
+        self.assertLess(r.way - way, 0.6 if stop is start_button.FIRM else 1.7)
+
+  def test_after_a_stop_for_something_openpilot_does_not_see_it_holds(self):
+    """The model may have opened as the car moved. It knows nothing of the object and would drive on."""
+    for name, change in (('object', {'points': ((9, 5.0, 0.5),)}), ('driver', {'attentive': False}), ('radar', {'points': None})):
+      with self.subTest(name):
+        r = Road(lambda road: 0.5 if road.way > 0.3 else -0.1).step(1.0)
+        r.press()
+        while r.v < 0.4:
+          r.step()
+        free = dict(r.around)
+        r.around.update(change)
+        r.on.start_button.away = start_button.GLANCE if name == 'driver' else 0.0
+        r.step(5.0)
+        way = r.way
+        self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
+        r.step(5.0)
+        r.press(3.0)  # still there: refused
+        r.around.update(points=free['points'], attentive=True)
+        r.step(5.0)  # gone: it still waits for the driver
+        self.assertEqual((r.way, r.on.published_should_stop), (way, True))
+        r.press(3.0)
+        self.assertGreater(r.way, way + 0.5)
+
+  def test_a_pedal_or_switching_off_ends_the_hold(self):
+    for change in (lambda sm: setattr(sm['carState'], 'gasPressed', True), lambda sm: setattr(sm['carState'], 'brakePressed', True),
+                   lambda sm: setattr(sm['controlsState'], 'longControlState', LongCtrlState.off)):
+      r = self.crawling()
+      r.around['points'] = ((9, 5.0, 0.5),)
+      r.step(5.0)
+      self.assertEqual(r.phase, Phase.hold)
+      r.scene = change
+      r.step()
+      self.assertEqual((r.phase, r.on.start_plan), (Phase.wait, None))
+
+  def test_silent_wheels_do_not_make_it_ask_for_more(self):
+    for silent in (0.0, 0.3):
+      with self.subTest(silent):
+        r = Road().step(1.0)
+        r.silent = silent
+        r.press(8.0)
+        self.assertLessEqual(max(a for v, a, p in r.log if p == Phase.crawl and v <= silent), start_button.SET_OFF + 1e-6)
+        self.assertLess(max(v for v, _, _ in r.log), 0.75)
+        self.assertEqual(r.v, 0.0)
+        self.assertLess(r.way, 2.1)
+
+  def test_a_car_crossing_during_the_crawl(self):
+    r = self.crawling()
+    for k in range(20):
+      r.around['points'] = ((4, 9.0, 7.0 - 3.0*k*DT),)
+      r.step()
+    self.assertEqual(r.on.start_button.stop, start_button.FIRM)
+
+  def test_the_driver_looks_away_during_the_crawl(self):
+    r = Road().step(1.0)
+    r.around['attentive'] = False
+    r.step(0.5).press(3.0)
+    self.assertEqual((r.way, r.phase), (0.0, Phase.hold))  # before it moved: it stays
+    r = self.crawling()
+    r.on.start_button.away = start_button.GLANCE
+    r.around['attentive'] = False
+    r.step()
+    self.assertEqual((r.phase, r.on.start_button.stop), (Phase.halt, start_button.GENTLE))
+
+  def test_right_after_engaging_at_rest(self):
+    """The press that switches openpilot on is card's to leave out; the next one starts."""
+    r = Road(goes)
+    r.scene = lambda sm: setattr(sm['selfdriveState'], 'enabled', False) or setattr(sm['carControl'], 'longActive', False)
+    r.step(1.0)
+    r.scene = lambda sm: None
+    r.step(DT)
+    self.assertEqual((r.phase, r.way), (Phase.wait, 0.0))
+    r.press(5.0)
+    self.assertGreater(r.way, 5.0)
 
   def test_the_model_changes_its_mind_while_it_takes_over(self):
     r = Road(goes).step(1.0)
@@ -179,7 +365,9 @@ class TestStartButton(unittest.TestCase):
   def test_a_glance_at_the_button_does_not_block(self):
     r = Road(goes).step(1.0)
     r.around['attentive'] = False
-    r.step(0.5).press(3.0)
+    r.step(0.5).press()
+    r.around['attentive'] = True
+    r.step(4.0)
     self.assertGreater(r.way, 1.0)
 
   def test_closing_up_goes_first(self):
@@ -195,16 +383,19 @@ class TestStartButton(unittest.TestCase):
     self.assertEqual(r.phase, Phase.wait)
 
   def test_one_yes_or_a_yes_below_walking_pace_is_not_enough(self):
-    for name, model in (('one frame', lambda road: 0.8 if 0.8 <= road.v < 0.83 else -0.1), ('slow', lambda road: 0.8 if 0.1 < road.v < 0.78 else 0.0)):
+    for name, model in (('one frame', lambda road: 0.8 if road.v < 0.6 or 0.8 <= road.v < 0.83 else 0.0), ('slow', lambda road: 0.8 if road.v < 0.78 else 0.0)):
       with self.subTest(name):
-        r = Road(model).step(1.0)
+        r = Road(lambda road, model=model: -0.1 if road.phase == Phase.halt or road.v < 0.1 else model(road)).step(1.0)
         r.press(8.0)
         self.assertNotIn(Phase.hand, [p for _, _, p in r.log])
         self.assertEqual(r.v, 0.0)
 
   def test_a_slow_car_gives_up_after_the_distance(self):
-    r = Road(lambda road: 0.0).step(1.0)
+    r = Road(goes).step(1.0)
     r.press()
+    while r.phase != Phase.go:
+      r.step()
+    r.model = lambda road: 0.0
     while r.phase == Phase.go and r.k < 400:
       r.v = min(r.v, 0.6)
       r.step()
@@ -218,7 +409,7 @@ class TestStartButton(unittest.TestCase):
       r.step()
     r.model = lambda road: -1.0
     r.step()
-    self.assertEqual((r.phase, r.on.published_a_target), (Phase.halt, start_button.FIRM))
+    self.assertEqual((r.phase, r.on.published_a_target), (Phase.halt, start_button.FIRM.accel))
 
   def test_something_steps_in(self):
     r = Road(goes).step(1.0)
@@ -228,10 +419,10 @@ class TestStartButton(unittest.TestCase):
     r.around['points'] = ((9, 5.0, 0.5),)
     way = r.way
     r.step()
-    self.assertEqual((r.on.published_a_target, r.phase), (start_button.FIRM, Phase.halt))
+    self.assertEqual((r.on.published_a_target, r.phase), (start_button.FIRM.accel, Phase.halt))
     r.around['points'] = ()  # it does not go on by itself
     r.step(4.0)
-    self.assertEqual((r.v, r.phase), (0.0, Phase.wait))
+    self.assertEqual((r.v, r.phase), (0.0, Phase.hold))
     self.assertLess(r.way - way, 1.0)
 
   def test_a_car_far_ahead_is_left_to_openpilot(self):

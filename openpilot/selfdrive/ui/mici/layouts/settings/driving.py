@@ -412,14 +412,16 @@ class DrivingLayoutMici(NavScroller):
     close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                 ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)
     start_button_toggle = BigParamControl(tr("start with the RES button (experimental)"), "OniqStartButton",
-                                          description=tr("With openpilot longitudinal, press RES once while stopped with no car ahead, "  # noqa: ISC002
-                                                         "and the car pulls away gently. "  # noqa: ISC002
-                                                         "Press only after you have seen the light and the way are clear. "  # noqa: ISC002
-                                                         "It does not read the light.\nIf openpilot itself would rather stay, "  # noqa: ISC002
-                                                         "the car stops again within about 3 m. Press again or use the accelerator.\n"  # noqa: ISC002
-                                                         "It does not see people or bikes reliably. Keep your foot over the brake; "  # noqa: ISC002
-                                                         "pressing it ends the start at once.\nWhile this is on, "  # noqa: ISC002
-                                                         "a short RES press at a standstill does not raise the set speed. "  # noqa: ISC002
+                                          description=tr("With openpilot longitudinal, press RES once while stopped with no car ahead. The car "  # noqa: ISC002
+                                                         "first crawls, then pulls away gently. "  # noqa: ISC002
+                                                         "It does not read the light. At a red light a press still moves the car about 2 m, "  # noqa: ISC002
+                                                         "farther downhill, before it stops again.\n"  # noqa: ISC002
+                                                         "It can miss people and bikes and may drive toward them. Press only after you have "  # noqa: ISC002
+                                                         "seen that the light and the way are clear, "  # noqa: ISC002
+                                                         "and keep your foot over the brake; pressing it ends the start at once.\n"  # noqa: ISC002
+                                                         "If openpilot changes its mind while pulling away, the car stops after about 3 m. "  # noqa: ISC002
+                                                         "Press again or use the accelerator.\n"  # noqa: ISC002
+                                                         "While this is on, a short RES press at a standstill does not raise the set speed. "  # noqa: ISC002
                                                          "Changes apply from the next drive."))
     start_button_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                     ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)

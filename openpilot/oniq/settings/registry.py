@@ -309,10 +309,11 @@ SETTINGS: tuple[Setting, ...] = (
                   "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OniqStartButton", DRIVING, tr_noop("start with the RES button (experimental)"),
-          tr_noop("With openpilot longitudinal, press RES once while stopped with no car ahead, and the car pulls away gently. "  # noqa: ISC002
-                  "Press only after you have seen the light and the way are clear. It does not read the light.\n"  # noqa: ISC002
-                  "If openpilot itself would rather stay, the car stops again within about 3 m. Press again or use the accelerator.\n"  # noqa: ISC002
-                  "It does not see people or bikes reliably. Keep your foot over the brake; pressing it ends the start at once.\n"  # noqa: ISC002
+          tr_noop("With openpilot longitudinal, press RES once while stopped with no car ahead. The car first crawls, then pulls away gently. "  # noqa: ISC002
+                  "It does not read the light. At a red light a press still moves the car about 2 m, farther downhill, before it stops again.\n"  # noqa: ISC002
+                  "It can miss people and bikes and may drive toward them. Press only after you have seen that the light and the way are clear, "  # noqa: ISC002
+                  "and keep your foot over the brake; pressing it ends the start at once.\n"  # noqa: ISC002
+                  "If openpilot changes its mind while pulling away, the car stops after about 3 m. Press again or use the accelerator.\n"  # noqa: ISC002
                   "While this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OpenpilotEnabledToggle", DRIVING, tr_noop("enable openpilot"),
