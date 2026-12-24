@@ -14,6 +14,7 @@ from openpilot.oniq.can_table import CanBatch
 from openpilot.oniq.can_table import Frame as CanFrame
 from openpilot.oniq.place import recorder
 from openpilot.oniq.place.crossing import LEFT, RIGHT, Crossing, CrossingWatch, Frame
+from openpilot.oniq.place.lane import PAINT_ADDRESS, PAINT_BUS, LaneLog, Paint, View, decode_paint
 from openpilot.oniq.place.position import LAG_S, Point, VehiclePosition, decode, moved, offset
 
 S = 1_000_000_000
@@ -185,7 +186,147 @@ class TestCrossing(unittest.TestCase):
     self.assertAlmostEqual(self.one(at=back).length, 40, delta=1)
 
 
+def paint(left, right, sure=3):
+  dat = bytearray(32)
+  dat[6], dat[7] = left | right << 4, sure | sure << 4
+  return bytes(dat)
+
+
+W, Y = 1, 2
+
+
+class TestLane(unittest.TestCase):
+  """10 m/s at 20 Hz: 0.5 m a frame, four frames to a cell."""
+  def setUp(self):
+    self.log, self.t = LaneLog(), 0.0
+
+  def go(self, metres, left=W, right=W, sure=3, lines=(-1.5, 1.5), prob=0.9, view=None):
+    for _ in range(round(metres / 0.5)):
+      self.t += 0.05
+      self.log.paint(self.t, paint(left, right, sure))
+      self.log.drive(self.t, 0.05, 10.0, 0.0, *lines, prob, view)
+
+  def shift(self, side):
+    """Into the next lane: the lines slide by and the one crossed becomes the other side's."""
+    for k in range(20):
+      y = side * k * 0.15
+      self.go(0.5, lines=(-1.5 - y, 1.5 - y) if k < 10 else (-1.5 - y + side * 3, 1.5 - y + side * 3))
+
+  def lane(self):
+    return self.log.entry.lane, self.log.entry.at_least
+
+  def test_decode(self):
+    self.assertEqual(decode_paint(paint(Y, W)), Paint(Y, W))
+    self.assertEqual(decode_paint(paint(Y, W, sure=1)), Paint(0, 0))
+    self.assertIsNone(decode_paint(bytes(31)))
+
+  def test_beside_the_centre_line(self):
+    self.go(8, left=Y)
+    self.assertEqual(self.lane(), (None, False))
+    self.go(6, left=Y)
+    self.assertEqual(self.lane(), (1, False))
+    self.go(50)                            # a turn lane opens on the left
+    self.assertEqual(self.lane(), (1, False))
+
+  def test_counts_our_lane_changes(self):
+    self.go(14, left=Y)
+    self.shift(RIGHT)
+    self.go(20)
+    self.assertEqual(self.lane(), (2, False))
+    self.shift(RIGHT)
+    self.go(20)
+    self.assertEqual(self.lane(), (3, False))
+    self.shift(LEFT)
+    self.assertEqual(self.lane(), (2, False))
+
+  def test_beside_the_kerb_is_two_or_more(self):
+    self.go(14, right=Y)
+    self.assertEqual(self.lane(), (2, True))
+    self.shift(LEFT)
+    self.assertEqual(self.lane(), (None, False))
+
+  def test_a_guess_or_an_unsure_colour_is_no_answer(self):
+    self.go(50)
+    self.go(50, left=Y, sure=1)
+    self.assertEqual(self.lane(), (None, False))
+
+  def test_lines_gone_for_a_while_void_the_count_but_not_the_start(self):
+    self.go(14, left=Y)
+    self.log.begin(self.t)
+    self.go(6, prob=0.1)
+    self.assertEqual(self.lane(), (1, False))
+    self.go(6, prob=0.1)
+    self.assertEqual(self.lane(), (None, False))
+    self.assertEqual(self.log.finish(None)[:2], (1, False))
+
+  def test_exit_from_the_left_edge(self):
+    """A path 0.1 m further right each metre, an edge 5 m to the left. The exit is 30 m on, seen at 10 m/s."""
+    xs = [0.0, 25.0, 50.0]
+    view = View(xs, [0.1 * x for x in xs], xs, [-5.0] * 3, 0.3)
+    self.go(10, view=view)
+    self.go(30, view=view)
+    end = self.t
+    self.go(10, view=view)                  # the judging
+    got = self.log.finish(end).exit
+    for (d, std), want in zip(got, (5.5, 6.0, 7.0, 8.0), strict=True):
+      self.assertAlmostEqual(d, want, places=2)
+      self.assertEqual(std, 0.3)
+
+  def test_exit_not_reached_or_not_seen_is_nan(self):
+    short = View([0.0, 15.0], [0.0, 0.0], [0.0, 15.0], [-5.0, -5.0], 0.3)
+    self.go(20, view=short)
+    got = [d for d, _ in self.log.finish(self.t).exit]
+    self.assertAlmostEqual(got[1], 5.0)
+    self.assertTrue(math.isnan(got[2]) and math.isnan(got[3]))
+
+  def test_yellow_after_the_exit(self):
+    self.go(10, left=Y)
+    self.log.begin(self.t)
+    self.go(3, left=Y, prob=0.1)            # still the entry's
+    self.go(20, prob=0.1)
+    end = self.t
+    self.go(3)
+    self.assertTrue(math.isnan(self.log.finish(end).left_yellow))
+    self.go(1, left=Y)
+    got = self.log.finish(end)
+    self.assertAlmostEqual(got.left_yellow, 0.35)
+    self.assertEqual((got.left_sure, got.left_yellow_n), (9, 2))   # the frame at the exit, 6 white, 2 yellow
+
+  def test_standing_for_long_keeps_little(self):
+    self.go(14, left=Y)
+    for _ in range(100_000):
+      self.t += 0.05
+      self.log.paint(self.t, paint(Y, W))
+    self.assertLess(len(self.log.lefts), 200)
+    self.assertLessEqual(len(self.log.entry.left), 4)
+    self.assertEqual(self.lane(), (1, False))
+
+
 class TestRecorder(unittest.TestCase):
+  def test_the_lanes_reach_the_log(self):
+    """In beside the kerb, out beside the centre line."""
+    rec, pm = self.recorder()
+    fs = frames(exit_offset=0.8)
+    for k, f in enumerate(fs):
+      t = round(f.t * S)
+      sm = sm_at(t, late=4_000_000, f=f)
+      model = sm["modelV2"]
+      model.position.x, model.position.y = [0.0, 50.0], [0.0, 0.0]
+      edges = model.init("roadEdges", 2)
+      edges[0].x, edges[0].y = [0.0, 50.0], [-3.5, -3.5]
+      model.roadEdgeStds = [0.25, 1.0]
+      dat = paint(W, Y) if k < 70 else paint(0, 0) if k < 150 else paint(Y, W)
+      other_bus = CanFrame(PAINT_ADDRESS, paint(Y, Y), PAINT_BUS + 1)
+      rec.tick(sm, [CanBatch(t, True, [other_bus, CanFrame(PAINT_ADDRESS, dat, PAINT_BUS)])])
+    self.assertFalse(rec.off)
+    c, = [m.oniqPlace.crossing for m in pm.sent]
+    self.assertEqual((c.entryLane, c.entryLaneAtLeast), (2, True))
+    self.assertEqual([round(d, 2) for d in c.exitFromLeftEdge], [3.5] * 4)
+    self.assertEqual(list(c.exitEdgeStd), [0.25] * 4)
+    self.assertAlmostEqual(c.leftYellow, 0.0, places=3)
+    self.assertEqual(c.leftSureCount, c.leftYellowCount)
+    self.assertEqual(c.leftYellowCount, 21)
+
   def test_without_a_position(self):
     log = recorder.PlaceLog()
     done = [d for d in map(log.frame, frames(exit_offset=0.8)) if d]

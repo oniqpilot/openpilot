@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from statistics import median
 from typing import NamedTuple
 
+from openpilot.oniq.place.lane import View
+
 LINE = 0.5             # line probability
 WIDTH = (2.2, 4.5)     # m, a believable lane
 HALF_BODY = 0.99       # m, half the Ioniq 9 without mirrors
@@ -47,6 +49,7 @@ class Frame(NamedTuple):
   left_prob: float
   right_prob: float
   lead: tuple[float, float] | None = None   # m ahead of the camera, m to the right
+  view: View | None = None
 
   @property
   def solid(self) -> bool:
@@ -69,6 +72,10 @@ class Crossing:
   override: bool
   outcome: str                # fine, onLine, lost: the car against the nearest lane, whatever the blinker did
   nearest_side: int           # on the line: where the centre of the nearest lane is, else NONE
+
+  @property
+  def end(self) -> float | None:
+    return None if self.outcome == "lost" else self.start + self.duration
 
 
 class CrossingWatch:

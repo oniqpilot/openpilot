@@ -36,7 +36,7 @@ FLUSH_RETRY_S = 0.05    # pause between final-save attempts on a failing volume
 FLUSH_TIMEOUT_S = 4.5   # the last save as the process stops; the manager's blocking stop sends SIGKILL after 5 s
 NS = 1e-9
 INPUTS = ("carState", "carControl", "extrinsicsCalibration")
-TABLE = CanTable((ADDR, recorder.ADDRESS))
+TABLE = CanTable((ADDR, *recorder.ADDRESSES))
 
 
 def load(params: Params) -> Learner:
