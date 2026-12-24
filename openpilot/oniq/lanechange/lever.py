@@ -35,8 +35,9 @@ Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start
   `OniqLaneChangeWait` (default off, experimental, user 2026-12-24): a blocked request used to end with the one-touch, 4.1 s after
     the tap. With this on it lives as long as the lamp: card keeps that lit (OniqLaneChangeLamp) and hides it from carState, and says so
     in oniqLever.heldLamp. oniq/long/blinker_yield.py slows a little for a neighbour that keeps pace. It goes by itself after the lane
-    has stayed clear for GAP_CLEAR_NS, within GAP_SPEED, and only if side.py saw the neighbour leave; else the driver taps again. The
-    other side of the lever, the brake, torque the other way, the lamp going out or LaneChangeBsmWaitSec end it.
+    has stayed clear for GAP_CLEAR_NS, within GAP_SPEED, if side.py saw the neighbour leave. If only the blind-spot bit went out, it
+    goes after VANISHED_CLEAR_NS without any sighting (user 2026-12-24: 「8초로해주세요」); else the driver taps again. The other side of
+    the lever, the brake, torque the other way, the lamp going out or LaneChangeBsmWaitSec end it.
 """
 from pathlib import Path
 
@@ -76,6 +77,9 @@ KERB_EDGE_STD = 1.0   # an edge less sure than this was not seen
 # OniqLaneChangeWait: when a waiting request may go by itself
 GAP_SPEED = (30 / 3.6, 70 / 3.6)  # m/s; below it the blind-spot sensor misses cars from behind, above it we have no data on them
 GAP_CLEAR_NS = 3_000_000_000  # how long the lane has to stay clear first
+# The same since the last sighting of anything there, when the blind-spot bit went out and nothing showed where that car went. The
+# longest we know a car beside us to stay out of every sensor's view: 5.5 s (2026-12-24 11:16:53).
+VANISHED_CLEAR_NS = 8_000_000_000
 N_T = len(ModelConstants.T_IDXS)
 
 
@@ -208,6 +212,7 @@ class LeverDesireHelper(DesireHelper):
     self._held_lamp = NONE
     self._driver_lamp = False
     self._target_blocked_ns = 0
+    self._no_model_ns = 0  # when there was last no usable model frame
 
     # Read once a drive, as the planner's slowing down for it (long/blinker_yield.py) is
     self.keep_waiting = side_data_required and self._read_wait()  # OniqLaneChangeWait
@@ -418,6 +423,8 @@ class LeverDesireHelper(DesireHelper):
     self._last_check_ns = now_ns
     last_update = self._previous_update_ns
     model = self._last_model if last_update is not None and 0 <= now_ns - last_update <= DATA_FRESH_NS else None
+    if model is None:
+      self._no_model_ns = now_ns
     self._blue_left = fresh_paint and lever.leftPaintColor == 3 and not (lever.leftDashed and kerb_lane(model))
     self.gate.update(now_ns, cs, model=model, radar=radar, corner=corner, carstate_valid=carstate_valid)
     if self._early_occupancy_veto(now_ns):
@@ -493,6 +500,7 @@ class LeverDesireHelper(DesireHelper):
     else:
       self.left.clear_geometry()
       self.right.clear_geometry()
+      self._no_model_ns = now_ns
 
     self._last_model = model
     self.gate.update(now_ns, carstate, model=model, radar=radar, corner=corner, carstate_valid=carstate_valid)
@@ -578,12 +586,16 @@ class LeverDesireHelper(DesireHelper):
         self._bsm_torque_ready = False
       elif prev_state == LaneChangeState.preLaneChange:
         # A waiting request goes by itself once the neighbour was seen leaving. If it only stopped being seen, the driver
-        # asks again: a new flick, or deliberate torque at the stock speed.
+        # asks again: a new flick, or deliberate torque at the stock speed. A kept one may also outwait the blind-spot bit.
         ask_again = target.lost_since(self._asked_ns)
         settled = True
         if self.wait_side and self._asked_ns <= self._target_blocked_ns:  # not asked for with the lane clear
-          ask_again |= not GAP_SPEED[0] <= carstate.vEgo <= GAP_SPEED[1]
           settled = now_ns - self._target_blocked_ns >= GAP_CLEAR_NS
+          if ask_again and wait_since_ns is not None and not target.lost_car_since(self._asked_ns):
+            outwaited_ns = max(target.seen_ns, self._no_model_ns) + VANISHED_CLEAR_NS
+            settled &= now_ns >= outwaited_ns
+            ask_again = self._bsm_wait_expired(wait_since_ns, outwaited_ns)  # the request ends before that
+          ask_again |= not GAP_SPEED[0] <= carstate.vEgo <= GAP_SPEED[1]
         self.ask_again = bool(self.wait_side and ask_again)
         if not np.isfinite(carstate.vEgo) or carstate.vEgo < LANE_CHANGE_SPEED_MIN:
           self._bsm_torque_ready = False

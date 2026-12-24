@@ -9,15 +9,16 @@ from openpilot.common.params import Params
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, BlinkerPiggyback
 from openpilot.oniq.blinker.tests import test_drive as drive_tests
 from openpilot.oniq.blinker.tests.test_drive import STEP, FakeParams, can_list, ioniq9_params, lever_frame, panda
-from openpilot.oniq.blinker.triggers import LEFT, NONE
+from openpilot.oniq.blinker.triggers import LEFT, NONE, RIGHT
 from openpilot.oniq.ko.event_texts import LANE_WAIT_TEXTS
 from openpilot.oniq.lanechange.cancel import LeverVeto
-from openpilot.oniq.lanechange.lever import GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, VANISHED_CLEAR_NS, LeverDesireHelper
 from openpilot.oniq.lanechange.tests.test_lever import OFF, PRE, STARTING, UNSEEN, cs
 from openpilot.oniq.lanechange.tests.test_side import FRAME, V, corner, lane_model, radar
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
 
 CLEAR = GAP_CLEAR_NS // FRAME  # frames
+OUTWAIT = VANISHED_CLEAR_NS // FRAME
 ONE_TOUCH, TAKEOVER = 92, 40   # frames the driver's lamp flashes, and until card takes it over (blinker/drive.py)
 BESIDE = corner((0., 3.8, 0.))
 
@@ -25,7 +26,8 @@ BESIDE = corner((0., 3.8, 0.))
 class Car:
   """The helper with a driver who taps the lever and card's lamp: taken over 2 s after the tap while it is wanted, and hidden from carState."""
 
-  def __init__(self, wait=True, card_lamp=True):
+  def __init__(self, wait=True, card_lamp=True, side=LEFT):
+    self.side = side
     self.dh = LeverDesireHelper(need_torque=0, lever_min_kph=20., side_data_required=True, wait=wait)
     self.now, self.tapped, self.card_lamp, self.states = 1_000_000_000, -1000, card_lamp, []
     self.cancel = 0
@@ -35,26 +37,30 @@ class Car:
     self.tapped = 0
     return self
 
-  def step(self, n=1, *, corner=corner(), v=V, lat=True, m=None, blue=False, navi=None, **state):  # noqa: B008
+  def step(self, n=1, *, corner=corner(), radar=radar(), v=V, lat=True, m=None, blue=False, navi=None, bit=False, infers=True, **state):  # noqa: B008
     for _ in range(n):
       self.now += FRAME
       self.tapped += 1
       wanted = self.dh.wait_side != NONE or self.dh.lane_change_state == STARTING
       held = self.card_lamp and wanted and self.tapped > TAKEOVER
-      c = cs(v=v, left=0 < self.tapped <= ONE_TOUCH and not held, **{k: s for k, s in state.items() if k != "brake"})
+      lamp, left = 0 < self.tapped <= ONE_TOUCH and not held, self.side == LEFT
+      if bit:
+        state["lbsd" if left else "rbsd"] = True
+      c = cs(v=v, left=lamp and left, right=lamp and not left, **{k: s for k, s in state.items() if k != "brake"})
       c.brakePressed = state.get("brake", False)
       lever = NS(sampleNs=self.now, cancelLeftNs=self.cancel, cancelRightNs=0, paintSampleNs=self.now, leftPaintColor=3 if blue else 1,
-                 rightPaintColor=1, leftDashed=False, heldLamp=LEFT if held else NONE)
+                 rightPaintColor=1, leftDashed=False, heldLamp=self.side if held else NONE)
       if navi is not None:
         navi.ts = self.now
-      kw = {"radar": radar(), "corner": corner, "navi": navi}
+      kw = {"radar": radar, "corner": corner, "navi": navi}
       self.dh.before_inference(c, lever, self.now, lateral_active=lat, **kw)
-      self.dh.update(c, lat, float(self.dh.lane_change_state == STARTING), lane_model() if m is None else m, now_ns=self.now, **kw)
+      if infers:
+        self.dh.update(c, lat, float(self.dh.lane_change_state == STARTING), lane_model() if m is None else m, now_ns=self.now, **kw)
       self.states.append(self.dh.lane_change_state)
     return self.dh.lane_change_state
 
   def waits(self, n, **kw):
-    return all(self.step(1, **kw) == PRE and self.dh.wait_side == LEFT for _ in range(n))
+    return all(self.step(1, **kw) == PRE and self.dh.wait_side == self.side for _ in range(n))
 
   def leaves(self, v=V):
     """the car beside us drives off ahead"""
@@ -150,6 +156,85 @@ def test_a_car_that_only_vanished_needs_a_new_tap():
   car.step(60, lbsd=True)
   assert car.waits(UNSEEN + CLEAR // 3) and car.dh.ask_again
   assert car.tap().step(2) == STARTING
+
+
+def bit_out(lit=20, limit_s=10, **kw):
+  """The blind-spot bit is lit from the tap on and has just gone out; nothing else saw that car."""
+  car = Car(**kw).tap()
+  car.dh.bsm_wait_sec = limit_s
+  car.step(lit, bit=True)
+  return car
+
+
+@pytest.mark.parametrize("side", [LEFT, RIGHT])
+def test_outwaits_the_blind_spot_bit(side):
+  # user 2026-12-24: 8 s after it was last lit
+  car = bit_out(side=side)
+  assert car.waits(OUTWAIT - 1) and not car.dh.ask_again
+  assert car.step() == STARTING
+  assert car.dh.desire == (log.Desire.laneChangeLeft if side == LEFT else log.Desire.laneChangeRight)
+  assert car.step(10) == STARTING
+
+
+def test_says_signal_again_only_when_it_will_not_go_by_itself():
+  car = bit_out(lit=41)  # the 8 s would end after the request
+  assert car.waits(UNSEEN + 2) and car.dh.ask_again
+  assert car.tap().step(2) == STARTING
+  car = bit_out(lit=39)
+  assert car.waits(UNSEEN + 2) and not car.dh.ask_again
+
+
+@pytest.mark.parametrize("side", [LEFT, RIGHT])
+def test_the_bit_back_at_7_9_s_starts_the_8_s_again(side):
+  car = bit_out(side=side, limit_s=30)
+  assert car.waits(OUTWAIT - 2)
+  assert car.waits(1, bit=True)
+  assert car.waits(OUTWAIT - 1)
+  assert car.step() == STARTING
+
+
+@pytest.mark.parametrize("side", [LEFT, RIGHT])
+def test_a_car_unseen_for_5_5_s_comes_back(side):
+  # 2026-12-24 11:16:53
+  car = bit_out(side=side, limit_s=30)
+  assert car.waits(110)
+  back = corner((3., 3.8 if side == LEFT else -3.8, 0.5))
+  assert car.waits(60, corner=back)
+  assert car.waits(OUTWAIT + 80)  # that one had a place and only vanished: not without the driver
+  assert car.dh.ask_again and car.tap().step(2) == STARTING
+
+
+BLIND = {"corner radars": {"corner": None}, "front radar": {"radar": None}, "camera": {"m": NS(laneLines=[], roadEdges=[], laneLineProbs=[])},
+         "model": {"infers": False}}
+
+
+@pytest.mark.parametrize("why", BLIND)
+def test_the_8_s_need_every_sensor_all_along(why):
+  car = bit_out(limit_s=30)
+  assert car.waits(100)
+  assert car.waits(4, **BLIND[why])  # 0.2 s without it
+  assert car.waits(OUTWAIT - 1)
+  assert STARTING in (car.step(), car.step())  # a frame later after the model: the one before was too old then
+
+
+@pytest.mark.parametrize("end", [{"brake": True}, {"pressed": True, "torque": -1.}, {"lat": False}, {"v": 15 / 3.6}])
+def test_what_ends_it_while_it_outwaits_the_bit(end):
+  car = bit_out()
+  assert car.waits(120)
+  assert car.step(1, **end) == OFF
+  assert car.step(OUTWAIT) == OFF and STARTING not in car.states
+
+
+def test_outside_its_speeds_it_does_not_outwait_the_bit():
+  car = bit_out()
+  assert car.waits(OUTWAIT + 10, v=75 / 3.6) and car.dh.ask_again
+
+
+def test_with_the_setting_off_a_held_lever_does_not_outwait_the_bit():
+  car = bit_out(wait=False, limit_s=30)
+  for _ in range(OUTWAIT + 100):
+    car.tapped = 10  # the driver holds the lever
+    assert car.step() == PRE and not car.dh.ask_again
 
 
 def test_a_tap_while_blocked_starts_nothing():
