@@ -5,7 +5,8 @@ remaining distance at CRAWL_SPEED and stops about TARGET metres behind. While it
 hold the car where it is. The planner's own state never sees it, so letting go gives back exactly the plan openpilot had.
 
 It starts only when radar and the driving model agree on a standing lead and the camera has seen the space in between empty
-(view.py, watcher.py). It ends at once on a pedal, on anything nearer in radar, model or camera, and when the camera result is missing.
+(view.py, watcher.py). It ends at once on a pedal and on anything nearer in radar, model or camera. Whenever the newest picture is older
+than VIEW_AGE it brakes, and it goes on only with the same proof from the camera as at the start; without that for MISSING_TIME it ends.
 After it ends it does not start again until openpilot has driven the car to another stop. Only when it had arrived is it enough that the
 car ahead rolls on and stands again.
 
@@ -14,6 +15,7 @@ at 0.4 m/s, someone 1 m in front of the bumper leaves 2 s to brake."""
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+import time
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -38,8 +40,10 @@ LEAD_STILL, CAMERA_STILL = 0.2, 0.5  # m/s
 LEAD_LEAVES = 0.4  # m/s; back to openpilot, which follows it
 CAMERA_PROB = 0.8
 CAMERA_SHORT = 1.0  # m the driving model may see the lead nearer than radar (radar can sit on a truck's axle); more: do not start
-VIEWS = 3  # empty results in a row
-VIEW_AGE = 0.9  # s since the picture was taken
+VIEWS = 3  # empty pictures in a row, to start and to go on after a pause
+VIEW_AGE = 0.9  # s since the newest picture was taken
+PROOF_AGE = 2*VIEW_AGE  # s since the oldest of those VIEWS pictures
+MISSING_TIME = 5.0  # s of one pause
 
 NEARER = 0.4  # m radar may be short of the expected distance
 CAMERA_NEARER = 1.6  # m the same for the driving model, whose distance wanders
@@ -65,7 +69,7 @@ class Plan:
 @dataclass(frozen=True)
 class View:
   """The newest camera result."""
-  age: float  # s since the picture
+  taken: float  # s, monotonic clock, when the picture was taken
   count: int  # results so far, to tell a new one from an old one
   empty: bool
 
@@ -80,14 +84,18 @@ class Scene:
   camera_v: float
   model_accel: float
   view: View | None
+  view_age: float  # s since the newest picture, inf without one
 
 
 class CloseUp:
-  def __init__(self, read_view=lambda: None):
-    self.read_view = read_view
+  def __init__(self, read_view=lambda: None, clock=time.monotonic):
+    self.read_view, self.clock = read_view, clock
     self.phase = Phase.wait
     self.driven = 0.0  # m driven by openpilot since the last end
+    self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
+    self.count = -1
+    self.travel = 0.0
     self.new_stop()
 
   @classmethod
@@ -97,11 +105,23 @@ class CloseUp:
       return None
     return cls(view_reader())
 
+  def look(self, s: Scene):
+    """Keeps when the empty pictures in a row were taken, and since when the car ahead has been where it is now. Another car or another
+    distance makes the pictures from before worthless, at rest and on the way."""
+    place = None if s.gap is None else s.gap + self.travel
+    if place is None or self.place is None or abs(place - self.place) > NEARER:
+      self.place, self.since = place, self.clock()
+    if s.view is not None and s.view.count != self.count:
+      self.count = s.view.count
+      self.empty = [*self.empty, s.view.taken][-VIEWS:] if s.view.empty else []
+
+  def proven(self, s: Scene) -> bool:
+    """The last VIEWS pictures are all empty, all recent, and all of the present place of the car ahead."""
+    return len(self.empty) == VIEWS and s.view_age <= VIEW_AGE and self.clock() - self.empty[0] <= PROOF_AGE and self.empty[0] >= self.since
+
   def new_stop(self):
-    self.rest = 0.0
-    self.rest_gap: float | None = None
-    self.empty = 0  # empty camera results in a row
-    self.count = -1
+    self.place: float | None = None  # m, the car ahead, from where our crawl began
+    self.since = math.inf  # clock, both cars at rest and it at that place
 
   def update(self, sm, dt: float, reset: bool, fcw: bool) -> Plan | None:
     cs = sm['carState']
@@ -109,10 +129,11 @@ class CloseUp:
       self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
       self.phase = Phase.wait
       return None
-    scene = read_scene(sm, self.read_view())
+    scene = read_scene(sm, self.read_view(), self.clock())
+    self.look(scene)
     self.driven += scene.v * dt
     if self.phase == Phase.wait:
-      if not self.ready(scene, dt):
+      if not self.ready(scene):
         return None
       self.start(scene)
     self.time += dt
@@ -134,34 +155,24 @@ class CloseUp:
     # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.
     return Plan(self.brake, self.brake > FIRM and scene.v < STOP_SPEED)
 
-  def ready(self, s: Scene, dt: float) -> bool:
+  def ready(self, s: Scene) -> bool:
     standing = (s.v < 0.02 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
                 and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
     if not standing:
       self.new_stop()
       return False
-    if self.rest_gap is None or abs(s.gap - self.rest_gap) > NEARER:  # a new rest, or another car or distance than before
-      self.new_stop()
-      self.rest_gap = s.gap
-      return False
-    self.rest += dt
-    if s.view is None or s.view.age > VIEW_AGE or not s.view.empty:
-      self.empty = 0
-    elif s.view.count != self.count and s.view.age <= self.rest:  # only pictures taken since this rest began
-      self.empty += 1
-    self.count = self.count if s.view is None else s.view.count
     allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
-    return allowed and self.rest >= REST_TIME and self.empty >= VIEWS
+    return allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
 
   def start(self, s: Scene):
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.accel, self.top = s.gap, 0.0, 0.0, 0.0, 0.0
-    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.rest, 1))
+    self.place = s.gap
+    self.pause, self.pauses, self.longest, self.paused = 0.0, 0, 0.0, 0.0  # s of the present pause, how many, s of the longest, s of all
+    cloudlog.event("oniq_close_up", state="start", gap=round(s.gap, 2), camera_gap=round(s.camera_gap, 2), rested=round(self.clock() - self.since, 1))
 
   def ends(self, s: Scene) -> tuple[str, float] | None:
-    if s.view is None or s.view.age > VIEW_AGE:
-      return "camera result missing", SOFT
-    if not s.view.empty:
+    if s.view is not None and not s.view.empty:
       return "camera sees something", FIRM
     if s.gap is None:
       return "radar lost the car", SOFT
@@ -176,8 +187,10 @@ class CloseUp:
       return "model brakes", FIRM
     if s.v > OVERSPEED:
       return "too fast", FIRM
-    if self.time > MAX_TIME or (self.time > STUCK_TIME and self.travel < 0.1):
+    if self.time > MAX_TIME or (self.time - self.paused > STUCK_TIME and self.travel < 0.1):
       return "no progress", SOFT
+    if self.pause > MISSING_TIME:
+      return "camera result missing", SOFT
     return None
 
   def crawl(self, s: Scene, dt: float) -> Plan:
@@ -188,6 +201,14 @@ class CloseUp:
       self.finish("arrived", s)
       self.brake = SOFT
       return Plan(-0.1, True)
+    if s.view_age > VIEW_AGE or (self.pause > 0.0 and not self.proven(s)):
+      self.pauses += self.pause == 0.0
+      self.pause += dt
+      self.paused += dt
+      self.longest = max(self.longest, self.pause)
+      self.accel = 0.0
+      return Plan(SOFT, s.v < 0.02)
+    self.pause = 0.0
     wanted = min(CRAWL_SPEED, max(STOP_SPEED - 0.05, math.sqrt(2*APPROACH_DECEL*room))) if room > 0.0 else 0.0
     accel = min(ACCEL_MAX, max(ACCEL_MIN, GAIN*(wanted - s.v)))
     self.accel = min(accel, self.accel + JERK*dt)
@@ -197,7 +218,7 @@ class CloseUp:
     if self.phase == Phase.crawl:
       gap = None if s is None or s.gap is None else round(s.gap, 2)
       cloudlog.event("oniq_close_up", state="end", why=why, start_gap=round(self.start_gap, 2), gap=gap, travel=round(self.travel, 2),
-                     time=round(self.time, 1), top_speed=round(self.top, 2))
+                     time=round(self.time, 1), top_speed=round(self.top, 2), pauses=self.pauses, longest_pause=round(self.longest, 2))
       self.phase = Phase.wait if why == "car ahead leaves" else Phase.halt
       self.arrived_gap = gap if why == "arrived" else None
     else:
@@ -206,13 +227,13 @@ class CloseUp:
     self.new_stop()
 
 
-def read_scene(sm, view: View | None) -> Scene:
+def read_scene(sm, view: View | None, now: float) -> Scene:
   lead, model = sm['radarState'].leadOne, sm['modelV2']
   radar = sm.valid['radarState'] and lead.present and lead.radar and all(map(math.isfinite, (lead.dRel, lead.vLead))) and lead.dRel > 0
   seen = model.leadsV3[0] if len(model.leadsV3) and model.leadsV3[0].prob >= CAMERA_PROB else None
   return Scene(v=sm['carState'].vEgo, gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
                camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],
-               model_accel=model.action.desiredAcceleration, view=view)
+               model_accel=model.action.desiredAcceleration, view=view, view_age=math.inf if view is None else now - view.taken)
 
 
 RADAR_TO_CAMERA = 1.52  # m, as in radard
@@ -220,15 +241,15 @@ RADAR_TO_CAMERA = 1.52  # m, as in radard
 
 def view_reader():
   """The newest camera result through a subscriber of its own, so that the planner's inputs stay as they are."""
-  import time
-
   from openpilot.cereal import messaging
   sm = messaging.SubMaster([SERVICE])
+  view: View | None = None
 
   def read() -> View | None:
+    nonlocal view
     sm.update(0)
-    if not sm.seen[SERVICE] or not sm.valid[SERVICE]:
-      return None
-    msg = sm[SERVICE]
-    return View(age=time.monotonic() - msg.captureNs*1e-9, count=msg.count, empty=msg.empty)
+    if sm.updated[SERVICE] and sm.valid[SERVICE]:  # an invalid message only says that the watcher begins to look
+      msg = sm[SERVICE]
+      view = View(taken=msg.captureNs*1e-9, count=msg.count, empty=msg.empty)
+    return view
   return read

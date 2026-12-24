@@ -7,6 +7,9 @@ import time
 
 import numpy as np
 
+from openpilot.common.params import Params
+from openpilot.oniq.closeup.control import PARAM, SERVICE
+
 from .detect import boxes, crop, paired
 from .status import publish
 
@@ -69,6 +72,21 @@ def stop_planned(model):
                                                    (0 < model.position.x[-1] < 50 and abs(model.velocity.x[-1]) < 1))
 
 
+class GapWatch:
+  """While gapviewd (oniq/closeup) looks at the space up to the car ahead, it needs the cores: together both take over twice as long.
+  It then sends a message at the start and after every picture."""
+  HOLD = 2.  # s after its last message; as long as gapviewd itself waits for a picture
+
+  def __init__(self, enabled, messaging):
+    self.sm = messaging.SubMaster([SERVICE]) if enabled else None
+
+  def looking(self, now):
+    if self.sm is None:
+      return False
+    self.sm.update(0)
+    return self.sm.seen[SERVICE] and now - self.sm.logMonoTime[SERVICE]/1e9 < self.HOLD
+
+
 def run(log):
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
@@ -84,6 +102,7 @@ def run(log):
   sm = messaging.SubMaster(SERVICES)
   while not client.connect(False):
     time.sleep(.2)
+  gap_watch = GapWatch(Params().get_bool(PARAM), messaging)
   vote = Vote()
   armed_until = 0.
   next_frame = 0
@@ -104,7 +123,7 @@ def run(log):
       continue
     if stop_planned(model):
       armed_until = now + .4
-    if now > armed_until:
+    if now > armed_until or gap_watch.looking(now):
       last_camera = None
       if vote.count:
         publish(0)

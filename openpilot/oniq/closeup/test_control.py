@@ -18,7 +18,7 @@ class Drive:
     self.empty, self.camera_on, self.view = True, True, None
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
     self.radar, self.prob, self.model_accel = True, 0.99, -0.3
-    self.close_up = CloseUp(lambda: self.view and View(self.t - self.view[0], *self.view[1:]))
+    self.close_up = CloseUp(lambda: self.view and View(*self.view), clock=lambda: self.t)
     self.plans = []
     if approach:
       self.v = 1.0
@@ -110,7 +110,7 @@ class TestCloseUp(unittest.TestCase):
 
   def test_one_old_result_is_not_three(self):
     d = Drive()
-    d.close_up.read_view = lambda: View(0.1, 7, True)
+    d.close_up.read_view = lambda: View(d.t - 0.1, 7, True)
     self.assertEqual(set(d.run(5.0)), {None})
 
   def test_engaging_at_rest_does_not_start_it(self):
@@ -171,16 +171,17 @@ class TestCloseUp(unittest.TestCase):
 
   def test_pictures_from_before_the_jump_do_not_count(self):
     d = Drive(5.0)
-    count = [0]
 
-    def late():  # a new result every frame, each of a picture taken 0.8 s ago
-      count[0] += 1
-      return View(0.8, count[0], True)
+    def late():  # a new result every 0.2 s, each of a picture taken 0.8 s before
+      count = round(d.t / DT) // 4
+      return View(count*0.2 - 0.8, count, True)
     d.close_up.read_view = late
     d.run(0.9)
     d.lead_x += 4.0
-    d.run(0.75)
-    self.assertEqual(d.close_up.empty, 0)
+    waited = 0.0
+    while d.step() is None:
+      waited += DT
+    self.assertGreater(waited, 0.8 + 2*0.2 - DT)
 
   def test_engaging_again_after_an_arrival_does_not_start_it(self):
     d = Drive(6.0)
@@ -200,9 +201,78 @@ class TestCloseUp(unittest.TestCase):
         d = Drive(8.0).crawling()
         for k, v in change.items():
           setattr(d, k, v)
-        d.run(3.0)
+        d.run(8.0)
         self.assertEqual(self.why(), [why])
         self.assertEqual(d.v, 0.0)
+
+  def late_camera(self, d, seconds):
+    d.camera_on = False
+    d.run(control.VIEW_AGE)
+    plans = d.run(seconds)
+    d.camera_on = True
+    return plans
+
+  def test_a_late_camera_result_only_pauses_it(self):
+    d = Drive(8.0).crawling()
+    plans = self.late_camera(d, 0.2)
+    self.assertEqual(plans[-1].accel, control.SOFT)
+    d.run(25.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertEqual(self.events[-1]['pauses'], 1)
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_after_a_long_pause_it_needs_as_many_new_empty_pictures_as_to_start(self):
+    d = Drive(8.0).crawling()
+    self.late_camera(d, 2.0)
+    self.assertEqual(d.v, 0.0)
+    count, x = d.view[1], d.x
+    for _ in range(round(4.0 / DT)):
+      if d.x == x:
+        d.step()
+    self.assertGreater(d.x, x)
+    self.assertEqual(d.view[1] - count, control.VIEWS)
+    d.run(25.0)
+    self.assertEqual(self.why(), ['arrived'])
+
+  def test_pictures_from_before_another_car_do_not_end_a_pause(self):
+    d = Drive(6.0).crawling()
+    self.late_camera(d, 0.1)
+    d.camera_on = False
+    changed = d.t
+    d.lead_x += 3.0
+    d.view = (changed - 0.2, d.view[1] + 1, True)  # taken before the change, delivered after it
+    self.assertEqual(d.step().accel, control.SOFT)
+    d.camera_on, taken = True, 0
+    for _ in range(round(3.0 / DT)):
+      count = d.view[1]
+      plan = d.step()
+      taken += d.view[1] != count
+      if plan.accel != control.SOFT:
+        break
+    self.assertEqual(taken, control.VIEWS)
+
+  def test_a_pause_is_not_a_lack_of_progress(self):
+    d = Drive(6.0)
+    while d.step() is None:
+      pass
+    d.camera_on, d.view = False, (d.t - control.VIEW_AGE, *d.view[1:])
+    d.run(3.7)
+    d.camera_on = True
+    d.run(25.0)
+    self.assertEqual(self.why(), ['arrived'])
+
+  def test_dangers_end_a_pause(self):
+    cases = {'radar nearer': {'radar_error': -0.6}, 'model nearer': {'camera_error': -2.0}, 'camera sees something': {'empty': False, 'camera_on': True}}
+    for why, change in cases.items():
+      with self.subTest(why):
+        self.events.clear()
+        d = Drive(8.0).crawling()
+        self.late_camera(d, 0.1)
+        d.camera_on = False
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(d.step().accel, control.FIRM)
+        self.assertEqual(self.why(), [why])
 
   def test_pedals_and_disengaging_hand_back_on_the_same_frame(self):
     for change in ('gas', 'brake', 'reset', 'force_decel'):
@@ -235,3 +305,20 @@ class TestCloseUp(unittest.TestCase):
     for _ in range(round(8 / DT)):
       d.step(accel=0.0)
     self.assertEqual(self.why(), ['no progress'])
+
+  def test_the_message_that_the_watcher_begins_to_look_is_no_result(self):
+    messages = [(True, 1, True), (False, 0, False), (True, 2, False)]
+
+    class SubMaster(dict):
+      def __init__(self, services):
+        self.updated, self.valid = {}, {}
+
+      def update(self, timeout):
+        self.updated[control.SERVICE] = bool(messages)
+        if messages:
+          valid, count, empty = messages.pop(0)
+          self.valid[control.SERVICE], self[control.SERVICE] = valid, NS(captureNs=count*10**9, count=count, empty=empty)
+    with patch('openpilot.cereal.messaging.SubMaster', SubMaster):
+      read = control.view_reader()
+      first, second = View(1.0, 1, True), View(2.0, 2, False)
+      self.assertEqual([read() for _ in range(4)], [first, first, second, second])

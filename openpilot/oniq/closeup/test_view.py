@@ -60,6 +60,34 @@ class TestView(unittest.TestCase):
     self.assertEqual((kind, box), ('p', [48 + 3*20, 20 + 3*12, 48 + 3*28, 20 + 3*20]))
 
 
+class TestPace(unittest.TestCase):
+  def play(self, infers):
+    """Results one after another, as the watcher makes them: the newest picture, at the earliest FRAMES after the last."""
+    pace, taken, now = watcher.Pace(), None, 0.0
+    for infer in infers:
+      taken = now - 0.06 if taken is None else max(taken + watcher.FRAMES*0.05, now - 0.06)
+      now = max(now, taken + 0.04) + infer
+      pace.result(taken, now)
+
+  def test_the_times_of_a_real_drive_are_carried(self):
+    # the slowest 30 results in a row of 2026-12-24, scaled to this model: 12 of them late
+    self.play([0.50, 0.40, 0.37, 0.37, 0.38, 0.41, 0.39, 0.53, 0.43, 0.40, 0.39, 0.44, 0.38, 0.58, 0.47,
+               0.44, 0.41, 0.38, 0.39, 0.39, 0.41, 0.51, 0.40, 0.39, 0.38, 0.46, 0.39, 0.37, 0.33, 0.32]*3)
+
+  def test_a_device_that_never_gets_three_in_time_gives_up(self):
+    self.play([0.6]*24)
+    with self.assertRaisesRegex(watcher.SlowError, 'too slow'):
+      self.play([0.6]*25)
+
+  def test_heat_and_dropped_model_inputs_still_end_it(self):
+    with self.assertRaises(watcher.SlowError):
+      watcher.Pace().device('overheated', 0.0)
+    pace = watcher.Pace()
+    pace.device('ok', 0.0)
+    with self.assertRaises(watcher.SlowError):
+      pace.device('ok', 0.1)
+
+
 class TestWatcher(unittest.TestCase):
   def sm(self, **change):
     s = {'gap': 6.0, 'radar': True, 'active': True, 'speed': 0.0, 'status': 'calibrated', 'valid': True, 'age': 0.05} | change

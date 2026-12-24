@@ -10,14 +10,40 @@ import time
 
 import numpy as np
 
-from openpilot.oniq.person.observer import BUNDLE, FRAME_AGE, FRAMES, Watchdog
+from openpilot.oniq.person.observer import BUNDLE, FRAME_AGE, SlowError, Watchdog
 
-from .control import MAX_START, SERVICE, TARGET
+from .control import MAX_START, SERVICE, TARGET, VIEW_AGE, VIEWS
 from .view import blocking, boxes, crop
 
 SERVICES = ['radarState', 'carControl', 'longitudinalPlan', 'extrinsicsCalibration', 'deviceState', 'modelV2']
 SPEED = 1.5  # m/s, by the plan; from a little before the stop
 FRESH = .25
+FRAMES = 8  # camera frames per result. 0.4 s, and a result arrives about 0.42 s after its picture: together inside VIEW_AGE
+
+
+class Pace(Watchdog):
+  """The device checks of the person observer, with a limit on time that follows from what the planner needs: a result is late when the
+  one before it was older than VIEW_AGE by the time it arrived. The planner brakes by itself on each late one. The watcher only gives up
+  when a whole window never has the VIEWS results on time in a row that closing up needs."""
+  def __init__(self):
+    super().__init__()
+    self.taken = None  # s, picture of the result before, None when it was not looking then
+
+  def result(self, taken, now):
+    self.worked = now
+    self.late = (self.late + [now - (taken if self.taken is None else self.taken) > VIEW_AGE])[-self.WINDOW:]
+    self.taken = taken
+    row = best = 0
+    for late in self.late:
+      row = 0 if late else row + 1
+      best = max(best, row)
+    if len(self.late) == self.WINDOW and best < VIEWS:
+      raise SlowError(f'too slow: {sum(self.late)} of the last {self.WINDOW} results came when the one before was over {VIEW_AGE} s old, ' +
+                      f'the last one {now - taken:.2f} s after its picture')
+
+  def paused(self, now):
+    super().paused(now)
+    self.taken = None
 
 
 def watched_gap(sm, now):
@@ -60,20 +86,22 @@ def run(log):
     time.sleep(.2)
   log.event('oniq_gap_view', state='ready')
 
-  watchdog, count, next_frame, previous, last_camera = Watchdog(), 0, 0, None, None
+  pace, count, next_frame, last_camera = Pace(), 0, 0, None
   while True:
     signal.alarm(5)
     sm.update(0)
     now = time.monotonic()
     if sm.all_alive(['modelV2', 'deviceState']) and sm.all_valid(['modelV2', 'deviceState']):
-      watchdog.device(str(sm['deviceState'].thermalStatus), float(sm['modelV2'].frameDropPerc))
+      pace.device(str(sm['deviceState'].thermalStatus), float(sm['modelV2'].frameDropPerc))
     gap = watched_gap(sm, now)
     if gap is None:
-      previous, last_camera = None, None
-      watchdog.paused(now)
+      last_camera = None
+      pace.paused(now)
       time.sleep(.05)
       continue
-    last_camera = now if last_camera is None else last_camera
+    if last_camera is None:
+      last_camera = now
+      pm.send(SERVICE, messaging.new_message(SERVICE))  # not valid, no result: the signal observer leaves the cores to this one
     if now - last_camera > 2.:
       raise TimeoutError('no fresh camera frame')
     buf = client.recv()
@@ -92,9 +120,8 @@ def run(log):
     msg = messaging.new_message(SERVICE, valid=True)
     msg.oniqGapView = {'captureNs': capture, 'count': count, 'inferenceMs': (ended - started)*1000} | result(output, gap, sm['extrinsicsCalibration'])
     pm.send(SERVICE, msg)
-    extra = 0 if previous is None else frame - previous - FRAMES
-    previous, next_frame = frame, frame + FRAMES
-    watchdog.check(ended - started, ended - capture/1e9, extra, ended)
+    next_frame = frame + FRAMES
+    pace.result(capture/1e9, ended)
 
 
 def main():
