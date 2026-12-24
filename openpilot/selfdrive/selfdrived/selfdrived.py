@@ -16,6 +16,7 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
+from openpilot.oniq.lead_depart import PARAM as LEAD_DEPART_PARAM, LeadDepartAlert
 from openpilot.oniq.steer_alert import SteerAlert
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
@@ -115,6 +116,8 @@ class SelfdriveD:
     self.CS_prev = car.CarState.new_message()
     self.AM = AlertManager()
     self.steer_alert = SteerAlert()
+    self.lead_depart = LeadDepartAlert()
+    self.lead_depart_on = self.params.get_bool(LEAD_DEPART_PARAM)
     self.events = Events()
 
     self.initialized = False
@@ -538,6 +541,8 @@ class SelfdriveD:
     # oniq: warn that the car isn't getting openpilot's steering. An alert only, no event
     lost = self.sm.alive['oniqSteering'] and self.sm['oniqSteering'].notSteering
     self.AM.current_alert = self.steer_alert.update(lost, self.enabled, self.AM.current_alert)
+    # oniq: the car ahead has left. Last, because it only takes an empty screen. No event either
+    self.AM.current_alert = self.lead_depart.update(self.sm, CS, self.lead_depart_on, self.AM.current_alert)
 
   def publish_selfdriveState(self, CS):
     # selfdriveState
@@ -587,6 +592,7 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
+      self.lead_depart_on = self.params.get_bool(LEAD_DEPART_PARAM)
       personality = self.params.get("LongitudinalPersonality", return_default=True)
       if personality != self._personality_param:
         self.personality = self._personality_param = personality

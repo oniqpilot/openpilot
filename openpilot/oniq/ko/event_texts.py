@@ -135,6 +135,11 @@ STEER_ALERT_TEXTS = (
   tr_noop("Steering Assist Stopped"),
 )
 
+# oniq/lead_depart.py's own alert, likewise (tests/test_lead_depart.py)
+LEAD_DEPART_ALERT_TEXTS = (
+  tr_noop("Lead Car Departed"),
+)
+
 # Texts selfdrived builds at runtime but that are fixed for the cars we drive, each with an exact catalog key. None now:
 # belowSteerSpeed (events.py below_steer_speed_alert formats CP.minSteerSpeed) was the Ioniq 9's "12 km/h" / "7 mph";
 # since 2026-12-19 the Ioniq 9 has no minSteerSpeed (it steers down to 0.3 m/s, as stock v1.0) and its CarState never

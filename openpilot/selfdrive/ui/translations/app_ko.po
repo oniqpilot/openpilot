@@ -1812,6 +1812,16 @@ msgstr "openpilot이 가감속할 때, 가파른 오르막을 저속으로 올�
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "lead departure alert"
+msgstr "앞차 출발 알림"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "When the car ahead leaves and yours is still stopped, show a notice and play a short sound. Works while openpilot controls the speed.\nThe car does not start by itself. It can also sound when only the car ahead leaves on a red light. Check the traffic light yourself.\nTurned off, these moments are still recorded."
+msgstr "앞차가 떠났는데 내 차가 서 있으면 화면과 짧은 소리로 알립니다. openpilot 가감속 중에만 켜집니다.\n차가 스스로 출발하지는 않습니다. 빨간불에 앞차만 떠나도 울릴 수 있으니 신호는 직접 확인하세요.\n꺼도 이런 순간은 기록합니다."
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
 
@@ -2443,6 +2453,10 @@ msgid ""
 msgstr ""
 "prime 30일\n"
 "무료 체험"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Lead Car Departed"
+msgstr "앞차 출발"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "turn exceeds limit"

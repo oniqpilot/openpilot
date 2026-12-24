@@ -181,3 +181,10 @@ openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its
 openpilot/common/params_keys.h   # hotspot log upload: OniqHotspotLogs (BOOL, default 0 = off)
 openpilot/system/manager/process_config.py   # hotspot log upload: logsendd (oniq/logsend), only with OniqHotspotLogs; an OptionalProcess; publishes nothing
 openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # hotspot log upload: the switch and today's mobile data use (oniq/logsend/ui.py)
+
+# Lead departure alert (user decision 2026-12-24, "알림을 넣고 기록도 남기기"): oniq/lead_depart.py shows and logs it; nothing moves the car.
+openpilot/selfdrive/selfdrived/selfdrived.py   # lead departure alert: LeadDepartAlert takes an empty alert slot only, after every other alert; no event; the setting is read by params_thread
+openpilot/selfdrive/ui/soundd.py   # lead departure alert: gives the stock, unused AudibleAlert.complete a sound (pre_alert.wav, once), so any warning still starts its own sound over it
+openpilot/common/params_keys.h   # lead departure alert: OniqLeadDepartAlert (BOOL, default 1 = on)
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead departure alert: the 앞차 출발 알림 toggle (OniqLeadDepartAlert) and its refresh entry, shown with openpilot longitudinal
+openpilot/selfdrive/ui/translations/app_ko.po   # lead departure alert: Korean for the alert, the toggle and its description

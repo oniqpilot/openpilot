@@ -6,6 +6,7 @@ from unittest import mock
 from opendbc.car.structs import car
 from openpilot.cereal import log, messaging
 from openpilot.oniq.ko.event_texts import STEER_ALERT_TEXTS
+from openpilot.oniq.lead_depart import LeadDepartAlert
 from openpilot.oniq.steer_alert import SHOW_FRAMES, STEER_ALERT, SteerAlert, VisualAlert
 from openpilot.selfdrive.car.card import Car
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
@@ -23,12 +24,13 @@ class Selfdrive:
     self.sent = {}
     self.sm = mock.MagicMock()
     self.sm.frame = 0
+    self.sm.updated = {'radarState': False}
     self.lost, self.alive = False, True
     self.sm.__getitem__.side_effect = lambda s: SimpleNamespace(notSteering=self.lost)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
-                             steer_alert=SteerAlert(), events=Events(), events_prev=[], personality=log.LongitudinalPersonality.standard,
-                             CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
+                             steer_alert=SteerAlert(), lead_depart=LeadDepartAlert(), lead_depart_on=True, events=Events(), events_prev=[],
+                             personality=log.LongitudinalPersonality.standard, CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
 
   def step(self, *events):
     self.sm.frame += 1
