@@ -1,10 +1,11 @@
 """What counts as something between us and the car ahead, and that the crop reads the pixels it says it reads."""
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from openpilot.oniq.closeup import view, watcher
+from openpilot.oniq.closeup import control, view, watcher
 from openpilot.oniq.person import detect
 
 RPY, HEIGHT = [0.0, 0.0, 0.0], 1.32
@@ -116,3 +117,53 @@ class TestWatcher(unittest.TestCase):
     out[52*14 + 26, :6] = 0, 0, np.log(12), np.log(18), 1, .9  # 96 by 144 input pixels, in the middle
     found = watcher.result(out, 6.0, cal)
     self.assertEqual((found['empty'], found['kind']), (False, 'p'))
+
+  def test_the_loop_sends_a_valid_result_for_every_picture(self):
+    class Stop(Exception):
+      pass
+    sent, clock = [], [100.0]
+    inputs = self.sm(age=0.0)
+    inputs |= {'deviceState': NS(thermalStatus='ok'), 'modelV2': NS(frameDropPerc=0.0)}
+    inputs.update = lambda timeout: None
+    inputs.logMonoTime = {'radarState': 1e18}  # never old
+
+    class Publisher:
+      def __init__(self, services):
+        pass
+
+      def send(self, service, msg):
+        sent.append((service, msg.valid, msg.oniqGapView.count, msg.oniqGapView.captureNs, msg.oniqGapView.empty))
+        if len(sent) == 3:
+          raise Stop
+
+    class Camera:
+      frame_id, timestamp_sof = 0, 0
+
+      def __init__(self, *args):
+        pass
+
+      def connect(self, wait):
+        return True
+
+      def recv(self):
+        clock[0] += 0.05
+        if self.frame_id > 40:
+          raise Stop
+        self.frame_id += 1
+        self.timestamp_sof = int(clock[0]*1e9)
+        return NS(frame_id=self.frame_id)
+
+    out = np.zeros((1, 1, 52*28 + 26*14 + 13*7, 85), np.float32)[0]
+    session = NS(outputs_meta=[], run=lambda *a: [out[None]])
+    with (patch('openpilot.cereal.messaging.SubMaster', return_value=inputs), patch('openpilot.cereal.messaging.PubMaster', Publisher),
+          patch('msgq.visionipc.VisionIpcClient', Camera), patch('openpilot.oniq.person.sidecar.load_session', return_value=session),
+          patch.object(watcher, 'crop', return_value=np.zeros((detect.H, detect.W, 3), np.uint8)), patch.object(watcher, 'signal'),
+          patch.object(watcher.time, 'monotonic', side_effect=lambda: clock[0]),
+          patch.multiple(watcher.os, create=True, nice=lambda n: 0, sched_setaffinity=lambda *a: None, sched_setscheduler=lambda *a: None,
+                         sched_param=lambda n: None, SCHED_IDLE=5)):
+      self.assertRaises(Stop, watcher.run, NS(event=lambda *a, **k: None))
+    self.assertEqual(len(sent), 3)
+    begin, first, second = sent
+    self.assertEqual(begin[:3], (control.SERVICE, False, 0))
+    self.assertEqual((first[:3], first[4]), ((control.SERVICE, True, 1), True))
+    self.assertEqual((second[1:3], round((second[3] - first[3])/50e6)), ((True, 2), watcher.FRAMES))

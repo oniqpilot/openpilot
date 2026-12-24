@@ -29,14 +29,15 @@ def frame(k, v, gap):
              orientationRate=NS(z=[]), leadsV3=[NS(prob=0.99, x=[gap + 1.5]*n, v=[0.0]*n, a=[0.0]*n), NS(prob=0.0, x=[0.0]*n, v=[0.0]*n, a=[0.0]*n)])
 
   class SM(dict):
-    valid = dict.fromkeys(('carState', 'modelV2', 'radarState'), True)
-    logMonoTime = dict.fromkeys(('carState', 'modelV2', 'radarState'), now)
+    valid = dict.fromkeys(control.INPUTS, True)
+    logMonoTime = dict.fromkeys(control.INPUTS, now)
 
     def all_checks(self, services=None):
       return True
   cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, vEgoCluster=v, vCruise=60.0, standstill=v < 0.01, gasPressed=False, brakePressed=False, steeringAngleDeg=0.0)
   state = LongCtrlState.pid if v > 0.3 else LongCtrlState.stopping
-  return SM(carState=cs, modelV2=model, radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
+  return SM(carState=cs, carControl=NS(currentCurvature=0.0), modelV2=model,
+            radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
             controlsState=NS(forceDecel=False, longControlState=state), selfdriveState=NS(personality=log.LongitudinalPersonality.aggressive, enabled=True))
 
 
@@ -77,7 +78,7 @@ class TestPlanner(unittest.TestCase):
   def test_only_the_published_request_changes_and_only_while_creeping(self):
     clock = [0]
     off, on = LongitudinalPlanner(CP, init_v=1.0), LongitudinalPlanner(CP, init_v=1.0)
-    on.close_up = CloseUp(lambda: View(clock[0] * DT - 0.3, clock[0] // 8, True), clock=lambda: clock[0] * DT)
+    on.close_up = CloseUp(lambda: View(1 + clock[0] * DT - 0.3, clock[0] // 8, True), clock=lambda: 1 + clock[0] * DT)
     crept, gap = 0, 8.0
     for k in range(160):
       clock[0] = k

@@ -17,7 +17,8 @@ class Drive:
     self.lead_x, self.lead_v, self.radar_error, self.camera_error = gap, 0.0, 0.0, -0.3
     self.empty, self.camera_on, self.view = True, True, None
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
-    self.radar, self.prob, self.model_accel = True, 0.99, -0.3
+    self.radar, self.prob, self.model_accel, self.curvature = True, 0.99, -0.3, 0.0
+    self.stopped, self.invalid = {}, ()  # inputs that no longer arrive: when their last message was made
     self.close_up = CloseUp(lambda: self.view and View(*self.view), clock=lambda: self.t)
     self.plans = []
     if approach:
@@ -39,9 +40,10 @@ class Drive:
                leadsV3=[NS(prob=self.prob, x=[self.gap + self.camera_error + control.RADAR_TO_CAMERA], v=[self.lead_v])])
 
     class SM(dict):
-      valid = {'radarState': True}
+      valid = {s: s not in self.invalid for s in control.INPUTS}
+      logMonoTime = {s: self.stopped.get(s, self.t)*1e9 for s in control.INPUTS}
     sm = SM(carState=NS(vEgo=self.v, gasPressed=self.gas, brakePressed=self.brake), controlsState=NS(forceDecel=self.force_decel),
-            radarState=NS(leadOne=lead), modelV2=model)
+            radarState=NS(leadOne=lead), modelV2=model, carControl=NS(currentCurvature=self.curvature))
     plan = self.close_up.update(sm, DT, self.reset, self.fcw)
     self.plans.append(plan)
     a = accel if accel is not None else 0.0 if plan is None else plan.accel
@@ -95,6 +97,9 @@ class TestCloseUp(unittest.TestCase):
       'driver brakes': {'brake': True},
       'not engaged': {'reset': True},
       'driver does not respond': {'force_decel': True},
+      'the wheel is turned': {'curvature': -0.01},
+      **{f'{s} stopped': {'stopped': {s: 0.0}} for s in control.INPUTS},
+      **{f'{s} not valid': {'invalid': (s,)} for s in control.INPUTS},
     }
     for name, change in cases.items():
       with self.subTest(name):
@@ -123,7 +128,9 @@ class TestCloseUp(unittest.TestCase):
       'model nearer': {'camera_error': -2.0},
       'model brakes': {'model_accel': -2.0},
       'fcw': {'fcw': True},
+      'model lost the car': {'camera_error': float('nan')},
     }
+    normal = {'empty': True, 'radar_error': 0.0, 'camera_error': -0.3, 'model_accel': -0.3, 'fcw': False}
     for why, change in cases.items():
       with self.subTest(why):
         self.events.clear()
@@ -136,7 +143,8 @@ class TestCloseUp(unittest.TestCase):
         self.assertEqual(min(p.accel for p in plans if p), control.FIRM)
         self.assertEqual(d.v, 0.0)
         self.assertLess(d.x - x, 0.45)
-        d.empty, d.radar_error, d.camera_error, d.model_accel, d.fcw = True, 0.0, -0.3, -0.3, False
+        for k, v in normal.items():
+          setattr(d, k, v)
         self.assertEqual(set(d.run(8.0)), {None})
 
   def test_the_brake_reaches_the_car_below_the_stop_speed(self):
@@ -204,6 +212,51 @@ class TestCloseUp(unittest.TestCase):
         d.run(8.0)
         self.assertEqual(self.why(), [why])
         self.assertEqual(d.v, 0.0)
+
+  def test_no_milder_reason_hides_a_hazard(self):
+    dangers = {'model nearer': {'camera_error': -4.0}, 'model brakes': {'model_accel': -2.0}, 'camera sees something': {'empty': False}}
+    milder = {'the car ahead leaves': {'lead_v': 0.6}, 'radar lost it': {'radar': False}, 'radar stopped': {'stopped': {'radarState': 0.0}},
+              'the way bends': {'curvature': 0.02}}
+    for why, harm in dangers.items():
+      for name, change in milder.items():
+        with self.subTest(why, with_=name):
+          self.events.clear()
+          d = Drive(8.0).crawling()
+          for k, v in (harm | change).items():
+            setattr(d, k, v)
+          d.view = (d.t, d.view[1] + 1, d.empty)
+          self.assertEqual(d.step().accel, control.FIRM)
+          self.assertEqual(self.why(), [why])
+
+  def test_old_input_and_a_bend_stop_it(self):
+    cases = {f'{s} stopped': ('old input', {'stopped': s}) for s in control.INPUTS} | {'the wheel turns': ('way bends', {'curvature': 0.01})}
+    for name, (why, change) in cases.items():
+      with self.subTest(name):
+        self.events.clear()
+        d = Drive(8.0).crawling()
+        for k, v in change.items():
+          setattr(d, k, {v: d.t} if k == 'stopped' else v)
+        d.run(3.0)
+        self.assertEqual(self.why(), [why])
+        self.assertEqual(d.v, 0.0)
+
+  def test_a_result_that_never_arrived_breaks_the_row(self):
+    started = {}
+    for counts in ((10, 11, 12), (10, 12, 13), (10, 12, 13, 14)):
+      d = Drive(6.0)
+      d.camera_on = False
+      plan = None
+      for count in counts:
+        d.view = (d.t, count, True)
+        plan = d.run(0.4)[-1]
+      started[counts] = plan is not None
+    self.assertEqual(started, {(10, 11, 12): True, (10, 12, 13): False, (10, 12, 13, 14): True})
+
+  def test_a_result_that_never_arrived_pauses_the_crawl(self):
+    d = Drive(8.0).crawling()
+    d.camera_on = False
+    d.view = (d.t, d.view[1] + 2, True)
+    self.assertEqual(d.step().accel, control.SOFT)
 
   def late_camera(self, d, seconds):
     d.camera_on = False
