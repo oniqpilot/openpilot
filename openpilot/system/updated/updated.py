@@ -449,7 +449,9 @@ class Updater:
 
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
-    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
+    # oniq: only the submodule commits of the new version are needed, and the update below gets them. By default git also asks
+    # for each one the history in between ever pinned, and fails when one of those was never published.
+    git_fetch_output = run(["git", "fetch", "--no-recurse-submodules", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
     if expected is not None and (fetched := run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()) != expected:
       raise RuntimeError(f"{branch} moved to {fetched[:7]} after the offer of {expected[:7]}")  # oniq: never another build
