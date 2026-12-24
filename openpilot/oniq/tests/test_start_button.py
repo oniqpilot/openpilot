@@ -10,8 +10,10 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq import start_button
 from openpilot.oniq.closeup.test_planner import CP, DT, frame
+from openpilot.oniq.long import blinker_yield
 from openpilot.oniq.start_button import Around, ButtonType, Crossing, Phase, StartButton, StartPress, is_attentive
 from openpilot.selfdrive.car import card
 from openpilot.selfdrive.car.card import Car
@@ -120,6 +122,13 @@ class Road:
     return self.step(seconds)
 
 
+def no_blinker(sm):
+  """What the blinker yield reads besides the planner's own inputs."""
+  sm['carState'].leftBlinker = sm['carState'].rightBlinker = sm['carState'].leftBlindspot = sm['carState'].rightBlindspot = False
+  sm['carControl'].longActive = True
+  sm['modelV2'].meta = NS(laneChangeState='off', laneChangeDirection='none')
+
+
 def goes(road):
   return -0.1 if road.v < 0.3 else 0.8
 
@@ -133,6 +142,29 @@ class TestStartButton(unittest.TestCase):
     self.assertIsNone(r.on.start_plan)
     asked = [a for _, a, p in r.log if p != Phase.wait]
     self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(asked)), start_button.CRAWL_JERK*DT + 1e-6)
+
+  def test_the_hand_over_has_no_step_with_a_blinker_setting_on(self):
+    """The yield runs before the start and must hear openpilot's own request, not the start's of the last frame."""
+    for setting in (blinker_yield.PARAM, blinker_yield.PARAM_WAIT):
+      for wants in (0.8, 1.5, 2.0):
+        with self.subTest(setting=setting, wants=wants):
+          runs = []
+          for on in (False, True):
+            r = Road(lambda road, wants=wants: -0.1 if road.v < 0.3 else wants)
+            with OpenpilotPrefix():
+              Params().put_bool(setting, on, block=True)
+              r.on.blinker_yield = blinker_yield.BlinkerYield.create(CP)
+            self.assertEqual(r.on.blinker_yield is not None, on)
+            r.scene = no_blinker
+            r.step(1.0).press(6.0)
+            runs.append(r)
+          plain, r = runs
+          phases = [p for _, _, p in r.log]
+          self.assertIn(Phase.go, phases)
+          self.assertEqual(r.phase, Phase.wait)
+          asked = [a for _, a, _ in r.log[phases.index(Phase.crawl):]]
+          self.assertLessEqual(max(b - a for a, b in itertools.pairwise(asked)), start_button.CRAWL_JERK*DT + 1e-6)
+          self.assertEqual(r.log, plain.log)  # and no blinker, no difference
 
   def test_a_press_at_a_red_light(self):
     """The model wants to stay: a crawl of about 2 m, then the car stands again."""

@@ -346,17 +346,19 @@ class LongitudinalPlanner:
     else:
       self.queue_brake = 0.0
 
+    # oniq: the three below read what is published. Last frame's start must not pass for openpilot's own request there
+    self.start_plan = None
+
     if self.blinker_yield is not None:  # oniq: final lower-only output cap (openpilot/oniq/long/blinker_yield.py)
       self.yield_a_target = None
       self.yield_a_target = self.blinker_yield.update(sm, self.published_a_target, self.dt, reset_state)
 
     if self.close_up is not None:  # oniq: behind a standing car; replaces what is published, not the plan (openpilot/oniq/closeup/control.py)
-      self.close_up_plan = self.start_plan = None  # so that what is published is openpilot's own request
+      self.close_up_plan = None
       self.close_up_plan = self.close_up.update(sm, self.dt, reset_state, self.fcw, self.published_a_target,
                                                 self.start_button is not None and self.start_button.active)
 
     if self.start_button is not None:  # oniq: RES at a standstill; also replaces only what is published (openpilot/oniq/start_button.py)
-      self.start_plan = None
       self.start_plan = self.start_button.update(sm, self.dt, reset_state, self.fcw, Plan(self.published_a_target, self.published_should_stop),
                                                  self.close_up_plan is not None)
 
