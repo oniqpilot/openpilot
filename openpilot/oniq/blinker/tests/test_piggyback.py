@@ -387,10 +387,12 @@ class TestCard(OpenpilotTestCase):
       return CP.safetyConfigs[-1].safetyParam
 
   def test_carparams_written_with_the_flag(self):
+    F = HyundaiSafetyFlags
+    rest = F.EV_GAS | F.CAMERA_SCC | F.CANFD_ANGLE_STEERING | F.CANFD_CLUSTER_CARS  # the last from card.py: OniqClusterCars is on by default
     for mode, on in ((None, False), (1, True), (2, True), (3, False), (0, False)):
       c = self.make_car(mode)
       self.assertEqual(on, bool(self.written_param() & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK), mode)
-      self.assertEqual(self.written_param() & ~HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK, 1033)  # the rest untouched
+      self.assertEqual(self.written_param() & ~F.CANFD_SPAS_PIGGYBACK, rest)  # untouched
       self.assertEqual(on, flag(c.CP))
 
   def test_controls_update_sends_the_request(self):
