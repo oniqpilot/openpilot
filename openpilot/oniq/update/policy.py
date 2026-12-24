@@ -13,7 +13,7 @@ import re
 # origin's (oniqpilot/openpilot) `release-1.0` branch, where every release is published. The updater fetches this branch
 # and nothing else; while the remote lacks it, or its commit is not an ONIQPILOT release (no RELEASE.json, or a version
 # that is not MAJOR.MINOR.PATCH), the screen says there is nothing to download. Releases up to 1.0.27 followed `release`,
-# which holds the 12.16 line: they never see an update and need one install by hand.
+# which holds the 12.16 line, so they see no update.
 ONIQ_CHANNEL = "release-1.0"
 CHANNEL_NAMES = {ONIQ_CHANNEL: "Release"}
 CHANNEL_BRANCHES = tuple(CHANNEL_NAMES)

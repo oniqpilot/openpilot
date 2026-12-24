@@ -451,7 +451,10 @@ class Updater:
 
     # oniq: only the submodule commits of the new version are needed, and the update below gets them. By default git also asks
     # for each one the history in between ever pinned, and fails when one of those was never published.
-    git_fetch_output = run(["git", "fetch", "--no-recurse-submodules", "origin", branch], OVERLAY_MERGED)
+    # comma's installer clones without history. Such an install stays that way: asked plainly, git sends all of the history as
+    # soon as the new version merges a branch that started before the installed one.
+    shallow = run(["git", "rev-parse", "--is-shallow-repository"], OVERLAY_MERGED).strip() == "true"
+    git_fetch_output = run(["git", "fetch", "--no-recurse-submodules", *(["--depth=1"] if shallow else []), "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
     if expected is not None and (fetched := run(["git", "rev-parse", "FETCH_HEAD"], OVERLAY_MERGED).strip()) != expected:
       raise RuntimeError(f"{branch} moved to {fetched[:7]} after the offer of {expected[:7]}")  # oniq: never another build

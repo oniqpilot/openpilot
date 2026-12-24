@@ -210,6 +210,29 @@ def test_a_submodule_commit_that_was_never_published_in_between_does_not_stop_th
   assert device.tap_reboot() == ["1.0.29"]
 
 
+@pytest.mark.parametrize("shallow", [True, False], ids=["comma's installer", "full clone"])
+def test_only_the_new_version_is_downloaded_not_the_history_behind_it(world, monkeypatch, shallow):
+  """Our releases merge branches that started before the installed version. Asked plainly, git then sends a shallow install
+  everything since the first commit. A full clone keeps its history."""
+  first = world.publish("1.0.27")
+  world.publish("1.0.28")
+  world.clone()
+  if not shallow:
+    git(world.install, "fetch", "-q", "--unshallow")
+  git(world.work, "checkout", "-q", "-b", "feature", first)
+  git(world.work, "commit", "-q", "--allow-empty", "-m", "started before 1.0.28")
+  git(world.work, "checkout", "-q", ONIQ_CHANNEL)
+  git(world.work, "merge", "-q", "--no-ff", "-m", "merge", "feature")
+  new = world.publish("1.0.29")
+  device = Device(world, monkeypatch)
+  device.updated_pass()
+  device.tap_download()
+  assert device.tap_reboot() == ["1.0.29"]
+  assert git(world.install, "status", "--porcelain", "--untracked-files=no") == ""
+  assert git(world.install, "rev-list", "HEAD").split() == ([new] if shallow else git(world.work, "rev-list", "HEAD").split())
+  assert (first in git(world.install, "cat-file", "--batch-all-objects", "--batch-check")) is not shallow
+
+
 def test_without_the_reboot_tap_the_old_version_starts(world, monkeypatch):
   world.publish("1.0.28")
   world.clone()
