@@ -125,12 +125,12 @@ class CloseUp:
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
-    elif end is not None:  # a danger seen while already stopping gently
+    elif end is not None:  # a hazard seen while already stopping gently
       self.brake = min(self.brake, end[1])
     if scene.v < 0.02:
       self.phase = Phase.wait
       return None
-    # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a danger. A firm
+    # A stop request makes LongControl drop the acceleration and build up its own brake at 1 m/s^3, too slow for a hazard. A firm
     # end therefore asks for the brake alone until the car stands; the planner's own stop request takes over there.
     return Plan(self.brake, self.brake > FIRM and scene.v < STOP_SPEED)
 
