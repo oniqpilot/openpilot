@@ -204,6 +204,24 @@ def test_a_car_unseen_for_5_5_s_comes_back(side):
   assert car.dh.ask_again and car.tap().step(2) == STARTING
 
 
+@pytest.mark.parametrize("side", [LEFT, RIGHT])
+def test_a_car_seen_leaving_starts_the_8_s_again(side):
+  # Codex wait r3: not lost, so only its sighting holds the start back
+  car = bit_out(side=side, limit_s=30)
+  assert car.waits(90)
+  for x in (3., 3.5, 4., 4.5, 5., 5.5):  # at 5.5 m it no longer blocks: that is it driving off, the last we need of it
+    assert car.waits(1, corner=corner((x, 3.8 if side == LEFT else -3.8, 4.)))
+  assert car.waits(OUTWAIT - 1)
+  assert car.step() == STARTING
+
+
+def test_the_8_s_count_only_at_speeds_the_blind_spot_sensor_works_at():
+  car = bit_out(limit_s=30)
+  assert car.waits(150, v=24 / 3.6)
+  assert car.waits(OUTWAIT - 1, v=31 / 3.6)
+  assert car.step(v=31 / 3.6) == STARTING
+
+
 BLIND = {"corner radars": {"corner": None}, "front radar": {"radar": None}, "camera": {"m": NS(laneLines=[], roadEdges=[], laneLineProbs=[])},
          "model": {"infers": False}}
 

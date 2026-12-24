@@ -212,7 +212,7 @@ class LeverDesireHelper(DesireHelper):
     self._held_lamp = NONE
     self._driver_lamp = False
     self._target_blocked_ns = 0
-    self._no_model_ns = 0  # when there was last no usable model frame
+    self._unsure_ns = 0  # last time without a usable model frame, or too slow for the blind-spot sensor to see cars from behind
 
     # Read once a drive, as the planner's slowing down for it (long/blinker_yield.py) is
     self.keep_waiting = side_data_required and self._read_wait()  # OniqLaneChangeWait
@@ -424,7 +424,7 @@ class LeverDesireHelper(DesireHelper):
     last_update = self._previous_update_ns
     model = self._last_model if last_update is not None and 0 <= now_ns - last_update <= DATA_FRESH_NS else None
     if model is None:
-      self._no_model_ns = now_ns
+      self._unsure_ns = now_ns
     self._blue_left = fresh_paint and lever.leftPaintColor == 3 and not (lever.leftDashed and kerb_lane(model))
     self.gate.update(now_ns, cs, model=model, radar=radar, corner=corner, carstate_valid=carstate_valid)
     if self._early_occupancy_veto(now_ns):
@@ -500,8 +500,10 @@ class LeverDesireHelper(DesireHelper):
     else:
       self.left.clear_geometry()
       self.right.clear_geometry()
-      self._no_model_ns = now_ns
+      self._unsure_ns = now_ns
 
+    if not carstate.vEgo >= GAP_SPEED[0]:
+      self._unsure_ns = now_ns
     self._last_model = model
     self.gate.update(now_ns, carstate, model=model, radar=radar, corner=corner, carstate_valid=carstate_valid)
     self._prev_lateral_active, prev_lateral_active = lateral_active, self._prev_lateral_active
@@ -592,7 +594,7 @@ class LeverDesireHelper(DesireHelper):
         if self.wait_side and self._asked_ns <= self._target_blocked_ns:  # not asked for with the lane clear
           settled = now_ns - self._target_blocked_ns >= GAP_CLEAR_NS
           if ask_again and wait_since_ns is not None and not target.lost_car_since(self._asked_ns):
-            outwaited_ns = max(target.seen_ns, self._no_model_ns) + VANISHED_CLEAR_NS
+            outwaited_ns = max(target.seen_ns, self._unsure_ns) + VANISHED_CLEAR_NS
             settled &= now_ns >= outwaited_ns
             ask_again = self._bsm_wait_expired(wait_since_ns, outwaited_ns)  # the request ends before that
           ask_again |= not GAP_SPEED[0] <= carstate.vEgo <= GAP_SPEED[1]
