@@ -106,6 +106,13 @@ def test_model_frames_at_another_pace(gap_ms, ends):
   assert (dh.lane_change_state == OFF) == ends
 
 
+def test_two_samples_around_a_skipped_frame_are_not_enough():
+  c = Change(True).running()
+  c.step(1, torque=-600., prob=.9)
+  c.car.now += FRAME
+  assert c.step(1, torque=-600., prob=.9) == STARTING
+
+
 @SIDES
 def test_after_a_cancel_the_side_is_checked_until_the_model_is_done(left):
   c = Change(left).running().cancelled()
