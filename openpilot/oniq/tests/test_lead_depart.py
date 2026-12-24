@@ -12,7 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq import lead_depart
 from openpilot.oniq.ko.event_texts import LEAD_DEPART_ALERT_TEXTS
-from openpilot.oniq.lead_depart import LEAD_DEPART_ALERT, PARAM, QUIET_S, SHOW_S, WAIT_S, Departure, LeadDepart, LeadDepartAlert, Sample
+from openpilot.oniq.lead_depart import LATER_S, LEAD_DEPART_ALERT, PARAM, QUIET_S, SHOW_S, WAIT_S, Departure, LeadDepart, LeadDepartAlert, Sample
 from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.steer_alert import STEER_ALERT
 from openpilot.oniq.tests.lead_rests import load, new_planner, play
@@ -236,6 +236,58 @@ class TestAlert(unittest.TestCase):
       self.assertEqual((s.current_alert, s.current_sound_frame), (sound, 0))
 
 
+class TestLater(unittest.TestCase):
+  """The notice comes LATER_S after the departure. Rule and alert together, from the messages on."""
+
+  def notice(self, seconds=8., **changes):
+    """Seconds from the departure to the notice and how long it stays. changes: name=(from, to, value), in seconds after the departure."""
+    s, a, departed, shown, log = Scene(), LeadDepartAlert(), None, [], []
+    s.drive(3)
+    a.rule, plan, control = s.rule, mock.MagicMock(shouldStop=True), NS(longActive=True)
+    CS, sm = NS(vEgo=0., gasPressed=False), mock.MagicMock()
+    sm.__getitem__.side_effect = lambda k: {"longitudinalPlan": plan, "carControl": control}.get(k, mock.MagicMock())
+    with mock.patch.object(lead_depart.cloudlog, "event", side_effect=lambda _, **x: log.append(x)), mock.patch.object(lead_depart, "visible_red"):
+      for frame in range(round(seconds * 100)):
+        now = {} if departed is None else {k: v for k, (t0, t1, v) in changes.items() if t0 <= (frame - departed) / 100 < t1}
+        CS.vEgo, CS.gasPressed = now.get("v_ego", 0.), now.get("gas", False)
+        plan.shouldStop, control.longActive = now.get("plan_stop", True), now.get("engaged", True)
+        current = STEER_ALERT if "other" in now else EmptyAlert
+        sm.updated = {"radarState": frame % 5 == 0}
+        if sm.updated["radarState"]:
+          v = now.get("lead_v", 1.)
+          s.t, s.d, s.camera_d = s.t + STEP, s.d + v * STEP, s.camera_d + v * STEP
+        sample = Sample(s.t, CS.vEgo, CS.gasPressed, control.longActive, plan.shouldStop, (s.d, v, v), (s.camera_d, v))
+        with mock.patch.object(Sample, "read", return_value=sample):
+          on_screen = a.update(sm, CS, True, current) is LEAD_DEPART_ALERT
+        if departed is None and log:
+          departed = frame
+        if on_screen:
+          shown.append((frame - departed) / 100)
+    self.assertEqual(log[0]["phase"], "depart")
+    self.assertTrue(all(x["shown"] == bool(shown) for x in log if x["phase"] == "end"))
+    return (shown[0], len(shown) / 100) if shown else None
+
+  def test_later_and_for_its_full_time(self):
+    self.assertEqual(self.notice(), (LATER_S, SHOW_S))
+
+  def test_dropped_when_within_that_time(self):
+    for name, changes in (("we set off", {"v_ego": (1., 9., .2)}), ("the driver presses the gas", {"gas": (1., 9., True)}),
+                          ("only a tap", {"gas": (1., 1.1, True)}), ("the lead stops again", {"lead_v": (.7, 9., 0.)}),
+                          ("disengaged", {"engaged": (1., 9., False)}), ("the plan has let go", {"plan_stop": (1.2, 9., False)})):
+      with self.subTest(name):
+        self.assertIsNone(self.notice(seconds=5., **changes))
+
+  def test_kept_when_nothing_really_changed(self):
+    self.assertEqual(self.notice(plan_stop=(.5, .8, False)), (LATER_S, SHOW_S))
+    self.assertEqual(self.notice(lead_v=(.7, .8, .25)), (LATER_S, SHOW_S))
+
+  def test_the_lead_stops_just_before_the_notice(self):
+    self.assertIsNone(self.notice(seconds=5., lead_v=(1.3, 9., 0.)))
+
+  def test_another_sound_still_comes_first(self):
+    self.assertAlmostEqual(self.notice(other=(1., 1.2, True))[0], 1.2 + QUIET_S, delta=.03)
+
+
 class TestRecordedRests(unittest.TestCase):
   """Four rests of December 2026 drives: 1 and 28 we stayed, 21 our car followed, 68 the lead turned right on a red light."""
 
@@ -257,14 +309,15 @@ class TestRecordedRests(unittest.TestCase):
             shown += x["alertText1"] == LEAD_DEPART_ALERT.alert_text_1
             self.assertEqual(y["alertText1"], "")
             self.assertEqual({k: v for k, v in x.items() if k not in ALERT_FIELDS}, {k: v for k, v in y.items() if k not in ALERT_FIELDS})
-        self.assertGreater(shown, 30)
+        heard = name in ("28", "68")
+        self.assertTrue(shown > 30 if heard else shown == 0, shown)  # 1: the lead stopped again, 21: we set off before the notice was due
         self.assertGreater(len({p[0] for _, _, p in on}), 10)  # the planner did plan
         departs = [[c.kwargs for c in log if c.kwargs["phase"] == "depart"] for log in (logged_on, logged_off)]
         self.assertEqual([len(d) for d in departs], [1, 1])  # kept as data with the setting off as well
         self.assertEqual([d[0].pop("setting") for d in departs], [True, False])
         self.assertEqual(*departs)
         ends = [[c.kwargs["shown"] for c in log if c.kwargs["phase"] == "end"] for log in (logged_on, logged_off)]
-        self.assertEqual((any(ends[0]), any(ends[1])), (bool(ends[0]), False))
+        self.assertEqual((any(ends[0]), any(ends[1])), (heard and bool(ends[0]), False))
 
 
 class TestSetting(unittest.TestCase):
