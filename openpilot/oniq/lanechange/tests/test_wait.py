@@ -12,7 +12,7 @@ from openpilot.oniq.blinker.tests.test_drive import STEP, FakeParams, can_list, 
 from openpilot.oniq.blinker.triggers import LEFT, NONE, RIGHT
 from openpilot.oniq.ko.event_texts import LANE_WAIT_TEXTS
 from openpilot.oniq.lanechange.cancel import LeverVeto
-from openpilot.oniq.lanechange.lever import GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, LeverDesireHelper
+from openpilot.oniq.lanechange.lever import COUNTER_PUSH_FRAMES, GAP_CLEAR_NS, NO_LANE_FRAMES, PARAM_WAIT, LeverDesireHelper
 from openpilot.oniq.lanechange.tests.test_lever import OFF, PRE, STARTING, UNSEEN, cs
 from openpilot.oniq.lanechange.tests.test_side import FRAME, V, corner, lane_model, radar
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS
@@ -235,11 +235,11 @@ def test_the_8_s_need_every_sensor_all_along(why):
   assert STARTING in (car.step(), car.step())  # a frame later after the model: the one before was too old then
 
 
-@pytest.mark.parametrize("end", [{"brake": True}, {"pressed": True, "torque": -1.}, {"lat": False}, {"v": 15 / 3.6}])
+@pytest.mark.parametrize("end", [{"brake": True}, {"pressed": True, "torque": -300.}, {"lat": False}, {"v": 15 / 3.6}])
 def test_what_ends_it_while_it_outwaits_the_bit(end):
   car = bit_out()
   assert car.waits(120)
-  assert car.step(1, **end) == OFF
+  assert car.step(COUNTER_PUSH_FRAMES, **end) == OFF
   assert car.step(OUTWAIT) == OFF and STARTING not in car.states
 
 
@@ -261,7 +261,7 @@ def test_a_tap_while_blocked_starts_nothing():
   assert car.waits(ONE_TOUCH, corner=BESIDE)
 
 
-@pytest.mark.parametrize("end", [{"brake": True}, {"pressed": True, "torque": -1.}, {"lat": False}, {"v": 15 / 3.6}, "other side", "lamp out"])
+@pytest.mark.parametrize("end", [{"brake": True}, {"pressed": True, "torque": -300.}, {"lat": False}, {"v": 15 / 3.6}, "other side", "lamp out"])
 def test_what_ends_it(end):
   car = blocked()
   assert car.dh.wait_side == LEFT
@@ -271,7 +271,7 @@ def test_what_ends_it(end):
   elif end == "lamp out":  # card gave the lamp up: a fault, or it never lit
     car.card_lamp = False
     end = {}
-  assert car.step(2, corner=BESIDE, **end) == OFF
+  assert car.step(COUNTER_PUSH_FRAMES, corner=BESIDE, **end) == OFF
   car.leaves()
   assert car.step(CLEAR + 40) == OFF and STARTING not in car.states  # nor does the lane coming free start it again
 
@@ -288,12 +288,18 @@ def test_a_tap_made_while_braking_is_not_kept(brake):
 
 
 def test_torque_against_a_plain_start_with_the_setting_off():
-  # Codex wait r2: the same veto, for every lever start
+  # Codex wait r2: the same veto, for every lever start. The model gets nothing while it is not clear whether the push is held
   car = Car(wait=False).tap()
   assert car.step(2) == STARTING
-  car.now += FRAME
-  car.dh.before_inference(cs(v=V, left=True, pressed=True, torque=-1.), None, car.now, radar=radar(), corner=corner())
-  assert car.dh.desire == log.Desire.none and car.dh.lane_change_state == OFF
+  for _ in range(COUNTER_PUSH_FRAMES):
+    car.now += FRAME
+    against = cs(v=V, left=True, pressed=True, torque=-300.)
+    car.dh.before_inference(against, None, car.now, radar=radar(), corner=corner())
+    assert car.dh.desire == log.Desire.none
+    car.dh.update(against, True, 0., lane_model(), now_ns=car.now, radar=radar(), corner=corner())
+    assert car.dh.lane_change_state != STARTING
+  assert car.dh.lane_change_state == OFF
+  assert car.step(CLEAR) == OFF
 
 
 def test_torque_against_it_before_the_model_took_the_start():
@@ -303,12 +309,21 @@ def test_torque_against_it_before_the_model_took_the_start():
   while car.step() != STARTING:
     pass
   assert car.dh.desire == log.Desire.laneChangeLeft
-  c = cs(v=V, pressed=True, torque=-1.)
-  c.brakePressed = False
-  car.now += FRAME
-  car.dh.before_inference(c, NS(sampleNs=car.now, cancelLeftNs=0, cancelRightNs=0, heldLamp=LEFT), car.now, radar=radar(), corner=corner())
-  assert car.dh.desire == log.Desire.none and car.dh.lane_change_state == OFF and car.dh.wait_side == NONE
+  against = {"pressed": True, "torque": -300.}
+  car.states.clear()
+  assert car.step(COUNTER_PUSH_FRAMES, **against) == OFF and STARTING not in car.states and car.dh.wait_side == NONE
   assert car.step(CLEAR) == OFF
+
+
+def test_a_rebound_before_the_model_took_the_start_only_delays_it():
+  car = blocked()
+  car.leaves()
+  while car.step() != STARTING:
+    pass
+  car.states.clear()
+  assert car.step(COUNTER_PUSH_FRAMES - 1, pressed=True, torque=-300.) == PRE and STARTING not in car.states
+  assert car.dh.wait_side == LEFT
+  assert car.step(2) == STARTING
 
 
 def test_the_setting_is_read_once_a_drive():
