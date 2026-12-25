@@ -51,6 +51,7 @@ SILENT_TIME = 2.0  # s of rolling, or trying to, without the wheels: give up
 RESPONSE = 0.3  # s the car answers later than asked
 CREEP_MAX, CREEP_TIME = 0.9, 0.3  # m/s^2 the car adds to a request by itself (Ioniq 9 0.12-0.22, more downhill), s to measure it
 NEAREST, ROLL_TIME = 2.8, 1.5  # m of radar distance a gentle stop may end at; m it rolls per m/s, measured 1.1-1.5 with that creep
+PAUSE_TIME = 1.0  # s of a pause from which on the way to its rest is limited; until then a car that just set off still gains speed
 LONG_STOP, FIRMER = 2.5, 0.1  # s of a pause after which the brake grows, m/s^3, should the car still roll
 STOP_SPEED = 0.3  # m/s; the planner's own limit for asking for a stop
 COAST = 0.25  # m the car still rolls after the stop request at STOP_SPEED
@@ -259,8 +260,8 @@ class CloseUp:
         return None
       self.start(scene)
     self.time += dt
-    if self.phase == Phase.crawl:  # with no room left it should stand soon, also while it is still too fast for "arrived"
-      self.rest_by = math.inf if self.room(scene) > 0.0 else min(self.rest_by, self.rests(scene))
+    if self.phase == Phase.crawl:  # in a pause it should stand soon, and with no room left, also while it is still too fast for "arrived"
+      self.rest_by = math.inf if self.room(scene) > 0.0 and self.pause < PAUSE_TIME else min(self.rest_by, self.rests(scene))
     self.watch_for_drop(scene, self.start_gap - self.travel, dt)
     reasons = self.reasons(scene, fcw)
     self.measure_creep(scene, dt)

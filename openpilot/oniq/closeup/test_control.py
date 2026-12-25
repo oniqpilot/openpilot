@@ -1407,6 +1407,67 @@ class TestCloseUp(unittest.TestCase):
           if push == 0.0:
             self.assertGreaterEqual(min((p.accel for p in plans if p), default=0.0), control.SOFT)
 
+  def pause_at(self, at, push, seconds, sensor_error=0.0):
+    """The pause's own plans, and the metres rolled until the car rests or rolls on."""
+    self.events.clear()
+    d = Drive(at + 1.5)
+    d.sensor_error = sensor_error
+    while d.gap > at and d.t < 60.0:
+      d.step()
+    d.creep, d.camera_on = push, False
+    while d.close_up.pause == 0.0 and d.v > 0.0:  # a hard push may end it first
+      d.step()
+    x, end, plans = d.x, d.t + seconds, []
+    while d.v > 0.0 and d.close_up.phase != control.Phase.wait and (d.t < end or d.close_up.pause > 0.0) and d.t < end + 20.0:
+      d.camera_on = d.t >= end
+      plans.append(d.step())
+    return d, d.x - x, plans
+
+  def test_a_pause_stops_the_car_whatever_it_adds(self):
+    """The gentle brake goes to -0.5 only. A push of 0.5 rolled on for 3 m without a new picture."""
+    for push in (0.4, 0.45, 0.5, 0.55, 0.7, 1.0):
+      for at in (7.5, 5.0, 4.0, 3.6):
+        with self.subTest(push=push, at=at):
+          d, rolled, _ = self.pause_at(at, push, 30.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(rolled, 1.7)
+          self.assertGreater(d.gap, 2.2)
+
+  def test_a_pause_that_stops_the_car_stays_gentle(self):
+    for push in (0.0, 0.1, 0.2, 0.27, 0.35):
+      for error in (-0.1, 0.0, 0.1):
+        for at in (7.5, 5.0):
+          with self.subTest(push=push, error=error, at=at):
+            d, _, plans = self.pause_at(at, push, 4.5, error)
+            self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+            self.assertEqual(self.why(), [])
+            self.assertGreater(d.gap, 2.9)
+
+  def test_a_pause_right_after_setting_off_stays_gentle(self):
+    """The brake lets go and the car still gains speed: it rolls farther than its speed says."""
+    for jump in (0.0, 0.4):
+      for push in (0.12, 0.27):
+        for after in (0.0, 0.15, 0.35, 0.8):
+          for second in (False, True):
+            with self.subTest(jump=jump, push=push, after=after, second=second):
+              self.events.clear()
+              d = Drive(9.0)
+              d.jump, d.let_go, d.creep = jump, 0.45, push
+              d.silent = 0.25 if jump and not second else 0.0
+              d.run(1.0)
+              if second:
+                self.late_camera(d, 4.0)
+                for _ in range(round(3.0 / DT)):
+                  if d.close_up.pause > 0.0:
+                    d.step()
+              self.assertEqual(d.close_up.phase, control.Phase.crawl)
+              d.run(after)
+              d.camera_on = False
+              plans = d.run(4.5)
+              self.assertEqual(d.v, 0.0)
+              self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+              self.assertEqual(self.why(), [])
+
   def test_a_soft_end_that_does_not_stop_the_car_turns_firm(self):
     for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped'), ({'radar': False}, 'radar lost the car'),
                         ({'stopped': {'modelV2': 0.0}}, 'old input')):
