@@ -13,8 +13,8 @@ When the brake lets go the car jumps: it gains 0.7-1.0 m/s^2 whatever little is 
 0.4 s later (31 recorded starts). So the acceleration sensor supplies the speed until the wheels do (rolling), and the request is taken
 back as soon as the car moves. If the wheels stay silent it gives up; it never asks for more to get the car going.
 Setting off, pausing and arriving change the brake at JERK, so that they feel like the driver's own stops. A hazard gets its brake at once.
-After it ends it does not start again until openpilot has driven the car to another stop. Only when it had arrived is it enough that the
-car ahead rolls on and stands again.
+After it ends it does not start again until openpilot has driven the car to another stop. Only when it had arrived, or ended because the car
+ahead left, is it enough that the car ahead rolls on and stands again. A car that left must be the same one, in sight all the way.
 
 The camera can miss people and two-wheelers, and below the bonnet line it sees nothing. The low speed is what leaves the driver time:
 at 0.33 m/s, someone 1 m in front of the bumper leaves about 2.5 s to brake."""
@@ -57,6 +57,7 @@ ROLLS_ON = 0.15  # m/s
 REST_TIME = 1.0  # s both cars stand before it may start from rest; when it takes over, the car ahead
 OWN_STOP = 0.5  # m openpilot must have driven to this stop, so that engaging at rest does not start it
 LEAD_ROLLED = 1.0  # m; or the car ahead must have rolled on this far since the last closing step
+SAME_SIDE = 0.8  # m a car that left may stand to the side of where it was; more: it turned off, or radar shows another one
 LEAD_STILL, CAMERA_STILL = 0.2, 0.5  # m/s
 LEAD_LEAVES = 0.4  # m/s; back to openpilot, which follows it
 CAMERA_PROB = 0.8
@@ -120,6 +121,7 @@ class Scene:
   stopping: bool  # the stop request is out: the brake closes and lets go only with a jump
   gap: float | None  # radar distance to the lead, None without a radar lead
   lead_v: float
+  lead_y: float  # m to the side
   camera_gap: float | None  # the driving model's distance to the same car
   camera_v: float
   model_accel: float
@@ -127,6 +129,14 @@ class Scene:
   fresh: bool  # every input is valid and of this moment
   view: View | None
   view_age: float  # s since the newest picture, inf without one
+
+
+@dataclass
+class Left:
+  """The car whose leaving ended a closing step, in metres from where our crawl began."""
+  place: float  # where it was then
+  side: float
+  now: float
 
 
 class CloseUp:
@@ -137,6 +147,7 @@ class CloseUp:
     self.driven = 0.0  # m driven by openpilot since the last end
     self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
+    self.left: Left | None = None  # None after any end but a leaving car, and once radar lost that car
     self.count = -1
     self.travel = 0.0  # m since the last start, also while waiting
     self.new_stop()
@@ -163,12 +174,17 @@ class CloseUp:
       self.v += (wheels - self.v)*min(1.0, dt/WHEEL_TIME)
     return self.v
 
-  def look(self, s: Scene):
+  def look(self, s: Scene, dt: float):
     """Keeps when the empty pictures in a row were taken, and since when the car ahead has been where it is now, by our own odometer.
     Another car or another place makes the pictures from before worthless, at rest and on the way."""
     place = None if s.gap is None else s.gap + self.travel
     if place is None or self.place is None or abs(place - self.place) > NEARER:
       self.place, self.since = place, self.clock()
+    if self.left is not None:
+      if place is None or not (abs(place - self.left.now - s.lead_v*dt) <= NEARER and abs(s.lead_y - self.left.side) <= SAME_SIDE):
+        self.left = None
+      else:
+        self.left.now = place
     if s.view is not None and s.view.count != self.count:
       row = self.empty if s.view.count == self.count + 1 else []  # a result that never arrived may have seen someone
       self.count = s.view.count
@@ -193,7 +209,7 @@ class CloseUp:
       return None
     motion = self.read_motion()
     scene = read_scene(sm, self.read_view(), motion, self.clock(), self.rolling(cs.vEgo, motion, dt), own)
-    self.look(scene)
+    self.look(scene, dt)
     self.travel += scene.v * dt
     if self.phase == Phase.wait:
       self.driven += scene.v * dt  # our own crawl and stop are not openpilot's driving
@@ -236,7 +252,8 @@ class CloseUp:
       self.new_stop()
       return False
     self.rested = self.rested + dt if s.v < 0.02 else 0.0
-    allowed = self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
+    allowed = (self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
+               or (self.left is not None and self.left.now >= self.left.place + LEAD_ROLLED))
     return (allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
             and (self.rested >= REST_TIME or self.takes_over(s)))
 
@@ -249,7 +266,7 @@ class CloseUp:
   def start(self, s: Scene):
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.top = s.gap, 0.0, 0.0, 0.0
-    self.place = s.gap
+    self.place, self.left = s.gap, None
     if s.v < 0.02:
       self.set_off()
     else:
@@ -344,8 +361,9 @@ class CloseUp:
                      time=round(self.time, 1), top_speed=round(self.top, 2), pauses=self.pauses, longest_pause=round(self.longest, 2))
       self.phase = Phase.wait if self.brake == 0.0 else Phase.halt
       self.arrived_gap = gap if why == "arrived" else None
+      self.left = Left(s.gap + self.travel, s.lead_y, s.gap + self.travel) if why == "car ahead leaves" else None
     else:
-      self.arrived_gap = None
+      self.arrived_gap = self.left = None
     self.driven = 0.0
     self.new_stop()
 
@@ -364,7 +382,7 @@ def read_scene(sm, view: View | None, motion: Motion | None, now: float, v: floa
            and all(sm.valid[s] and now - sm.logMonoTime[s]*1e-9 <= FRESH for s in INPUTS))
   return Scene(v=v, wheels=sm['carState'].vEgo, a=0.0 if motion is None else motion.accel, asked=own,
                stopping=sm['controlsState'].longControlState == LongCtrlState.stopping,
-               gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0,
+               gap=lead.dRel if radar else None, lead_v=lead.vLead if radar else 0.0, lead_y=lead.yRel if radar else 0.0,
                camera_gap=None if seen is None else seen.x[0] - RADAR_TO_CAMERA, camera_v=0.0 if seen is None else seen.v[0],
                model_accel=model.action.desiredAcceleration, bend=bend, fresh=fresh, view=view,
                view_age=math.inf if view is None else now - view.taken)

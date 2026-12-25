@@ -18,6 +18,7 @@ class Drive:
   def __init__(self, gap=6.0, approach=3.0):
     self.t, self.v, self.a, self.x = 0.0, 0.0, 0.0, 0.0
     self.lead_x, self.lead_v, self.radar_error, self.camera_error = gap, 0.0, 0.0, -0.3
+    self.lead_y = 0.0
     self.empty, self.camera_on, self.view = True, True, None
     self.creep = 0.0  # m/s^2 the car adds to the request
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
@@ -47,7 +48,7 @@ class Drive:
   def step(self, accel=None):
     if self.camera_on and (self.view is None or self.t - self.view[0] >= 0.4):
       self.view = (self.t, 0 if self.view is None else self.view[1] + 1, self.empty)
-    lead = NS(present=self.radar, radar=self.radar, dRel=self.gap + self.radar_error, vLead=self.lead_v)
+    lead = NS(present=self.radar, radar=self.radar, dRel=self.gap + self.radar_error, yRel=self.lead_y, vLead=self.lead_v)
     model = NS(action=NS(desiredAcceleration=self.model_accel),
                leadsV3=[NS(prob=self.prob, x=[self.gap + self.camera_error + control.RADAR_TO_CAMERA], v=[self.lead_v])])
 
@@ -929,6 +930,96 @@ class TestCloseUp(unittest.TestCase):
     d.run(20.0)
     self.assertEqual(self.why(), ['arrived', 'arrived'])
     self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def left(self, rolled, change=None):
+    """The car ahead leaves while we close up, rolls on that far and stands. change(d) happens on its way."""
+    self.events.clear()
+    d = Drive(8.0).crawling()
+    d.lead_v = 1.0
+    self.assertIsNone(d.step())
+    self.assertEqual(self.why(), ['car ahead leaves'])
+    for k in range(round(rolled / DT) - 1):
+      if k == 10 and change:
+        change(d)
+      self.assertIsNone(d.step())
+    d.lead_v = 0.0
+    self.assertEqual(d.v, 0.0)  # openpilot held the car: it drove nowhere by itself
+    return d
+
+  def test_closes_up_again_behind_a_car_that_left_while_closing_up(self):
+    d = self.left(3.0)
+    waited = 0.0
+    while d.step() is None and waited < 5.0:
+      waited += DT
+    self.assertGreaterEqual(waited, control.REST_TIME - DT)
+    self.assertLess(waited, 3.0)
+    d.run(40.0)
+    self.assertEqual(self.why(), ['car ahead leaves', 'arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+    self.assertEqual(set(d.run(8.0)), {None})
+
+  def test_closes_up_each_time_the_car_ahead_leaves_and_stands(self):
+    d = self.left(2.0)
+    d.run(3.0)
+    d.lead_v = 1.0
+    d.run(2.0)
+    d.lead_v = 0.0
+    d.run(40.0)
+    self.assertEqual(self.why(), ['car ahead leaves', 'car ahead leaves', 'arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_a_car_that_left_starts_nothing_unless_it_is_the_same_and_stands_farther_on(self):
+    def out_of_sight(d):
+      d.radar = False
+      self.assertIsNone(d.step())
+      d.radar = True
+
+    cases = {
+      'hardly rolled on': (0.8, None),
+      'too far': (9.0, None),
+      'radar goes over to another car': (2.0, lambda d: setattr(d, 'lead_x', d.lead_x + 1.5)),
+      'radar goes over to a nearer one': (3.0, lambda d: setattr(d, 'lead_x', d.lead_x - 0.6)),
+      'it turned off': (2.0, lambda d: setattr(d, 'lead_y', 1.0)),
+      'it was out of sight': (2.0, out_of_sight),
+    }
+    for name, (rolled, change) in cases.items():
+      with self.subTest(name):
+        self.assertEqual(set(self.left(rolled, change).run(12.0)), {None})
+
+  def test_after_a_car_left_every_other_condition_of_a_start_still_holds(self):
+    cases = {
+      'someone in between': {'empty': False},
+      'no camera result': {'camera_on': False, 'view': None},
+      'it rolls': {'lead_v': 0.25},
+      'model does not see it': {'prob': 0.5},
+      'model sees something nearer': {'camera_error': -2.0},
+      'the wheel is turned': {'curvature': -0.01},
+      'no sensor': {'sensor_on': False},
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        d = self.left(2.0)
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(set(d.run(5.0)), {None})
+
+  def test_pedals_and_disengaging_forget_the_car_that_left(self):
+    for change in ('gas', 'brake', 'reset', 'force_decel'):
+      with self.subTest(change):
+        d = self.left(2.0)
+        setattr(d, change, True)
+        self.assertIsNone(d.step())
+        setattr(d, change, False)
+        self.assertEqual(set(d.run(8.0)), {None})
+
+  def test_a_danger_as_the_car_ahead_leaves_is_no_leaving(self):
+    d = Drive(8.0).crawling()
+    d.lead_v, d.asked = 1.0, -1.5
+    self.assertIsNotNone(d.step())
+    d.run(2.0)
+    d.lead_v, d.asked = 0.0, STANDING
+    self.assertEqual(set(d.run(12.0)), {None})
+    self.assertEqual(self.why(), ['openpilot brakes'])
 
   def test_the_rest_after_an_arrival_begins_at_standstill(self):
     d = Drive(6.0)
