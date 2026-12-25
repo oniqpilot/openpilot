@@ -221,7 +221,7 @@ class CloseUp:
     """A reading beyond the limit that got there little by little, about the known car: no reason for a firm brake."""
     least = max(SOFT_FROM, expected - CAMERA_NEARER - KNOWN_SHORT)
     # Once this soft stop has begun, rest_by watches it: as the car comes to rest the creep reads too high. A stop for another reason is no soft one
-    slows = self.rest_by < math.inf or (self.phase == Phase.crawl and self.creep <= SOFT_CREEP)
+    slows = self.strayed or (self.phase == Phase.crawl and self.creep <= SOFT_CREEP)
     return (self.short and self.known and not self.dropped and slows
             and s.camera_gap is not None and s.camera_gap >= least)
 
@@ -259,6 +259,8 @@ class CloseUp:
         return None
       self.start(scene)
     self.time += dt
+    if self.phase == Phase.crawl:  # with no room left it should stand soon, also while it is still too fast for "arrived"
+      self.rest_by = math.inf if self.room(scene) > 0.0 else min(self.rest_by, self.rests(scene))
     self.watch_for_drop(scene, self.start_gap - self.travel, dt)
     reasons = self.reasons(scene, fcw)
     self.measure_creep(scene, dt)
@@ -271,8 +273,8 @@ class CloseUp:
         return self.crawl(scene, dt)
       self.brake = brake
       self.alone = brake <= OWN_BRAKE or (waits and brake < ARRIVE)
-      if why == "model nearer" and brake > FIRM:
-        self.rest_by = self.travel + self.roll(scene) + SOFT_ROLL
+      self.strayed = why == "model nearer" and brake > FIRM
+      self.rest_by = min(self.rest_by, self.rests(scene))
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
@@ -315,7 +317,8 @@ class CloseUp:
     self.short = s.camera_gap < s.gap - CAMERA_SHORT  # only then may the model go on reading it short
     self.readings: list[float] = []  # m, the model's distance less the expected one in the last DROP_TIME
     self.dropped = False
-    self.rest_by = math.inf  # m of travel by which a soft end at the model's limit must have stopped the car
+    self.strayed = False  # it ended softly at the model's limit
+    self.rest_by = math.inf  # m of travel by which a gentle brake must have stopped the car
     self.place = self.track = s.gap
     self.left = None
     if s.v < 0.02:
@@ -376,6 +379,11 @@ class CloseUp:
   def gentle(self, s: Scene) -> bool:
     """The distance left covers the longer way of a gentle stop."""
     return min(math.inf if s.gap is None else s.gap, self.start_gap - self.travel + NEARER) - self.roll(s) >= NEAREST
+
+  def rests(self, s: Scene) -> float:
+    """m of travel by which a gentle brake must have stopped us, and never nearer than NEAREST."""
+    gap = self.start_gap - self.travel if s.gap is None else s.gap
+    return self.travel + min(self.roll(s) + SOFT_ROLL, max(0.0, gap - NEAREST))
 
   def roll(self, s: Scene) -> float:
     """m a gentle stop takes from here."""

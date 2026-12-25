@@ -1361,6 +1361,96 @@ class TestCloseUp(unittest.TestCase):
         self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
         self.assertEqual(d.v, 0.0)
 
+  def test_it_stops_behind_the_car_whatever_the_car_adds(self):
+    """The gentle brake goes to -0.5 only. A push of 0.5 rolled on into the car ahead."""
+    for push in np.arange(0.0, 1.01, 0.05):
+      for gap in (4.5, 6.0, 10.0):
+        with self.subTest(push=round(float(push), 2), gap=gap):
+          self.events.clear()
+          d = Drive(gap)
+          d.creep = push
+          d.run(45.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertGreater(d.gap, 2.2)
+          if push < 0.36:
+            self.assertEqual(self.why(), ['arrived'])
+            self.assertGreater(d.gap, 2.9)
+            self.assertGreaterEqual(min(p.accel for p in d.plans if p), control.SOFT)
+
+  def test_it_stops_behind_the_car_when_the_push_begins_on_the_way(self):
+    for push in (0.3, 0.5, 0.55, 0.7, 1.0):
+      for at in (4.2, 3.6, 3.4, 3.3, 3.2):  # m, the gap; it arrives at 3.35
+        with self.subTest(push=push, at=at):
+          self.events.clear()
+          d = Drive(5.0)
+          while d.gap > at:
+            d.step()
+          d.creep = push
+          d.run(20.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertGreater(d.gap, 2.2)
+
+  def test_it_stops_behind_the_car_when_radar_loses_it_close_by(self):
+    for push in (0.0, 0.5, 0.6, 0.7):
+      for at in (3.6, 3.4, 3.2, 3.1, 3.0, 2.9):
+        with self.subTest(push=push, at=at):
+          self.events.clear()
+          d = Drive(5.0)
+          while d.gap > at and d.t < 40.0:
+            if d.gap < 3.8:
+              d.creep = push
+            d.step()
+          d.radar = False
+          plans = d.run(20.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertGreater(d.gap, 2.2)
+          if push == 0.0:
+            self.assertGreaterEqual(min((p.accel for p in plans if p), default=0.0), control.SOFT)
+
+  def test_a_soft_end_that_does_not_stop_the_car_turns_firm(self):
+    for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped'), ({'radar': False}, 'radar lost the car'),
+                        ({'stopped': {'modelV2': 0.0}}, 'old input')):
+      for push in (0.0, 0.5, 0.55, 1.0):
+        with self.subTest(why, push=push):
+          self.events.clear()
+          d = Drive(9.0).crawling()
+          for k, v in change.items():
+            setattr(d, k, v)
+          x = d.x
+          self.assertEqual(d.step().accel, control.SOFT)
+          self.assertEqual(self.why(), [why])
+          d.creep = push
+          plans = d.run(8.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(d.x - x, 1.2)
+          if push == 0.0:
+            self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+
+  def test_a_car_ahead_that_creeps_on_as_we_arrive_is_no_failure_to_stop(self):
+    d = Drive(5.0)
+    while d.gap > 3.6:
+      d.step()
+    d.lead_v = 0.3
+    d.run(6.0)
+    d.lead_v = 0.0
+    d.run(20.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertGreaterEqual(min(p.accel for p in d.plans if p), control.SOFT)
+    self.assertGreater(d.gap, 2.9)
+
+  def test_one_short_radar_reading_on_the_way_is_no_failure_to_stop(self):
+    d = Drive(5.0)
+    while d.gap > 3.71:
+      d.step()
+    d.radar_error = -0.38
+    d.step()
+    d.radar_error, d.lead_v = 0.0, 0.3
+    d.run(5.0)
+    d.lead_v = 0.0
+    d.run(20.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertGreaterEqual(min(p.accel for p in d.plans if p), control.SOFT)
+
   def test_a_push_that_comes_during_the_soft_stop_gets_the_firm_brake(self):
     for recovers in (False, True):
       with self.subTest(recovers=recovers):
