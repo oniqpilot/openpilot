@@ -89,7 +89,7 @@ def stop_planned(model):
 
 class GapWatch:
   """While gapviewd (oniq/closeup) looks at the space up to the car ahead, it needs the cores: together both take over twice as long.
-  It then sends a message at the start and after every picture."""
+  It then sends a message at the start and after every picture. During a break it does not look, and says so."""
   HOLD = 2.  # s after its last message; as long as gapviewd itself waits for a picture
 
   def __init__(self, enabled, messaging):
@@ -99,7 +99,7 @@ class GapWatch:
     if self.sm is None:
       return False
     self.sm.update(0)
-    return self.sm.seen[SERVICE] and now - self.sm.logMonoTime[SERVICE]/1e9 < self.HOLD
+    return self.sm.seen[SERVICE] and not self.sm[SERVICE].resting and now - self.sm.logMonoTime[SERVICE]/1e9 < self.HOLD
 
 
 def run(log):

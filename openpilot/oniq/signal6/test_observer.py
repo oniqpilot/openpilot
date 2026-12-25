@@ -35,11 +35,17 @@ class TestObserver(TestCase):
 
       def update(self, timeout):
         pass
+
+      def __getitem__(self, service):
+        return SimpleNamespace(resting=resting)
+    resting = False
     gap_watch = GapWatch(True, SimpleNamespace(SubMaster=SubMaster))
     self.assertFalse(gap_watch.looking(.5))
     gap_watch.sm.seen[SERVICE], gap_watch.sm.logMonoTime[SERVICE] = True, 10*10**9
     self.assertTrue(gap_watch.looking(11.1))  # the slowest spacing of results on 2026-12-24 was 1.0 s
     self.assertFalse(gap_watch.looking(12.1))
+    resting = True
+    self.assertFalse(gap_watch.looking(11.1))
     self.assertFalse(GapWatch(False, None).looking(10.))
 
   def test_the_loop_takes_no_picture_while_the_gap_is_watched(self):
@@ -51,7 +57,7 @@ class TestObserver(TestCase):
     for looking, expected in ((False, 'picture'), (True, 'rest')):
       class SubMaster(dict):
         def __init__(self, services, looking=looking):
-          super().__init__(modelV2=plan, deviceState=SimpleNamespace(thermalStatus='ok'))
+          super().__init__({'modelV2': plan, 'deviceState': SimpleNamespace(thermalStatus='ok'), SERVICE: SimpleNamespace(resting=False)})
           self.seen, self.logMonoTime = {SERVICE: looking}, {SERVICE: observer.time.monotonic()*1e9}
 
         def update(self, timeout):

@@ -1,4 +1,6 @@
 """What counts as something between us and the car ahead, and that the crop reads the pixels it says it reads."""
+from itertools import pairwise
+import math
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -118,22 +120,28 @@ class TestWatcher(unittest.TestCase):
     found = watcher.result(out, 6.0, cal)
     self.assertEqual((found['empty'], found['kind']), (False, 'p'))
 
-  def test_the_loop_sends_a_valid_result_for_every_picture(self):
+  def play(self, until, infer=lambda now: 0.0, thermal=lambda now: 'ok', lead=lambda now: 6.0):
+    """The loop on a camera with 20 pictures a second, up to the first message after `until`. Rows of (time, valid, oniqGapView), and its events."""
     class Stop(Exception):
       pass
-    sent, clock = [], [100.0]
+    sent, events, clock, alarm = [], [], [100.0], [math.inf]
     inputs = self.sm(age=0.0)
-    inputs |= {'deviceState': NS(thermalStatus='ok'), 'modelV2': NS(frameDropPerc=0.0)}
-    inputs.update = lambda timeout: None
+    inputs |= {'modelV2': NS(frameDropPerc=0.0), 'deviceState': NS(thermalStatus='ok')}
     inputs.logMonoTime = {'radarState': 1e18}  # never old
+
+    def update(timeout):
+      inputs['deviceState'].thermalStatus = thermal(clock[0])
+      inputs['radarState'].leadOne.dRel = lead(clock[0])
+    inputs.update = update
 
     class Publisher:
       def __init__(self, services):
         pass
 
       def send(self, service, msg):
-        sent.append((service, msg.valid, msg.oniqGapView.count, msg.oniqGapView.captureNs, msg.oniqGapView.empty))
-        if len(sent) == 3:
+        assert service == control.SERVICE
+        sent.append((clock[0], msg.valid, msg.as_reader().oniqGapView))
+        if clock[0] > until:
           raise Stop
 
     class Camera:
@@ -146,24 +154,98 @@ class TestWatcher(unittest.TestCase):
         return True
 
       def recv(self):
-        clock[0] += 0.05
-        if self.frame_id > 40:
-          raise Stop
-        self.frame_id += 1
+        self.frame_id = int(clock[0]/0.05 + 1e-6) + 1
+        clock[0] = self.frame_id*0.05
         self.timestamp_sof = int(clock[0]*1e9)
         return NS(frame_id=self.frame_id)
 
-    out = np.zeros((1, 1, 52*28 + 26*14 + 13*7, 85), np.float32)[0]
-    session = NS(outputs_meta=[], run=lambda *a: [out[None]])
+    def advance(seconds):
+      clock[0] += seconds
+      assert clock[0] < alarm[0], 'the alarm would have ended it'
+
+    def set_alarm(seconds):
+      alarm[0] = clock[0] + seconds if seconds else math.inf
+
+    def look(*args):
+      advance(infer(clock[0]))
+      return [np.zeros((1, 52*28 + 26*14 + 13*7, 85), np.float32)]
+
     with (patch('openpilot.cereal.messaging.SubMaster', return_value=inputs), patch('openpilot.cereal.messaging.PubMaster', Publisher),
-          patch('msgq.visionipc.VisionIpcClient', Camera), patch('openpilot.oniq.person.sidecar.load_session', return_value=session),
-          patch.object(watcher, 'crop', return_value=np.zeros((detect.H, detect.W, 3), np.uint8)), patch.object(watcher, 'signal'),
-          patch.object(watcher.time, 'monotonic', side_effect=lambda: clock[0]),
+          patch('msgq.visionipc.VisionIpcClient', Camera),
+          patch('openpilot.oniq.person.sidecar.load_session', return_value=NS(outputs_meta=[], run=look)),
+          patch.object(watcher, 'crop', return_value=np.zeros((detect.H, detect.W, 3), np.uint8)), patch.object(watcher, 'signal', NS(alarm=set_alarm)),
+          patch.object(watcher.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(watcher.time, 'sleep', advance),
           patch.multiple(watcher.os, create=True, nice=lambda n: 0, sched_setaffinity=lambda *a: None, sched_setscheduler=lambda *a: None,
                          sched_param=lambda n: None, SCHED_IDLE=5)):
-      self.assertRaises(Stop, watcher.run, NS(event=lambda *a, **k: None))
-    self.assertEqual(len(sent), 3)
+      self.assertRaises(Stop, watcher.run, NS(event=lambda name, **k: events.append((clock[0], k))))
+    return sent, events
+
+  def test_the_loop_sends_a_valid_result_for_every_picture(self):
+    sent, _ = self.play(100.4)
     begin, first, second = sent
-    self.assertEqual(begin[:3], (control.SERVICE, False, 0))
-    self.assertEqual((first[:3], first[4]), ((control.SERVICE, True, 1), True))
-    self.assertEqual((second[1:3], round((second[3] - first[3])/50e6)), ((True, 2), watcher.FRAMES))
+    self.assertEqual((begin[1], begin[2].count, begin[2].resting), (False, 0, False))
+    self.assertEqual((first[1], first[2].count, first[2].empty), (True, 1, True))
+    self.assertEqual((second[1], second[2].count, round((second[2].captureNs - first[2].captureNs)/50e6)), (True, 2, watcher.FRAMES))
+
+  @staticmethod
+  def breaks(sent):
+    """[begin, end] of every row of messages that say it takes a break."""
+    out, resting = [], False
+    for t, _, msg in sent:
+      if msg.resting:
+        out = out[:-1] + [[out[-1][0], t]] if resting else out + [[t, t]]
+      resting = msg.resting
+    return out
+
+  def test_too_slow_is_a_break_and_then_another_try(self):
+    sent, events = self.play(175.0, infer=lambda now: 0.6 if now < 130.0 else 0.33)
+    (begin, end), = self.breaks(sent)
+    self.assertTrue(28.0 < end - begin <= 30.0, (begin, end))
+    during = [(t, valid) for t, valid, msg in sent if msg.resting]
+    self.assertFalse(any(valid for _, valid in during))  # nothing the planner could take for a picture
+    self.assertLessEqual(max(b[0] - a[0] for a, b in pairwise(during)), 1.01)  # the note on the screen lives on these
+    before = [msg.count for t, valid, msg in sent if valid and t <= begin]
+    after = [msg.count for t, valid, msg in sent if valid and t > end]
+    self.assertGreater(len(after), 20)  # it looks again and stays
+    self.assertEqual(after[0], before[-1] + 1)  # the planner reads a jump in these as a lost picture
+    self.assertEqual([k['state'] for _, k in events], ['ready', 'resting', 'ready'])
+    self.assertIn('too slow', events[1][1]['reason'])
+
+  def test_a_break_never_hides_the_last_result(self):
+    # The planner reads the newest message once in 0.05 s: one sent right after a result replaces it, also one that saw somebody
+    cases = {'slow': {'infer': lambda now: 0.6}, 'hot': {'infer': lambda now: 0.33, 'thermal': lambda now: 'overheated' if now > 110.0 else 'ok'}}
+    for name, case in cases.items():
+      with self.subTest(name):
+        sent, _ = self.play(150.0, **case)
+        self.assertTrue(self.breaks(sent))
+        self.assertGreater(min(b[0] - a[0] for a, b in pairwise(sent) if a[1] and not b[1]), 0.1)
+
+  def test_a_car_ahead_lost_for_a_moment_never_hides_the_last_result(self):
+    last = [100.0]
+
+    def flicker(now):  # away once after every result
+      gone, last[0] = now - last[0] > 0.3, now
+      return 50.0 if gone else 6.0
+    sent, _ = self.play(110.0, infer=lambda now: 0.33, lead=flicker)
+    self.assertGreater(sum(valid for _, valid, _ in sent), 15)
+    self.assertFalse([b for a, b in pairwise(sent) if a[1] and not b[1] and b[0] - a[0] < 0.1])
+    sent, _ = self.play(130.0, lead=lambda now: 50.0 if 110.0 < now < 115.0 else 6.0)
+    self.assertEqual(len([t for t, valid, _ in sent if not valid]), 2)  # it begins to look twice: the signal observer is told each time
+
+  def test_the_breaks_grow_to_five_minutes_and_never_last_the_drive(self):
+    sent, events = self.play(2100.0, infer=lambda now: 0.6)
+    lengths = [k['seconds'] for _, k in events if k['state'] == 'resting']
+    self.assertGreater(len(lengths), 7)
+    self.assertEqual(lengths, [30., 60., 120., 240.] + [300.]*(len(lengths) - 4))
+    for (begin, end), length in zip(self.breaks(sent)[:-1], lengths, strict=False):
+      self.assertAlmostEqual(end - begin, length, delta=1.5)
+
+  def test_no_look_while_it_is_hot(self):
+    sent, events = self.play(230.0, thermal=lambda now: 'overheated' if 110.0 < now < 150.0 else 'ok')
+    self.assertFalse([t for t, valid, _ in sent if valid and 110.5 < t < 150.0])
+    self.assertTrue([t for t, valid, _ in sent if valid and t > 205.0])
+    self.assertEqual([k['seconds'] for _, k in events if k['state'] == 'resting'], [30., 30.])  # not longer: nothing was asked of the device in between
+
+  def test_a_camera_that_stops_still_ends_it(self):
+    with patch.object(watcher, 'FRAME_AGE', -1.0), self.assertRaisesRegex(TimeoutError, 'no fresh camera frame'):
+      self.play(200.0)

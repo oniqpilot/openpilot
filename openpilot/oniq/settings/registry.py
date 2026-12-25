@@ -312,7 +312,8 @@ SETTINGS: tuple[Setting, ...] = (
                   "Starts only when the camera sees no person or two-wheeler in between.\n"  # noqa: ISC002
                   "Experimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. "  # noqa: ISC002
                   "It does not see stop lines or crosswalks and may cross them. Use it by day with nobody around, and keep your foot over the brake.\n"  # noqa: ISC002
-                  "When the device is too slow or too hot, it switches off for the rest of the drive. Then the car just stays where it stopped.\n"  # noqa: ISC002
+                  "When the device is too slow or too hot, it takes a break of half a minute to five minutes and tries again. "  # noqa: ISC002
+                  "Meanwhile the car just stays where it stopped, and the screen says so. After a fault it stays off for that drive.\n"  # noqa: ISC002
                   "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."),
           visible=ioniq_9_long, applies=NEXT_DRIVE),
   Setting("OniqStartButton", DRIVING, tr_noop("start with the RES button (experimental)"),

@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
+from openpilot.selfdrive.ui.mici.onroad.oniq_close_up import OniqCloseUpNote
 from openpilot.selfdrive.ui.mici.onroad.oniq_hud import OniqHudExtras
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
@@ -184,6 +185,7 @@ class AugmentedRoadView(CameraView):
     self._long_indicator = LongIndicator()
     self._oniq_hud = OniqHudExtras()
     self._oniq_signal = None
+    self._oniq_close_up = OniqCloseUpNote()
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._voice_indicator = VoiceIndicator()
@@ -284,6 +286,8 @@ class AugmentedRoadView(CameraView):
 
     self._oniq_hud.render_edges(self._content_rect)
     self._oniq_hud.render_navi(self._content_rect)
+    if alert_to_render is None:
+      self._oniq_close_up.render(self._content_rect)
 
     self._confidence_ball.set_hidden(show_navigation or (alert_to_render is not None and not not_animating_out))
     self._confidence_ball.render(self._content_rect)

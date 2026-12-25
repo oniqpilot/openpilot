@@ -309,6 +309,7 @@ struct OniqGapView @0xcd96dafb67a082d0 {
   score @5 :Float32;
   distance @6 :Float32;     # m from the bumper, rough
   inferenceMs @7 :Float32;
+  resting @8 :Bool;         # a break after the device was too slow or too hot; nothing else in this message counts
 }
 
 # oniq: oniq/place, run by lanecenterd, a log only: the car's own position (CAN 0x374, 1 Hz) and how it came through each crossing.

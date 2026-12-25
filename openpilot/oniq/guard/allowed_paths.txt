@@ -207,6 +207,8 @@ openpilot/cereal/log.capnp   # oniqGapView (was customReserved13)
 openpilot/cereal/services.py   # oniqGapView
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqCloseUp toggle, shown on the Ioniq 9 with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
+openpilot/selfdrive/ui/mici/onroad/oniq_close_up.py   # says at low speed that closing up is off right now, display only, only with OniqCloseUp
+openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # draws that note while no alert is on screen
 
 # Start by button (PM brief 2026-12-25, experimental, default off): oniq/start_button.py. With OniqStartButton off, everything below is as before.
 openpilot/selfdrive/car/card.py   # counts short RES presses at a standstill, keeps the set speed on them, and sends the count in oniqSteering.startPress

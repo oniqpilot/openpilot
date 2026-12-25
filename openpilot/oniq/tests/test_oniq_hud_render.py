@@ -65,6 +65,14 @@ class TestHudOnRoadView(OpenpilotTestCase):
     self.assertIn("-11", finite)  # 5 m/s closing in mph
 
 
+class TestCloseUpNote(OpenpilotTestCase):
+  def test_says_that_closing_up_is_off_only_when_it_matters(self):
+    self.assertEqual(probe("close-up"), {
+      "warmup": [], "works": [], "rests": ["closer stop paused"], "rests_at_60": [], "rests_under_an_alert": [], "works_again": [],
+      "ended": ["closer stop off for this drive"], "setting_off": [],
+    })
+
+
 class TestNaviDraw(OpenpilotTestCase):
   @property
   def navi(self):
