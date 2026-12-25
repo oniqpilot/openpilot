@@ -582,7 +582,7 @@ if __name__ == "__main__":
 
 
 class TestNoSecondLaneChange(unittest.TestCase):
-  """review D1 (2026-12-19), coupled on the default path (lamp hold + LaneChangeLeverOnly): the driver one-touches left,
+  """review D1 (2026-12-19), coupled on the default path (lamp hold + OniqLeverLaneChange): the driver one-touches left,
   the lever start follows, blinkerd's want is the helper's own laneChangeStarting + 0.5 s hold, the owner hands over and
   holds the lamp. A latch or an idle must never show our own lit lamp as a fresh blinker: one lever input, one change."""
 

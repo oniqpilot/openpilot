@@ -546,16 +546,17 @@ class TestSetting(OpenpilotTestCase):
     assert d.dh.desire == log.Desire.none
 
   @staticmethod
-  def manager_defaults():
-    """the manager stores every key's default on the first boot (manager_init): the car runs with these values"""
+  def manager_defaults(lever_only=True):
+    """the manager stores every key's default on the first boot (manager_init); then the driver chose the lever"""
     params = Params()
     for key in (PARAM, PARAM_LEVER_ONLY, PARAM_MIN_KPH, PARAM_BSM_TIMEOUT):
       params.put(key, params.get_default_value(key), block=True)
+    params.put_bool(PARAM_LEVER_ONLY, lever_only, block=True)
 
   def test_defaults_start_at_20_kph(self):
-    # user decision 2026-12-19: the lever starts the change without torque, by default (a new key, LaneChangeLeverOnly)
+    # user decision 2026-12-19: the lever starts the change without torque; 2026-12-25: for others only when they choose it
     assert Params().get(PARAM, return_default=True) == 1
-    assert Params().get(PARAM_LEVER_ONLY, return_default=True) is True
+    assert Params().get(PARAM_LEVER_ONLY, return_default=True) is False
     assert Params().get(PARAM_MIN_KPH, return_default=True) == 20
     self.manager_defaults()
     d = LeverDesireHelper()
@@ -579,7 +580,7 @@ class TestSetting(OpenpilotTestCase):
     params.put(PARAM_BSM_TIMEOUT, 31, block=True)
     assert LeverDesireHelper(params=params).need_torque == 1
 
-  def test_default_install_starts_without_torque(self):
+  def test_lever_only_starts_without_torque(self):
     self.manager_defaults()
     d = LeverDesireHelper()
     m = model()

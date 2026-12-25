@@ -354,7 +354,8 @@ def main(demo=False):
 
   # oniq: this car has corner radars and a blind-spot sensor, so their silence blocks a lane change
   ioniq9 = CP.carFingerprint == "HYUNDAI_IONIQ_9"
-  DH = LeverDesireHelper(side_data_required=ioniq9, has_blindspot=bool(CP.flags & HyundaiFlags.HAS_BSM) or not ioniq9)
+  DH = LeverDesireHelper(side_data_required=ioniq9, has_blindspot=bool(CP.flags & HyundaiFlags.HAS_BSM) or not ioniq9,
+                         lever_allowed=ioniq9)
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame

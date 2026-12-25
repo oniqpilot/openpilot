@@ -23,7 +23,7 @@ States: IDLE -> ON(side) -> TAIL(side) -> IDLE, or LATCHED (until card restarts,
           burst on bus 1, so a rise during our lamp is ours.
   hold    leaving ON / TAIL by a latch or an idle never unmasks our side while its raw lamp is on, unless the driver's
           lever asked for that side after our start (review D1: else DesireHelper reads our own lamp as a fresh blinker
-          and LaneChangeLeverOnly starts a second change with no lever), also after the lamp went off and relit; see
+          and OniqLeverLaneChange starts a second change with no lever), also after the lamp went off and relit; see
           _masks.
 Every transition is a cloudlog event `oniq_blinker_drive` (no onroad alert).
 
@@ -176,7 +176,7 @@ class DriveOwner:
   def _masks(self, i: Inputs) -> tuple[bool, bool]:
     """Review D1 (2026-12-19), the invariant: a side whose lamp we lit is never unmasked while its raw lamp is on, unless
     the driver's lever asked for that side after our start. Otherwise a latch or an idle would show our own lamp as a
-    fresh blinker edge, and DesireHelper (LaneChangeLeverOnly) would start a second lane change with no lever and no
+    fresh blinker edge, and DesireHelper (OniqLeverLaneChange) would start a second lane change with no lever and no
     torque. The hold ends only when the driver claims the side (or our next start replaces it), not when the lamp goes
     off: a lamp that relights with no lever (the car restarting a flash sequence after a gap) is still ours (review r2;
     a timed off-window does not close a 2.5 s gap). A genuine driver lamp on Ioniq 9 always comes with a 0x3C1 lever

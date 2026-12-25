@@ -27,11 +27,13 @@ Stock behaviour is kept as is: the torque start (blind spot blocks it), 20 mph m
 laneChangeStarting, lever off in preLaneChange cancels, lateral off resets.
 
 Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start the default):
-  `LaneChangeLeverOnly` (BOOL, default 1, settings 「깜박이만으로 차선 변경」): the lever starts the change without torque.
-    User 2026-12-19: 「깜박이 넣으면 조건에 맞았을때 바로 차선변경되도록해주세요. 핸들 토크없이」. A new key, so a value the 12-17
-    build stored in LaneChangeNeedTorque cannot keep the old torque rule on.
-  `LaneChangeNeedTorque` (12.16 name and values): with LaneChangeLeverOnly off, 1 stock (torque needed), 0 lever only;
-    < 0 no lane change at all (12.16: the driver blinker does nothing), whatever LaneChangeLeverOnly says.
+  Only the Ioniq 9 (`lever_allowed`): it has the corner radars and the blind-spot sensor the rules here need. Every other car keeps
+    the stock DesireHelper, whatever is stored (user decision 2026-12-25).
+  `OniqLeverLaneChange` (BOOL, default 0, settings 「깜박이만으로 차선 변경」): the lever starts the change without torque.
+    User 2026-12-19: 「깜박이 넣으면 조건에 맞았을때 바로 차선변경되도록해주세요. 핸들 토크없이」; off for others 2026-12-25. A new key:
+    every comma with an older version has stored LaneChangeLeverOnly = 1, chosen or not, so that one is no longer read.
+  `LaneChangeNeedTorque` (12.16 name and values): with OniqLeverLaneChange off, 1 stock (torque needed), 0 lever only;
+    < 0 no lane change at all (12.16: the driver blinker does nothing), whatever OniqLeverLaneChange says.
   `LaneChangeLeverMinKph` (default and floor 20 km/h): this speed gates lever starts and blind-spot waits.
     Torque confirmation keeps the stock 20 mph floor.
   `OniqLaneChangeWait` (default off, experimental, user 2026-12-24): a blocked request used to end with the one-touch, 4.1 s after
@@ -58,7 +60,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import (
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 PARAM = "LaneChangeNeedTorque"
-PARAM_LEVER_ONLY = "LaneChangeLeverOnly"
+PARAM_LEVER_ONLY = "OniqLeverLaneChange"
 PARAM_MIN_KPH = "LaneChangeLeverMinKph"
 PARAM_BSM_TIMEOUT = "LaneChangeBsmWaitSec"
 PARAM_WAIT = "OniqLaneChangeWait"
@@ -187,8 +189,9 @@ class LeverDesireHelper(DesireHelper):
   replay); None reads the params every 5 s."""
 
   def __init__(self, need_torque: int | None = None, params: Params | None = None, lever_min_kph: float | None = None,
-               side_data_required: bool = False, has_blindspot: bool = True, wait: bool | None = None):
+               side_data_required: bool = False, has_blindspot: bool = True, wait: bool | None = None, lever_allowed: bool = True):
     super().__init__()
+    self.lever_allowed = lever_allowed  # False: openpilot's own DesireHelper and nothing else
     self._fixed = need_torque
     self._fixed_min_kph = lever_min_kph
     self._params = params
@@ -232,7 +235,8 @@ class LeverDesireHelper(DesireHelper):
 
     # Read once a drive, as the planner's slowing down for it (long/blinker_yield.py) is
     self.keep_waiting = side_data_required and self._read_wait()  # OniqLaneChangeWait
-    self._refresh_settings()
+    if lever_allowed:
+      self._refresh_settings()
 
   def _refresh_settings(self) -> None:
     """Only a complete, valid settings snapshot may authorize a torque-free start.
@@ -477,6 +481,8 @@ class LeverDesireHelper(DesireHelper):
   def before_inference(self, cs, lever, now_ns: int, *, lateral_active=True, carstate_valid=True, navi=None, radar=None, corner=None) -> None:
     """Veto before modeld samples the previous frame's desire, including its first rising edge.
     A short quiet interval covers a delayed opposite lamp edge when the original side is already masked."""
+    if not self.lever_allowed:
+      return
     self._held_lamp = getattr(lever, "heldLamp", NONE) if lever is not None else NONE
     cs = self._request(cs, now_ns)
     self._track_push(cs, now_ns)
@@ -534,6 +540,9 @@ class LeverDesireHelper(DesireHelper):
 
   def update(self, carstate, lateral_active, lane_change_prob, model=None, *, now_ns: int | None = None,
              carstate_valid=True, allow_torque_start=True, navi=None, radar=None, corner=None):
+    if not self.lever_allowed:
+      super().update(carstate, lateral_active, lane_change_prob)
+      return
     if self.lane_change_state == LaneChangeState.laneChangeStarting:
       self._start_consumed = True
     # modeld calls update only after inference produces output. A skipped frame must keep the first-pulse veto.
