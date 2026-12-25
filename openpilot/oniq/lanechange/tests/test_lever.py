@@ -199,6 +199,24 @@ class TestRoomGeometry(OpenpilotTestCase):
     m = left_side(traj(-2.1, -2.1), traj(-1.8, -1.8), traj(-9.0, -9.0), outer_prob=0.2)  # a weak line: edge decides
     assert self.flick_left(m) == STARTING
 
+  def test_lane_read_narrow_between_two_sure_lines_is_a_lane(self):
+    # 2026-12-24 23:40:37: an empty lane, both lines sure, read 2.2 to 2.5 m wide, refused for 3.45 s
+    for width in (2.25, 2.45):
+      m = left_side(traj(-1.8 - width, -1.8 - width), traj(-1.8, -1.8), traj(-6.0, -6.0))
+      d = Drive()
+      d.warm(m=m)
+      assert d.step(2, carstate=cs(left=True), m=m) == STARTING, width
+
+  def test_narrower_than_a_lane_between_two_sure_lines_blocks(self):
+    for width_1s, width_2s in ((2.15, 2.15), (3.0, 2.0), (2.0, 3.0)):
+      m = left_side(traj(-1.8 - width_1s, -1.8 - width_2s), traj(-1.8, -1.8), traj(-9.0, -9.0))
+      assert self.flick_left(m) == PRE, (width_1s, width_2s)
+
+  def test_road_edge_still_needs_the_full_room(self):
+    for prob in (0.9, 0.1):  # a sure line 2.3 m off does not stand for an edge 2.4 m off
+      m = left_side(traj(-4.1, -4.1), traj(-1.8, -1.8), traj(-4.2, -4.2), outer_prob=prob)
+      assert self.flick_left(m) == PRE, prob
+
   def test_malformed_model_never_raises(self):
     def broken(kind):
       m = model()

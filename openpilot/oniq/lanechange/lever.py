@@ -4,8 +4,9 @@ User decision 2026-12-17: bring back the 12.16 behaviour (`LaneChangeNeedTorque 
 on the 2026-12-07 Ioniq 9 drive). Stock v1.0 `DesireHelper` waits in preLaneChange for driver torque toward the side.
 
 Ported from 12.16 `b5f3039cd` / Carrot `a8506841a` (same code), only the parts that read stock inputs:
-  - start without torque only when the side is free: more than 2.5 m of room beyond the current lane line toward that
-    side (12.16 `desire_lib/lane_math.py`, `side_state.py:88-120`, `:283-289`) and nothing is beside us (side.py). Review r1 tightened 12.16's room:
+  - start without torque only when the side is free: more than 2.5 m to the road edge beyond the current lane line toward that
+    side, 2.2 m to a sure outer line (12.16 `desire_lib/lane_math.py`, `side_state.py:88-120`, `:283-289`: 2.5 m to both), and
+    nothing is beside us (side.py). Review r1 tightened 12.16's room:
     signed toward the side (an edge or line on the other side is no room), line and edge compared at the same time
     (1 s and 2 s), a confident outer line bounds it as well as the road edge, and it fails closed: every one of the
     last 0.4 s of frames, this one included, must show room (12.16 kept a 1 s mean width that could stay "free" after
@@ -67,7 +68,10 @@ DEFAULT_BSM_WAIT_SEC = 10
 MAX_BSM_WAIT_SEC = 30
 PARAM_READ_FRAMES = int(5.0 / DT_MDL)  # re-read the setting every 5 s; it does not change mid-manoeuvre in practice
 
-MIN_ROOM = 2.5        # m, 12.16 side_state.py:111 (min_lane_width)
+MIN_ROOM = 2.5        # m to the road edge, 12.16 side_state.py:111 (min_lane_width)
+# m between the two lines of the lane. The model reads a lane narrower than it is: the next lanes of 2026-12-19..25 read 2.26 m
+# (1 %), 2.43 (5 %), 2.77 (median). With 2.5 for the lines too, an empty lane with both lines in sight was refused for up to 3.5 s.
+MIN_LINE_ROOM = 2.2
 ROOM_T = (1.0, 2.0)   # s; 12.16 read the lane at 1 s and the edge at 1 s and 2 s (lane_math.py)
 LINE_PROB_MIN = 0.5   # 12.16 lane_math.py lane_valid: an outer line below this is not a line
 SUSTAIN_FRAMES = int(0.4 / DT_MDL)  # 12.16 ExistCounter(0.2 s) then counter > 0.2 s: free after ~0.4 s of room
@@ -131,19 +135,18 @@ def kerb_lane(model) -> bool:
   return geometry is not None and len(stds) == 2 and stds[1] < KERB_EDGE_STD and 0 < geometry[2][1][0] < KERB_EDGE
 
 
-def room(sign: float, outer, outer_prob: float, current, edge) -> float:
-  """Signed room beyond the current lane line toward one side (sign -1 left, +1 right; modelV2 y is positive to the
-  right), the smallest over ROOM_T, each time comparing the line and the edge at the same time. The road edge always
-  bounds it; a confident outer line (a lane's far line) bounds it too. Anything on the wrong side gives <= 0."""
+def has_room(sign: float, outer, outer_prob: float, current, edge) -> bool:
+  """Is there room for a lane beyond the current lane line toward one side (sign -1 left, +1 right; modelV2 y is positive to
+  the right)? Asked at every ROOM_T, each time comparing the line and the edge at the same time. The road edge always bounds
+  the room; a confident outer line (a lane's far line) bounds it too. Anything on the wrong side is no room."""
   t = ModelConstants.T_IDXS
-  out = np.inf
   for tt in ROOM_T:
     cur = np.interp(tt, t, current)
-    r = sign * (np.interp(tt, t, edge) - cur)
-    if outer_prob > LINE_PROB_MIN:
-      r = min(r, sign * (np.interp(tt, t, outer) - cur))
-    out = min(out, r)
-  return float(out)
+    if not sign * (np.interp(tt, t, edge) - cur) > MIN_ROOM:
+      return False
+    if outer_prob > LINE_PROB_MIN and not sign * (np.interp(tt, t, outer) - cur) > MIN_LINE_ROOM:
+      return False
+  return True
 
 
 class Side:
@@ -152,19 +155,17 @@ class Side:
 
   def __init__(self, sign: float):
     self.sign = sign
-    self.room = 0.0
     self.room_frames = 0
     self.narrow_frames = 0  # model frames in a row that showed too little room; a missing frame shows nothing
     self.available_geom = False
 
   def update(self, outer, outer_prob, current, edge) -> None:
-    self.room = room(self.sign, outer, outer_prob, current, edge)
-    self.room_frames = self.room_frames + 1 if self.room > MIN_ROOM else 0
-    self.narrow_frames = 0 if self.room > MIN_ROOM else self.narrow_frames + 1
+    room = has_room(self.sign, outer, outer_prob, current, edge)
+    self.room_frames = self.room_frames + 1 if room else 0
+    self.narrow_frames = 0 if room else self.narrow_frames + 1
     self.available_geom = self.room_frames >= SUSTAIN_FRAMES
 
   def clear_geometry(self) -> None:
-    self.room = 0.0
     self.room_frames = self.narrow_frames = 0
     self.available_geom = False
 
