@@ -49,8 +49,8 @@ class TestPlanner(unittest.TestCase):
     self.params.put_bool(control.PARAM, False, block=True)
     self.addCleanup(self.params.remove, control.PARAM)
 
-  def test_the_default_is_on(self):
-    self.assertEqual(self.params.get_default_value(control.PARAM), True)
+  def test_the_default_is_off(self):
+    self.assertEqual(self.params.get_default_value(control.PARAM), False)
 
   def test_off_builds_nothing(self):
     self.assertIsNone(LongitudinalPlanner(CP).close_up)

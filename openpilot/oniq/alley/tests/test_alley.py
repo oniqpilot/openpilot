@@ -254,8 +254,8 @@ class TestPlanner(OpenpilotTestCase):
         c.drive(DT_MDL, model=.9)
     self.assertEqual(car.out, plain.out)
 
-  def test_only_on_this_car_and_on_by_default(self):
+  def test_only_on_this_car_and_off_by_default(self):
     self.assertIsNone(AlleySpeed.create(CP, None))
     self.assertIsNone(AlleySpeed.create(NS(openpilotLongitudinalControl=False, carFingerprint="HYUNDAI_IONIQ_9"), DEFAULTS))
     self.assertIsNone(AlleySpeed.create(NS(openpilotLongitudinalControl=True, carFingerprint="HYUNDAI_IONIQ_5"), DEFAULTS))
-    self.assertTrue(Params().get_default_value(PARAM))
+    self.assertFalse(Params().get_default_value(PARAM))

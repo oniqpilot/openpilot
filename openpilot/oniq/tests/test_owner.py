@@ -17,7 +17,8 @@ from openpilot.oniq.tests.test_public_defaults import IONIQ_9, OTHER, STARTING, 
 from openpilot.selfdrive.monitoring.test_monitoring import msg_ATTENTIVE, msg_DISTRACTED
 from openpilot.cereal import log
 
-GOOD = {"version": 1, "allow": ["monitoring_off", "developer_items"], "defaults": {"OniqLeverLaneChange": True}}
+HIS = {"OniqLeverLaneChange": True, "OniqCloseUp": True, "OniqGarageSpeed": True, "OniqAlleySpeed": False, "OniqSteadyHand": True, "OniqSteerSmooth": True}
+GOOD = {"version": 1, "allow": ["monitoring_off", "developer_items"], "defaults": HIS}
 BAD = {
   "empty": b"", "cut": json.dumps(GOOD).encode()[:-5], "not utf-8": b"\xff\xfe", "null": b"null", "list": b"[]", "deep": b"[" * 4000,
   "long": json.dumps(GOOD).encode() + b" " * 5000,

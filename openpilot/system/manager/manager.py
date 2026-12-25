@@ -19,7 +19,7 @@ from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_I
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware.hw import Paths
-from openpilot.oniq import owner  # oniq
+from openpilot.oniq import owner, public_start  # oniq
 from openpilot.oniq.settings.parked import parked_param  # oniq
 from openpilot.oniq.update.gate import SERVICES as UPDATE_SERVICES, manager_gate  # oniq: device update stack
 from openpilot.system.updated.updated import FINALIZED  # oniq
@@ -45,6 +45,7 @@ def manager_init() -> None:
     params.put_bool("AlwaysOnDM", True, block=True)
 
   owner.init(params)  # oniq: is this the owner's comma; before the defaults and before any process
+  public_start.init(params)  # oniq: once on every other comma: trials off, uploads told
 
   # set unset params to their default value
   for k in params.all_keys():

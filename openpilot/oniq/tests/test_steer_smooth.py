@@ -80,10 +80,10 @@ def model_frames(degs):
   return [d * PER_DEG for d in degs for _ in range(5)]
 
 
-def test_the_default_is_on(tmp_path):
+def test_the_default_is_off(tmp_path):
   p = Params(str(tmp_path))
-  assert p.get(PARAM, return_default=True) is True
-  assert p.get("OniqSteadyHand", return_default=True) is True
+  assert p.get(PARAM, return_default=True) is False
+  assert p.get("OniqSteadyHand", return_default=True) is False
 
 
 def test_jumps_are_smoothed_and_a_steady_request_is_reached(params):

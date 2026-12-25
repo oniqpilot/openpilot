@@ -359,7 +359,7 @@ class TestPlanner(OpenpilotTestCase):
 class TestProcess(OpenpilotTestCase):
   def test_runs_only_onroad_on_this_car_with_the_setting(self):
     params = Params()
-    self.assertTrue(params.get_default_value(PARAM))
+    self.assertFalse(params.get_default_value(PARAM))
     params.put_bool(PARAM, True, block=True)
     self.assertTrue(oniq_garage(True, params, CP))
     self.assertFalse(oniq_garage(False, params, CP))

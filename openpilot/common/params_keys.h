@@ -45,10 +45,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqBrakeFeedback", {PERSISTENT, BOOL, "1"}},  // oniq: ask for the braking the car failed to deliver, openpilot long (oniq/long/brake_feedback.py; debug switch, default on)
     {"SmoothModelStop", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
     {"OniqRampBoostGate", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
-    {"OniqCloseUp", {PERSISTENT, BOOL, "1"}},  // oniq: close up at a crawl behind a standing car, openpilot long (oniq/closeup; experimental, the default is the user's decision)
+    {"OniqCloseUp", {PERSISTENT, BOOL, "0"}},  // oniq: close up at a crawl behind a standing car, openpilot long (oniq/closeup; experimental; default off since 1.0.31, public_start.py turns off a stored one once)
     {"OniqStartButton", {PERSISTENT, BOOL, "0"}},  // oniq: RES at a standstill with nobody ahead pulls away, openpilot long (oniq/start_button.py; experimental, default off)
-    {"OniqGarageSpeed", {PERSISTENT, BOOL, "1"}},  // oniq: at most 20 km/h in a car park, openpilot long (oniq/garage; user request 2026-12-20 and 2026-12-24)
-    {"OniqAlleySpeed", {PERSISTENT, BOOL, "1"}},  // oniq: at most 20 km/h in an alley, openpilot long (oniq/alley; user request 2026-12-24)
+    {"OniqGarageSpeed", {PERSISTENT, BOOL, "0"}},  // oniq: at most 20 km/h in a car park, openpilot long (oniq/garage; user request 2026-12-20 and 2026-12-24)
+    {"OniqAlleySpeed", {PERSISTENT, BOOL, "0"}},  // oniq: at most 20 km/h in an alley, openpilot long (oniq/alley; user request 2026-12-24)
     {"OniqBlinkerYield", {PERSISTENT, BOOL, "0"}},  // oniq: ease off while a signalled lane change waits for a car alongside, openpilot long (oniq/long/blinker_yield.py; default off)
     {"FirmwareQueryDone", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},
@@ -160,6 +160,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqSignalShadow", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (gone, no setting any more), not read; kept so that an older version finds its value
     {"OniqLightNotice", {PERSISTENT, BOOL, "0"}},  // oniq: standing first in line, show and say which light came on; starts nothing (oniq/signal6/notice.py; experimental, default off)
+    {"OniqPublicStart", {PERSISTENT | DONT_LOG, BOOL}},  // oniq: the first start of 1.0.31 or later has been (oniq/public_start.py)
     {"OniqOwnerSeen", {PERSISTENT | DONT_LOG, BOOL}},  // oniq: this comma has had its owner's file (oniq/owner.py)
     {"OniqPersonShadow", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (gone, no setting any more), not read; kept so that an older version finds its value
     {"OniqPlaceLog", {PERSISTENT, BOOL, "1"}},  // oniq: record crossings and the car's position on the Ioniq 9 (oniq/place), a log only, default on
@@ -168,8 +169,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqAutoFetch", {CLEAR_ON_MANAGER_START, BOOL}},  // oniq update: updated's automatic download is in progress (the update screen does not keep it alive)
     {"OniqNewRelease", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {branch, commit, version, notes, notes_en} of the pending remote release
     {"OniqNoAutoOnMetered", {PERSISTENT, BOOL, "1"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
-    {"OniqSteadyHand", {PERSISTENT, BOOL, "1"}},  // oniq: the Ioniq 9 lets go for a hand, not for the wheel shaking (opendbc hyundai steady_hand.py), read by card; default on
-    {"OniqSteerSmooth", {PERSISTENT, BOOL, "1"}},  // oniq: 0.10 s filter on the model curvature request, Ioniq 9 (oniq/steer_smooth.py), read by controlsd; default on
+    {"OniqSteadyHand", {PERSISTENT, BOOL, "0"}},  // oniq: the Ioniq 9 lets go for a hand, not for the wheel shaking (opendbc hyundai steady_hand.py), read by card; default off
+    {"OniqSteerSmooth", {PERSISTENT, BOOL, "0"}},  // oniq: 0.10 s filter on the model curvature request, Ioniq 9 (oniq/steer_smooth.py), read by controlsd; default off
     {"OniqYellowLineLog", {PERSISTENT, BOOL, "1"}},  // oniq: record where the yellow line on our left is (oniq/yellowline), a log only, default on
     {"OniqUpdateApplyRequest", {CLEAR_ON_MANAGER_START, JSON}},  // oniq update: {time, branch, commit} of the user's 재부팅해서 적용, consumed by the manager
     {"OniqUpdateAuto", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value

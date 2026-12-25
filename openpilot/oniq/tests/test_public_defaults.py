@@ -1,5 +1,6 @@
 """What a comma that is not the owner's does (user decision 2026-12-25): driver monitoring, the start of a lane change, the tests that drive
-the car by themselves and the stop gap are openpilot's own. It uses only names 1.0.30 had, so it runs on that version too, and fails there."""
+the car by themselves, the stop gap and the cars held as dashcam only are openpilot's own; trials and uploads are off.
+It uses only names 1.0.30 had, so it runs on that version too, and fails there."""
 import ast
 import random
 from pathlib import Path
@@ -28,11 +29,15 @@ from openpilot.selfdrive.monitoring.test_monitoring import msg_ATTENTIVE, msg_DI
 OFF, PRE, STARTING = log.LaneChangeState.off, log.LaneChangeState.preLaneChange, log.LaneChangeState.laneChangeStarting
 AlertLevel = log.DriverMonitoringState.AlertLevel
 OTHER, IONIQ_9 = "TOYOTA_COROLLA_TSS2", "HYUNDAI_IONIQ_9"
-FROM_1_0_30 = {"LaneChangeLeverOnly": True, "LaneChangeNeedTorque": 1}  # what its manager stored on every comma
+TRIALS = ("OniqCloseUp", "OniqGarageSpeed", "OniqAlleySpeed", "OniqSteadyHand", "OniqSteerSmooth")
+FROM_1_0_30 = {"LaneChangeLeverOnly": True, "LaneChangeNeedTorque": 1, **dict.fromkeys(TRIALS, True)}  # what its manager stored on every comma
 
 
 def boot(params):
-  """manager_init's part: every default that is not stored yet"""
+  """manager_init's part: the first start on this comma, then every default that is not stored yet"""
+  if (Path(BASEDIR) / "openpilot/oniq/public_start.py").exists():
+    from openpilot.oniq import public_start
+    public_start.init(params)
   for key in params.all_keys():
     if (default := params.get_default_value(key)) is not None and params.get(key) is None:
       params.put(key, default, block=True)
@@ -237,6 +242,11 @@ def test_the_cars_own_hands_on_prompt_shows_unless_our_monitoring_runs(params, a
 def test_the_shorter_stop_gap_is_the_ioniq_9s(params):
   for fingerprint, closer in ((IONIQ_9, True), ("HYUNDAI_IONIQ_5", False), (OTHER, False)):
     assert LongitudinalPlanner(NS(openpilotLongitudinalControl=True, carFingerprint=fingerprint)).closer_stop is closer
+
+
+@pytest.mark.parametrize("key", TRIALS)
+def test_the_trials_are_off(params, key):
+  assert params.get(key) is False
 
 
 # The cars comma's release branches only record with (is_release in opendbc). The Ioniq 9 is none of them.

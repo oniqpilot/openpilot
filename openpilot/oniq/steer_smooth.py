@@ -1,4 +1,4 @@
-"""Smooths the model's curvature request before controlsd sends it to the steering (param OniqSteerSmooth, default on).
+"""Smooths the model's curvature request before controlsd sends it to the steering (param OniqSteerSmooth, default off).
 
 The model answers 20 times a second and its answers jump back and forth. Sent on unsmoothed, each step rings the steering wheel,
 and in a turn that shaking was taken for a hand (opendbc hyundai steady_hand.py). A 0.10 s first-order filter at controlsd's

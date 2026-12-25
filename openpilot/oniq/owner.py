@@ -24,7 +24,7 @@ SEEN = "OniqOwnerSeen"  # the file was good once: from then on its absence is to
 OFFROAD_ALERT = "Offroad_OniqOwner"
 MONITORING_OFF, DEVELOPER_ITEMS = "monitoring_off", "developer_items"
 ALLOW = frozenset((MONITORING_OFF, DEVELOPER_ITEMS))
-DEFAULTS = {"OniqLeverLaneChange": bool}
+DEFAULTS = dict.fromkeys(("OniqLeverLaneChange", "OniqCloseUp", "OniqGarageSpeed", "OniqAlleySpeed", "OniqSteadyHand", "OniqSteerSmooth"), bool)
 MAX_BYTES = 4096
 
 
