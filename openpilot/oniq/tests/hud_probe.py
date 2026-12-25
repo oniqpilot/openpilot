@@ -265,7 +265,51 @@ def _model_stop_toggle() -> dict:
   return out
 
 
-SCENARIOS = {"model-stop": _model_stop_toggle, "toggle": _toggle, "road": _road, "navi": _navi, "navi-live": _navi_live}
+def _close_up() -> dict:
+  """The note that closing up is off, on the real road view and from real oniqGapView messages."""
+  import time
+  from opendbc.car.structs import car
+  from openpilot.cereal import messaging
+  from openpilot.oniq.closeup import note
+  from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+  params = Params()
+  params.put_bool("OniqCloseUp", True, block=True)
+  view = AugmentedRoadView()
+  pm = messaging.PubMaster(["oniqGapView"])
+  cp = car.CarParams.new_message(carFingerprint="HYUNDAI_IONIQ_9")
+  manager = messaging.new_message("managerState")
+  manager.managerState.processes = [{"name": "gapviewd", "running": True}]
+
+  def draw(resting=False, running=True, kph=0.0, alert=None, wait=0.0):
+    msg = messaging.new_message("oniqGapView")
+    msg.oniqGapView.resting = resting
+    pm.send("oniqGapView", msg)
+    time.sleep(0.05)
+    manager.managerState.processes[0].running = running
+
+    def speed(car_state):
+      car_state.vEgo = kph/3.6
+    with onroad(car_state=speed) as ui, mock.patch.object(ui, "has_longitudinal_control", True), \
+         mock.patch.dict(ui.sm.data, carParams=cp, managerState=manager.managerState), mock.patch.dict(ui.sm.alive, managerState=True), \
+         mock.patch.object(view._alert_renderer, "will_render", return_value=(alert, False)), mock.patch.object(view._alert_renderer, "render"):
+      for pause in (0.0, wait):
+        time.sleep(pause)
+        view._oniq_close_up._refresh_at = 0.0
+        texts = _road_frame(view, None)["texts"]
+    return [t for t in texts if t.startswith("closer stop")]
+
+  out = {"warmup": draw()}  # the first message to a new subscriber may be lost
+  alert = NS(alert_type="fcw/warning", status=0, visual_alert=0)
+  out |= {"works": draw(), "rests": draw(resting=True), "rests_at_60": draw(resting=True, kph=60.0), "rests_under_an_alert": draw(resting=True, alert=alert),
+          "works_again": draw()}
+  with mock.patch.object(note, "START", 0.1):
+    out["ended"] = draw(running=False, wait=0.2)
+  params.put_bool("OniqCloseUp", False, block=True)
+  out["setting_off"] = draw(resting=True)
+  return out
+
+
+SCENARIOS = {"close-up": _close_up, "model-stop": _model_stop_toggle, "toggle": _toggle, "road": _road, "navi": _navi, "navi-live": _navi_live}
 
 
 def main(argv: list[str]) -> None:

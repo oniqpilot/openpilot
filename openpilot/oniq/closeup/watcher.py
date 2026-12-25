@@ -2,8 +2,10 @@
 
 Only with OniqCloseUp. It uses the person observer's model file and runtime (/data/oniq/person, /data/oniq/signal6) at idle priority.
 Without a fresh result the planner does not close up, so a slow, missing or stopped watcher only leaves the car where it stands.
+When the device is too slow or too hot, it takes a break and tries again. The driving screen says so (note.py).
 
 It does not subscribe to carState, which is close to msgq's reader limit (see person/observer.py)."""
+import itertools
 import os
 import signal
 import time
@@ -19,12 +21,14 @@ SERVICES = ['radarState', 'carControl', 'longitudinalPlan', 'extrinsicsCalibrati
 SPEED = 1.5  # m/s, by the plan; from a little before the stop
 FRESH = .25
 FRAMES = 8  # camera frames per result. 0.4 s, and a result arrives about 0.42 s after its picture: together inside VIEW_AGE
+BREAK, BREAK_MAX = 30., 300.  # s; every break of a drive is twice as long as the one before, so a device that cannot carry it is asked less
+SAY = 1.  # s between the messages that say it takes a break
 
 
 class Pace(Watchdog):
   """The device checks of the person observer, with a limit on time that follows from what the planner needs: a result is late when the
-  one before it was older than VIEW_AGE by the time it arrived. The planner brakes by itself on each late one. The watcher only gives up
-  when a whole window never has the VIEWS results on time in a row that closing up needs."""
+  one before it was older than VIEW_AGE by the time it arrived. The planner brakes by itself on each late one. The watcher only takes a
+  break when a whole window never has the VIEWS results on time in a row that closing up needs."""
   def __init__(self):
     super().__init__()
     self.taken = None  # s, picture of the result before, None when it was not looking then
@@ -86,7 +90,32 @@ def run(log):
     time.sleep(.2)
   log.event('oniq_gap_view', state='ready')
 
-  pace, count, next_frame, last_camera = Pace(), 0, 0, None
+  numbers, seconds = itertools.count(1), BREAK
+  while True:
+    try:
+      look(session, outputs, client, sm, pm, numbers)
+    except SlowError as exc:
+      log.event('oniq_gap_view', state='resting', seconds=seconds, reason=str(exc)[:300])
+      rest(pm, seconds)
+      log.event('oniq_gap_view', state='ready')
+      seconds = min(2*seconds, BREAK_MAX)
+
+
+def rest(pm, seconds):
+  from openpilot.cereal import messaging
+  until = time.monotonic() + seconds
+  while (left := until - time.monotonic()) > 0:
+    signal.alarm(5)
+    msg = messaging.new_message(SERVICE)  # not valid: nothing the planner could take for a picture
+    msg.oniqGapView.resting = True
+    pm.send(SERVICE, msg)
+    time.sleep(min(SAY, left))
+
+
+def look(session, outputs, client, sm, pm, numbers):
+  """Picture after picture, until the device cannot carry it. numbers go on over a break: the planner takes a jump for a lost result."""
+  from openpilot.cereal import messaging
+  pace, next_frame, last_camera = Pace(), 0, None
   while True:
     signal.alarm(5)
     sm.update(0)
@@ -116,9 +145,8 @@ def run(log):
     last_camera = started = time.monotonic()
     output = session.run(outputs, {'images': image.transpose(2, 0, 1)[None].astype(np.float32)}, None)[0][0]
     ended = time.monotonic()
-    count += 1
     msg = messaging.new_message(SERVICE, valid=True)
-    msg.oniqGapView = {'captureNs': capture, 'count': count, 'inferenceMs': (ended - started)*1000} | result(output, gap, sm['extrinsicsCalibration'])
+    msg.oniqGapView = {'captureNs': capture, 'count': next(numbers), 'inferenceMs': (ended - started)*1000} | result(output, gap, sm['extrinsicsCalibration'])
     pm.send(SERVICE, msg)
     next_frame = frame + FRAMES
     pace.result(capture/1e9, ended)
