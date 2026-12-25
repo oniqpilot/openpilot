@@ -1,4 +1,6 @@
-"""Optional on-road observer. Writes a transient HUD timestamp and diagnostic logs only."""
+"""Optional on-road observer. Writes a transient HUD timestamp and diagnostic logs only.
+
+While the car stands first in line it can also look for the light that lets us go (notice.py, OniqLightNotice)."""
 import importlib.util
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ from openpilot.oniq.closeup.control import PARAM, SERVICE
 
 from .detect import boxes, crop, direction, paired
 from .green import Publisher
+from .notice import NOTHING, PARAM as NOTICE_PARAM, RED_PARAM, Notice, latest, publish as publish_notice
 from .status import publish
 
 BUNDLE = Path('/data/oniq/signal6')
@@ -38,6 +41,11 @@ class Vote:
     self.last = 0
     self.count = 0
     self.cap = None
+
+  def go_on(self, capture):
+    """As if this vote had confirmed the red of this picture itself."""
+    self.reset()
+    self.last, self.count = capture, 3
 
   def update(self, capture, age, age_max, red, accel, override):
     if not 0 <= age <= age_max or not red:
@@ -102,6 +110,20 @@ class GapWatch:
     return self.sm.seen[SERVICE] and not self.sm[SERVICE].resting and now - self.sm.logMonoTime[SERVICE]/1e9 < self.HOLD
 
 
+def light_notice(client, session, outputs):
+  from msgq.visionipc import VisionIpcClient
+  from openpilot.cereal import messaging
+  from openpilot.cereal.visionipc import VisionStreamType
+  wide = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_WIDE_ROAD, True)
+  for _ in range(10):
+    if wide.connect(False):
+      break
+    time.sleep(.2)
+  else:
+    raise ConnectionError('no wide camera')
+  return Notice(messaging, client, wide, lambda image: session.run(outputs, {'images': image}, None)[0][0], publish)
+
+
 def run(log):
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
@@ -117,7 +139,11 @@ def run(log):
   sm = messaging.SubMaster(SERVICES)
   while not client.connect(False):
     time.sleep(.2)
-  gap_watch = GapWatch(Params().get_bool(PARAM), messaging)
+  params = Params()
+  gap_watch = GapWatch(params.get_bool(PARAM), messaging)
+  notice_on = params.get_bool(NOTICE_PARAM)
+  red_on = params.get_bool(RED_PARAM) or not notice_on
+  notice = None
   display, shadow = Vote(DISPLAY_GAP_NS), Vote(SHADOW_GAP_NS)
   light = Publisher()
 
@@ -130,6 +156,21 @@ def run(log):
   armed_until = 0.
   next_frame = 0
   last_camera = None
+
+  def notice_stop():
+    if (red_at := notice.stop()):
+      display.go_on(red_at)
+
+  def notice_off(exc):
+    log.warning(f'light notice off: {type(exc).__name__}: {exc!s}')
+    if not red_on:
+      raise exc
+
+  if notice_on:
+    try:
+      notice = light_notice(client, session, outputs)
+    except Exception as exc:
+      notice_off(exc)
   while True:
     signal.alarm(3)
     sm.update(0)
@@ -138,9 +179,36 @@ def run(log):
     model = sm['modelV2']
     now = time.monotonic()
     if not sm.all_alive() or not sm.all_valid() or len(model.position.x) == 0 or len(model.velocity.x) == 0:
+      if notice is not None:
+        try:
+          notice_stop()
+        except Exception as exc:
+          notice = None
+          notice_off(exc)
       clear()
       last_camera = None
       time.sleep(.1)
+      continue
+    if notice is not None:
+      try:
+        if notice.standing(sm['carState'], now) and not gap_watch.looking(now):
+          red_at = display.last if display.count >= 3 else 0
+          display.reset()
+          shadow.reset()
+          last_camera = None
+          notice.next_frame = next_frame
+          try:
+            notice.look(now, red_at, log)
+          finally:
+            next_frame = notice.next_frame
+          continue
+        notice_stop()
+      except Exception as exc:
+        notice = None
+        notice_off(exc)
+    if not red_on:
+      clear()
+      time.sleep(.05)
       continue
     if stop_planned(model):
       armed_until = now + .4
@@ -205,5 +273,7 @@ def main():
     signal.alarm(0)
     try:
       publish(0)
+      if latest() != NOTHING:
+        publish_notice(NOTHING)
     except OSError:
       pass

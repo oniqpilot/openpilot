@@ -281,3 +281,13 @@ openpilot/system/manager/process_config.py   # yellowlined, one start per drive,
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # AlleySpeed adds one lower-only candidate; it never raises the plan or asks for a stop
 openpilot/common/params_keys.h   # OniqAlleySpeed (BOOL, default 1), followed while driving
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqAlleySpeed toggle, shown on the Ioniq 9 with openpilot longitudinal
+
+# Light notice (user request 2026-12-25, experimental): oniq/signal6/notice.py. It informs only; with OniqLightNotice off (default) nothing below acts.
+openpilot/common/params_keys.h   # OniqLightNotice (BOOL, default 0 = off)
+openpilot/system/manager/process_config.py   # signal6d also runs when only OniqLightNotice is on
+openpilot/selfdrive/ui/soundd.py   # plays the notice's words while no alert sounds; an alert cuts them at once
+openpilot/selfdrive/ui/mici/onroad/oniq_signal.py   # the lamp and its name in the right panel
+openpilot/selfdrive/ui/mici/onroad/oniq_hud.py   # reads OniqLightNotice with the other panel settings
+openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # draws that panel item with either light setting
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqLightNotice toggle
+openpilot/selfdrive/ui/translations/app_ko.po   # Korean for the light notice

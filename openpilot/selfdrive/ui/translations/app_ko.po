@@ -3207,6 +3207,32 @@ msgstr "신호등 관측"
 msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies after the car is turned off and on."
 msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 시동을 껐다 켜면 적용됩니다."
 
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "traffic light notice (experimental)"
+msgstr "신호등 알림 (실험)"
+
+#: openpilot/oniq/settings/registry.py
+#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+msgid "Standing first in line, shows and says the light the camera sees: green for straight on, left arrow, and red again after that. It does not start the car and never touches the gas or the brake.\nIt can be wrong, does not know your lane and does not see people. Always check the light and the crossing yourself. The notice may come after you have already driven off. The voice is machine-made.\nApplies after the car is turned off and on."
+msgstr "맨 앞에 서 있을 때 카메라가 본 신호를 화면과 소리로 알려 줍니다. 직진 초록불과 좌회전 화살표를 알리고, 그 뒤 다시 빨간불이 되면 그것도 알립니다. 차를 출발시키지 않고, 가속이나 브레이크는 건드리지 않습니다.\n틀릴 수 있고, 어느 차로에 있는지 모르며, 사람은 보지 못합니다. 신호와 횡단보도는 늘 직접 확인하세요. 이미 출발한 뒤에 알림이 나올 수도 있습니다. 목소리는 AI가 만든 것입니다.\n시동을 껐다 켜면 적용됩니다."
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "straight on"
+msgstr "직진"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "green light"
+msgstr "초록불"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "left turn"
+msgstr "좌회전"
+
+#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
+msgid "arrow"
+msgstr "화살표"
+
 #: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
 msgid "observed"
 msgstr "관측"

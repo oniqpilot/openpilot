@@ -272,6 +272,15 @@ class DrivingLayoutMici(NavScroller):
                                            description=tr("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                                                           "Does not control braking. Applies after the car is turned off and on."))
     signal_shadow_toggle.set_enabled(changeable_in_park)
+    light_notice_toggle = BigParamControl(tr("traffic light notice (experimental)"), "OniqLightNotice",
+                                          description=tr("Standing first in line, shows and says the light the camera sees: green for straight on, "  # noqa: ISC002
+                                                         "left arrow, and red again after that. "  # noqa: ISC002
+                                                         "It does not start the car and never touches the gas or the brake.\n"  # noqa: ISC002
+                                                         "It can be wrong, does not know your lane and does not see people. "  # noqa: ISC002
+                                                         "Always check the light and the crossing yourself. "  # noqa: ISC002
+                                                         "The notice may come after you have already driven off. The voice is machine-made.\n"  # noqa: ISC002
+                                                         "Applies after the car is turned off and on."))
+    light_notice_toggle.set_enabled(changeable_in_park)
     person_shadow_toggle = BigParamControl(tr("pedestrian slowdown record"), "OniqPersonShadow",
                                            description=tr("Record where the car would have slowed gently for people. "  # noqa: ISC002
                                                           "Records only. Does not slow the car. Applies after the car is turned off and on."))
@@ -452,6 +461,7 @@ class DrivingLayoutMici(NavScroller):
       hud_extras_toggle,
       next_turn_toggle,
       signal_shadow_toggle,
+      light_notice_toggle,
       person_shadow_toggle,
       cluster_cars_toggle,
       lead_smooth_toggle,
@@ -488,6 +498,7 @@ class DrivingLayoutMici(NavScroller):
       ("OniqHudExtras", hud_extras_toggle),
       ("OniqNextTurn", next_turn_toggle),
       ("OniqSignalShadow", signal_shadow_toggle),
+      ("OniqLightNotice", light_notice_toggle),
       ("OniqPersonShadow", person_shadow_toggle),
       ("OniqClusterCars", cluster_cars_toggle),
       ("OniqLeadSmooth", lead_smooth_toggle),

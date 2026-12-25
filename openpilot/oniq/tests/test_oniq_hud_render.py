@@ -41,6 +41,18 @@ class TestHudToggle(OpenpilotTestCase):
     self.assertEqual((out["before"], out["after_tap"], out["after_second_tap"]), (False, True, False))
 
 
+class TestLightNotice(OpenpilotTestCase):
+  def test_the_light_is_named_and_drawn(self):
+    out = probe("light-notice")
+    self.assertEqual({name: (len(r["texts"]), len(r["circles"]), len(r["line_xs"]) > 0) for name, r in out.items()}, {
+      "green": (2, 1, False), "arrow": (2, 0, True), "both": (2, 1, True),
+      "green_behind_car": (2, 0, False), "nothing": (0, 0, False), "off": (0, 0, False),
+    })
+    self.assertNotEqual(out["green"]["texts"], out["arrow"]["texts"])
+    xs = [x for r in out.values() for x in r["line_xs"] + r["circles"]]
+    self.assertTrue(all(536 - 72 <= x <= 536 for x in xs), xs)
+
+
 class TestHudOnRoadView(OpenpilotTestCase):
   @property
   def road(self):

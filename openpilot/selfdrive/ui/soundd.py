@@ -10,6 +10,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.utils import retry
 from openpilot.common.swaglog import cloudlog
+from openpilot.oniq.signal6.notice import Voice
 
 from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE
@@ -89,6 +90,7 @@ class Soundd:
 
     self.selfdrive_timeout_alert = False
     self.pending_stop = False
+    self.voice = Voice()  # oniq: the light notice's words, only while no alert sounds
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
 
@@ -131,6 +133,8 @@ class Soundd:
           self.current_alert = AudibleAlert.none
           self.pending_stop = False
           break
+    else:
+      ret = self.voice.data(frames)
 
     return ret * self.current_volume
 
@@ -197,10 +201,11 @@ class Soundd:
         # freeze volume during alerts to avoid mic feedback increasing volume
         if sm.updated['soundPressure']:
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
-          if self.current_alert == AudibleAlert.none:
+          if self.current_alert == AudibleAlert.none and self.voice.playing is None:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
+        self.voice.poll(self.current_alert != AudibleAlert.none)
 
         if self.current_alert in critical_max_sounds:
           elapsed = time.monotonic() - self.ramp_start_time

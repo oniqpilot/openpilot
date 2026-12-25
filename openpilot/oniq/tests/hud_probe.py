@@ -310,7 +310,32 @@ def _close_up() -> dict:
   return out
 
 
-SCENARIOS = {"close-up": _close_up, "model-stop": _model_stop_toggle, "toggle": _toggle, "road": _road, "navi": _navi, "navi-live": _navi_live}
+def _light_notice() -> dict:
+  """The light notice in the right panel for each kind of light, with a car ahead, and with the setting off."""
+  from openpilot.oniq.signal6 import notice
+  from openpilot.selfdrive.ui.mici.onroad.oniq_signal import OniqSignalIndicator
+
+  def lead(radar):
+    radar.leadOne.present, radar.leadOne.dRel = True, 30.0
+
+  params = Params()
+  rect = rl.Rectangle(WIDTH - 72, 0, 72, HEIGHT)
+  cases = {"green": (notice.GREEN_ON, None, True), "arrow": (notice.ARROW_ON, None, True), "both": (notice.BOTH_ON, None, True),
+           "green_behind_car": (notice.GREEN_ON, lead, True), "nothing": (None, None, True), "off": (notice.GREEN_ON, None, False)}
+  out = {}
+  for name, (kind, radar, on) in cases.items():
+    params.put_bool("OniqLightNotice", on, block=True)
+    circles: list[float] = []
+    inner = rl.draw_circle_v
+    with onroad(radar_state=radar), mock.patch.object(notice, "visible", return_value=kind), \
+         mock.patch.object(rl, "draw_circle_v", lambda c, r, t, circles=circles, inner=inner: (circles.append(c.x), inner(c, r, t))[1]):
+      widget = OniqSignalIndicator()
+      out[name] = {**frame(lambda w=widget: w.render(rect)), "circles": circles}
+  return out
+
+
+SCENARIOS = {"light-notice": _light_notice, "close-up": _close_up, "model-stop": _model_stop_toggle, "toggle": _toggle,
+             "road": _road, "navi": _navi, "navi-live": _navi_live}
 
 
 def main(argv: list[str]) -> None:

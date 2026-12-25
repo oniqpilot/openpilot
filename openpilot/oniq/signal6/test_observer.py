@@ -74,7 +74,7 @@ class TestObserver(TestCase):
       client = SimpleNamespace(connect=lambda wait: True, recv=lambda stop=stop: stop('picture'))
       with (patch('openpilot.cereal.messaging.SubMaster', SubMaster), patch('msgq.visionipc.VisionIpcClient', return_value=client),
             patch.object(observer, 'load_session', return_value=SimpleNamespace(outputs_meta=[])),
-            patch.object(observer, 'Params', return_value=SimpleNamespace(get_bool=lambda key: True)),
+            patch.object(observer, 'Params', return_value=SimpleNamespace(get_bool=lambda key: key != observer.NOTICE_PARAM)),
             patch.object(observer, 'signal'), patch.object(observer.time, 'sleep', side_effect=lambda s, stop=stop: stop('rest')),
             patch.multiple(observer.os, create=True, nice=lambda n: 0, sched_setaffinity=lambda *a: None, sched_setscheduler=lambda *a: None,
                            sched_param=lambda n: None, SCHED_IDLE=5)):
