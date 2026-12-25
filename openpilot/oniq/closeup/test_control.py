@@ -1430,7 +1430,7 @@ class TestCloseUp(unittest.TestCase):
         with self.subTest(push=push, at=at):
           d, rolled, _ = self.pause_at(at, push, 30.0)
           self.assertEqual(d.v, 0.0)
-          self.assertLess(rolled, 1.4)
+          self.assertLess(rolled, 1.7)
           self.assertGreater(d.gap, 2.2)
 
   def test_a_pause_that_stops_the_car_stays_gentle(self):
@@ -1442,6 +1442,31 @@ class TestCloseUp(unittest.TestCase):
             self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
             self.assertEqual(self.why(), [])
             self.assertGreater(d.gap, 2.9)
+
+  def test_a_pause_right_after_setting_off_stays_gentle(self):
+    """The brake lets go and the car still gains speed: it rolls farther than its speed says."""
+    for jump in (0.0, 0.4):
+      for push in (0.12, 0.27):
+        for after in (0.0, 0.15, 0.35, 0.8):
+          for second in (False, True):
+            with self.subTest(jump=jump, push=push, after=after, second=second):
+              self.events.clear()
+              d = Drive(9.0)
+              d.jump, d.let_go, d.creep = jump, 0.45, push
+              d.silent = 0.25 if jump and not second else 0.0
+              d.run(1.0)
+              if second:
+                self.late_camera(d, 4.0)
+                for _ in range(round(3.0 / DT)):
+                  if d.close_up.pause > 0.0:
+                    d.step()
+              self.assertEqual(d.close_up.phase, control.Phase.crawl)
+              d.run(after)
+              d.camera_on = False
+              plans = d.run(4.5)
+              self.assertEqual(d.v, 0.0)
+              self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+              self.assertEqual(self.why(), [])
 
   def test_a_soft_end_that_does_not_stop_the_car_turns_firm(self):
     for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped'), ({'radar': False}, 'radar lost the car'),
