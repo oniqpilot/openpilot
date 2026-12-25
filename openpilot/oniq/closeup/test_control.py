@@ -1323,6 +1323,44 @@ class TestCloseUp(unittest.TestCase):
     self.assertEqual(self.why(), ['arrived'])
     self.assertTrue(2.9 < d.gap < 3.4, d.gap)
 
+  def test_a_reading_that_strays_while_it_stops_for_another_reason_gets_the_firm_brake(self):
+    for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped')):
+      for creep in (0.0, 0.33, 0.48):
+        with self.subTest(why, creep=creep):
+          d = self.seen_near()
+          d.creep = creep
+          d.run(8.0)
+          for k, v in change.items():
+            setattr(d, k, v)
+          x = d.x
+          self.assertGreater(d.step().accel, control.FIRM)
+          self.assertEqual(self.why(), [why])
+          d.camera_error = -1.8
+          while d.gap + d.camera_error >= control.KNOWN_FROM and d.v > 0.0:
+            d.step()
+          if d.v > 0.0:
+            self.assertEqual(d.step().accel, control.FIRM)
+          d.run(5.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(d.x - x, 0.6)
+
+  def test_a_soft_stop_right_after_setting_off_from_a_pause_stays_soft(self):
+    for seconds in np.arange(0.3, 1.5, 0.1):
+      with self.subTest(seconds=round(float(seconds), 1)):
+        d = self.seen_near()
+        d.creep = 0.1
+        d.run(9.0)
+        self.late_camera(d, 2.5)
+        self.assertEqual(d.v, 0.0)
+        while d.v == 0.0:
+          d.step()
+        d.run(float(seconds))
+        d.camera_error = -1.7
+        plans = d.run(5.0)
+        self.assertEqual(self.why(), ['model nearer'])
+        self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+        self.assertEqual(d.v, 0.0)
+
   def test_a_push_that_comes_during_the_soft_stop_gets_the_firm_brake(self):
     for recovers in (False, True):
       with self.subTest(recovers=recovers):
