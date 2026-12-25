@@ -382,7 +382,8 @@ class CloseUp:
 
   def rests(self, s: Scene) -> float:
     """m of travel by which a gentle brake must have stopped us, and never nearer than NEAREST."""
-    return self.travel + min(self.roll(s) + SOFT_ROLL, math.inf if s.gap is None else max(0.0, s.gap - NEAREST))
+    gap = self.start_gap - self.travel if s.gap is None else s.gap
+    return self.travel + min(self.roll(s) + SOFT_ROLL, max(0.0, gap - NEAREST))
 
   def roll(self, s: Scene) -> float:
     """m a gentle stop takes from here."""

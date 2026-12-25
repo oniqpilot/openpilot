@@ -1390,6 +1390,23 @@ class TestCloseUp(unittest.TestCase):
           self.assertEqual(d.v, 0.0)
           self.assertGreater(d.gap, 2.2)
 
+  def test_it_stops_behind_the_car_when_radar_loses_it_close_by(self):
+    for push in (0.0, 0.5, 0.6, 0.7):
+      for at in (3.6, 3.4, 3.2, 3.1, 3.0, 2.9):
+        with self.subTest(push=push, at=at):
+          self.events.clear()
+          d = Drive(5.0)
+          while d.gap > at and d.t < 40.0:
+            if d.gap < 3.8:
+              d.creep = push
+            d.step()
+          d.radar = False
+          plans = d.run(20.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertGreater(d.gap, 2.2)
+          if push == 0.0:
+            self.assertGreaterEqual(min((p.accel for p in plans if p), default=0.0), control.SOFT)
+
   def test_a_soft_end_that_does_not_stop_the_car_turns_firm(self):
     for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped'), ({'radar': False}, 'radar lost the car'),
                         ({'stopped': {'modelV2': 0.0}}, 'old input')):
