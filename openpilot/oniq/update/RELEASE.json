@@ -1,29 +1,17 @@
 {
-  "version": "1.0.29",
+  "version": "1.0.30",
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
-    "새 실험 기능 'RES로 출발'(기본 꺼짐)은 앞차 없이 서 있을 때 RES를 짧게 한 번 누르면 기어가듯 움직인 뒤 천천히 출발합니다. 주행 모델이 가지 않으려 하면 다시 섭니다. 신호등은 읽지 않습니다. 빨간불에 잘못 누르면 평지에서 약 2 m, 내리막에서는 3 m 넘게 움직인 뒤 섭니다.",
-    "'RES로 출발'은 사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 신호와 앞길을 직접 확인한 뒤에만 누르고, 발을 브레이크 위에 두세요. 앞 40 m 안에 무언가 있으면 RES는 듣지 않으니 가속 페달을 밟으세요.",
-    "'RES로 출발'로 움직이다가 다시 서면, 앞차가 떠나거나 초록불이 되어도 스스로 가지 않습니다. 화면에 'RES나 가속 페달로 출발'이나 '가속 페달로 출발'이 나옵니다. 켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다.",
-    "새 설정 '다음 회전 표시'(기본 꺼짐)는 순정 내비가 길을 안내할 때 다음 좌회전이나 우회전과 남은 거리를 주행 화면에 보여 줍니다. 거리는 내비와 20 m쯤 다를 수 있습니다. 약간 꺾는 길, 유턴, 고속도로 출구는 나오지 않습니다. 과속카메라 감속이 켜져 있어야 합니다.",
-    "하이오닉 앱에도 순정 내비의 다음 회전을 보냅니다. 앱도 새 버전이어야 거리가 내비처럼 끊어서 나옵니다. 회전 표시는 화면에만 쓰고 운전에는 쓰지 않습니다.",
-    "멈춘 앞차에 더 붙을 때, 이어받는 순간 브레이크를 필요한 것보다 조금 더 밟는 일이 없게 했습니다. 지난 주행에서는 그 차이가 아주 작아서 느끼지 못할 수 있습니다.",
-    "메인을 끈 채 SET이나 RES로 openpilot을 켜도 계기판에 크루즈 아이콘(차량과 거리 표시)이 나옵니다. 이 수정 때문에 설치할 때 판다를 한 번 새로 굽습니다.",
-    "기기가 느려져 '앞차에 더 가까이 멈추기'가 꺼지면, 지금까지는 그 주행 내내 꺼져 있었습니다. 이제 30초에서 5분까지 쉬었다가 다시 시도합니다. 천천히 가거나 서 있을 때 화면에 '가까이 멈추기 쉬는 중'이라고 나옵니다.",
-    "앞차에 붙는 도중에 앞차가 떠났다가 1 m 넘게 가서 다시 서면, 이제 다시 붙습니다. 앞차를 따라 정지선을 넘을 수 있으니 신호는 직접 확인하세요. 붙다가 예상한 거리 안에 서지 못하면 급하게 섭니다.",
-    "새 기능은 기록과 모의 시험으로만 확인했고 실제 차에서는 확인 전입니다. 굽은 길에서 안쪽으로 붙는 것과 사거리에서 차로를 잘못 잡는 것은 고치지 않았습니다."
+    "새 실험 기능 '신호등 알림'(기본 꺼짐): 맨 앞에 서 있을 때 카메라가 본 직진 초록불과 좌회전 화살표를 화면과 목소리로 알리고, 그 뒤 다시 빨간불이 되면 그것도 알립니다. 시동을 껐다 켜면 적용됩니다.",
+    "'신호등 알림'은 차를 움직이지 않습니다. 틀릴 수 있고, 보통 신호가 바뀌고 1초에서 2초 뒤에 나와 이미 출발한 뒤일 수 있습니다. 신호는 직접 확인하세요. 목소리는 AI가 만든 것입니다.",
+    "앞차에 더 붙다가 카메라 결과를 기다리며 잠시 멈출 때, 차가 스스로 밀려도 덜 굴러가고 섭니다. 모의 시험에서 가장 많이 밀릴 때 3 m 넘게 구르던 것이 2 m 안쪽으로 줄었습니다. 이때는 급하게 설 수 있습니다.",
+    "새 기능은 기록과 모의 시험으로만 확인했고 실제 차에서는 확인 전입니다."
   ],
   "notes_en": [
-    "Experimental 'start with the RES button', off by default: at rest with no car ahead, one short RES press crawls, then pulls away. It reads no light: a wrong press rolls about 2 m, over 3 m downhill.",
-    "It can miss people and bikes and drive toward them. Check the light and the way first, foot over the brake. With anything within 40 m ahead RES does nothing: use the accelerator.",
-    "Once it stops again it stays, also on green or when the car ahead leaves, until you press RES or the accelerator. While it is on, a short RES press at rest does not raise the set speed.",
-    "New 'next turn display', off by default: the next turn of the stock navigation and its distance, about 20 m off at times. No slight turns, U-turns or exits. Needs speed camera slowdown.",
-    "The Hioniq app gets the next turn of the stock navigation too; with a new app version the distance goes in steps as in the navigation. Display only, nothing drives by it.",
-    "Closing up behind a standing car no longer brakes a little more than needed when it takes over. On the last drives the difference was very small, so you may not feel it.",
-    "With MAIN off and openpilot switched on by SET or RES, the cluster now shows the cruise icon with car and distance bars. For this the panda is flashed once during the install.",
-    "When the device was too slow, closing up behind a car went off for the whole drive. Now it takes a break of 30 s to 5 min and tries again, and the screen says so at low speed.",
-    "If the car ahead leaves while closing up, rolls on over 1 m and stands again, it closes up again, even over a stop line: check the light. If it does not stop where expected, it brakes hard.",
-    "Checked on recordings and in simulation only, not yet in the car. Not fixed: bends cut inside, wrong lanes at crossings."
+    "Experimental 'traffic light notice', off by default: first in line, it shows and says the green light or left arrow the camera sees, and red after that. Applies after the car is turned off and on.",
+    "The notice never moves the car. It can be wrong and mostly comes 1 to 2 s after the light, maybe after you drove off. Check the light yourself. The voice is machine-made.",
+    "When closing up pauses to wait for the camera, the car rolls less if it pushes on by itself: in simulation under 2 m instead of over 3 m at worst. It may brake hard then.",
+    "Checked on recordings and in simulation only, not yet in the car."
   ]
 }
