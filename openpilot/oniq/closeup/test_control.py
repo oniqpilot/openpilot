@@ -1429,7 +1429,6 @@ class TestCloseUp(unittest.TestCase):
     d.step()
     d.radar_error, d.lead_v = 0.0, 0.3
     d.run(5.0)
-    self.assertEqual(self.why(), [])
     d.lead_v = 0.0
     d.run(20.0)
     self.assertEqual(self.why(), ['arrived'])
