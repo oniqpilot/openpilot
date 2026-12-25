@@ -24,10 +24,11 @@ def crop(buf):
     raise ValueError("unexpected narrow camera geometry")
   h, w = detect.H, detect.W
   y = np.ndarray((SCALE*h, SCALE*w), np.uint8, buf.data, offset=Y0*buf.stride + X0, strides=(buf.stride, 1))
-  y = y.reshape(h, SCALE, w, SCALE).astype(np.uint16).sum((1, 3), dtype=np.int32) // SCALE**2
-  uv = np.ndarray((380, 672, 2), np.uint8, buf.data, offset=buf.uv_offset, strides=(buf.stride, 2, 1))
-  rows, cols = (Y0 + SCALE*np.arange(h) + 1)//2, (X0 + SCALE*np.arange(w) + 1)//2
-  u, v = (uv[rows[:, None], cols].astype(np.int32) - 128).transpose(2, 0, 1)
+  y = y[::3].astype(np.uint16) + y[1::3] + y[2::3]  # whole rows first: that is how they lie in memory, and most of the time went here
+  y = ((y[:, ::3] + y[:, 1::3] + y[:, 2::3]) // SCALE**2).astype(np.int32)
+  uv = np.ndarray((380, 1344), np.uint8, buf.data, offset=buf.uv_offset, strides=(buf.stride, 1))
+  uv, cols = uv[(Y0 + SCALE*np.arange(h) + 1)//2], (X0 + SCALE*np.arange(w) + 1)//2
+  u, v = uv[:, 2*cols].astype(np.int32) - 128, uv[:, 2*cols + 1].astype(np.int32) - 128
   luma = 298 * np.maximum(y - 16, 0) + 128
   return np.clip(np.stack((luma + 516*u, luma - 100*u - 208*v, luma + 409*v), -1) >> 8, 0, 255).astype(np.uint8)
 

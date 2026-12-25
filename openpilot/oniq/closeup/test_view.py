@@ -56,6 +56,21 @@ class TestView(unittest.TestCase):
     with self.assertRaises(ValueError):
       view.crop(NS(data=b'', width=1928, height=1208, stride=2048, uv_offset=0))
 
+  def test_crop_is_the_plain_formula(self):
+    """Every pixel against the formula written out: mean of the 3 by 3 luma, rounded down, the chroma of its middle pixel, BT.601."""
+    rng = np.random.default_rng(0)
+    for stride, offset, data in ((1344, 1344*760, None), (1408, 1408*768, None), (1408, 1408*768, 0), (1408, 1408*768, 255)):
+      data = rng.integers(0, 256, offset + stride*380, np.uint8) if data is None else np.full(offset + stride*380, data, np.uint8)
+      image = view.crop(NS(data=data, width=1344, height=760, stride=stride, uv_offset=offset))
+      self.assertEqual((image.dtype, image.shape), (np.uint8, (detect.H, detect.W, 3)))
+      for row, col in [(0, 0), (0, detect.W-1), (detect.H-1, 0), (detect.H-1, detect.W-1), *rng.integers(0, (detect.H, detect.W), (400, 2)).tolist()]:
+        y0, x0 = view.Y0 + 3*row, view.X0 + 3*col
+        y = sum(int(data[(y0 + i)*stride + x0 + j]) for i in range(3) for j in range(3)) // 9
+        at = offset + (y0 + 1)//2*stride + (x0 + 1)//2*2
+        u, v, luma = int(data[at]) - 128, int(data[at + 1]) - 128, 298*max(y - 16, 0) + 128
+        want = [min(max(p >> 8, 0), 255) for p in (luma + 516*u, luma - 100*u - 208*v, luma + 409*v)]
+        self.assertEqual(image[row, col].tolist(), want, (stride, row, col))
+
   def test_boxes_are_in_camera_pixels(self):
     out = np.zeros((52*28 + 26*14 + 13*7, 85), np.float32)
     out[52*2 + 3, 4:6] = 1, .9  # an 8 by 8 box centred on input pixel (24, 16)
