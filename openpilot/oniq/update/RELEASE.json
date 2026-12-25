@@ -3,6 +3,11 @@
   "channel": "release",
   "base": "openpilot v1.0",
   "notes_ko": [
+    "설정을 35개에서 10개로 줄였습니다. 써 보고 남긴 기능은 늘 켜져 있고, 아직 시험 중인 기능은 '실험 기능'에 모았습니다. 1.0.29로 되돌리면 전에 고른 값이 그대로 돌아옵니다.",
+    "주차 중이고 요금 걱정이 없는 네트워크에서는 새 버전을 스스로 받습니다. 설치는 전처럼 직접 눌러야 합니다.",
+    "오르막에서 설 때 더하는 브레이크가 경사에 맞춰 커집니다. 3%에서 6% 사이의 오르막에서 덜 울컥할 것으로 예상합니다. 대신 14 cm쯤 더 굴러가고 1초쯤 늦게 설 수 있습니다. 차가 뒤로 밀리면 바로 브레이크를 밟으세요.",
+    "차선 변경: 양쪽 차선이 뚜렷하게 보이면 폭 2.2 m부터 옆 차로로 봅니다. 전에는 2.5 m였습니다. 옆 차를 확인하는 규칙은 그대로입니다.",
+    "새 하이오닉 앱에 순정 내비의 제한속도와 앞 카메라를 보냅니다. 화면에 보이기만 하고 속도를 바꾸지 않습니다. 순정 내비에 값이 없으면 비어 있고, 실제 표지판과 다를 때도 있습니다.",
     "새 실험 기능 '신호등 알림'(기본 꺼짐): 맨 앞에 서 있을 때 카메라가 본 직진 초록불과 좌회전 화살표를 화면과 목소리로 알리고, 그 뒤 다시 빨간불이 되면 그것도 알립니다. 시동을 껐다 켜면 적용됩니다.",
     "'신호등 알림'은 차를 움직이지 않습니다. 틀릴 수 있고, 보통 신호가 바뀌고 1초에서 2초 뒤에 나와 이미 출발한 뒤일 수 있습니다. 차가 조금 움직였다 다시 서면 빨간불을 알리지 않을 수 있습니다. 신호는 직접 확인하세요. 목소리는 AI가 만든 것입니다.",
     "앞차에 더 붙다가 카메라 결과를 기다리며 잠시 멈출 때, 차가 스스로 아주 세게 밀면 덜 굴러갈 수 있습니다. 지금까지 기록된 것보다 센 경우에만 해당하고, 보통 때는 전과 같습니다. 모의 시험에서 가장 많이 구른 거리는 3.9 m에서 2.0 m로 줄었습니다. 이때는 급하게 설 수 있습니다.",
@@ -10,6 +15,11 @@
     "새 기능은 기록과 모의 시험으로만 확인했고 실제 차에서는 확인 전입니다."
   ],
   "notes_en": [
+    "35 settings are now 10. Features that proved good are always on, those still on trial are under Experimental. Going back to 1.0.29 brings your old values back.",
+    "While parked on an unmetered network a new version downloads by itself. Installing still needs your tap.",
+    "The brake added for a stop uphill now grows with the slope. Between 3 % and 6 % it should jerk less, but can roll about 14 cm farther and stop about 1 s later. If the car rolls back, brake at once.",
+    "Lane change: with both lines clearly seen, a lane counts from 2.2 m width, before it was 2.5 m. The rules for cars beside you are the same.",
+    "The new Hioniq app gets the speed limit and the camera ahead from the car's navigation. Display only. Blank when the navigation has none, and at times it differs from the road sign.",
     "Experimental 'traffic light notice', off by default: first in line, it shows and says the green light or left arrow the camera sees, and red after that. Applies after the car is turned off and on.",
     "It never moves the car. It can be wrong and mostly comes 1 to 2 s after the light. If the car moves and stops again it may not tell the red. Check the light yourself. The voice is machine-made.",
     "If the car pushes on very hard while closing up waits for the camera, harder than in any drive recorded so far, it can roll less: in simulation at worst 2.0 m, not 3.9 m. It may brake hard then.",
