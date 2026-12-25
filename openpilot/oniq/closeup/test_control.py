@@ -1,4 +1,5 @@
 """Closing up behind a standing car, driven the way the planner drives it: one call per frame, the car follows the request."""
+import itertools
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -1218,6 +1219,78 @@ class TestCloseUp(unittest.TestCase):
     self.assertEqual(self.why(), ['model nearer'])
     self.assertEqual(d.plans[-1].accel, control.FIRM)
     self.assertAlmostEqual(d.gap + d.camera_error, control.KNOWN_FROM, delta=0.05)
+
+  def drifting(self, d, to, rate=0.2):
+    """The model reads shorter and shorter, m/s, until it ends."""
+    for _ in range(round(25 / DT)):
+      if self.why():
+        return
+      d.camera_error = max(to, d.camera_error - rate*DT)
+      d.step()
+
+  def test_a_reading_that_strays_past_the_limit_little_by_little_ends_as_softly_as_an_arrival(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -1.8)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertLess(d.gap + d.camera_error, control.KNOWN_FROM + 0.05)
+    x, plans = d.x, [d.plans[-2], d.plans[-1], *d.run(6.0)]
+    requests = [p.accel for p in plans if p]
+    self.assertGreaterEqual(min(requests), control.SOFT)
+    self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(requests)), 1.5 * control.JERK * DT)
+    self.assertEqual(d.v, 0.0)
+    self.assertLess(d.x - x, 0.55)
+    self.assertIsNone(d.plans[-1])
+
+  def test_a_reading_that_dropped_brakes_firmly_on_the_same_frame_or_as_soon_as_it_counts(self):
+    d = self.seen_near()
+    d.run(6.0)
+    d.camera_error -= 0.6  # still more than 5 m ahead
+    d.run(2.0)
+    self.assertEqual(self.why(), [])
+    self.drifting(d, -2.0, rate=0.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertEqual(d.plans[-1].accel, control.FIRM)
+
+  def test_a_drop_during_the_soft_stop_brakes_firmly(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -1.8)
+    d.run(0.3)
+    self.assertGreater(d.v, 0.1)
+    self.assertGreater(d.plans[-1].accel, control.SOFT)
+    d.camera_error -= 0.6
+    self.assertEqual(d.step().accel, control.FIRM)
+
+  def test_a_drop_counts_for_one_way_only(self):
+    d = self.seen_near()
+    d.run(6.0)
+    d.camera_error -= 1.4
+    d.run(2.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    d.camera_error = -1.4
+    d.v = d.lead_v = 1.0  # openpilot follows it to another stop
+    for _ in range(round(2.0 / DT)):
+      self.assertIsNone(d.step(accel=0.0))
+    d.v = d.lead_v = 0.0
+    self.events.clear()
+    d.run(4.0)
+    self.drifting(d, -2.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertGreaterEqual(d.plans[-1].accel, control.SOFT)
+
+  def test_a_reading_that_strays_very_far_or_very_near_still_brakes_firmly(self):
+    d = self.seen_near()
+    d.run(3.0)
+    self.drifting(d, -3.5, rate=0.4)  # 2.6 m short is more than the model strays
+    self.assertGreater(d.gap + d.camera_error, control.KNOWN_FROM)
+    self.assertEqual((self.why(), d.plans[-1].accel), (['model nearer'], control.FIRM))
+    d = self.seen_near()
+    while d.gap > 3.6:
+      d.step()
+    self.drifting(d, -3.0)
+    self.assertLess(d.gap + d.camera_error, control.SOFT_FROM)
+    self.assertEqual((self.why(), d.plans[-1].accel), (['model nearer'], control.FIRM))
 
   def test_after_a_start_with_both_distances_alike_the_model_counts_all_the_way(self):
     d = self.seen_near(error=-0.5)

@@ -17,13 +17,14 @@ After it ends it does not start again until openpilot has driven the car to anot
 ahead left, is it enough that the car ahead rolls on and stands again. A car that left must be the same one, in sight all the way.
 The model often reads a car 8 to 14 m ahead 1 to 1.6 m too near while we stand. Where it and radar measured this same car alike from near,
 radar is on the car's back and not on an axle. From then on a start may do with a model that reads it short, as long as that shows
-KNOWN_FROM free in front of us.
+KNOWN_FROM free in front of us. Should it stray past its limit little by little on that way, the car stops there as at an arrival.
 
 The camera can miss people and two-wheelers, and below the bonnet line it sees nothing. The low speed is what leaves the driver time:
 at 0.33 m/s, someone 1 m in front of the bumper leaves about 2.5 s to brake."""
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+from statistics import median
 import time
 
 from openpilot.common.params import Params
@@ -69,6 +70,8 @@ KNOWN_NEAR, KNOWN_FAR = 3.0, 8.0  # m of radar distance in which the two must ag
 KNOWN_TIME = 1.0  # s, at any speed; if radar follows the car longer in that distance, in half of all that time
 KNOWN_FROM = 5.0  # m; a car the model reads nearer than this must be as near in radar, known or not
 KNOWN_SHORT = 1.0  # m more than another car that the model may read a known one short, at the start and on the way
+DROP, DROP_TIME = 0.5, 1.0  # m below its own median of that many s: the model sees something new
+SOFT_FROM = 2.0  # m by the model; nearer than this its limit always brakes firmly. A soft stop takes 0.5 m
 VIEWS = 3  # empty pictures in a row, to start and to go on after a pause
 VIEW_AGE = 0.9  # s since the newest picture was taken
 PROOF_AGE = 2*VIEW_AGE  # s since the oldest of those VIEWS pictures
@@ -213,6 +216,16 @@ class CloseUp:
     """Too near a reading of the driving model that is still about the car at gap, which is known."""
     return self.known and s.camera_gap is not None and s.camera_gap >= max(KNOWN_FROM, gap - short - KNOWN_SHORT)
 
+  def strays(self, s: Scene, expected: float) -> bool:
+    """A reading beyond the limit that got there little by little, about the known car: no reason for a firm brake."""
+    return self.short and not self.dropped and s.camera_gap is not None and s.camera_gap >= max(SOFT_FROM, expected - CAMERA_NEARER - KNOWN_SHORT)
+
+  def watch_for_drop(self, s: Scene, expected: float, dt: float):
+    """One sudden drop and the model's limit brakes firmly for the rest of the way."""
+    if self.short and s.camera_gap is not None:
+      self.readings = [*self.readings, s.camera_gap - expected][-round(DROP_TIME/dt):]
+      self.dropped |= self.readings[-1] < median(self.readings) - DROP
+
   def proven(self, s: Scene) -> bool:
     """The last VIEWS pictures are all empty, all recent, and all of the present place of the car ahead."""
     return len(self.empty) == VIEWS and s.view_age <= VIEW_AGE and self.clock() - self.empty[0] <= PROOF_AGE and self.empty[0] >= self.since
@@ -241,6 +254,7 @@ class CloseUp:
         return None
       self.start(scene)
     self.time += dt
+    self.watch_for_drop(scene, self.start_gap - self.travel, dt)
     reasons = self.reasons(scene, fcw)
     self.measure_creep(scene, dt)
     if self.phase == Phase.crawl:
@@ -292,6 +306,8 @@ class CloseUp:
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.top = s.gap, 0.0, 0.0, 0.0
     self.short = s.camera_gap < s.gap - CAMERA_SHORT  # only then may the model go on reading it short
+    self.readings: list[float] = []  # m, the model's distance less the expected one in the last DROP_TIME
+    self.dropped = False
     self.place = self.track = s.gap
     self.left = None
     if s.v < 0.02:
@@ -317,11 +333,12 @@ class CloseUp:
     expected = self.start_gap - self.travel
     speed = max(s.v, s.wheels)  # whatever the sensor says
     self.limit = max(JUMPED, min(self.limit, speed + SPEED_UP))
+    gently = ARRIVE if self.gentle(s) else SOFT
     checks = (
       ("fcw", FIRM, fcw),
       ("camera sees something", FIRM, s.view is not None and not s.view.empty),
       ("radar nearer", FIRM, s.gap is not None and s.gap < expected - NEARER),
-      ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER
+      ("model nearer", gently if self.strays(s, expected) else FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER
                              and not (self.short and self.reads_short(s, expected, CAMERA_NEARER))),
       ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
       ("openpilot brakes", s.asked, s.asked <= OWN_BRAKE),  # sent from here until the car stands: with openpilot's stop request it would build up slowly
@@ -333,7 +350,7 @@ class CloseUp:
       ("way bends", SOFT, not s.bend <= BEND),
       ("no progress", SOFT, self.time > MAX_TIME or self.silent > SILENT_TIME),
       ("camera result missing", SOFT, self.pause > MISSING_TIME),
-      ("arrived", ARRIVE if self.gentle(s) else SOFT, s.v < STOP_SPEED and self.room(s) == 0.0 and s.lead_v <= LEAD_LEAVES),
+      ("arrived", gently, s.v < STOP_SPEED and self.room(s) == 0.0 and s.lead_v <= LEAD_LEAVES),
       ("car ahead leaves", 0.0, s.lead_v > LEAD_LEAVES),
     )
     return [(why, brake) for why, brake, true in checks if true]
