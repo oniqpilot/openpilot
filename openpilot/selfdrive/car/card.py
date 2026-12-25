@@ -34,6 +34,8 @@ from openpilot.oniq.steer_test import REQUEST, STOP, StatusFile, parse_request, 
 
 REPLAY = "REPLAY" in os.environ
 
+RELEASE_CARS = True  # oniq: cars comma's own release branches hold as dashcam only stay so on every branch of ours
+
 EventName = log.OnroadEvent.EventName
 
 # forward
@@ -91,8 +93,6 @@ class Car:
 
     self.can_callbacks = can_comm_callbacks(self.can_sock, self.pm.sock['sendcan'])
 
-    is_release = self.params.get_bool("IsReleaseBranch")
-
     if CI is None:
       # wait for one pandaState and one CAN packet
       print("Waiting for CAN messages...")
@@ -109,7 +109,7 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
-      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params)
+      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, RELEASE_CARS, cached_params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 

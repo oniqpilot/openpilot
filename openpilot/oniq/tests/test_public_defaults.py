@@ -237,3 +237,30 @@ def test_the_cars_own_hands_on_prompt_shows_unless_our_monitoring_runs(params, a
 def test_the_shorter_stop_gap_is_the_ioniq_9s(params):
   for fingerprint, closer in ((IONIQ_9, True), ("HYUNDAI_IONIQ_5", False), (OTHER, False)):
     assert LongitudinalPlanner(NS(openpilotLongitudinalControl=True, carFingerprint=fingerprint)).closer_stop is closer
+
+
+# The cars comma's release branches only record with (is_release in opendbc). The Ioniq 9 is none of them.
+DASHCAM_ON_RELEASE = {
+  "ACURA_RDX_3G_MMR",
+  "TOYOTA_RAV4_PRIME", "TOYOTA_SIENNA_4TH_GEN", "TOYOTA_YARIS",
+  "AUDI_Q5_MK1", "PORSCHE_MACAN_MK1", "VOLKSWAGEN_CADDY_MK3", "VOLKSWAGEN_JETTA_MK6", "VOLKSWAGEN_PASSAT_NMS", "VOLKSWAGEN_SHARAN_MK2",
+}
+
+
+def platform(fingerprint, is_release):
+  return interfaces[fingerprint].get_params(fingerprint, {bus: {} for bus in range(8)}, [], alpha_long=True, is_release=is_release, docs=False)
+
+
+def test_the_cars_held_as_dashcam_only_are_those_of_commas_release(params):
+  """With card's own call: what it changes for every car there is."""
+  from openpilot.selfdrive.car import card
+  asked = []
+
+  def get_car(can_recv, can_send, set_obd, alpha_long, is_release, cached):
+    asked.append(is_release)
+    raise Stop
+
+  with (patch.object(card, "get_car", get_car), patch.object(card.messaging, "recv_one_retry", lambda sock: NS(can=[0])), pytest.raises(Stop)):
+    card.Car()
+  assert {str(f) for f in interfaces if platform(f, asked[0]).to_bytes() != platform(f, False).to_bytes()} == DASHCAM_ON_RELEASE
+  assert all(platform(f, asked[0]).dashcamOnly for f in DASHCAM_ON_RELEASE)
