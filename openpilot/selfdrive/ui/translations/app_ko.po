@@ -1,3 +1,4 @@
+# The font atlas is built from the characters of this file. These no longer occur in a string, but release notes use them: 굽꽉꾼날덜덧둡듣듯뜨뜻뺍손쉽였졌콘퀴튀퍼폭활
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"

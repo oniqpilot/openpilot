@@ -34,10 +34,7 @@ def test_every_update_screen_string_is_in_korean(msgid):
   ("check now", "지금 확인"),
   ("download", "받기"),
   ("Install update", "재부팅해서 적용"),
-  ("update method", "업데이트 방식"),
   ("update channel", "업데이트 채널"),
-  ("check, then download", "확인 후 받기"),          # 수동, the default
-  ("download automatically", "자동으로 받아 두기"),
   ("No update to download", "받을 업데이트 없음"),  # the channel's ref is missing on the remote
   ("Update now?\nIt takes about {}-{} min", "지금 업데이트할까요?\n약 {}–{}분 걸려요"),
 ])

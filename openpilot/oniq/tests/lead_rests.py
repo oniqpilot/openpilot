@@ -52,7 +52,7 @@ def fill(sm: Sm, r: dict[str, np.ndarray], i: int) -> None:
   sm["carState"] = NS(vEgo=v, vEgoRaw=v, vEgoCluster=v, aEgo=a, vCruise=v_cruise, standstill=still > 0, gasPressed=gas > 0, brakePressed=brake > 0,
                       cruiseState=NS(standstill=False), steeringAngleDeg=steer, leftBlinker=False, rightBlinker=False,
                       leftBlindspot=False, rightBlindspot=False)
-  sm["carControl"] = NS(longActive=bool(r["long"][i]))
+  sm["carControl"] = NS(longActive=bool(r["long"][i]), orientationNED=[])
   sm["controlsState"] = NS(forceDecel=bool(r["force"][i]), longControlState=LongCtrlState.pid if r["long"][i] else LongCtrlState.off)
   sm["radarState"] = NS(**{name: NS(**{k: (bool(x) if k in ("present", "radar") else float(x)) for k, x in zip(LEAD, r[name][i], strict=True)})
                            for name in ("leadOne", "leadTwo")}, mdMonoTime=int(r["t"][i]))

@@ -14,6 +14,12 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 LEAD_STEPS = (np.asarray(ModelConstants.LEAD_T_IDXS) / DT_MDL).astype(int)
 
 
+class Messages(dict):
+  """One frame of messages, all of them fresh and valid as from a SubMaster."""
+  def all_checks(self, services=None):
+    return True
+
+
 class Maneuver:
   def __init__(self, title, duration, **kwargs):
     # scenario
@@ -94,14 +100,15 @@ class Maneuver:
 
     # Model requests more acceleration so the lead policy must handle slowdowns.
     model.action.desiredAcceleration = float(self.a_ego[i] + 0.5)
-    return {
+    return Messages({
       'radarState': radar,
       'modelV2': model,
       'carState': car.CarState(vEgo=v_ego, standstill=v_ego < 0.01, vCruise=float(self.v_cruise[i] * CV.MS_TO_KPH)),
       'controlsState': log.ControlsState(longControlState=LongCtrlState.pid if self.enabled else LongCtrlState.off, forceDecel=self.force_decel),
       'selfdriveState': log.SelfdriveState(personality=self.personality),
       'vehicleParameters': log.VehicleParameters(),
-    }
+      'carControl': car.CarControl(longActive=self.enabled, orientationNED=[0.0, 0.0, 0.0]),
+    })
 
   def _step(self, i):
     self.planner.update(self._make_messages(i))

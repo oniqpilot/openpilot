@@ -292,3 +292,4 @@ openpilot/selfdrive/ui/ui_state.py   # initial_cruise_speed is gone
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the everyday rows only, and the way into 「실험 기능」
 openpilot/selfdrive/ui/mici/layouts/settings/experimental.py   # 「실험 기능」, drawn from the registry
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # 정차 조향 시험 moved here
+openpilot/selfdrive/test/longitudinal_maneuvers/maneuver.py   # settings cut 2026-12-25: the simulated frames also carry carControl and all_checks, which the built-in ramp gate and model stop read
