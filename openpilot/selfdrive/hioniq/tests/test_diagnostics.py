@@ -182,6 +182,13 @@ class TestFactoryLimit(unittest.TestCase):
     self.assertIsNone(self.limit(status=60))
     self.assertIsNone(self.limit(cluster=127, status=60))
 
+  def test_a_can_event_newer_than_the_tick_is_fresh(self):
+    stamp = time.monotonic_ns()
+    diag = Diagnostics(ListBus([road_event(stamp, cluster=50, camera=(300.0, 50)), can_event(stamp + 8 * MS)]))
+    diag.receive()
+    self.assertEqual(diag.with_factory_limit(None, stamp), Nav(speedLimit=50))
+    self.assertIsNotNone(diag.speed_camera(stamp))
+
   def test_no_can_ends_the_limit_and_the_camera(self):
     """navid's own sign clock stands still without `can` events, so its messages stay fresh and valid."""
     stamp = time.monotonic_ns()

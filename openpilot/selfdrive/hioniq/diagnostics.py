@@ -393,9 +393,10 @@ class Diagnostics:
 
   def _road(self, tick_ns: int) -> Any | None:
     """_navi for the limit and the camera, and only while the car's CAN reaches us. navid ages its signs by the CAN clock:
-    with no `can` event at all (pandad gone) that clock stands still and it publishes the last sign as fresh."""
+    with no `can` event at all (pandad gone) that clock stands still and it publishes the last sign as fresh.
+    The newest `can` is often a few ms newer than the tick (it is drained after the tick's time is taken): that is fresh."""
     can = self.latest.get("can")
-    if can is None or not 0 <= tick_ns - can.logMonoTime <= ROAD_MAX_AGE_NS:
+    if can is None or tick_ns - can.logMonoTime > ROAD_MAX_AGE_NS:
       return None
     return self._navi(tick_ns, ROAD_MAX_AGE_NS)
 
