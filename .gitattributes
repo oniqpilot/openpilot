@@ -21,4 +21,5 @@ openpilot/oniq/boot/assets/Pretendard-SemiBold.ttf -filter -diff -merge -text
 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Regular.otf -filter -diff -merge -text
 openpilot/selfdrive/assets/ionpilot/symbol.png -filter -diff -merge -text
 openpilot/selfdrive/assets/sounds/lead_depart.wav -filter -diff -merge -text
+openpilot/oniq/signal6/voice/*.wav -filter -diff -merge -text
 openpilot/oniq/garage/weights.npz -filter -diff -merge -text

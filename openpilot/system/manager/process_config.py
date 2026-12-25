@@ -252,8 +252,14 @@ OBSERVERS = {  # oniq: never required
 }
 
 
+# The light notice runs inside the red-light observer: one model for both (oniq/signal6/notice.py).
+ALSO = {"signal6d": "OniqLightNotice"}
 AT_START = ("signal6d", "persond", "yellowlined")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
 _at_start: dict[str, bool] = {}
+
+
+def observer_asked(name: str, param: str, params: Params) -> bool:
+  return params.get_bool(param) or (name in ALSO and params.get_bool(ALSO[name]))
 
 
 def observer_wanted(name: str, param: str, started: bool, params: Params) -> bool:
@@ -261,9 +267,9 @@ def observer_wanted(name: str, param: str, started: bool, params: Params) -> boo
     _at_start.pop(name, None)
     return False
   if name not in AT_START:
-    return params.get_bool(param)
+    return observer_asked(name, param, params)
   if name not in _at_start:
-    _at_start[name] = params.get_bool(param)
+    _at_start[name] = observer_asked(name, param, params)
   return _at_start[name]
 
 

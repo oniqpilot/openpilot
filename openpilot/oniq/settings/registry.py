@@ -183,6 +183,13 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Show observed red lights and record experimental stop decisions. "  # noqa: ISC002
                   "Does not control braking. Applies after the car is turned off and on."),
           blocked=in_park, applies=NEXT_IGNITION),
+  Setting("OniqLightNotice", DRIVING, tr_noop("traffic light notice (experimental)"),
+          tr_noop("Standing first in line, shows and says the light the camera sees: green for straight on, left arrow, and red again after that. "  # noqa: ISC002
+                  "It does not start the car and never touches the gas or the brake.\n"  # noqa: ISC002
+                  "It can be wrong, does not know your lane and does not see people. Always check the light and the crossing yourself. "  # noqa: ISC002
+                  "The notice may come after you have already driven off. The voice is machine-made.\n"  # noqa: ISC002
+                  "Applies after the car is turned off and on."),
+          blocked=in_park, applies=NEXT_IGNITION),
   Setting("OniqPersonShadow", DRIVING, tr_noop("pedestrian slowdown record"),
           tr_noop("Record where the car would have slowed gently for people. "  # noqa: ISC002
                   "Records only. Does not slow the car. Applies after the car is turned off and on."),

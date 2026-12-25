@@ -101,6 +101,7 @@ class OniqHudExtras(Widget):
     self._show_navi = False
     self._show_next_turn = False
     self._signal_shadow_on = False
+    self._light_notice_on = False
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_display = gui_app.font(FontWeight.DISPLAY)
@@ -118,12 +119,18 @@ class OniqHudExtras(Widget):
       self._show_navi = self._params.get_bool("OniqNavi")
       self._show_next_turn = self._params.get_bool("OniqNextTurn")
       self._signal_shadow_on = self._params.get_bool("OniqSignalShadow")
+      self._light_notice_on = self._params.get_bool("OniqLightNotice")
     return self._on
 
   @property
   def signal_shadow_on(self) -> bool:
     _ = self.on  # Refresh the shared parameter cache independently of OniqHudExtras.
     return self._signal_shadow_on
+
+  @property
+  def light_notice_on(self) -> bool:
+    _ = self.on  # as signal_shadow_on
+    return self._light_notice_on
 
   @property
   def next_turn_on(self) -> bool:

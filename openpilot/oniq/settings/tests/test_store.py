@@ -305,7 +305,7 @@ def test_a_broken_file_reads_as_the_default_like_on_the_comma(params):
   assert params.get("LongitudinalPersonality") == 2
 
 
-PARK_KEYS = ("OniqSignalShadow", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate",
+PARK_KEYS = ("OniqSignalShadow", "OniqLightNotice", "OniqPersonShadow", "OniqLeadSmooth", "OniqLaneChangeIcon", "OniqCornerRadarActivate",
              "HioniqRoadVideo", "AdbEnabled")
 CAR_OFF_KEYS = (*PARK_KEYS, *MODES)
 
