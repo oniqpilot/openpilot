@@ -56,3 +56,8 @@ def test_the_local_release_notes_draw():
 def test_regenerating_the_catalog_keeps_these_entries():
   source = Path(TRANSLATIONS_DIR, "update_translations.py").read_text(encoding="utf-8")
   assert '"oniq", "update", "ui"' in source
+
+
+def test_regenerating_the_catalog_keeps_the_characters_of_release_notes():
+  # The comment at the top of app_ko.po holds them; update_translations.py drops it, so put it back when this fails.
+  assert set("굽꽉꾼날덜덧둡듣듯뜨뜻뺍손쉽였졌콘퀴튀퍼폭활") <= ATLAS
