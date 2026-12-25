@@ -415,8 +415,10 @@ class DrivingLayoutMici(NavScroller):
                                                      "and cannot see low objects near the bumper. "  # noqa: ISC002
                                                      "It does not see stop lines or crosswalks and may cross them. "  # noqa: ISC002
                                                      "Use it by day with nobody around, and keep your foot over the brake.\n"  # noqa: ISC002
-                                                     "When the device is too slow or too hot, it takes a break of half a minute to five minutes. "  # noqa: ISC002
-                                                     "Then the car just stays where it stopped, and the screen says so.\n"  # noqa: ISC002
+                                                     "When the device is too slow or too hot, it takes a break of half a minute to five minutes "  # noqa: ISC002
+                                                     "and tries again. "  # noqa: ISC002
+                                                     "Meanwhile the car just stays where it stopped, and the screen says so. "  # noqa: ISC002
+                                                     "After a fault it stays off for that drive.\n"  # noqa: ISC002
                                                      "Pressing the brake or accelerator ends it at once. Changes apply from the next drive."))
     close_up_toggle.set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and
                                 ui_state.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9)

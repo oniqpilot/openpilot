@@ -1,5 +1,6 @@
 """What counts as something between us and the car ahead, and that the crop reads the pixels it says it reads."""
 from itertools import pairwise
+import math
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -119,15 +120,19 @@ class TestWatcher(unittest.TestCase):
     found = watcher.result(out, 6.0, cal)
     self.assertEqual((found['empty'], found['kind']), (False, 'p'))
 
-  def play(self, until, infer=lambda now: 0.0, thermal=lambda now: 'ok'):
+  def play(self, until, infer=lambda now: 0.0, thermal=lambda now: 'ok', lead=lambda now: 6.0):
     """The loop on a camera with 20 pictures a second, up to the first message after `until`. Rows of (time, valid, oniqGapView), and its events."""
     class Stop(Exception):
       pass
-    sent, events, clock = [], [], [100.0]
+    sent, events, clock, alarm = [], [], [100.0], [math.inf]
     inputs = self.sm(age=0.0)
     inputs |= {'modelV2': NS(frameDropPerc=0.0), 'deviceState': NS(thermalStatus='ok')}
     inputs.logMonoTime = {'radarState': 1e18}  # never old
-    inputs.update = lambda timeout: inputs['deviceState'].__dict__.update(thermalStatus=thermal(clock[0]))
+
+    def update(timeout):
+      inputs['deviceState'].thermalStatus = thermal(clock[0])
+      inputs['radarState'].leadOne.dRel = lead(clock[0])
+    inputs.update = update
 
     class Publisher:
       def __init__(self, services):
@@ -156,6 +161,10 @@ class TestWatcher(unittest.TestCase):
 
     def advance(seconds):
       clock[0] += seconds
+      assert clock[0] < alarm[0], 'the alarm would have ended it'
+
+    def set_alarm(seconds):
+      alarm[0] = clock[0] + seconds if seconds else math.inf
 
     def look(*args):
       advance(infer(clock[0]))
@@ -164,7 +173,7 @@ class TestWatcher(unittest.TestCase):
     with (patch('openpilot.cereal.messaging.SubMaster', return_value=inputs), patch('openpilot.cereal.messaging.PubMaster', Publisher),
           patch('msgq.visionipc.VisionIpcClient', Camera),
           patch('openpilot.oniq.person.sidecar.load_session', return_value=NS(outputs_meta=[], run=look)),
-          patch.object(watcher, 'crop', return_value=np.zeros((detect.H, detect.W, 3), np.uint8)), patch.object(watcher, 'signal'),
+          patch.object(watcher, 'crop', return_value=np.zeros((detect.H, detect.W, 3), np.uint8)), patch.object(watcher, 'signal', NS(alarm=set_alarm)),
           patch.object(watcher.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(watcher.time, 'sleep', advance),
           patch.multiple(watcher.os, create=True, nice=lambda n: 0, sched_setaffinity=lambda *a: None, sched_setscheduler=lambda *a: None,
                          sched_param=lambda n: None, SCHED_IDLE=5)):
@@ -202,6 +211,27 @@ class TestWatcher(unittest.TestCase):
     self.assertEqual([k['state'] for _, k in events], ['ready', 'resting', 'ready'])
     self.assertIn('too slow', events[1][1]['reason'])
 
+  def test_a_break_never_hides_the_last_result(self):
+    # The planner reads the newest message once in 0.05 s: one sent right after a result replaces it, also one that saw somebody
+    cases = {'slow': {'infer': lambda now: 0.6}, 'hot': {'infer': lambda now: 0.33, 'thermal': lambda now: 'overheated' if now > 110.0 else 'ok'}}
+    for name, case in cases.items():
+      with self.subTest(name):
+        sent, _ = self.play(150.0, **case)
+        self.assertTrue(self.breaks(sent))
+        self.assertGreater(min(b[0] - a[0] for a, b in pairwise(sent) if a[1] and not b[1]), 0.1)
+
+  def test_a_car_ahead_lost_for_a_moment_never_hides_the_last_result(self):
+    last = [100.0]
+
+    def flicker(now):  # away once after every result
+      gone, last[0] = now - last[0] > 0.3, now
+      return 50.0 if gone else 6.0
+    sent, _ = self.play(110.0, infer=lambda now: 0.33, lead=flicker)
+    self.assertGreater(sum(valid for _, valid, _ in sent), 15)
+    self.assertFalse([b for a, b in pairwise(sent) if a[1] and not b[1] and b[0] - a[0] < 0.1])
+    sent, _ = self.play(130.0, lead=lambda now: 50.0 if 110.0 < now < 115.0 else 6.0)
+    self.assertEqual(len([t for t, valid, _ in sent if not valid]), 2)  # it begins to look twice: the signal observer is told each time
+
   def test_the_breaks_grow_to_five_minutes_and_never_last_the_drive(self):
     sent, events = self.play(2100.0, infer=lambda now: 0.6)
     lengths = [k['seconds'] for _, k in events if k['state'] == 'resting']
@@ -214,7 +244,7 @@ class TestWatcher(unittest.TestCase):
     sent, events = self.play(230.0, thermal=lambda now: 'overheated' if 110.0 < now < 150.0 else 'ok')
     self.assertFalse([t for t, valid, _ in sent if valid and 110.5 < t < 150.0])
     self.assertTrue([t for t, valid, _ in sent if valid and t > 205.0])
-    self.assertEqual([k['seconds'] for _, k in events if k['state'] == 'resting'], [30., 60.])
+    self.assertEqual([k['seconds'] for _, k in events if k['state'] == 'resting'], [30., 30.])  # not longer: nothing was asked of the device in between
 
   def test_a_camera_that_stops_still_ends_it(self):
     with patch.object(watcher, 'FRAME_AGE', -1.0), self.assertRaisesRegex(TimeoutError, 'no fresh camera frame'):

@@ -290,7 +290,8 @@ def _close_up() -> dict:
     def speed(car_state):
       car_state.vEgo = kph/3.6
     with onroad(car_state=speed) as ui, mock.patch.object(ui, "has_longitudinal_control", True), \
-         mock.patch.dict(ui.sm.data, carParams=cp, managerState=manager.managerState), mock.patch.dict(ui.sm.alive, managerState=True), \
+         mock.patch.object(ui, "CP", cp), \
+         mock.patch.dict(ui.sm.data, managerState=manager.managerState), mock.patch.dict(ui.sm.alive, managerState=True), \
          mock.patch.object(view._alert_renderer, "will_render", return_value=(alert, False)), mock.patch.object(view._alert_renderer, "render"):
       for pause in (0.0, wait):
         time.sleep(pause)

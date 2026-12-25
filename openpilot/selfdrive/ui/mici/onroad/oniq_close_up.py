@@ -29,8 +29,8 @@ class OniqCloseUpNote(Widget):
     self._refresh_at = 0.0
 
   def _wanted(self) -> bool:
-    return (ui_state.started and ui_state.has_longitudinal_control and ui_state.sm["carParams"].carFingerprint == "HYUNDAI_IONIQ_9" and
-            self._params.get_bool(PARAM))
+    return (ui_state.started and ui_state.has_longitudinal_control and ui_state.CP is not None and
+            ui_state.CP.carFingerprint == "HYUNDAI_IONIQ_9" and self._params.get_bool(PARAM))
 
   def _read(self, now: float) -> Status | None:
     if not self._wanted():

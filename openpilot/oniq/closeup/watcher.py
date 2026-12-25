@@ -5,7 +5,6 @@ Without a fresh result the planner does not close up, so a slow, missing or stop
 When the device is too slow or too hot, it takes a break and tries again. The driving screen says so (note.py).
 
 It does not subscribe to carState, which is close to msgq's reader limit (see person/observer.py)."""
-import itertools
 import os
 import signal
 import time
@@ -90,30 +89,38 @@ def run(log):
     time.sleep(.2)
   log.event('oniq_gap_view', state='ready')
 
-  numbers, seconds = itertools.count(1), BREAK
+  tally, before, seconds = Tally(), 0, 0.
   while True:
     try:
-      look(session, outputs, client, sm, pm, numbers)
+      look(session, outputs, client, sm, pm, tally)
     except SlowError as exc:
+      if tally.results > before:  # it has worked since the last break. Heat alone, far from any stop, makes no break longer
+        seconds = min(2*seconds, BREAK_MAX)
+      before, seconds = tally.results, max(seconds, BREAK)
       log.event('oniq_gap_view', state='resting', seconds=seconds, reason=str(exc)[:300])
       rest(pm, seconds)
       log.event('oniq_gap_view', state='ready')
-      seconds = min(2*seconds, BREAK_MAX)
+
+
+class Tally:
+  """Results of this drive. The number goes on over a break: the planner takes a jump for a lost result."""
+  results = 0
 
 
 def rest(pm, seconds):
+  """Every message comes after a wait: the planner reads only the newest one, and the last result may have seen somebody."""
   from openpilot.cereal import messaging
   until = time.monotonic() + seconds
   while (left := until - time.monotonic()) > 0:
     signal.alarm(5)
+    time.sleep(min(SAY, left))
     msg = messaging.new_message(SERVICE)  # not valid: nothing the planner could take for a picture
     msg.oniqGapView.resting = True
     pm.send(SERVICE, msg)
-    time.sleep(min(SAY, left))
 
 
-def look(session, outputs, client, sm, pm, numbers):
-  """Picture after picture, until the device cannot carry it. numbers go on over a break: the planner takes a jump for a lost result."""
+def look(session, outputs, client, sm, pm, tally):
+  """Picture after picture, until the device cannot carry it."""
   from openpilot.cereal import messaging
   pace, next_frame, last_camera = Pace(), 0, None
   while True:
@@ -130,7 +137,8 @@ def look(session, outputs, client, sm, pm, numbers):
       continue
     if last_camera is None:
       last_camera = now
-      pm.send(SERVICE, messaging.new_message(SERVICE))  # not valid, no result: the signal observer leaves the cores to this one
+      if now - pace.worked > SAY:  # else the last result still says so, and must not be replaced before the planner has read it
+        pm.send(SERVICE, messaging.new_message(SERVICE))  # not valid, no result: the signal observer leaves the cores to this one
     if now - last_camera > 2.:
       raise TimeoutError('no fresh camera frame')
     buf = client.recv()
@@ -145,8 +153,9 @@ def look(session, outputs, client, sm, pm, numbers):
     last_camera = started = time.monotonic()
     output = session.run(outputs, {'images': image.transpose(2, 0, 1)[None].astype(np.float32)}, None)[0][0]
     ended = time.monotonic()
+    tally.results += 1
     msg = messaging.new_message(SERVICE, valid=True)
-    msg.oniqGapView = {'captureNs': capture, 'count': next(numbers), 'inferenceMs': (ended - started)*1000} | result(output, gap, sm['extrinsicsCalibration'])
+    msg.oniqGapView = {'captureNs': capture, 'count': tally.results, 'inferenceMs': (ended - started)*1000} | result(output, gap, sm['extrinsicsCalibration'])
     pm.send(SERVICE, msg)
     next_frame = frame + FRAMES
     pace.result(capture/1e9, ended)
