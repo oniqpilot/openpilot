@@ -574,10 +574,10 @@ class TestCloseUp(unittest.TestCase):
 
   def test_it_brakes_for_the_firmer_of_openpilot_and_a_danger(self):
     for own, firmest in ((-1.2, control.FIRM), (-2.5, -2.5)):
-      for first in ('danger', 'openpilot'):
+      for first in ('fcw', 'openpilot'):
         with self.subTest(own=own, first=first):
           d = self.closing_up('from rest')
-          d.fcw, d.asked = first == 'danger', own if first == 'openpilot' else -0.3
+          d.fcw, d.asked = first == 'fcw', own if first == 'openpilot' else -0.3
           d.step()
           d.fcw, d.asked = True, own
           self.assertEqual(d.step().accel, firmest)
