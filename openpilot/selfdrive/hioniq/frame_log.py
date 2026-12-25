@@ -337,17 +337,19 @@ def wire_json(frame: Any, now_ns: int) -> str:
   """The v2 wire body when the frame carries diagnostics (diagnostics.DiagnosticFrame), else its own (v1) body.
 
   The same text DiagnosticFrame.to_json(now_ns) makes for a v2 client (test_frame_log checks), without its parse and
-  re-dump of the whole body: the v1 body with version 2 and the diagnostics appended."""
+  re-dump of the whole body: the v1 body with version 2 and the diagnostics appended. The voice relay's state is left out."""
   if not hasattr(frame, "planner_signal"):
     return frame.to_json()
   base = replace(frame, protocol=1).to_json()
   if not base.startswith(V1_PREFIX):
     return replace(frame, protocol=2).to_json(now_ns=now_ns)
-  extra = []
+  parts = {}
   for key, name in DIAGNOSTIC_KEYS:
     diagnostic = getattr(frame, name)
     if diagnostic is not None and (value := diagnostic.to_wire(now_ns)) is not None:
-      extra.append(f',"{key}":' + json.dumps(value, allow_nan=False, separators=(",", ":")))
+      parts[key] = value
+  parts |= frame.navi_wire(now_ns)
+  extra = [f',"{key}":' + json.dumps(value, allow_nan=False, separators=(",", ":")) for key, value in parts.items()]
   return '{"version":2,' + base[len(V1_PREFIX):-1] + "".join(extra) + "}"
 
 
