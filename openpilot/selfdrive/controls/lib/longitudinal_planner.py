@@ -94,8 +94,8 @@ class LongitudinalPlanner:
     self.live = live  # oniq: settings followed while driving (openpilot/oniq/long/live.py); None reads them once, here
     self.settings = settings = None if live is None else live.values  # this frame's
     self.mpc = LongitudinalMpc(dt=dt)
-    self.closer_stop = CP.openpilotLongitudinalControl  # oniq: the shorter stop gap behind a car
     self.queue_stop = CP.openpilotLongitudinalControl and getattr(CP, 'carFingerprint', None) == HYUNDAI.HYUNDAI_IONIQ_9
+    self.closer_stop = self.queue_stop  # oniq: the shorter stop gap behind a car, tuned on this car
     self.queue_track = -1
     self.queue_since = 0
     self.queue_radar_time = 0

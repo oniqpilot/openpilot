@@ -13,6 +13,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 
 KEYS = (speed_camera.PARAM, garage_speed.PARAM, alley_speed.PARAM)
 LONG = SimpleNamespace(openpilotLongitudinalControl=True, carFingerprint="HYUNDAI_IONIQ_9")
+OTHER = SimpleNamespace(openpilotLongitudinalControl=True, carFingerprint="HYUNDAI_IONIQ_5")
 STOCK = SimpleNamespace(openpilotLongitudinalControl=False, carFingerprint="HYUNDAI_IONIQ_9")
 
 
@@ -65,6 +66,7 @@ class TestStopParams(OpenpilotTestCase):
     Params().put_bool("CloserLeadStop", False, block=True)  # the switch it once had
     self.assertTrue(LongitudinalPlanner(LONG).closer_stop)
     self.assertFalse(LongitudinalPlanner(STOCK).closer_stop)
+    self.assertFalse(LongitudinalPlanner(OTHER).closer_stop)
 
   def test_closer_stop_requires_distant_stopped_radar_and_resets(self):
     from openpilot.oniq.long.tests.test_early_decel import lead, sm_of
