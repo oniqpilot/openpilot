@@ -1,4 +1,5 @@
 """Closing up behind a standing car, driven the way the planner drives it: one call per frame, the car follows the request."""
+import itertools
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -15,9 +16,10 @@ STANDING = -0.05  # m/s^2, the plan's request at rest: the median of 139,682 rec
 
 class Drive:
   """Our car behind a lead, with a camera result every 0.4 s."""
-  def __init__(self, gap=6.0, approach=3.0):
+  def __init__(self, gap=6.0, camera_error=-0.3, approach=3.0):
     self.t, self.v, self.a, self.x = 0.0, 0.0, 0.0, 0.0
-    self.lead_x, self.lead_v, self.radar_error, self.camera_error = gap, 0.0, 0.0, -0.3
+    self.lead_x, self.lead_v, self.radar_error, self.camera_error = gap, 0.0, 0.0, camera_error
+    self.lead_y = 0.0
     self.empty, self.camera_on, self.view = True, True, None
     self.creep = 0.0  # m/s^2 the car adds to the request
     self.gas = self.brake = self.force_decel = self.reset = self.fcw = False
@@ -47,7 +49,7 @@ class Drive:
   def step(self, accel=None):
     if self.camera_on and (self.view is None or self.t - self.view[0] >= 0.4):
       self.view = (self.t, 0 if self.view is None else self.view[1] + 1, self.empty)
-    lead = NS(present=self.radar, radar=self.radar, dRel=self.gap + self.radar_error, vLead=self.lead_v)
+    lead = NS(present=self.radar, radar=self.radar, dRel=self.gap + self.radar_error, yRel=self.lead_y, vLead=self.lead_v)
     model = NS(action=NS(desiredAcceleration=self.model_accel),
                leadsV3=[NS(prob=self.prob, x=[self.gap + self.camera_error + control.RADAR_TO_CAMERA], v=[self.lead_v])])
 
@@ -929,6 +931,500 @@ class TestCloseUp(unittest.TestCase):
     d.run(20.0)
     self.assertEqual(self.why(), ['arrived', 'arrived'])
     self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def left(self, rolled, change=None):
+    """The car ahead leaves while we close up, rolls on that far and stands. change(d) happens on its way."""
+    self.events.clear()
+    d = Drive(8.0).crawling()
+    d.lead_v = 1.0
+    self.assertIsNone(d.step())
+    self.assertEqual(self.why(), ['car ahead leaves'])
+    for k in range(round(rolled / DT) - 1):
+      if k == 10 and change:
+        change(d)
+      self.assertIsNone(d.step())
+    d.lead_v = 0.0
+    self.assertEqual(d.v, 0.0)  # openpilot held the car: it drove nowhere by itself
+    return d
+
+  def test_closes_up_again_behind_a_car_that_left_while_closing_up(self):
+    d = self.left(3.0)
+    waited = 0.0
+    while d.step() is None and waited < 5.0:
+      waited += DT
+    self.assertGreaterEqual(waited, control.REST_TIME - DT)
+    self.assertLess(waited, 3.0)
+    d.run(40.0)
+    self.assertEqual(self.why(), ['car ahead leaves', 'arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+    self.assertEqual(set(d.run(8.0)), {None})
+
+  def test_closes_up_each_time_the_car_ahead_leaves_and_stands(self):
+    d = self.left(2.0)
+    d.run(3.0)
+    d.lead_v = 1.0
+    d.run(2.0)
+    d.lead_v = 0.0
+    d.run(40.0)
+    self.assertEqual(self.why(), ['car ahead leaves', 'car ahead leaves', 'arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_a_car_that_left_starts_nothing_unless_it_is_the_same_and_stands_farther_on(self):
+    def out_of_sight(d):
+      d.radar = False
+      self.assertIsNone(d.step())
+      d.radar = True
+
+    cases = {
+      'hardly rolled on': (0.8, None),
+      'too far': (9.0, None),
+      'radar goes over to another car': (2.0, lambda d: setattr(d, 'lead_x', d.lead_x + 1.5)),
+      'radar goes over to a nearer one': (3.0, lambda d: setattr(d, 'lead_x', d.lead_x - 0.6)),
+      'it turned off': (2.0, lambda d: setattr(d, 'lead_y', 1.0)),
+      'it was out of sight': (2.0, out_of_sight),
+    }
+    for name, (rolled, change) in cases.items():
+      with self.subTest(name):
+        self.assertEqual(set(self.left(rolled, change).run(12.0)), {None})
+
+  def test_after_a_car_left_every_other_condition_of_a_start_still_holds(self):
+    cases = {
+      'someone in between': {'empty': False},
+      'no camera result': {'camera_on': False, 'view': None},
+      'it rolls': {'lead_v': 0.25},
+      'model does not see it': {'prob': 0.5},
+      'model sees something nearer': {'camera_error': -2.15},
+      'the wheel is turned': {'curvature': -0.01},
+      'no sensor': {'sensor_on': False},
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        d = self.left(2.0)
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(set(d.run(5.0)), {None})
+
+  def test_pedals_and_disengaging_forget_the_car_that_left(self):
+    for change in ('gas', 'brake', 'reset', 'force_decel'):
+      with self.subTest(change):
+        d = self.left(2.0)
+        setattr(d, change, True)
+        self.assertIsNone(d.step())
+        setattr(d, change, False)
+        self.assertEqual(set(d.run(8.0)), {None})
+
+  def test_a_danger_as_the_car_ahead_leaves_is_no_leaving(self):
+    d = Drive(8.0).crawling()
+    d.lead_v, d.asked = 1.0, -1.5
+    self.assertIsNotNone(d.step())
+    d.run(2.0)
+    d.lead_v, d.asked = 0.0, STANDING
+    self.assertEqual(set(d.run(12.0)), {None})
+    self.assertEqual(self.why(), ['openpilot brakes'])
+
+  def seen_near(self, error=-1.4, rolled=6.2, change=None, near_error=-0.5):
+    """We stand close behind a car, it rolls on and stands again, and from there the driving model reads it short by error."""
+    self.events.clear()
+    d = Drive(5.0, near_error)
+    d.run(15.0)
+    d.lead_v = 1.0
+    for k in range(round(rolled / DT)):
+      if k == round(rolled / DT) // 2:
+        d.camera_error = error
+        if change:
+          change(d)
+      self.assertIsNone(d.step())
+    d.lead_v = 0.0
+    self.events.clear()
+    return d
+
+  def test_a_car_once_measured_alike_from_near_is_closed_up_to_though_the_model_reads_it_short(self):
+    """2026-12-25, 10:35: 55 s of standing 9.35 m behind a car we had stood 3.1 m behind, the model reading 1.1-1.5 m less than radar."""
+    d = self.seen_near()
+    self.assertTrue(9.2 < d.gap < 9.5, d.gap)
+    d.run(3.0)
+    self.assertEqual([e['state'] for e in self.events], ['start'])
+    d.run(35.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_it_need_not_have_stood_near_a_car_to_know_it(self):
+    d = Drive(7.0, approach=0.0)
+    for error, seconds, lead_v in ((-0.5, 2.0, 12.0), (-1.4, 2.0, 13.5), (-1.4, 3.0, 12.0)):
+      d.camera_error, d.lead_v, d.v = error, lead_v, 12.0
+      for _ in range(round(seconds / DT)):
+        self.assertIsNone(d.step(accel=0.0))
+    while d.lead_v > 0.0:
+      d.v = d.lead_v = max(0.0, d.lead_v - 2.0 * DT)
+      self.assertIsNone(d.step(accel=0.0))
+    self.assertGreater(d.gap, 9.0)
+    d.run(3.0)
+    self.assertEqual([e['state'] for e in self.events], ['start'])
+
+  def test_a_car_never_measured_alike_from_near_needs_both_distances(self):
+    self.assertEqual(set(Drive(9.4, -1.4).run(12.0)), {None})  # far away from the start
+    for error in (-1.5, -2.5):  # radar on a truck's axle, its body nearer
+      with self.subTest(error=error):
+        self.assertEqual(set(Drive(5.0, error).run(12.0)), {None})
+        self.assertEqual(set(self.seen_near(error, near_error=error).run(12.0)), {None})
+
+  def test_the_two_distances_must_agree_for_a_second_and_from_near(self):
+    for seconds, gap, starts in ((0.4, 7.0, False), (0.5, 7.8, False), (1.2, 7.0, True), (3.0, 8.5, False), (8.0, 2.7, False)):
+      with self.subTest(seconds=seconds, gap=gap):
+        self.events.clear()
+        d = Drive(gap, approach=0.0)
+        d.v = d.lead_v = 1.0
+        for _ in range(round(seconds / DT)):
+          d.step(accel=0.0)
+        d.camera_error, d.lead_v = -1.4, 2.0
+        while d.gap < 9.4:
+          d.step(accel=0.0)
+        d.v = d.lead_v = 0.0
+        d.run(4.0)
+        self.assertEqual(bool(self.events), starts)
+
+  def test_a_car_known_from_near_is_forgotten_when_it_may_be_another(self):
+    def for_a_step(name, value):
+      def change(d):
+        before = getattr(d, name)
+        setattr(d, name, value)
+        d.step()
+        setattr(d, name, before)
+      return change
+
+    cases = {
+      'out of sight': for_a_step('radar', False),
+      'radar goes over to a farther car': lambda d: setattr(d, 'lead_x', d.lead_x + 0.6),
+      'radar goes over to a nearer one': lambda d: setattr(d, 'lead_x', d.lead_x - 0.6),
+      'radar goes over to one beside it': lambda d: setattr(d, 'lead_y', 1.0),
+      'radar gives no side': lambda d: setattr(d, 'lead_y', float('nan')),
+      'gas': for_a_step('gas', True),
+      'brake': for_a_step('brake', True),
+      'not engaged': for_a_step('reset', True),
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        self.assertEqual(set(self.seen_near(change=change).run(12.0)), {None})
+
+  def test_a_pedal_forgets_a_car_known_from_near_even_when_openpilot_drove_on_since(self):
+    for change, starts in ((None, True), ('gas', False), ('brake', False), ('reset', False)):
+      with self.subTest(change):
+        d = self.seen_near()
+        if change:
+          setattr(d, change, True)
+          d.step()
+          setattr(d, change, False)
+        d.v = d.lead_v = 1.0
+        for _ in range(round(2.0 / DT)):
+          self.assertIsNone(d.step(accel=0.0))
+        d.v = d.lead_v = 0.0
+        d.run(4.0)
+        self.assertEqual(bool(self.events), starts)
+
+  def test_a_good_moment_does_not_make_a_truck_known(self):
+    """The model's error wanders for seconds. What counts is the whole time near this car, not its best second."""
+    for body, starts in ((-0.5, True), (-1.5, False)):
+      for period in (6.0, 11.0):
+        with self.subTest(body=body, period=period):
+          self.events.clear()
+          d = Drive(5.5, body - 0.8, approach=0.0)
+          d.v = d.lead_v = 1.0
+          for k in range(round(33.0 / DT)):
+            d.camera_error = body - 0.8*float(np.cos(2*np.pi*k*DT/period))
+            d.step(accel=0.0)
+          d.camera_error, d.lead_v = -1.5, 2.0
+          while d.gap < 9.4:
+            d.step(accel=0.0)
+          d.v = d.lead_v = 0.0
+          d.run(4.0)
+          self.assertEqual(bool(self.events), starts)
+
+  def test_short_readings_on_the_way_do_not_make_the_car_unknown(self):
+    d = Drive(7.0, approach=0.0)  # near it for 2 s only
+    d.v, d.lead_v = 1.0, 1.5
+    while d.gap < 9.4:
+      d.step(accel=0.0)
+    d.v = d.lead_v = 0.0
+    d.camera_error = -1.9
+    d.run(20.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertLess(self.events[-1]['gap'], control.KNOWN_FROM + 1.95)
+
+  def test_input_that_stops_for_a_moment_forgets_a_car_known_from_near(self):
+    def stop(d):
+      d.stopped = {'radarState': -1.0}
+      d.step()
+      d.stopped = {}
+    self.assertEqual(set(self.seen_near(change=stop).run(12.0)), {None})
+
+  def test_a_car_that_left_may_go_from_one_side_to_the_other(self):
+    def swing(d):
+      d.lead_y = -0.5
+      d.step()
+      d.lead_y = 0.5
+    d = self.left(3.0, swing)
+    d.run(3.0)
+    self.assertEqual([e['state'] for e in self.events], ['start', 'end', 'start'])
+
+  def test_old_input_from_near_makes_no_car_known(self):
+    for name in ('modelV2', 'radarState'):
+      with self.subTest(name):
+        self.events.clear()
+        d = Drive(7.0, approach=0.0)
+        d.stopped = {name: -1.0}
+        d.v = d.lead_v = 1.0
+        for _ in range(round(3.0 / DT)):
+          d.step(accel=0.0)
+        d.stopped, d.camera_error, d.lead_v = {}, -1.4, 2.0
+        while d.gap < 9.4:
+          d.step(accel=0.0)
+        d.v = d.lead_v = 0.0
+        self.assertEqual(set(d.run(4.0)), {None})
+
+  def test_behind_a_car_known_from_near_every_other_condition_of_a_start_still_holds(self):
+    cases = {
+      'someone in between': {'empty': False},
+      'no camera result': {'camera_on': False, 'view': None},
+      'it rolls': {'lead_v': 0.25},
+      'model does not see it': {'prob': 0.5},
+      'model sees something more than 2 m nearer': {'camera_error': -2.1},
+      'model gives no distance': {'camera_error': float('nan')},
+      'the wheel is turned': {'curvature': -0.01},
+      'no sensor': {'sensor_on': False},
+    }
+    for name, change in cases.items():
+      with self.subTest(name):
+        d = self.seen_near()
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(set(d.run(5.0)), {None})
+    self.assertEqual(set(self.seen_near(rolled=11.5).run(12.0)), {None})  # too far
+    d = Drive(5.0)
+    d.run(15.0)
+    d.lead_v = 1.0
+    d.run(3.5)
+    d.lead_v, d.camera_error = 0.0, -1.8  # less than 5 m ahead by the model
+    self.assertLess(d.gap + d.camera_error, control.KNOWN_FROM)
+    self.assertEqual(set(d.run(12.0)), {None})
+
+  def test_on_the_way_to_a_car_known_from_near_the_model_counts_again_from_five_metres(self):
+    d = self.seen_near()
+    d.run(6.0)
+    d.camera_error = -2.4  # short, but still more than 5 m ahead
+    d.run(1.0)
+    self.assertEqual(self.why(), [])
+    for _ in range(round(20 / DT)):
+      if not self.why():
+        d.step()
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertEqual(d.plans[-1].accel, control.FIRM)
+    self.assertAlmostEqual(d.gap + d.camera_error, control.KNOWN_FROM, delta=0.05)
+
+  def drifting(self, d, to, rate=0.2):
+    """The model reads shorter and shorter, m/s, until it ends."""
+    for _ in range(round(25 / DT)):
+      if self.why():
+        return
+      d.camera_error = max(to, d.camera_error - rate*DT)
+      d.step()
+
+  def test_a_reading_that_strays_past_the_limit_little_by_little_ends_as_softly_as_an_arrival(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -1.8)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertLess(d.gap + d.camera_error, control.KNOWN_FROM + 0.05)
+    x, plans = d.x, [d.plans[-2], d.plans[-1], *d.run(6.0)]
+    requests = [p.accel for p in plans if p]
+    self.assertGreaterEqual(min(requests), control.SOFT)
+    self.assertLessEqual(max(abs(b - a) for a, b in itertools.pairwise(requests)), 1.5 * control.JERK * DT)
+    self.assertEqual(d.v, 0.0)
+    self.assertLess(d.x - x, 0.55)
+    self.assertIsNone(d.plans[-1])
+
+  def test_a_reading_that_dropped_brakes_firmly_on_the_same_frame_or_as_soon_as_it_counts(self):
+    d = self.seen_near()
+    d.run(6.0)
+    d.camera_error -= 0.6  # still more than 5 m ahead
+    d.run(2.0)
+    self.assertEqual(self.why(), [])
+    self.drifting(d, -2.0, rate=0.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertEqual(d.plans[-1].accel, control.FIRM)
+
+  def test_a_drop_during_the_soft_stop_brakes_firmly(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -1.8)
+    d.run(0.3)
+    self.assertGreater(d.v, 0.1)
+    self.assertGreater(d.plans[-1].accel, control.SOFT)
+    d.camera_error -= 0.6
+    self.assertEqual(d.step().accel, control.FIRM)
+
+  def test_another_car_in_radar_on_the_way_gets_the_firm_brake(self):
+    for change in ({'lead_y': 1.0}, {'radar_error': 3.0}):
+      with self.subTest(**change):
+        d = self.seen_near(error=-1.9)
+        d.run(6.0)
+        self.assertEqual(self.why(), [])
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(d.step().accel, control.FIRM)
+        self.assertEqual(self.why(), ['model nearer'])
+
+  def test_a_drop_is_told_from_a_glide_by_how_much_it_falls_in_half_a_second(self):
+    for fall, softly in ((0.8, True), (3.0, False)):  # m/s
+      with self.subTest(fall=fall):
+        d = self.seen_near()
+        d.run(9.0)
+        self.assertEqual(self.why(), [])
+        start = d.camera_error
+        for k in range(round(1.5 / DT)):
+          if not self.why():
+            d.camera_error = max(start - 0.9, start - fall*k*DT)
+            d.step()
+        self.assertEqual(self.why(), [] if d.gap + start - 0.9 >= control.KNOWN_FROM else ['model nearer'])
+        self.drifting(d, d.camera_error, rate=0.0)
+        self.assertEqual(self.why(), ['model nearer'])
+        self.assertEqual(d.plans[-1].accel != control.FIRM, softly)
+
+  def test_the_soft_stop_is_only_for_a_car_that_slows_as_asked(self):
+    """A push of its own, as on a downhill the car layer does not cancel; the gentle brake goes to -0.5 only."""
+    for creep in (-0.1, 0.0, 0.2, 0.33, 0.37, 0.4, 0.45, 0.5):
+      for recovers in (False, True):  # the reading, right after the end
+        with self.subTest(creep=creep, recovers=recovers):
+          d = self.seen_near()
+          d.creep = creep
+          d.run(8.0)
+          self.drifting(d, -1.8)
+          self.assertEqual(self.why(), ['model nearer'])
+          x = d.x
+          if recovers:
+            d.camera_error = -1.4
+          brake = min(p.accel for p in [d.plans[-1], *d.run(6.0)] if p)
+          self.assertEqual(brake < control.SOFT, creep > 0.35)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(d.x - x, 0.1 if creep > 0.35 else 0.65)
+
+  def test_a_soft_stop_leaves_nothing_behind_for_the_next_way(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -3.0, rate=0.4)
+    d.run(4.0)
+    self.assertEqual((self.why(), d.v), (['model nearer'], 0.0))
+    d.camera_error = -0.5
+    d.v = d.lead_v = 1.0
+    for _ in range(round(2.0 / DT)):
+      d.step(accel=0.0)
+    d.v = d.lead_v = 0.0
+    self.events.clear()
+    d.run(40.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_a_reading_that_strays_while_it_stops_for_another_reason_gets_the_firm_brake(self):
+    for change, why in (({'curvature': 0.02}, 'way bends'), ({'v': 0.6}, 'jumped')):
+      for creep in (0.0, 0.33, 0.48):
+        with self.subTest(why, creep=creep):
+          d = self.seen_near()
+          d.creep = creep
+          d.run(8.0)
+          for k, v in change.items():
+            setattr(d, k, v)
+          x = d.x
+          self.assertGreater(d.step().accel, control.FIRM)
+          self.assertEqual(self.why(), [why])
+          d.camera_error = -1.8
+          while d.gap + d.camera_error >= control.KNOWN_FROM and d.v > 0.0:
+            d.step()
+          if d.v > 0.0:
+            self.assertEqual(d.step().accel, control.FIRM)
+          d.run(5.0)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(d.x - x, 0.6)
+
+  def test_a_soft_stop_right_after_setting_off_from_a_pause_stays_soft(self):
+    for seconds in np.arange(0.3, 1.5, 0.1):
+      with self.subTest(seconds=round(float(seconds), 1)):
+        d = self.seen_near()
+        d.creep = 0.1
+        d.run(9.0)
+        self.late_camera(d, 2.5)
+        self.assertEqual(d.v, 0.0)
+        while d.v == 0.0:
+          d.step()
+        d.run(float(seconds))
+        d.camera_error = -1.7
+        plans = d.run(5.0)
+        self.assertEqual(self.why(), ['model nearer'])
+        self.assertGreaterEqual(min(p.accel for p in plans if p), control.SOFT)
+        self.assertEqual(d.v, 0.0)
+
+  def test_a_push_that_comes_during_the_soft_stop_gets_the_firm_brake(self):
+    for recovers in (False, True):
+      with self.subTest(recovers=recovers):
+        d = self.seen_near()
+        d.run(8.0)
+        self.drifting(d, -1.8)
+        x = d.x
+        if recovers:
+          d.camera_error = -1.4
+        d.creep = 0.6
+        plans = d.run(6.0)
+        self.assertEqual(min(p.accel for p in plans if p), control.FIRM)
+        self.assertEqual(d.v, 0.0)
+        self.assertLess(d.x - x, 0.85)
+
+  def test_a_drop_counts_for_one_way_only(self):
+    d = self.seen_near()
+    d.run(6.0)
+    d.camera_error -= 1.4
+    d.run(2.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    d.camera_error = -1.4
+    d.v = d.lead_v = 1.0  # openpilot follows it to another stop
+    for _ in range(round(2.0 / DT)):
+      self.assertIsNone(d.step(accel=0.0))
+    d.v = d.lead_v = 0.0
+    self.events.clear()
+    d.run(4.0)
+    self.drifting(d, -2.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertGreaterEqual(d.plans[-1].accel, control.SOFT)
+
+  def test_a_reading_that_strays_very_far_or_very_near_still_brakes_firmly(self):
+    d = self.seen_near()
+    d.run(3.0)
+    self.drifting(d, -3.5, rate=0.4)  # 2.6 m short is more than the model strays
+    self.assertGreater(d.gap + d.camera_error, control.KNOWN_FROM)
+    self.assertEqual((self.why(), d.plans[-1].accel), (['model nearer'], control.FIRM))
+    d = self.seen_near()
+    while d.gap > 3.6:
+      d.step()
+    self.drifting(d, -3.0)
+    self.assertLess(d.gap + d.camera_error, control.SOFT_FROM)
+    self.assertEqual((self.why(), d.plans[-1].accel), (['model nearer'], control.FIRM))
+
+  def test_after_a_start_with_both_distances_alike_the_model_counts_all_the_way(self):
+    d = self.seen_near(error=-0.5)
+    d.run(6.0)
+    d.camera_error = -2.0
+    self.assertGreater(d.gap + d.camera_error, control.KNOWN_FROM)
+    self.assertEqual(d.step().accel, control.FIRM)
+    self.assertEqual(self.why(), ['model nearer'])
+
+  def test_on_the_way_to_a_car_known_from_near_all_other_dangers_brake_as_before(self):
+    for change, why in (({'empty': False}, 'camera sees something'), ({'radar_error': -0.6}, 'radar nearer'), ({'prob': 0.3}, 'model lost the car'),
+                        ({'model_accel': -1.5}, 'model brakes'), ({'camera_error': -2.8}, 'model nearer')):
+      with self.subTest(why):
+        d = self.seen_near()
+        d.run(6.0)
+        for k, v in change.items():
+          setattr(d, k, v)
+        plans = d.run(0.6)
+        self.assertEqual(self.why(), [why])
+        self.assertEqual(min(p.accel for p in plans if p), control.FIRM)
 
   def test_the_rest_after_an_arrival_begins_at_standstill(self):
     d = Drive(6.0)
