@@ -93,8 +93,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneCenterShadowState", {PERSISTENT, JSON}},  // oniq: the shadow estimator's learned state; removed or reset with a calibration reset
     {"LaneChangeBsmWaitSec", {PERSISTENT, INT, "10"}},     // oniq: time limit for a blocked lever request
     {"LaneChangeLeverMinKph", {PERSISTENT, INT, "20"}},  // oniq: lever-only lane change needs at least this speed
-    {"LaneChangeLeverOnly", {PERSISTENT, BOOL, "1"}},  // oniq: 깜박이만으로 차선 변경 (no torque; user 2026-12-19, default on; NeedTorque < 0 still turns lane changes off)
-    {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: 1 torque needed (stock, default), 0 lever only (opt-in), -1 off
+    {"LaneChangeLeverOnly", {PERSISTENT, BOOL, "1"}},  // oniq: retired 2026-12-25 (OniqLeverLaneChange replaces it), not read; kept so that an older version finds its value
+    {"LaneChangeNeedTorque", {PERSISTENT, INT, "1"}},  // oniq: Ioniq 9: 1 torque needed unless OniqLeverLaneChange (default), 0 lever only (opt-in), -1 off
     {"LastAthenaPingTime", {CLEAR_ON_MANAGER_START, INT}},
     {"LastGPSPosition", {PERSISTENT, BYTES}},
     {"LastManagerExitReason", {CLEAR_ON_MANAGER_START, STRING}},
@@ -131,6 +131,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeededPrompt", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ExcessiveActuation", {PERSISTENT, JSON}},
+    {"Offroad_OniqOwner", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: the owner's file could not be read (oniq/owner.py)
     {"Offroad_Pairing", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_Recalibration", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
     {"Offroad_TemperatureTooHigh", {CLEAR_ON_MANAGER_START, JSON}},
@@ -155,9 +156,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqLaneCenterBias", {PERSISTENT, BOOL, "1"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
     {"OniqLaneChangeWait", {PERSISTENT, BOOL, "0"}},  // oniq: keep a blocked lever request, ease off and go once a gap is seen (oniq/lanechange/lever.py; experimental, default off)
     {"OniqLaneChangeLamp", {PERSISTENT, BOOL, "1"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
+    {"OniqLeverLaneChange", {PERSISTENT, BOOL, "0"}},  // oniq: Ioniq 9: a lane change starts by the turn signal alone (oniq/lanechange/lever.py); default off = nudge, as stock
     {"OniqLongPack", {PERSISTENT, INT, "0"}},  // oniq: longitudinal feature pack level, 0 = off (reserved)
     {"OniqSignalShadow", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (gone, no setting any more), not read; kept so that an older version finds its value
     {"OniqLightNotice", {PERSISTENT, BOOL, "0"}},  // oniq: standing first in line, show and say which light came on; starts nothing (oniq/signal6/notice.py; experimental, default off)
+    {"OniqOwnerSeen", {PERSISTENT | DONT_LOG, BOOL}},  // oniq: this comma has had its owner's file (oniq/owner.py)
     {"OniqPersonShadow", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (gone, no setting any more), not read; kept so that an older version finds its value
     {"OniqPlaceLog", {PERSISTENT, BOOL, "1"}},  // oniq: record crossings and the car's position on the Ioniq 9 (oniq/place), a log only, default on
     {"OniqNavi", {PERSISTENT, BOOL, "0"}},  // oniq: receive the stock navi (reserved, default off)

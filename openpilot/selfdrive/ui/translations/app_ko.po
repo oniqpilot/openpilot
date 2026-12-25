@@ -3093,3 +3093,23 @@ msgstr "회전 때 핸들 떨림 줄이기"
 #: openpilot/oniq/settings/registry.py
 msgid "Smooth the steering request, and do not let go in a turn when only the wheel itself shakes.\nSteering follows about 0.1 seconds later. It still gives way when you push the wheel one way."
 msgstr "조향을 부드럽게 다듬고, 회전 중에 핸들이 스스로 떨릴 때 openpilot이 조향을 놓지 않게 합니다.\n조향이 약 0.1초 늦게 따라갑니다. 핸들을 한쪽으로 밀면 양보합니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "always-on driver monitor"
+msgstr "운전자 감시 항상 켜기"
+
+#: openpilot/oniq/settings/registry.py
+msgid "Monitor the driver even when openpilot is not engaged."
+msgstr "openpilot이 작동하지 않을 때도 운전자를 감시합니다."
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Owner Settings Not Read"
+msgstr "사용자 전용 설정을 읽지 못했습니다"
+
+#: openpilot/oniq/ko/event_texts.py
+msgid "Driver Monitoring Is On"
+msgstr "운전자 감시가 켜집니다"
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Owner settings not read. Driver monitoring is on. Run the installer on your computer again."
+msgstr "사용자 전용 설정을 읽지 못했습니다. 운전자 감시가 켜집니다. 컴퓨터에서 설치 도구를 다시 실행하세요."
