@@ -7,6 +7,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import log, messaging
 from openpilot.oniq.ko.event_texts import HOLD_LANE_TEXTS, REFUSED_TEXTS, START_HOLD_TEXTS, STEER_ALERT_TEXTS
 from openpilot.oniq.lead_depart import LeadDepartAlert
+from openpilot.oniq.owner_alert import OwnerAlert
 from openpilot.oniq.steer_alert import (
   BLUE_LINE_ALERT, HOLD_LANE_ALERT, NO_LEFT_LANE_ALERT, NO_RIGHT_LANE_ALERT, SHOW_FRAMES, START_HOLD_ALERT, START_HOLD_PEDAL_ALERT, STEER_ALERT,
   SteerAlert, VisualAlert,
@@ -35,7 +36,8 @@ class Selfdrive:
                                                                  pushIgnored=self.push_ignored, cruiseLost=False, holding=self.start_hold, resTaken=self.res)
     self.sm.alive.__getitem__.side_effect = lambda s: self.alive
     self.d = SimpleNamespace(sm=self.sm, pm=SimpleNamespace(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
-                             steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=True,
+                             steer_alert=SteerAlert(), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), owner_alert=OwnerAlert(False),
+                             lead_depart=LeadDepartAlert(), lead_depart_on=True,
                              events=Events(), events_prev=[], personality=log.LongitudinalPersonality.standard,
                              CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
 
@@ -225,7 +227,7 @@ class TestCard(unittest.TestCase):
     CI = SimpleNamespace(CC=SimpleNamespace(steer_watch=lost), apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
     c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=None, smooth_stop=None,
-                        steady_hand=None,
+                        steady_hand=None, hides_unwatched=False,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
     for i in range(1, 101):
@@ -240,7 +242,7 @@ class TestCard(unittest.TestCase):
                          apply=lambda CC, now: (car.CarControl.Actuators.new_message(), []))
     sm = mock.MagicMock()
     c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=main_off, smooth_stop=None,
-                        steady_hand=None,
+                        steady_hand=None, hides_unwatched=False,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append((s, sm.frame, m))))
     for i in range(1, 41):
@@ -255,7 +257,7 @@ class TestCard(unittest.TestCase):
     sm = mock.MagicMock()
     sm.frame = 20
     c = SimpleNamespace(initialized_prev=True, sm=sm, CI=CI, oniq_steering=(False, False, 0), start_press=None, main_off_engage=None, smooth_stop=None,
-                        steady_hand=None,
+                        steady_hand=None, hides_unwatched=False,
                         blinker_piggyback=SimpleNamespace(update=lambda CS, CC, now: CC),
                         pm=SimpleNamespace(send=lambda s, m: sent.append(s)))
     Car.controls_update(c, car.CarState.new_message(), car.CarControl.new_message())

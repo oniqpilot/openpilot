@@ -22,6 +22,7 @@ from opendbc.car.hyundai.values import CAR as HyundaiCar, HyundaiSafetyFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, VCruiseHelper
+from openpilot.oniq import owner
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
 from openpilot.oniq.lanechange.corner import CornerReader
@@ -75,7 +76,7 @@ class Car:
 
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'])
+    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'driverMonitoringState'])
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks', 'oniqLever', 'oniqSteering', 'oniqSide'])
 
     self.can_rcv_cum_timeout_counter = 0
@@ -188,10 +189,12 @@ class Car:
         and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LCA_ICON
       self.CI.CC.lca_icon = True
-    # oniq: the standstill steering test (opendbc hyundai standstill_steer_test.py), armed from the setting while disengaged
+    # oniq: the Ioniq 9's own hands-on prompts are hidden only while our driver monitoring runs (controls_update); the owner may switch that off
+    self.hides_unwatched = owner.allows(owner.MONITORING_OFF)
+    # oniq: the standstill steering test (opendbc hyundai standstill_steer_test.py), armed from the setting while disengaged. Only for its owner
     self.standstill_steer = None
-    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9 and self.CP.openpilotLongitudinalControl
-        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
+    if (owner.allows(owner.DEVELOPER_ITEMS) and controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
+        and self.CP.openpilotLongitudinalControl and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
       self.standstill_steer = self.CI.CC.standstill_steer
     self.oniq_steering = (False, False, 0)  # oniq: the last oniqSteering sent
     self.start_press = StartPress.create(self.CP)  # oniq: None unless OniqStartButton (default off), Ioniq 9 and openpilot longitudinal
@@ -320,6 +323,8 @@ class Car:
       CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
       if self.steady_hand is not None:  # oniq
         self.steady_hand.enabled = self.live.values["OniqSteadyHand"]
+      if not self.hides_unwatched and hasattr(self.CI.CC, "driver_watched"):  # oniq
+        self.CI.CC.driver_watched = self.sm.alive['driverMonitoringState'] and self.sm.valid['driverMonitoringState']
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 

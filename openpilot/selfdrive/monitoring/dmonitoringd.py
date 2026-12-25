@@ -4,6 +4,7 @@ import time
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_DMON, Ratekeeper, config_realtime_process
+from openpilot.oniq import owner
 from openpilot.selfdrive.monitoring.policy import DriverMonitoring
 
 
@@ -14,6 +15,8 @@ def dmonitoringd_thread():
   pm = messaging.PubMaster(['driverMonitoringState'])
   sm = messaging.SubMaster(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2'], poll='driverStateV2')
 
+  # oniq: AlwaysOnDM means what it means in openpilot: also while disengaged. Only on the owner's comma does off turn it all off
+  may_turn_off = owner.allows(owner.MONITORING_OFF)
   monitoring_enabled = None
   next_param_read = 0.
   demo_mode = False
@@ -21,15 +24,17 @@ def dmonitoringd_thread():
   while True:
     now = time.monotonic()
     if now >= next_param_read:
-      enabled = params.get_bool("AlwaysOnDM")
+      always_on = params.get_bool("AlwaysOnDM")
+      enabled = always_on or not may_turn_off
       if enabled != monitoring_enabled:
         if not enabled:
           off_rate = Ratekeeper(1 / DT_DMON, print_delay_threshold=None)
           params.remove("DriverTooDistracted")
           params.remove("Offroad_DriverMonitoringUncertain")
-        # Start a fresh policy when the user changes the setting.
-        DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=enabled)
+        # Start a fresh policy when monitoring goes on or off. The setting alone must not: it would clear a lockout.
+        DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=always_on)
         monitoring_enabled = enabled
+      DM.always_on = always_on
       demo_mode = params.get_bool("IsDriverViewEnabled")
       next_param_read = now + 0.25
 

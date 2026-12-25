@@ -3,6 +3,7 @@ and the panda's safety code. First of all: releasing the brake must never let th
 import ast
 import contextlib
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ from opendbc.car.hyundai.values import CAR, Buttons, HyundaiSafetyFlags
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.params import ParamKeyFlag, Params
-from openpilot.oniq import steer_test
+from openpilot.oniq import owner, steer_test
 from openpilot.oniq.settings.live import LiveSettings, parse_bool
 from openpilot.oniq.steer_test import REQUEST, STOP, StatusFile, parse_request, read_link
 from openpilot.selfdrive.car.car_events import CarEvents
@@ -117,6 +118,7 @@ def check_brake_release(seconds):
   assert all((f["lvl2"], f["gain"]) == (1, 0) for f in rig.lfa)
 
 
+@patch.dict(os.environ, {owner.ENV: '["developer_items"]'})
 def check_card_opt_in(kw):
   tester = object()
   CP = NS(carFingerprint=kw.get("fingerprint", CAR.HYUNDAI_IONIQ_9), openpilotLongitudinalControl=kw.get("long", True),
@@ -125,7 +127,7 @@ def check_card_opt_in(kw):
   func = next(n for n in ast.walk(ast.parse(CARD.read_text())) if isinstance(n, ast.FunctionDef) and n.name == "__init__")
   node = next(n for n in func.body if isinstance(n, ast.If) and "self.standstill_steer = self.CI.CC" in ast.unparse(n))
   exec(compile(ast.Module(body=[node], type_ignores=[]), str(CARD), "exec"),
-       {"self": self, "controller_available": kw.get("controller", True), "HyundaiCar": CAR, "HyundaiSafetyFlags": HyundaiSafetyFlags})
+       {"self": self, "owner": owner, "controller_available": kw.get("controller", True), "HyundaiCar": CAR, "HyundaiSafetyFlags": HyundaiSafetyFlags})
   assert (self.standstill_steer is tester) == (not kw)
 
 

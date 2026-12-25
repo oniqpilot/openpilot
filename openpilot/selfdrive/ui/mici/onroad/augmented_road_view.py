@@ -16,6 +16,7 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
+from openpilot.oniq import owner
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -339,9 +340,10 @@ class AugmentedRoadView(CameraView):
 
     slot_clear = not show_navigation or not self._hud_renderer.drawing_top_icons()
     center = rl.Vector2(left_rect.x + left_rect.width / 2, left_rect.y + 36)
-    if ui_state.always_on_dm or not ui_state.started:
+    if ui_state.always_on_dm or not ui_state.started or not owner.allows(owner.MONITORING_OFF):
       self._driver_state_renderer.set_should_draw(slot_clear)
-      self._driver_state_renderer.set_dimmed(0.0 if ui_state.started else 1.0)
+      # Grey while disengaged unless AlwaysOnDM is enabled
+      self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
       self._driver_state_renderer.set_show_under_alerts(not show_navigation)
       dm_size = self._driver_state_renderer.rect.width
       self._driver_state_renderer.set_position(center.x - dm_size / 2, center.y - dm_size / 2)
