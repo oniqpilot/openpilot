@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 ROAD_MAX_AGE_NS = 1_000_000_000
 CAMERA_SHOW_M = 1000.0
-MAX_KPH = 127  # the sign fields are 7 bits; all ones is no value
+MAX_KPH = 127  # all ones in the 7-bit cluster sign: no value
 
 
 @dataclass(frozen=True)
@@ -15,19 +15,20 @@ class CameraDisplay:
 
 
 def factory_limit(navi) -> int | None:
-  """The limit (km/h) the car's own cluster shows, else the one in the navigation's status frame; None while the car sends blank.
+  """The limit (km/h) the car's own cluster shows (clusterSign, 0x1FA); None while the cluster shows none.
 
+  Not statusSign: oniqNavi cannot tell a cluster that is blank from one that is lost, and a blank one must win.
   Never hda.limitKph or a camera's speed: those belong to a warning ahead, up to 2 km early, not to this road."""
   if navi is None or not navi.enabled or navi.error:
     return None
-  for sign in (navi.clusterSign, navi.statusSign):
-    if sign.valid and 0 < sign.kph < MAX_KPH:
-      return int(sign.kph)
-  return None
+  sign = navi.clusterSign
+  return int(sign.kph) if sign.valid and 0 < sign.kph < MAX_KPH else None
 
 
 def camera_ahead(navi) -> CameraDisplay | None:
-  """controlCamera, not camera: on the guided path, or confirmed by the navigation's own warning. A camera on a side road stays out."""
+  """controlCamera, not camera: on the guided path, or confirmed by the navigation's own warning.
+
+  Without a destination a camera on a side road can still pass, when its speed equals that warning's."""
   if navi is None or not navi.enabled or navi.error:
     return None
   spot = navi.controlCamera

@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from openpilot.cereal import messaging
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay
+from openpilot.oniq.navi.messages import fill
+from openpilot.oniq.navi.receiver import NaviReceiver
 from openpilot.oniq.navi.road_display import ROAD_MAX_AGE_NS
 from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS
 from openpilot.oniq.voice_indicator import VoiceIndicator
@@ -163,17 +165,45 @@ def road_event(t_ns: int, cluster: int | None = None, status: int | None = None,
   return messaging.log_from_bytes(msg.to_bytes())
 
 
+def can_event(t_ns: int):
+  """A `can` event, frames or not: the car's bus reaches us."""
+  return messaging.log_from_bytes(messaging.new_message("can", 0, valid=True, logMonoTime=t_ns).to_bytes())
+
+
 class TestFactoryLimit(unittest.TestCase):
   def limit(self, held: Nav | None = None, age_ns: int = 0, **event) -> Nav | None:
     stamp = time.monotonic_ns()
-    diag = Diagnostics(ListBus([road_event(stamp, **event)]))
+    diag = Diagnostics(ListBus([can_event(stamp), road_event(stamp, **event)]))
     diag.receive()
     return diag.with_factory_limit(held, stamp + age_ns)
 
-  def test_cluster_then_status(self):
+  def test_the_cluster_only(self):
     self.assertEqual(self.limit(cluster=50, status=60), Nav(speedLimit=50))
-    self.assertEqual(self.limit(status=60), Nav(speedLimit=60))
-    self.assertEqual(self.limit(cluster=127, status=60), Nav(speedLimit=60))
+    self.assertIsNone(self.limit(status=60))
+    self.assertIsNone(self.limit(cluster=127, status=60))
+
+  def test_no_can_ends_the_limit_and_the_camera(self):
+    """navid's own sign clock stands still without `can` events, so its messages stay fresh and valid."""
+    stamp = time.monotonic_ns()
+    receiver = NaviReceiver()
+    receiver.feed([(stamp, [(0x1FA, bytes([0, 0, 0, 0, 50 << 1]) + bytes(27), 0)])])
+    out = receiver.step(10.0)
+    self.assertEqual(out.cluster_kph, 50)
+    for age_ns, limit in ((0, 50), (ROAD_MAX_AGE_NS, 50), (ROAD_MAX_AGE_NS + 1, None), (60 * ROAD_MAX_AGE_NS, None)):
+      with self.subTest(age_ns):
+        now = stamp + age_ns
+        receiver.feed([])
+        msg = messaging.new_message("oniqNavi", valid=True, logMonoTime=now)
+        fill(msg.oniqNavi, receiver.step(10.0), now)
+        msg.oniqNavi.controlCamera.valid, msg.oniqNavi.controlCamera.distance, msg.oniqNavi.controlCamera.kph = True, 300.0, 50
+        self.assertEqual(msg.oniqNavi.clusterSign.kph, 50)
+        diag = Diagnostics(ListBus([]))
+        diag.latest["can"] = can_event(stamp)
+        diag.samples["oniqNavi"] = StockAdapter().adapt([messaging.log_from_bytes(msg.to_bytes())])[0]
+        nav = diag.with_factory_limit(None, now)
+        self.assertEqual(nav.speedLimit if nav else None, limit)
+        self.assertEqual(diag.speed_camera(now) is not None, limit is not None)
+    self.assertIsNone(Diagnostics(ListBus([road_event(stamp, cluster=50)])).with_factory_limit(None, stamp))
 
   def test_a_warning_ahead_is_never_the_limit(self):
     self.assertIsNone(self.limit(hda=30, camera=(800.0, 30), unconfirmed=(800.0, 30)))
@@ -194,7 +224,7 @@ class TestFactoryLimit(unittest.TestCase):
 
   def test_a_blank_after_a_limit_clears_it(self):
     stamp = time.monotonic_ns()
-    diag = Diagnostics(ListBus([road_event(stamp, cluster=50), road_event(stamp + 1)]))
+    diag = Diagnostics(ListBus([can_event(stamp), road_event(stamp, cluster=50), road_event(stamp + 1)]))
     diag.receive()
     self.assertIsNone(diag.with_factory_limit(None, stamp + 2))
 
@@ -202,7 +232,7 @@ class TestFactoryLimit(unittest.TestCase):
 class TestSpeedCamera(unittest.TestCase):
   def bodies(self, age_ns: int = 0, **event) -> list[dict]:
     stamp = time.monotonic_ns()
-    diag = Diagnostics(ListBus([road_event(stamp, **event)]))
+    diag = Diagnostics(ListBus([can_event(stamp), road_event(stamp, **event)]))
     diag.receive()
     frame = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
                             speed_camera=diag.speed_camera(stamp), protocol=2)
@@ -291,7 +321,7 @@ class TestLiveSource(unittest.TestCase):
     d = Path(self.enterContext(tempfile.TemporaryDirectory()))
     bus = LiveCalibrationBus()
     receive = bus.receive
-    bus.receive = lambda: receive() + bus.adapter.adapt([event(time.monotonic_ns())])
+    bus.receive = lambda: receive() + bus.adapter.adapt([can_event(time.monotonic_ns()), event(time.monotonic_ns())])
     source = DiagnosticSource(bus=lambda addr: bus, params_dir=d, display_path=d / "display")
     ticks = source.ticks()
     try:

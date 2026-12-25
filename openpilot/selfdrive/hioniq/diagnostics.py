@@ -391,6 +391,14 @@ class Diagnostics:
     turn = preview_turn(event.stock.oniqNavi) if event is not None else None
     return nav if turn is None else replace(nav or Nav(), maneuver=turn[0], distance=round(turn[1], 1))
 
+  def _road(self, tick_ns: int) -> Any | None:
+    """_navi for the limit and the camera, and only while the car's CAN reaches us. navid ages its signs by the CAN clock:
+    with no `can` event at all (pandad gone) that clock stands still and it publishes the last sign as fresh."""
+    can = self.latest.get("can")
+    if can is None or not 0 <= tick_ns - can.logMonoTime <= ROAD_MAX_AGE_NS:
+      return None
+    return self._navi(tick_ns, ROAD_MAX_AGE_NS)
+
   def with_factory_limit(self, nav: Nav | None, tick_ns: int) -> Nav | None:
     """The frame's nav with the limit the factory navigation posts (road_display.factory_limit) when no other source has one.
 
@@ -398,12 +406,12 @@ class Diagnostics:
     carState) are empty, so the number the app shows is the factory navigation's."""
     if nav is not None and nav.speedLimit is not None:
       return nav
-    event = self._navi(tick_ns, ROAD_MAX_AGE_NS)
+    event = self._road(tick_ns)
     limit = factory_limit(event.stock.oniqNavi) if event is not None else None
     return nav if limit is None else replace(nav or Nav(), speedLimit=limit)
 
   def speed_camera(self, tick_ns: int) -> tuple[int, CameraDisplay] | None:
-    event = self._navi(tick_ns, ROAD_MAX_AGE_NS)
+    event = self._road(tick_ns)
     camera = camera_ahead(event.stock.oniqNavi) if event is not None else None
     return (event.logMonoTime, camera) if camera is not None else None
 
