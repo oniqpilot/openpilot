@@ -1289,6 +1289,55 @@ class TestCloseUp(unittest.TestCase):
         self.assertEqual(self.why(), ['model nearer'])
         self.assertEqual(d.plans[-1].accel != control.FIRM, softly)
 
+  def test_the_soft_stop_is_only_for_a_car_that_slows_as_asked(self):
+    """A push of its own, as on a downhill the car layer does not cancel; the gentle brake goes to -0.5 only."""
+    for creep in (-0.1, 0.0, 0.2, 0.33, 0.37, 0.4, 0.45, 0.5):
+      for recovers in (False, True):  # the reading, right after the end
+        with self.subTest(creep=creep, recovers=recovers):
+          d = self.seen_near()
+          d.creep = creep
+          d.run(8.0)
+          self.drifting(d, -1.8)
+          self.assertEqual(self.why(), ['model nearer'])
+          x = d.x
+          if recovers:
+            d.camera_error = -1.4
+          brake = min(p.accel for p in [d.plans[-1], *d.run(6.0)] if p)
+          self.assertEqual(brake < control.SOFT, creep > 0.35)
+          self.assertEqual(d.v, 0.0)
+          self.assertLess(d.x - x, 0.1 if creep > 0.35 else 0.65)
+
+  def test_a_soft_stop_leaves_nothing_behind_for_the_next_way(self):
+    d = self.seen_near()
+    d.run(6.0)
+    self.drifting(d, -3.0, rate=0.4)
+    d.run(4.0)
+    self.assertEqual((self.why(), d.v), (['model nearer'], 0.0))
+    d.camera_error = -0.5
+    d.v = d.lead_v = 1.0
+    for _ in range(round(2.0 / DT)):
+      d.step(accel=0.0)
+    d.v = d.lead_v = 0.0
+    self.events.clear()
+    d.run(40.0)
+    self.assertEqual(self.why(), ['arrived'])
+    self.assertTrue(2.9 < d.gap < 3.4, d.gap)
+
+  def test_a_push_that_comes_during_the_soft_stop_gets_the_firm_brake(self):
+    for recovers in (False, True):
+      with self.subTest(recovers=recovers):
+        d = self.seen_near()
+        d.run(8.0)
+        self.drifting(d, -1.8)
+        x = d.x
+        if recovers:
+          d.camera_error = -1.4
+        d.creep = 0.6
+        plans = d.run(6.0)
+        self.assertEqual(min(p.accel for p in plans if p), control.FIRM)
+        self.assertEqual(d.v, 0.0)
+        self.assertLess(d.x - x, 0.85)
+
   def test_a_drop_counts_for_one_way_only(self):
     d = self.seen_near()
     d.run(6.0)

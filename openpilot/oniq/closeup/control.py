@@ -71,6 +71,7 @@ KNOWN_TIME = 1.0  # s, at any speed; if radar follows the car longer in that dis
 KNOWN_FROM = 5.0  # m; a car the model reads nearer than this must be as near in radar, known or not
 KNOWN_SHORT = 1.0  # m more than another car that the model may read a known one short, at the start and on the way
 DROP, DROP_TIME = 0.5, 1.0  # m below its own median of that many s: the model sees something new
+SOFT_CREEP, SOFT_ROLL = 0.35, 0.1  # m/s^2 the car may add of itself (0.27 seen, 0.05 more on a 5 % downhill), m it may roll beyond ROLL_TIME; else firm
 SOFT_FROM = 2.0  # m by the model; nearer than this its limit always brakes firmly. A soft stop takes 0.5 m
 VIEWS = 3  # empty pictures in a row, to start and to go on after a pause
 VIEW_AGE = 0.9  # s since the newest picture was taken
@@ -219,7 +220,9 @@ class CloseUp:
   def strays(self, s: Scene, expected: float) -> bool:
     """A reading beyond the limit that got there little by little, about the known car: no reason for a firm brake."""
     least = max(SOFT_FROM, expected - CAMERA_NEARER - KNOWN_SHORT)
-    return self.short and self.known and not self.dropped and s.camera_gap is not None and s.camera_gap >= least
+    slows = self.phase == Phase.halt or self.creep <= SOFT_CREEP  # as it comes to rest the creep reads too high; there rest_by watches
+    return (self.short and self.known and not self.dropped and slows
+            and s.camera_gap is not None and s.camera_gap >= least)
 
   def watch_for_drop(self, s: Scene, expected: float, dt: float):
     """One sudden drop and the model's limit brakes firmly for the rest of the way."""
@@ -267,6 +270,8 @@ class CloseUp:
         return self.crawl(scene, dt)
       self.brake = brake
       self.alone = brake <= OWN_BRAKE or (waits and brake < ARRIVE)
+      if why == "model nearer" and brake > FIRM:
+        self.rest_by = self.travel + ROLL_TIME*scene.v + SOFT_ROLL
       self.finish(why, scene)
       if self.phase == Phase.wait:
         return None
@@ -309,6 +314,7 @@ class CloseUp:
     self.short = s.camera_gap < s.gap - CAMERA_SHORT  # only then may the model go on reading it short
     self.readings: list[float] = []  # m, the model's distance less the expected one in the last DROP_TIME
     self.dropped = False
+    self.rest_by = math.inf  # m of travel by which a soft end at the model's limit must have stopped the car
     self.place = self.track = s.gap
     self.left = None
     if s.v < 0.02:
@@ -341,6 +347,7 @@ class CloseUp:
       ("radar nearer", FIRM, s.gap is not None and s.gap < expected - NEARER),
       ("model nearer", gently if self.strays(s, expected) else FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER
                              and not (self.short and self.reads_short(s, expected, CAMERA_NEARER))),
+      ("does not stop", FIRM, self.travel > self.rest_by),
       ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
       ("openpilot brakes", s.asked, s.asked <= OWN_BRAKE),  # sent from here until the car stands: with openpilot's stop request it would build up slowly
       ("too fast", FIRM, speed > OVERSPEED),
