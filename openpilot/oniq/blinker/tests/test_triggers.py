@@ -207,8 +207,10 @@ class TestDaemon(unittest.TestCase):
     sm["oniqLaneGate"] = gate.as_reader()
     self.assertEqual(0, len(self.tick(sm).oniqBlinker.wants))
 
-  def test_nothing_enabled(self):
+  def test_only_the_lane_change_needs_no_setting(self):
     ev = self.tick(FakeSM(model("laneChangeStarting", "right")), on=())
+    self.assertEqual([("right", "laneChange")], [(str(w.side), str(w.reason)) for w in ev.oniqBlinker.wants])
+    ev = self.tick(FakeSM(model(), v=5, nav=navi_msg("left", 30.0), nav_age_ns=100_000_000), on=())
     self.assertEqual(0, len(ev.oniqBlinker.wants))
 
   def test_stale_navi_is_none(self):

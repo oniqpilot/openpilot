@@ -99,19 +99,6 @@ def test_hardwared_drops_a_request_that_reaches_it_while_engaged(engaged):
   assert not take_cycle_request(Recorder(), engaged)
 
 
-def test_the_lamp_toggle_is_locked_while_engaged(ui):
-  ui_state, state = ui
-  from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
-  lamp = next(w for w in toggles(DrivingLayoutMici()) if getattr(w, "param", "") == "OniqLaneChangeLamp")
-  for engaged in (False, True):
-    state["engaged"] = engaged
-    ui_state.params.remove(CYCLE)
-    before = ui_state.params.get_bool("OniqLaneChangeLamp")
-    tap(lamp)
-    assert ui_state.params.get_bool("OniqLaneChangeLamp") is (before if engaged else not before)
-    assert cycle_requested(ui_state.params) is not engaged
-
-
 def test_alpha_longitudinal_confirmed_while_engaged_touches_no_param(ui, monkeypatch):
   ui_state, state = ui
   state["engaged"] = False

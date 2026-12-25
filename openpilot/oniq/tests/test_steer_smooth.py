@@ -190,7 +190,7 @@ def test_card_switches_the_hand_detector(tmp_path):
   p.put_bool("OniqSteadyHand", True, block=True)
   c = card.Car.__new__(card.Car)
   c.live = LiveSettings(p, {"OniqSteadyHand": (lambda: p.get_bool("OniqSteadyHand"), parse_bool)})
-  c.steady_hand, c.smooth_stop, c.initialized_prev = SteadyHand(250), None, True
+  c.steady_hand, c.initialized_prev = SteadyHand(250), True
   c.sm, c.pm = Mock(all_alive=lambda names: True), Mock()
   c.blinker_piggyback = Mock(update=lambda CS, CC, now: CC)
   c.CI = NS(apply=lambda CC, now: (None, []), CC=NS())

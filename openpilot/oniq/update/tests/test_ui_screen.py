@@ -232,17 +232,6 @@ def test_a_build_that_changes_under_the_finger_is_not_applied(screen):
   assert screen.ui_.params.get("OniqUpdateApplyRequest") is None
 
 
-def test_update_method_is_manual_until_the_user_switches_it(screen):
-  v = layout(screen)
-  toggle = v._mode_toggle
-  assert not screen.ui_.params.get_bool("OniqUpdateAuto") and toggle.value == "check, then download"
-  screen.ui_.show(v, scroll_to=toggle)
-  screen.ui_.tap(toggle)
-  assert screen.ui_.params.get_bool("OniqUpdateAuto") and toggle.value == "download automatically"
-  screen.ui_.tap(toggle)
-  assert not screen.ui_.params.get_bool("OniqUpdateAuto")
-
-
 def test_the_channel_picker_lists_only_the_update_channel_and_asks_for_a_check(screen):
   v = layout(screen)
   screen.ui_.show(v, scroll_to=v._channel_btn)

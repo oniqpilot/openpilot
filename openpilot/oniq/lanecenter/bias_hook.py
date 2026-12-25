@@ -1,10 +1,9 @@
-"""controlsd's one call into the lane-centre bias (bias.py): reads the setting, feeds a new model frame, returns the
-curvature to add. 0 on any other car, with the setting off, or while lateral control is inactive."""
+"""controlsd's one call into the lane-centre bias (bias.py): feeds a new model frame, returns the curvature to
+add. 0 on any other car, or while lateral control is inactive."""
 import math
 
-from openpilot.oniq.lanecenter.bias import CARS, PARAM, Inputs, LaneCenterBias, lane_curvature
+from openpilot.oniq.lanecenter.bias import CARS, Inputs, LaneCenterBias, lane_curvature
 
-PARAM_EVERY = 100  # controlsd frames (1 s) between reads of the setting
 STALE_FRAMES = 25  # controlsd frames (0.25 s, five model frames) without a valid modelV2 before the output drops
 OFF = 0            # LaneChangeState.off
 
@@ -35,12 +34,9 @@ def _lane_curvature(lines) -> float:
 
 
 class LaneCenterBiasHook:
-  def __init__(self, CP, params):
+  def __init__(self, CP):
     self.car_ok = CP.carFingerprint in CARS
-    self.params = params
-    self.enabled = False
     self.bias = LaneCenterBias()
-    self._frame = 0
     self._stale = 0
 
   def suspend(self) -> None:
@@ -51,12 +47,6 @@ class LaneCenterBiasHook:
 
   def update(self, sm, cs, lat_active: bool) -> float:
     if not self.car_ok:
-      return 0.0
-    if self._frame % PARAM_EVERY == 0:
-      self.enabled = self.params.get_bool(PARAM)
-    self._frame += 1
-    if not self.enabled:
-      self.bias.reset()
       return 0.0
     if not lat_active:
       self.bias.pause()

@@ -9,6 +9,7 @@ import unittest
 from contextlib import redirect_stdout, suppress
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
@@ -17,8 +18,13 @@ from openpilot.oniq.blinker import monitor
 from openpilot.oniq.blinker.monitor import TX_STALL_NS, WATCH_ADDRS, Bus, StopCheck, session_refusal, snapshot
 from opendbc.car.structs import car
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, PARAM_TEST, SPAS_PIGGYBACK, parse_test
+from openpilot.oniq.blinker.tests.test_piggyback import stored_mode
 
 ANGLE_CAMERA_SCC = 1024 | 8
+
+
+def setUpModule():
+  unittest.enterModuleContext(patch.object(monitor, "read_mode", stored_mode))  # the car itself never runs mode 1 any more
 
 
 def car_params(param=ANGLE_CAMERA_SCC | SPAS_PIGGYBACK, model="hyundaiCanfd") -> bytes:

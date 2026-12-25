@@ -34,18 +34,9 @@ def test_the_channel_is_fetchable():
   assert policy.channel_branch(ONIQ_CHANNEL) == ONIQ_CHANNEL
 
 
-@pytest.mark.parametrize("raw, auto", [(True, True), (False, False), (None, False), (1, False), ("1", False), (0, False)])
-def test_manual_unless_explicitly_auto(raw, auto):
-  assert policy.auto_download(raw) is auto
-  assert (policy.auto_fetch_skip_reason(raw, False, True) is None) is auto
-  assert policy.parked_auto_fetch(raw, True) is auto
-
-
-def test_metered_toggle_only_matters_in_auto_mode():
-  assert policy.auto_fetch_skip_reason(True, True, True) == "connection metered"
-  assert policy.auto_fetch_skip_reason(True, True, False) is None
-  assert policy.auto_fetch_skip_reason(False, True, False) == "update mode is manual"
-  assert not policy.parked_auto_fetch(True, False)  # with the ignition on: unmetered Wi-Fi only
+def test_an_automatic_download_waits_for_an_unmetered_network():
+  assert policy.auto_fetch_skip_reason(True) == "connection metered"
+  assert policy.auto_fetch_skip_reason(False) is None
 
 
 def test_requests():

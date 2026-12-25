@@ -36,7 +36,6 @@ BUSY_STATES = ("checking...", "downloading...", "finalizing update...")
 WAKE_SIGNAL = "SIGUSR1"  # only wakes updated (a stock CHECK); what to do is in OniqUpdateRequest
 UPDATER_MATCH = "system.updated.updated"  # pkill -f pattern for the managed updated process, as the stock button used
 
-MODE_LABELS = (tr_noop("check, then download"), tr_noop("download automatically"))  # OniqUpdateAuto off (default), on
 
 
 @dataclass(frozen=True)

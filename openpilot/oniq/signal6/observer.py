@@ -14,7 +14,7 @@ from openpilot.oniq.closeup.control import PARAM, SERVICE
 
 from .detect import boxes, crop, direction, paired
 from .green import Publisher
-from .notice import NOTHING, PARAM as NOTICE_PARAM, RED_PARAM, Notice, latest, publish as publish_notice
+from .notice import NOTHING, PARAM as NOTICE_PARAM, Notice, latest, publish as publish_notice
 from .status import publish
 
 BUNDLE = Path('/data/oniq/signal6')
@@ -142,7 +142,7 @@ def run(log):
   params = Params()
   gap_watch = GapWatch(params.get_bool(PARAM), messaging)
   notice_on = params.get_bool(NOTICE_PARAM)
-  red_on = params.get_bool(RED_PARAM) or not notice_on
+  red_on = not notice_on  # run by hand, without the notice
   notice = None
   display, shadow = Vote(DISPLAY_GAP_NS), Vote(SHADOW_GAP_NS)
   light = Publisher()

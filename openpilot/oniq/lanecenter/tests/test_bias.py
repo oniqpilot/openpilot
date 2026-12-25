@@ -236,15 +236,6 @@ class TestGates(unittest.TestCase):
     assert lc.output == 0.0
 
 
-class FakeParams:
-  def __init__(self, on: bool):
-    self.on = on
-
-  def get_bool(self, key):
-    assert key == B.PARAM
-    return self.on
-
-
 def model_msg(offset=-0.12):
   line = lambda y: SimpleNamespace(x=[0.0, 20.0, 40.0, 60.0], y=[y] * 4)  # noqa: E731
   return SimpleNamespace(laneLines=[line(-3.0), line(-LANE / 2 - offset), line(LANE / 2 - offset), line(3.0)],
@@ -253,8 +244,8 @@ def model_msg(offset=-0.12):
 
 
 class TestHook(unittest.TestCase):
-  def run_hook(self, fingerprint, on, lat_active=True, n=400):
-    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint=fingerprint), FakeParams(on))
+  def run_hook(self, fingerprint, lat_active=True, n=400):
+    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint=fingerprint))
     sm = {'modelV2': model_msg()}
     cs = SimpleNamespace(vEgo=15.0, steeringPressed=False, leftBlinker=False, rightBlinker=False)
 
@@ -269,8 +260,8 @@ class TestHook(unittest.TestCase):
       out = hook.update(SM(), cs, lat_active)
     return out
 
-  def test_ioniq9_on(self):
-    assert self.run_hook("HYUNDAI_IONIQ_9", True) > 0.0
+  def test_ioniq9(self):
+    assert self.run_hook("HYUNDAI_IONIQ_9") > 0.0
 
   def test_hook_inputs_from_a_message(self):
     from openpilot.oniq.lanecenter.bias_hook import inputs
@@ -280,7 +271,7 @@ class TestHook(unittest.TestCase):
     assert i.lane_curvature == 0.0 and i.right_edge_y == 5.0
 
   def test_stale_model_drops_the_output(self):
-    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"), FakeParams(True))
+    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"))
     msg = {'modelV2': model_msg()}
     cs = SimpleNamespace(vEgo=15.0, steeringPressed=False, leftBlinker=False, rightBlinker=False)
 
@@ -300,7 +291,7 @@ class TestHook(unittest.TestCase):
     assert out == 0.0
 
   def test_maneuver_plan_suspends_until_fresh_lines(self):
-    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"), FakeParams(True))
+    hook = LaneCenterBiasHook(SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_9"))
     msg = {'modelV2': model_msg()}
     cs = SimpleNamespace(vEgo=15.0, steeringPressed=False, leftBlinker=False, rightBlinker=False)
 
@@ -322,10 +313,9 @@ class TestHook(unittest.TestCase):
     sm.updated = {'modelV2': True}
     assert hook.update(sm, cs, True) == 0.0
 
-  def test_other_car_setting_off_or_inactive_is_zero(self):
-    assert self.run_hook("HYUNDAI_IONIQ_5", True) == 0.0
-    assert self.run_hook("HYUNDAI_IONIQ_9", False) == 0.0
-    assert self.run_hook("HYUNDAI_IONIQ_9", True, lat_active=False) == 0.0
+  def test_other_car_or_inactive_is_zero(self):
+    assert self.run_hook("HYUNDAI_IONIQ_5") == 0.0
+    assert self.run_hook("HYUNDAI_IONIQ_9", lat_active=False) == 0.0
 
 
 if __name__ == "__main__":

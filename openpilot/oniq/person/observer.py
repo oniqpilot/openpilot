@@ -143,7 +143,6 @@ def run(log, parked=False, seconds=float('inf')):
   from msgq.visionipc import VisionIpcClient
   from openpilot.cereal import messaging
   from openpilot.cereal.visionipc import VisionStreamType
-  from openpilot.common.params import Params
   from openpilot.oniq.signal6.observer import stop_planned
   from .sidecar import load_session, manifest
 
@@ -153,7 +152,7 @@ def run(log, parked=False, seconds=float('inf')):
   signal.alarm(30)
   session = load_session(BUNDLE)
   outputs = [o.name for o in session.outputs_meta]
-  slot = Slot(Params().get_bool('OniqSignalShadow'))
+  slot = Slot(False)  # the red-light record is gone; the light notice looks only at rest
   client = VisionIpcClient('camerad', VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
   sm = messaging.SubMaster(SERVICES)
   deadline = time.monotonic() + 20

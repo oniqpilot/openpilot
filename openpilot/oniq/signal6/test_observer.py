@@ -208,10 +208,10 @@ class TestObserver(TestCase):
     self.assertEqual(published, [0, 0, 0])
     self.assertIn(' confirmed=0 shadow_confirmed=0 ', logged[2])
 
-  def test_status_reaches_only_the_screen_and_a_log(self):
+  def test_status_reaches_only_a_log(self):
     root = Path(__file__).parents[2]
     users = {str(p.relative_to(root)) for p in root.rglob('*.py') if 'signal6.status' in p.read_text(errors='ignore') and not p.name.startswith('test_')}
-    self.assertEqual(users, {'selfdrive/ui/mici/onroad/oniq_signal.py', 'oniq/lead_depart.py'})
+    self.assertEqual(users, {'oniq/lead_depart.py'})
 
   def test_status(self):
     with TemporaryDirectory() as tmp, patch.object(status, 'PATH', Path(tmp)/'state'), patch.object(status.time, 'monotonic_ns', return_value=2*10**9):

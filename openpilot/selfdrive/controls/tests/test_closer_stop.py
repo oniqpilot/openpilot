@@ -81,12 +81,12 @@ def test_queue_at_rest_does_not_start_a_closer_stop(mpc):
 
 
 def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6):
-  monkeypatch.setattr(longitudinal_planner, "stop_feature_enabled", lambda key, params=None: closer_stop and key == "CloserLeadStop")
   for name in ("RoadSpeedLimit", "SpeedCameraSlowdown", "LongPack", "EarlyLeadDecel", "SmoothModelStop"):
     monkeypatch.setattr(getattr(longitudinal_planner, name), "create", classmethod(lambda cls, *args, **kwargs: None))
   CP = SimpleNamespace(openpilotLongitudinalControl=True, longitudinalActuatorDelay=0.5, radarUnavailable=False,
                        carFingerprint=HYUNDAI.HYUNDAI_IONIQ_9)
   planner = longitudinal_planner.LongitudinalPlanner(CP, init_v=v_ego)
+  planner.closer_stop = closer_stop
   car = SimpleNamespace(vEgo=v_ego, vEgoRaw=v_ego, aEgo=0.0, vCruise=60.0, vEgoCluster=v_ego, standstill=False, gasPressed=False, brakePressed=False,
                         cruiseState=SimpleNamespace(standstill=False), steeringAngleDeg=0.0)
   steps = len(ModelConstants.T_IDXS)
@@ -104,7 +104,7 @@ def published_target(monkeypatch, personality, closer_stop, v_ego=1.5, d_rel=3.6
 
   for frame in range(20):
     now = 1_000_000_000 + frame * 50_000_000
-    sm = Snapshot(carState=car, modelV2=model, vehicleParameters=SimpleNamespace(roll=0.0),
+    sm = Snapshot(carState=car, carControl=SimpleNamespace(orientationNED=[]), modelV2=model, vehicleParameters=SimpleNamespace(roll=0.0),
                   selfdriveState=SimpleNamespace(personality=personality, enabled=True, experimentalMode=False),
                   controlsState=SimpleNamespace(forceDecel=False, longControlState=LongCtrlState.pid),
                   radarState=SimpleNamespace(leadOne=make_lead(d_rel + v_ego * 0.05 * (19 - frame), v_ego), leadTwo=make_lead(0.0, v_ego, present=False),

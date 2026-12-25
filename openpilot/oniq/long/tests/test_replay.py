@@ -25,7 +25,7 @@ class TestReplay(OpenpilotTestCase):
   def test_fork_inputs_under_stock_names(self):
     log = logs.read_log(self.seg / "rlog.zst")
     names = {planner_input(e)[0] for e in log.events if planner_input(e) is not None}
-    self.assertEqual(names, {"carState", "selfdriveState", "controlsState", "radarState", "vehicleParameters", "modelV2"})
+    self.assertEqual(names, {"carState", "carControl", "selfdriveState", "controlsState", "radarState", "vehicleParameters", "modelV2"})
     radar = next(planner_input(e)[1] for e in log.events if e.which() == "radarState" and e.radarState.leadOne.status)
     self.assertTrue(radar.leadOne.present)
     cs = next(e.carState for e in log.events if e.which() == "carState")

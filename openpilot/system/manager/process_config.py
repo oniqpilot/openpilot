@@ -9,7 +9,6 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import PC, COMMA_HARDWARE
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 from openpilot.oniq.lanecenter.process import OptionalProcess  # oniq
-from openpilot.oniq.logsend.process import LogsendProcess  # oniq
 from openpilot.oniq.update.gate import manager_gate  # oniq: device update stack
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
@@ -130,8 +129,8 @@ def oniq_garage(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("OniqGarageSpeed") and CP.openpilotLongitudinalControl and CP.carFingerprint == "HYUNDAI_IONIQ_9"
 
 def oniq_blinker(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (OniqLaneChangeLamp, default on, or
-  # OniqBlinkerPiggyback 2); it only publishes requests, card's owner decides the lamp. Never raises.
+  # oniq: turn-lamp triggers while driving (oniq/blinker blinkerd) only in drive mode (always, piggyback.py
+  # read_mode); it only publishes requests, card's owner decides the lamp. Never raises.
   if not started:
     return False
   try:
@@ -223,7 +222,6 @@ procs = [
   OptionalProcess("garaged", "openpilot.oniq.garage.garaged", oniq_garage),  # oniq: car park check, never required: without it there is no car park limit
   OptionalProcess("bodyd", "openpilot.oniq.body.bodyd", hioniq_body),  # oniq: hioniq app body state, display only, never required
   OptionalProcess("hioniq_bridged", "openpilot.selfdrive.hioniq.bridged", hioniq_bridge),  # oniq: hioniq app bridge, display only, never required
-  LogsendProcess(),  # oniq: drive logs over the hotspot, opt-in, never required, at most one start per drive
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=COMMA_HARDWARE),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=COMMA_HARDWARE),
@@ -245,21 +243,14 @@ managed_processes = {p.name: p for p in procs}
 
 
 OBSERVERS = {  # oniq: never required
-  "signal6d": ("openpilot.oniq.signal6.observer", "OniqSignalShadow"),
-  "persond": ("openpilot.oniq.person.observer", "OniqPersonShadow"),
+  "signal6d": ("openpilot.oniq.signal6.observer", "OniqLightNotice"),
   "gapviewd": ("openpilot.oniq.closeup.watcher", "OniqCloseUp"),  # without its result the planner does not close up
   "yellowlined": ("openpilot.oniq.yellowline.recorder", "OniqYellowLineLog"),  # a log only
 }
 
 
-# The light notice runs inside the red-light observer: one model for both (oniq/signal6/notice.py).
-ALSO = {"signal6d": "OniqLightNotice"}
-AT_START = ("signal6d", "persond", "yellowlined")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
+AT_START = ("signal6d", "yellowlined")  # a change in P applies from the next ignition (oniq/settings/registry.py in_park)
 _at_start: dict[str, bool] = {}
-
-
-def observer_asked(name: str, param: str, params: Params) -> bool:
-  return params.get_bool(param) or (name in ALSO and params.get_bool(ALSO[name]))
 
 
 def observer_wanted(name: str, param: str, started: bool, params: Params) -> bool:
@@ -267,9 +258,9 @@ def observer_wanted(name: str, param: str, started: bool, params: Params) -> boo
     _at_start.pop(name, None)
     return False
   if name not in AT_START:
-    return observer_asked(name, param, params)
+    return params.get_bool(param)
   if name not in _at_start:
-    _at_start[name] = observer_asked(name, param, params)
+    _at_start[name] = params.get_bool(param)
   return _at_start[name]
 
 

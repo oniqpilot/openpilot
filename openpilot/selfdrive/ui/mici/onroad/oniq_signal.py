@@ -1,4 +1,4 @@
-"""What the light observer sees, in the right panel: the observed red (OniqSignalShadow) and the light that came on (OniqLightNotice)."""
+"""The light that came on for us, in the right panel (OniqLightNotice)."""
 import time
 
 import raylib_nb as rl
@@ -9,7 +9,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-WHITE, GO = rl.Color(255, 255, 255, 235), rl.Color(90, 230, 150, 255)
+GO = rl.Color(90, 230, 150, 255)
 SIZE, GO_SIZE = 16, 20
 LAMP_Y, LAMP_R = 108, 14  # from the bottom; where the distance to a car ahead stands, so only drawn without one
 
@@ -18,7 +18,7 @@ class OniqSignalIndicator(Widget):
   def __init__(self):
     super().__init__()
     self._params = Params()
-    self._enabled = self._notice = False
+    self._notice = False
     self._refresh_at = 0.0
     self._font = gui_app.font(FontWeight.MEDIUM)
 
@@ -34,20 +34,12 @@ class OniqSignalIndicator(Widget):
     now = time.monotonic()
     if now >= self._refresh_at:
       self._refresh_at = now + 1.0
-      self._enabled = self._params.get_bool("OniqSignalShadow")
       self._notice = self._params.get_bool("OniqLightNotice")
-    if not ui_state.started:
+    if not ui_state.started or not self._notice:
       return
-    if self._notice:
-      from openpilot.oniq.signal6.notice import ARROW_ON, BOTH_ON, visible
-      if (kind := visible()) is not None:
-        self._go(rect, kind != ARROW_ON, kind in (ARROW_ON, BOTH_ON))
-        return
-    if not self._enabled:
-      return
-    from openpilot.oniq.signal6.status import visible_red
-    if visible_red():
-      self._lines(rect, (tr("observed"), tr("red light")), SIZE, WHITE)
+    from openpilot.oniq.signal6.notice import ARROW_ON, BOTH_ON, visible
+    if (kind := visible()) is not None:
+      self._go(rect, kind != ARROW_ON, kind in (ARROW_ON, BOTH_ON))
 
   def _go(self, rect: rl.Rectangle, straight: bool, left: bool) -> None:
     if straight and left:

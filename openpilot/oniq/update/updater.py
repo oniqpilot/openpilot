@@ -54,8 +54,8 @@ def vehicle_allows(sm, params: Params, timeout: float = EVIDENCE_TIMEOUT_S) -> b
 
 def auto_fetch_block(sm=None, params: Params | None = None) -> str | None:
   """Why an automatic download must not start now, or None. It needs the car parked or off, and with the ignition on
-  unmetered Wi-Fi or ethernet, whatever OniqNoAutoOnMetered says. A panda reporting ignition on counts as on even while
-  deviceState.started lags it; a missing panda report (a NOBOARD bench) does not, so the toggle decides."""
+  unmetered Wi-Fi or ethernet. A panda reporting ignition on counts as on even while
+  deviceState.started lags it; a missing panda report (a NOBOARD bench) does not."""
   sm = sm if sm is not None else _subscriber()
   params = params if params is not None else Params()
   if not vehicle_allows(sm, params):

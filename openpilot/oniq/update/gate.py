@@ -19,7 +19,6 @@ from openpilot.oniq.update.parked import (APPLY_KEY, AUTO_FETCH_KEY, SCREEN_KEY,
                                           clear_stale_updater_state, offroad_source_ready,
                                           offroad_update_allowed, screen_params, unmetered_network, update_allowed,
                                           staged_now, update_park_status, update_screen_active)
-from openpilot.oniq.update.policy import parked_auto_fetch
 from openpilot.oniq.update.vehicle import native_park_allowed
 from openpilot.oniq.update.staged_record import consume_approval
 
@@ -31,7 +30,7 @@ CONFIRM_TIMEOUT_S = 2.0  # compatibility constant; the final check no longer ret
 
 def enable_updated(started: bool, *, screen_active: bool = False, parked_status: bool | None = None,
                    offroad_source_ok: bool = False, parked_auto: bool = False, auto_fetching: bool = False) -> bool:
-  """parked_auto: policy.parked_auto_fetch; with a fresh Park verdict, updated also runs with the ignition on.
+  """parked_auto: on unmetered Wi-Fi or ethernet; with a fresh Park verdict, updated also runs with the ignition on.
   auto_fetching: updated's automatic download is in progress; the update screen does not keep that one alive."""
   if auto_fetching:
     screen_active = False
@@ -70,8 +69,8 @@ class UpdatedGate:
       screen = self._screen is not None and update_screen_active(self._screen, ui_alive)
       self.run_updated = enable_updated(started, screen_active=screen, parked_status=parked_status,
                                         offroad_source_ok=offroad_source_ready(sm),
-                                        parked_auto=parked_auto_fetch(params.get_bool("OniqUpdateAuto"),
-                                                                      unmetered_network(sm["deviceState"])),
+                                        # a new build downloads in the garage too; the manager stops updated once the car leaves Park
+                                        parked_auto=unmetered_network(sm["deviceState"]),
                                         auto_fetching=params.get_bool(AUTO_FETCH_KEY))
     except Exception:
       cloudlog.exception("oniq update: updated gate failed, not running updated")

@@ -7,15 +7,19 @@ from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.oniq.blinker import drive
+from openpilot.oniq.blinker import drive, piggyback
 from openpilot.oniq.blinker.drive import (IDLE, LATCHED, LEFT, TAIL, DriveOwner, Inputs, lever_crc, parse_hazard,
                                           parse_lever)
 from openpilot.oniq.blinker.piggyback import PARAM_MODE, BlinkerPiggyback
-from openpilot.oniq.blinker.tests.test_piggyback import FakeParams, ioniq9_params
+from openpilot.oniq.blinker.tests.test_piggyback import FakeParams, ioniq9_params, stored_mode
 from openpilot.oniq.blinker.triggers import LEFT as WANT_LEFT, RIGHT as WANT_RIGHT
 
 MS = 1_000_000
 STEP = 10 * MS  # card runs at 100 Hz
+
+
+def setUpModule():
+  unittest.enterModuleContext(patch.object(piggyback, "read_mode", stored_mode))
 
 
 def lever_frame(left=False, right=False, tap_left=False, tap_right=False, counter=4) -> bytes:

@@ -46,7 +46,7 @@ class Rig(Loop):
     self.setting = setting
     self.gate = card_block("state_update", "self.standstill_steer is not None") if gate else None
     self.card = NS(standstill_steer=self.CI.CC.standstill_steer,
-                   live=NS(values={"SmoothStop": True, REQUEST: None, STOP: None}), sm={}, v_cruise_helper=VCruiseHelper(self.CP))
+                   live=NS(values={REQUEST: None, STOP: None}), sm={}, v_cruise_helper=VCruiseHelper(self.CP))
     self.events, self.machine = CarEvents(self.CP), StateMachine()
     self.prev = car.CarState.new_message()
     self.pending = [(False, False)] * LAG
@@ -282,7 +282,7 @@ class TestSentAngle(unittest.TestCase):
     # card's settings on a car that never uses the test: no failed reads in the log
     with patch("openpilot.oniq.settings.live.cloudlog") as told:
       device = Device(armed=False)
-      for key in ("SmoothStop", "OniqSteadyHand"):  # the manager writes every default at start
+      for key in ("OniqSteadyHand",):  # the manager writes every default at start
         device.params.put_bool(key, True, block=True)
       device.sleep(1.)
     told.warning.assert_not_called()

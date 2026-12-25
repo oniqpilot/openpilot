@@ -26,10 +26,15 @@ from openpilot.system.ui.lib.application import gui_app
 POLL_S = 0.25
 
 
-def changeable_in_park() -> bool:
-  """The registry's rule for the comma's own toggles, on what this process receives."""
+def ui_context() -> ParamsContext:
+  """What the registry's rules look at, from what this process receives."""
   started = ui_state.started
-  return in_park(ParamsContext(offroad=not started, engaged=ui_state.engaged, parked=started and parked_disengaged(ui_state.sm))) is None
+  return ParamsContext(offroad=not started, engaged=ui_state.engaged, parked=started and parked_disengaged(ui_state.sm),
+                       CP=ui_state.CP, has_long=ui_state.has_longitudinal_control)
+
+
+def changeable_in_park() -> bool:
+  return in_park(ui_context()) is None
 
 
 class SettingsTick:

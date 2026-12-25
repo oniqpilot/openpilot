@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-PARAM = "OniqLaneCenterBias"
 CARS = ("HYUNDAI_IONIQ_9",)   # measured on this car and model only
 
 DT = 0.05                     # s, one model frame

@@ -38,7 +38,7 @@ def frame(k, v, gap, asked=0.0):
       return True
   cs = NS(vEgo=v, vEgoRaw=v, aEgo=0.0, vEgoCluster=v, vCruise=60.0, standstill=v < 0.01, gasPressed=False, brakePressed=False, steeringAngleDeg=0.0)
   state = LongCtrlState.pid if v > 0.3 else LongCtrlState.stopping
-  return SM(carState=cs, carControl=NS(currentCurvature=0.0, actuators=NS(accel=asked)), modelV2=model,
+  return SM(carState=cs, carControl=NS(orientationNED=[], currentCurvature=0.0, actuators=NS(accel=asked)), modelV2=model,
             radarState=NS(leadOne=lead, leadTwo=away, mdMonoTime=now), vehicleParameters=NS(roll=0.0),
             controlsState=NS(forceDecel=False, longControlState=state), selfdriveState=NS(personality=log.LongitudinalPersonality.aggressive, enabled=True))
 

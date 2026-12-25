@@ -90,24 +90,6 @@ def frame(draw) -> dict:
   return drawn.report()
 
 
-def _toggle() -> dict:
-  from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
-  from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
-  from openpilot.system.ui.lib.application import MousePos
-
-  layout = DrivingLayoutMici()
-  controls = [c for c in layout._scroller.items if isinstance(c, BigParamControl) and c.param == "OniqHudExtras"]
-  out = {"in_scroller": len(controls), "refreshed": any(param == "OniqHudExtras" for param, _ in layout._refresh_toggles)}
-  if controls:
-    params = Params()
-    out["before"] = params.get_bool("OniqHudExtras")
-    controls[0]._handle_mouse_release(MousePos(0, 0))
-    out["after_tap"] = params.get_bool("OniqHudExtras")
-    controls[0]._handle_mouse_release(MousePos(0, 0))
-    out["after_second_tap"] = params.get_bool("OniqHudExtras")
-  return out
-
-
 @contextmanager
 def onroad(car_state=None, radar_state=None):
   """ui_state as if the car were started and sent these messages; restored afterwards."""
@@ -136,7 +118,7 @@ def _road_frame(view, navi) -> dict:
        mock.patch("openpilot.selfdrive.ui.mici.onroad.augmented_road_view.CameraView._render"), \
        mock.patch.object(view._model_renderer, "render"), mock.patch.object(view._hud_renderer, "render"):
     view.set_rect(rl.Rectangle(0, 0, WIDTH, HEIGHT))
-    view._oniq_hud._enabled_until = 0.0  # re-read the param now
+    view._oniq_hud._read_at = 0.0  # re-read the param now
     return frame(lambda: view._render(view.rect))
 
 
@@ -156,9 +138,8 @@ def _road() -> dict:
   out = {}
   view = AugmentedRoadView()
   with onroad(car_state=bsd, radar_state=lead) as ui, mock.patch.object(ui, "is_metric", True):
-    for name, value in (("off", False), ("on", True)):
-      params.put_bool("OniqHudExtras", value, block=True)
-      out[name] = _road_frame(view, navi)
+    params.put_bool("OniqHudExtras", False, block=True)  # the switch it once had
+    out["on"] = _road_frame(view, navi)
 
 
     def finite_lead(radar):
@@ -234,37 +215,6 @@ def _navi_live() -> dict:
   return out
 
 
-def _model_stop_toggle() -> dict:
-  from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
-  from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl
-  from openpilot.selfdrive.ui.ui_state import ui_state
-  from openpilot.system.ui.lib.application import MousePos
-
-  key = "SmoothModelStop"
-  Params().put_bool(key, True, block=True)
-
-  def control(panel):
-    item, = [c for c in panel._scroller.items if isinstance(c, BigParamControl) and c.param == key]
-    return item
-
-  layout = DrivingLayoutMici()
-  toggle = control(layout)
-  ui_state.has_longitudinal_control = False
-  out = {"stock_visible": toggle.is_visible}
-  ui_state.has_longitudinal_control = True
-  out["long_visible"] = toggle.is_visible
-  out["initial"] = toggle._checked
-  toggle._handle_mouse_release(MousePos(0, 0))
-  out["after_tap"] = Params().get_bool(key)
-  reopened = control(DrivingLayoutMici())
-  out["reopened"] = reopened._checked
-  reopened._handle_mouse_release(MousePos(0, 0))
-  out["after_second_tap"] = Params().get_bool(key)
-  layout._update_toggles()
-  out["refreshed"] = toggle._checked
-  return out
-
-
 def _close_up() -> dict:
   """The note that closing up is off, on the real road view and from real oniqGapView messages."""
   import time
@@ -334,8 +284,7 @@ def _light_notice() -> dict:
   return out
 
 
-SCENARIOS = {"light-notice": _light_notice, "close-up": _close_up, "model-stop": _model_stop_toggle, "toggle": _toggle,
-             "road": _road, "navi": _navi, "navi-live": _navi_live}
+SCENARIOS = {"light-notice": _light_notice, "close-up": _close_up, "road": _road, "navi": _navi, "navi-live": _navi_live}
 
 
 def main(argv: list[str]) -> None:

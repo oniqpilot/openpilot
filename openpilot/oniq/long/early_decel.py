@@ -24,16 +24,11 @@ not proven.
 Acts only on a lead the radar matched (radarState.leadOne.radar), seen for PERSIST s of engaged frames without a jump
 in distance, closing faster than HANDOFF_CLOSING, within MAX_DISTANCE and within ACT_TIME of the target gap; a
 vision-only lead is stock's alone (a far vision lead is where a phantom would come from).
-Param `EarlyLeadDecel` (BOOL, default 1), followed while driving (oniq/long/live.py), and only with openpilot
-longitudinal. Turned off while acting it releases as if the lead were gone; turned on it starts with a new PERSIST.
+Only with openpilot longitudinal.
 """
 import math
 
 import numpy as np
-
-from openpilot.oniq.long.stop_params import stop_feature_enabled
-
-PARAM = "EarlyLeadDecel"
 
 STOP_DISTANCE = 6.0  # m, long_mpc.STOP_DISTANCE (the MPC's gap to a stopped lead)
 HANDOFF_CLOSING = 2.0  # m/s of closing speed left for the stock planner to finish
@@ -63,8 +58,7 @@ def target(d_rel: float, v_lead: float, closing: float, follow: float) -> float 
 
 
 class EarlyLeadDecel:
-  def __init__(self, enabled: bool = True):
-    self.enabled = enabled
+  def __init__(self):
     self.seen = 0.0  # s the current radar lead has been steady
     self.last_d = math.nan
     self.a = 0.0  # the candidate's output (jerk-limited state)
@@ -72,13 +66,8 @@ class EarlyLeadDecel:
     self.last = {}
 
   @classmethod
-  def create(cls, CP, params=None, settings=None) -> 'EarlyLeadDecel | None':
-    """settings: the values plannerd follows while driving; then built even when off, so it can be turned on."""
-    if not CP.openpilotLongitudinalControl:
-      return None
-    if settings is not None:
-      return cls(settings[PARAM])
-    return cls() if stop_feature_enabled(PARAM, params) else None
+  def create(cls, CP) -> 'EarlyLeadDecel | None':
+    return cls() if CP.openpilotLongitudinalControl else None
 
   def _radar_lead(self, lead, dt: float):
     ok = bool(lead.present) and bool(lead.radar) and all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vRel))
@@ -95,7 +84,7 @@ class EarlyLeadDecel:
     from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS
     dt = planner.dt
     lead = sm['radarState'].leadOne
-    if reset_state or not self.enabled:  # longitudinal off (e.g. gas override) or turned off: persistence restarts once it is back on
+    if reset_state:  # longitudinal off (e.g. gas override): persistence restarts once it is back on
       self.seen, self.last_d = 0.0, math.nan
       steady = False
     else:

@@ -8,7 +8,6 @@ import numpy as np
 from opendbc.car.hyundai.values import CAR
 from opendbc.car.structs import car
 from openpilot.cereal import log
-from openpilot.common.params import Params
 from openpilot.oniq.lead_depart import LeadDepartAlert
 from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -114,10 +113,8 @@ def play(r: dict[str, np.ndarray], setting: bool, planner=None):
 
 
 def new_planner(r):
-  """With the stop features that are on by default. Call it inside an OpenpilotPrefix."""
+  """With the settings at their defaults. Call it inside an OpenpilotPrefix."""
   from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
   CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=.5, radarUnavailable=False, carFingerprint=CAR.HYUNDAI_IONIQ_9,
           stopAccel=-2., longitudinalTuning=NS(kiBP=[0.], kiV=[0.]))
-  for key in ("CloserLeadStop", "EarlyLeadDecel"):
-    Params().put_bool(key, True, block=True)
   return LongitudinalPlanner(CP, init_v=float(r["car"][0][0]))

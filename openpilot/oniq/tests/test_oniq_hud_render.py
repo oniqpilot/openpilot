@@ -1,8 +1,7 @@
 """The driving-screen extras on the real screens (oniq/tests/hud_probe.py drives them in a fresh process).
 
-Settings: the toggle is in the driving settings scroller, in its refresh list, and a tap persists OniqHudExtras.
-Road view: with the param on, the real AugmentedRoadView draws the blind-spot bar, the navi items and the clock; with it off it
-draws none of them, which is the stock screen. A lead car with an infinite closing speed does not break the render.
+Road view: the real AugmentedRoadView draws the blind-spot bar, the navi items and the clock, whatever is stored for the switch they
+once had. A lead car with an infinite closing speed does not break the render.
 Navi: the curve is drawn, and a spot hides it.
 """
 import functools
@@ -27,20 +26,6 @@ def probe(scenario: str) -> dict:
     return json.loads(result.read_text(encoding="utf-8"))
 
 
-class TestHudToggle(OpenpilotTestCase):
-  def test_model_stop_visibility_taps_reopen_and_refresh(self):
-    self.assertEqual(probe("model-stop"), {
-      "stock_visible": False, "long_visible": True, "initial": True, "after_tap": False,
-      "reopened": False, "after_second_tap": True, "refreshed": True,
-    })
-
-  def test_toggle_is_in_the_settings_and_persists(self):
-    out = probe("toggle")
-    self.assertEqual(out["in_scroller"], 1)
-    self.assertTrue(out["refreshed"])
-    self.assertEqual((out["before"], out["after_tap"], out["after_second_tap"]), (False, True, False))
-
-
 class TestLightNotice(OpenpilotTestCase):
   def test_the_light_is_named_and_drawn(self):
     out = probe("light-notice")
@@ -57,11 +42,6 @@ class TestHudOnRoadView(OpenpilotTestCase):
   @property
   def road(self):
     return probe("road")
-
-  def test_off_is_the_stock_screen(self):
-    off = self.road["off"]
-    self.assertEqual(off["bars"], [])
-    self.assertEqual([t for t in off["texts"] if t not in ("openpilot", "unavailable", "waiting to start")], [])
 
   def test_on_draws_blindspot_bar_navi_and_clock(self):
     on = self.road["on"]

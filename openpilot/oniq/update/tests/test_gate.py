@@ -28,7 +28,7 @@ def screen(tmp_path, monkeypatch):
   ({"started": False, "parked_status": None, "offroad_source_ok": True}, True),    # off, device alone
   ({"started": False, "parked_status": False, "offroad_source_ok": True}, False),  # off, but a fresh sample says Drive
   ({"started": False, "parked_status": None, "offroad_source_ok": False}, False),  # no ignition-off evidence
-  ({"started": True, "parked_status": True}, False),                              # Park, manual, no screen
+  ({"started": True, "parked_status": True}, False),                              # Park, no unmetered network, no screen
   ({"started": True, "screen_active": True}, True),                               # the update screen is open
   ({"started": True, "parked_status": True, "parked_auto": True}, True),           # garage auto download
   ({"started": True, "parked_status": False, "parked_auto": True}, False),
@@ -38,18 +38,17 @@ def test_enable_updated(kw, run):
   assert enable_updated(**kw) is run
 
 
-@pytest.mark.parametrize("sample, auto, lease, run", [
-  ({"started": False, "ignition": False, "car_state": False}, False, False, True),
-  ({"started": True, "ignition": True, "gear": "drive"}, False, False, False),
-  ({"started": True, "ignition": True, "gear": "drive"}, False, True, True),
-  ({"started": True, "ignition": True, "gear": "park"}, False, False, False),         # manual: no garage download
-  ({"started": True, "ignition": True, "gear": "park"}, True, False, True),
-  ({"started": True, "ignition": True, "gear": "park", "network": "cell4G"}, True, False, False),
+@pytest.mark.parametrize("sample, lease, run", [
+  ({"started": False, "ignition": False, "car_state": False}, False, True),
+  ({"started": True, "ignition": True, "gear": "drive"}, False, False),
+  ({"started": True, "ignition": True, "gear": "drive"}, True, True),
+  ({"started": True, "ignition": True, "gear": "park"}, False, True),
+  ({"started": True, "ignition": True, "gear": "park", "network": "cell4G"}, False, False),
 ])
-def test_tick(params, screen, sample, auto, lease, run):
+def test_tick(params, screen, sample, lease, run):
   g = UpdatedGate()
   g.init()
-  params.put_bool("OniqUpdateAuto", auto, block=True)
+  params.put_bool("OniqUpdateAuto", False, block=True)  # the switch it once had
   if lease:
     screen.put(SCREEN_KEY, monotonic_ms(), block=True)
   g.tick(FakeSM(**sample), params, ui_alive=True)
@@ -167,8 +166,8 @@ def test_manager_loop_runs_updated_by_the_gate_and_reboots_only_on_an_accepted_a
   try:
     manager.manager_thread()
     assert params.get_bool("DoReboot")
-    # before the loop (no decision yet), drive, drive (apply refused), park (manual: no updated), off (apply accepted)
-    assert runs == [False, False, False, False, True]
+    # before the loop (no decision yet), drive, drive (apply refused), park (a new build downloads in the garage too), off (apply accepted)
+    assert runs == [False, False, False, True, True]
     assert reboots == [False] * 5
   finally:
     shutil.rmtree(params.get_param_path(), ignore_errors=True)

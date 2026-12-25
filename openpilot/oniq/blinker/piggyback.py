@@ -11,14 +11,11 @@ card, the driver's lever from 0x3C1 (the earlier lane-change mode 2 was removed 
 as the driver's blinker; drive.py masks it). openpilot's own CarControl blinker fields are always replaced.
 
 Settings:
-  OniqLaneChangeLamp (BOOL, default 1, settings 「차선 변경 중 깜박이 유지」): mode 2 with the laneChange trigger on (user
-    2026-12-19: 「깜박이 신호를 준다고해서, 기본 5번만 깜박이는게 아니라 차선변경이 될때까지 계속 켜둘수있도록 하면 좋겠어」). Off: the
-    two settings below decide, as before.
-  OniqBlinkerPiggyback (default 0): 0 off: the flag is cleared and CarControl passes unchanged (no behavior change).
-    1 test requests (the parked E1-A test). 2 driving: drive.py decides the lamp from blinkerd's wants (each trigger
-    has its own toggle, default off) and masks our lamp in CarState. Any other value is off. Read once at start (the
-    panda flag is set with the safety mode); a change needs an onroad restart.
-  OniqBlinkerTest: "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request, "cancel" ends one; an optional
+  None decides the mode: the lamp is kept on through a lane change for everyone (user 2026-12-19: 「깜박이 신호를 준다고해서,
+    기본 5번만 깜박이는게 아니라 차선변경이 될때까지 계속 켜둘수있도록 하면 좋겠어」; built in 2026-12-25), so card always runs mode 2: drive.py
+    decides the lamp from blinkerd's wants (the other triggers have their own toggles, default off) and masks our lamp in CarState.
+    Mode 1, the parked E1-A test with monitor.py, can no longer be chosen on the car. OniqBlinkerPiggyback is not read.
+  OniqBlinkerTest (mode 1): "left <ms>" or "right <ms>" (100-3000 ms) asks for one lamp request, "cancel" ends one; an optional
     last word (a token, e.g. a timestamp) makes each write distinct. card never writes the key: it acts when the value
     changes (read at 10 Hz), so a cancel written at any moment is seen at the next read and nothing can erase it. The
     value present when card starts is not acted on. A request that fails a gate when read is dropped, never deferred.
@@ -36,7 +33,6 @@ from openpilot.common.swaglog import cloudlog
 
 PARAM_MODE = "OniqBlinkerPiggyback"
 LANE_CHANGE_REASON = "laneChange"  # custom.OniqBlinker.Reason, compared by name (capnp enum)
-PARAM_LANE_CHANGE_LAMP = "OniqLaneChangeLamp"  # on: drive mode with the laneChange source (user 2026-12-19, default on)
 PARAM_TEST = "OniqBlinkerTest"
 SPAS_PIGGYBACK = int(HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK)
 ANGLE_CAMERA_SCC = int(HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_ANGLE_STEERING)
@@ -61,20 +57,9 @@ def eligible(CP) -> bool:
     not sc.safetyParam & HyundaiSafetyFlags.CANFD_LKA_STEER_MSG
 
 
-def read_mode(params) -> int:
-  """OniqLaneChangeLamp on (its default) means drive mode, whatever OniqBlinkerPiggyback holds: the manager stores every
-  key's default on first boot, so the older key's stored 0 (or a 1 left from the parked test) cannot be relied on to
-  change. The parked test (mode 1) needs the lamp setting off."""
-  try:
-    if params.get_bool(PARAM_LANE_CHANGE_LAMP):
-      return MODE_DRIVE
-  except Exception:
-    pass  # unreadable: fall back to OniqBlinkerPiggyback
-  try:
-    mode = int(params.get(PARAM_MODE, return_default=True) or 0)
-  except (TypeError, ValueError):
-    mode = MODE_OFF
-  return mode if mode in (MODE_TEST, MODE_DRIVE) else MODE_OFF
+def read_mode(_params) -> int:
+  """Drive mode, whatever is stored: a 1 left from the parked test must not take the lane change lamp away."""
+  return MODE_DRIVE
 
 
 def parse_test(raw) -> tuple[str, int] | None:
