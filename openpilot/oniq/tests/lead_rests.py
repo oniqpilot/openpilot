@@ -9,6 +9,7 @@ from opendbc.car.hyundai.values import CAR
 from opendbc.car.structs import car
 from openpilot.cereal import log
 from openpilot.oniq.lead_depart import LeadDepartAlert
+from openpilot.oniq.owner_alert import OwnerAlert
 from openpilot.oniq.steer_alert import HOLD_LANE_ALERT, SteerAlert
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
@@ -73,8 +74,10 @@ class Selfdrive:
 
   def __init__(self, setting: bool):
     self.sm, self.sent = Sm(), {}
-    self.d = NS(sm=self.sm, pm=NS(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(), steer_alert=SteerAlert(),
-                hold_lane_alert=SteerAlert(HOLD_LANE_ALERT), lead_depart=LeadDepartAlert(), lead_depart_on=setting, events=Events(), events_prev=[],
+    self.d = NS(sm=self.sm, pm=NS(send=self.sent.__setitem__), state_machine=StateMachine(), AM=AlertManager(),
+                steer_alert=SteerAlert(), owner_alert=OwnerAlert(False), hold_lane_alert=SteerAlert(HOLD_LANE_ALERT),
+                lead_depart=LeadDepartAlert(), lead_depart_on=setting,
+                events=Events(), events_prev=[],
                 personality=log.LongitudinalPersonality.standard, CP=car.CarParams.new_message(), is_metric=True, enabled=False, active=False)
 
   def step(self, *events, radar=False):

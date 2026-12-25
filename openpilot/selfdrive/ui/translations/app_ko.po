@@ -2924,12 +2924,12 @@ msgid "Turns the steering wheel by itself, step by step up to 175 degrees each w
 msgstr "차가 멈춘 채로 핸들이 한 단계씩 양쪽 175도까지 스스로 돌아갑니다.\n주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 브레이크를 밟은 채 SET을 누르고 한쪽 깜박이를 켜면 시작하고, 브레이크를 떼면 멈춥니다.\n켜 둔 동안에는 openpilot이 운전하지 않습니다. 시동을 끄면 함께 꺼집니다."
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Driver Monitoring Alerts"
 msgstr "운전자 감시 경고"
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. Turning this off also disables driver-monitoring slowdown and disengagement."
 msgstr "켜면 openpilot 작동 여부와 관계없이 주의 분산과 무반응을 경고합니다. 끄면 운전자 감시 경고와 이에 따른 감속 및 해제가 모두 꺼집니다."
 
