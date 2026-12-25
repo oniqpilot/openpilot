@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from openpilot.oniq import owner
 from openpilot.oniq.long.road_speed_limit import FOLLOW_PARAM, MAX_OFFSET_KPH, MIN_OFFSET_KPH, OFFSET_PARAM, supports_road_speed_limit
 from openpilot.system.ui.lib.multilang import tr_noop
 
@@ -79,6 +80,11 @@ def not_release(ctx: Context) -> bool:
   return not ctx.release
 
 
+def developer_items(ctx: Context) -> bool:
+  """The tests that drive the car by themselves."""
+  return not_release(ctx) and owner.allows(owner.DEVELOPER_ITEMS)
+
+
 def car_off(ctx: Context) -> str | None:
   return None if ctx.offroad else CAR_OFF
 
@@ -137,6 +143,11 @@ def fixed(*options: tuple[int | bool, str]) -> Callable[[Context], list[tuple[in
 
 
 DRIVING, EXPERIMENTAL, NETWORK, HIONIQ = tr_noop("driving"), tr_noop("experimental features"), tr_noop("network"), tr_noop("Connect Hioniq")
+# Off turns driver monitoring off altogether only on the owner's comma (oniq/owner.py). Elsewhere it is always on while engaged.
+MONITORING_TEXT = (tr_noop("Driver Monitoring Alerts"),
+                   tr_noop("Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
+                           "Turning this off also disables driver-monitoring slowdown and disengagement.")) \
+  if owner.allows(owner.MONITORING_OFF) else (tr_noop("always-on driver monitor"), tr_noop("Monitor the driver even when openpilot is not engaged."))
 DEVICE, DEVELOPER = tr_noop("device"), tr_noop("developer")
 
 # In the order of the comma's pages.
@@ -166,10 +177,11 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                   "Keep watching the road and control speed when needed."),
           visible=has_long),
-  Setting("LaneChangeLeverOnly", DRIVING, tr_noop("lane change by turn signal"),
+  Setting("OniqLeverLaneChange", DRIVING, tr_noop("lane change by turn signal"),
           tr_noop("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
                   "with no steering nudge.\nMinimum speed is 20 km/h by default. Steer the other way, "  # noqa: ISC002
-                  "release a held lever or tap the other side to cancel.")),
+                  "release a held lever or tap the other side to cancel."),
+          visible=ioniq_9),
   Setting("OniqLeadDepartAlert", DRIVING, tr_noop("lead departure alert"),
           tr_noop("When the car ahead leaves and yours is still stopped, show a notice and play a short sound. "  # noqa: ISC002
                   "Works while openpilot controls the speed.\n"  # noqa: ISC002
@@ -177,9 +189,7 @@ SETTINGS: tuple[Setting, ...] = (
                   "Check the traffic light yourself.\n"  # noqa: ISC002
                   "Turned off, these moments are still recorded."),
           visible=has_long),
-  Setting("AlwaysOnDM", DRIVING, tr_noop("Driver Monitoring Alerts"),
-          tr_noop("Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
-                  "Turning this off also disables driver-monitoring slowdown and disengagement."),
+  Setting("AlwaysOnDM", DRIVING, *MONITORING_TEXT,
           blocked=unlocked("AlwaysOnDMLock")),
   Setting("IsLdwEnabled", DRIVING, tr_noop("lane departure warnings"),
           tr_noop("Warn when you drift across a detected lane line.\n"  # noqa: ISC002
@@ -190,7 +200,7 @@ SETTINGS: tuple[Setting, ...] = (
                   "It waits up to 10 seconds, only between 30 and 70 km/h.\n"  # noqa: ISC002
                   "The car cannot see what is behind you. Check behind you.\n"  # noqa: ISC002
                   "Brake or tap the other side to cancel. Needs lane change by turn signal. Applies from the next drive."),
-          applies=NEXT_DRIVE),
+          visible=ioniq_9, applies=NEXT_DRIVE),
   Setting("OniqBlinkerYield", EXPERIMENTAL, tr_noop("make room when signalling"),
           tr_noop("If a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds.\n"  # noqa: ISC002
                   "The car cannot see what is behind you. Check behind you before signalling.\n"  # noqa: ISC002
@@ -256,13 +266,13 @@ SETTINGS: tuple[Setting, ...] = (
           blocked=in_park),
   Setting("SshEnabled", DEVELOPER, tr_noop("enable SSH"), tr_noop("Access the device remotely using your SSH keys.")),
   Setting("JoystickDebugMode", DEVELOPER, tr_noop("joystick debug\nmode"), tr_noop("Control the car with a joystick for debugging."),
-          visible=not_release, blocked=car_off, applies=NEXT_DRIVE, clears=("LongitudinalManeuverMode", "LateralManeuverMode")),
+          visible=developer_items, blocked=car_off, applies=NEXT_DRIVE, clears=("LongitudinalManeuverMode", "LateralManeuverMode")),
   Setting("LongitudinalManeuverMode", DEVELOPER, tr_noop("longitudinal maneuver mode"),
           tr_noop("Run longitudinal maneuvers for testing gas and brake control."),
-          visible=not_release, blocked=lambda ctx: car_off_known_car(ctx) or (None if ctx.has_long else NOT_AVAILABLE),
+          visible=developer_items, blocked=lambda ctx: car_off_known_car(ctx) or (None if ctx.has_long else NOT_AVAILABLE),
           applies=NEXT_DRIVE, restart=True, clears=("JoystickDebugMode", "LateralManeuverMode")),
   Setting("LateralManeuverMode", DEVELOPER, tr_noop("lateral maneuver mode"), tr_noop("Run lateral maneuvers for testing steering control."),
-          visible=not_release, blocked=car_off_known_car, applies=NEXT_DRIVE, restart=True,
+          visible=developer_items, blocked=car_off_known_car, applies=NEXT_DRIVE, restart=True,
           clears=("JoystickDebugMode", "LongitudinalManeuverMode")),
   Setting("AlphaLongitudinalEnabled", DEVELOPER, tr_noop("alpha longitudinal"),
           tr_noop("Use alpha openpilot longitudinal control instead of stock ACC. This may disable Automatic Emergency "  # noqa: ISC002
@@ -277,7 +287,7 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Turns the steering wheel by itself, step by step up to 175 degrees each way, while the car stands still.\n"  # noqa: ISC002
                   "Only in an empty flat lot with nobody near. Hold the brake, press SET, then use one turn signal. Release the brake to stop.\n"  # noqa: ISC002
                   "While this is on, openpilot does not drive. It turns off with the car."),
-          visible=ioniq_9_long, blocked=disengaged),
+          visible=lambda ctx: ioniq_9_long(ctx) and owner.allows(owner.DEVELOPER_ITEMS), blocked=disengaged),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 ALSO = tuple(key for s in SETTINGS for key in s.also)

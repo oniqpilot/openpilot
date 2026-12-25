@@ -1,5 +1,6 @@
 from openpilot.cereal import log
 from openpilot.common.params import Params, UnknownKeyName
+from openpilot.oniq import owner
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import ListItem, multiple_button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -24,10 +25,11 @@ DESCRIPTIONS = {
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
   ),
+  # oniq: off turns it all off only on the owner's comma
   "AlwaysOnDM": tr_noop(
     "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
     "Turning this off also disables driver-monitoring slowdown and disengagement."
-  ),
+  ) if owner.allows(owner.MONITORING_OFF) else tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
   "RecordAudio": tr_noop("Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."),
@@ -60,7 +62,7 @@ class TogglesLayout(Widget):
         False,
       ),
       "AlwaysOnDM": (
-        lambda: tr("Driver Monitoring Alerts"),
+        lambda: tr("Driver Monitoring Alerts") if owner.allows(owner.MONITORING_OFF) else tr("Always-On Driver Monitoring"),
         DESCRIPTIONS["AlwaysOnDM"],
         "monitoring.png",
         False,

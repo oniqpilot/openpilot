@@ -293,3 +293,19 @@ openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the everyday rows on
 openpilot/selfdrive/ui/mici/layouts/settings/experimental.py   # 「실험 기능」, drawn from the registry
 openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # 정차 조향 시험 moved here
 openpilot/selfdrive/test/longitudinal_maneuvers/maneuver.py   # settings cut 2026-12-25: the simulated frames also carry carControl and all_checks, which the built-in ramp gate and model stop read
+
+# Public behaviour back to openpilot's own (user decision 2026-12-25), the owner's comma as before: oniq/owner.py. It overrules the lines above wherever they say otherwise.
+openpilot/system/manager/manager.py   # reads the owner's file once, before the defaults and before any process
+openpilot/common/params_keys.h   # OniqLeverLaneChange (BOOL, default 0) replaces LaneChangeLeverOnly, which stays known but is not read; OniqOwnerSeen; Offroad_OniqOwner
+openpilot/selfdrive/monitoring/dmonitoringd.py   # AlwaysOnDM off turns monitoring off only on the owner's comma; elsewhere stock: always on while engaged
+openpilot/selfdrive/modeld/modeld.py   # lever lane changes only on the Ioniq 9; other cars get stock DesireHelper
+openpilot/selfdrive/controls/lib/longitudinal_planner.py   # the shorter stop gap only on the Ioniq 9
+openpilot/selfdrive/car/card.py   # the Ioniq 9's own hands-on prompts are hidden only while driver monitoring runs; the standstill steering test only for the owner
+openpilot/selfdrive/selfdrived/selfdrived.py   # tells the owner at the start of a drive that his file could not be read, no event
+openpilot/selfdrive/selfdrived/alerts_offroad.json   # the same on the home screen
+openpilot/selfdrive/ui/layouts/settings/toggles.py   # stock text of AlwaysOnDM
+openpilot/selfdrive/ui/layouts/settings/developer.py   # joystick and maneuver modes only for the owner
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # the same
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # text of AlwaysOnDM from the registry; lane change by turn signal only on the Ioniq 9
+openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # the driver icon as in stock wherever monitoring cannot be switched off
+openpilot/selfdrive/test/process_replay/process_replay.py   # card also reads driverMonitoringState

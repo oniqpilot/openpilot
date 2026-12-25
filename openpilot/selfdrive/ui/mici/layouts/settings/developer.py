@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
+from openpilot.oniq import owner
 from openpilot.oniq.settings.registry import BY_KEY
 from openpilot.oniq.settings.ui import changeable_in_park
 from openpilot.selfdrive.ui.mici.layouts.settings.experimental import SettingToggle
@@ -120,12 +121,15 @@ class DeveloperLayoutMici(NavScroller):
       ("NavigationEnabled", self._navigation_toggle),
       ("StandstillSteerTest", self._standstill_steer_toggle),
     )
-    release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
+    release_blocked_toggles = (self._alpha_long_toggle, self._navigation_toggle)
+    owner_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle)  # oniq
     engaged_blocked_toggles = (self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle)
 
     # Hide non-release toggles on release builds
     for item in release_blocked_toggles:
       item.set_visible(not ui_state.is_release)
+    for item in owner_toggles:
+      item.set_visible(not ui_state.is_release and owner.allows(owner.DEVELOPER_ITEMS))
 
     # Disable toggles that require offroad
     self._joystick_toggle.set_enabled(lambda: ui_state.is_offroad())

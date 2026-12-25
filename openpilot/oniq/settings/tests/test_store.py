@@ -11,6 +11,7 @@ import pytest
 
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.oniq import owner
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.parked import ParkedParam
 from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, CAR_OFF, DISENGAGE, FOLLOW_OFF, IN_PARK, LOCKED, NOT_AVAILABLE,
@@ -28,7 +29,8 @@ def car_params(**fields) -> bytes:
 
 
 @pytest.fixture
-def params():
+def params(monkeypatch):
+  monkeypatch.setenv(owner.ENV, '["monitoring_off", "developer_items"]')  # every setting there is; the public ones: oniq/tests/test_public_defaults.py
   with OpenpilotPrefix():
     params = Params()
     params.put("CarParamsPersistent", car_params(), block=True)

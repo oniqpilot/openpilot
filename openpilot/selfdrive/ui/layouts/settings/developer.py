@@ -1,4 +1,5 @@
 from openpilot.common.params import Params
+from openpilot.oniq import owner
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -117,8 +118,9 @@ class DeveloperLayout(Widget):
 
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
-    for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle):
-      item.set_visible(not self._is_release)
+    for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle):
+      item.set_visible(not self._is_release and owner.allows(owner.DEVELOPER_ITEMS))  # oniq
+    self._alpha_long_toggle.set_visible(not self._is_release)
 
     # CP gating
     if ui_state.CP is not None:

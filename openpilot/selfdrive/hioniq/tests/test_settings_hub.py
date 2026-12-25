@@ -1,12 +1,14 @@
 """The settings sync over a real socket: what a phone sees, how fast, who wins, and that old phones notice nothing."""
 import asyncio
 import json
+import os
 import time
 import unittest
 from unittest.mock import patch
 
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.oniq import owner
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.registry import SETTINGS
 from openpilot.oniq.settings.tests.test_store import car_params
@@ -62,6 +64,7 @@ class Phone:
 class TestSettingsHub(unittest.TestCase):
   def setUp(self):
     self.enterContext(OpenpilotPrefix())
+    self.enterContext(patch.dict(os.environ, {owner.ENV: '["monitoring_off", "developer_items"]'}))
     self.params = Params()
     self.params.put("CarParamsPersistent", car_params(), block=True)
     self.params.put_bool("HioniqFrame", True, block=True)

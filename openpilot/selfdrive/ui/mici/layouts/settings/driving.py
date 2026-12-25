@@ -7,6 +7,7 @@ from openpilot.cereal import log
 from openpilot.oniq.driver_style.ui import ManualReferenceButton
 from openpilot.oniq.long.road_speed_limit import (FOLLOW_PARAM, OFFSET_PARAM, MIN_OFFSET_KPH, MAX_OFFSET_KPH, MIN_ROAD_TARGET_KPH,
                                                  read_offset_kph, supports_road_speed_limit)
+from openpilot.oniq.settings.registry import BY_KEY, IONIQ_9
 
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
@@ -249,9 +250,8 @@ class DrivingLayoutMici(NavScroller):
     ldw_toggle = BigParamControl(tr("lane departure warnings"), "IsLdwEnabled",
                                  description=tr("Warn when you drift across a detected lane line.\n"  # noqa: ISC002
                                                 "Only above 31 mph (50 km/h), with no turn signal."))
-    dm_alerts_toggle = BigParamControl(tr("Driver Monitoring Alerts"), "AlwaysOnDM",
-                                       description=tr("Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
-                                                      "Turning this off also disables driver-monitoring slowdown and disengagement."))
+    monitoring = BY_KEY["AlwaysOnDM"]  # oniq: its text depends on whose comma this is
+    dm_alerts_toggle = BigParamControl(tr(monitoring.title), monitoring.key, description=tr(monitoring.description))
     self._road_limit_toggle = BigParamControl(tr("follow road speed limit"), FOLLOW_PARAM,
                                              toggle_callback=self._set_road_limit_enabled,
                                              description=tr("Swipe sideways to adjust the posted road limit by up to 30 km/h. "  # noqa: ISC002
@@ -267,10 +267,11 @@ class DrivingLayoutMici(NavScroller):
                                           description=tr("With openpilot longitudinal, slow down gently for speed cameras reported by the stock navigation.\n"  # noqa: ISC002
                                                          "Keep watching the road and control speed when needed."))
     speed_camera_toggle.set_visible(lambda: ui_state.has_longitudinal_control)
-    lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "LaneChangeLeverOnly",
+    lever_lane_change_toggle = BigParamControl(tr("lane change by turn signal"), "OniqLeverLaneChange",
                                                description=tr("Turn on the signal and openpilot changes lanes once that side is clear, "  # noqa: ISC002
                                                               "with no steering nudge.\nMinimum speed is 20 km/h by default. Steer the other way, "  # noqa: ISC002
                                                               "release a held lever or tap the other side to cancel."))
+    lever_lane_change_toggle.set_visible(lambda: ui_state.CP is not None and ui_state.CP.carFingerprint == IONIQ_9)
     lead_depart_toggle = BigParamControl(tr("lead departure alert"), "OniqLeadDepartAlert",
                                          description=tr("When the car ahead leaves and yours is still stopped, show a notice and play a short sound. "  # noqa: ISC002
                                                         "Works while openpilot controls the speed.\n"  # noqa: ISC002
@@ -305,7 +306,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", dm_alerts_toggle),
       ("SpeedCameraSlowdown", speed_camera_toggle),
-      ("LaneChangeLeverOnly", lever_lane_change_toggle),
+      ("OniqLeverLaneChange", lever_lane_change_toggle),
       ("OniqLeadDepartAlert", lead_depart_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
     )

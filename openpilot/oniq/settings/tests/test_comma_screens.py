@@ -10,6 +10,7 @@ import pytest
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.oniq import owner
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.parked import ParkedParam
 from openpilot.oniq.settings.registry import BY_KEY, DRIVING, EXPERIMENTAL, FLAGS, ON_COMMA
@@ -151,7 +152,9 @@ CARS = {
 
 @pytest.mark.parametrize("car", CARS)
 @pytest.mark.parametrize("release", [False, True])
-def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
+@pytest.mark.parametrize("allow", ["", '["developer_items"]'])
+def test_shown_and_allowed_exactly_as_on_the_screens(ui, monkeypatch, car, release, allow):
+  monkeypatch.setenv(owner.ENV, allow)
   ui_state, state = ui
   params = ui_state.params
   params.put("CarParamsPersistent", car_params(**CARS[car]), block=True) if CARS[car] is not None else params.remove("CarParamsPersistent")
@@ -191,8 +194,10 @@ def test_shown_and_allowed_exactly_as_on_the_screens(ui, car, release):
 
 @pytest.mark.parametrize("car", ["ioniq9", "alpha"])
 @pytest.mark.parametrize("started,engaged,gear", DRIVES)
-def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, engaged, gear):
+@pytest.mark.parametrize("allow", ["", '["developer_items"]'])
+def test_the_phone_can_change_exactly_what_the_screen_can(ui, monkeypatch, car, started, engaged, gear, allow):
   """The real toggle on one side, the write path of the bridge on the other, for every setting."""
+  monkeypatch.setenv(owner.ENV, allow)
   ui_state, state = ui
   params = ui_state.params
   for key in FLAGS:

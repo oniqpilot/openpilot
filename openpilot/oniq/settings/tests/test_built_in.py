@@ -19,8 +19,9 @@ from openpilot.oniq.settings import store
 BUILT_IN = {"SmoothStop": True, "SmoothModelStop": False, "CloserLeadStop": True, "EarlyLeadDecel": True, "OniqRampBoostGate": False,
             "OniqLaneChangeLamp": True, "OniqLaneChangeIcon": True, "OniqClusterCars": True, "OniqHudExtras": False, "OniqLaneCenterBias": True,
             "OniqUpdateAuto": False, "OniqNoAutoOnMetered": True, "InitialCruiseSpeedKph": 40}
+REPLACED = {"LaneChangeLeverOnly": True}  # by OniqLeverLaneChange: every comma has this one stored, chosen or not
 GONE = {"OniqLeadSmooth": False, "OniqCornerRadarActivate": False, "OniqHotspotLogs": False, "OniqSignalShadow": False, "OniqPersonShadow": False}
-RETIRED = BUILT_IN | GONE
+RETIRED = BUILT_IN | GONE | REPLACED
 NOT_RUN = {"logsendd.py", "process.py", "ui.py"}  # oniq/logsend: the manager no longer starts it
 
 
@@ -36,7 +37,7 @@ def store_all(params, value: bool):
 
 
 def test_an_older_version_finds_what_it_stored(params):
-  assert len(RETIRED) == 18
+  assert len(RETIRED) == 19
   for key, default in RETIRED.items():
     assert params.check_key(key) and params.get_default_value(key) == default, key
     assert key not in store.KEYS
