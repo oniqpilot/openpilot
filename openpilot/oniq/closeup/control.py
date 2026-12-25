@@ -218,7 +218,8 @@ class CloseUp:
 
   def strays(self, s: Scene, expected: float) -> bool:
     """A reading beyond the limit that got there little by little, about the known car: no reason for a firm brake."""
-    return self.short and not self.dropped and s.camera_gap is not None and s.camera_gap >= max(SOFT_FROM, expected - CAMERA_NEARER - KNOWN_SHORT)
+    least = max(SOFT_FROM, expected - CAMERA_NEARER - KNOWN_SHORT)
+    return self.short and self.known and not self.dropped and s.camera_gap is not None and s.camera_gap >= least
 
   def watch_for_drop(self, s: Scene, expected: float, dt: float):
     """One sudden drop and the model's limit brakes firmly for the rest of the way."""

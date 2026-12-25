@@ -1262,6 +1262,33 @@ class TestCloseUp(unittest.TestCase):
     d.camera_error -= 0.6
     self.assertEqual(d.step().accel, control.FIRM)
 
+  def test_another_car_in_radar_on_the_way_gets_the_firm_brake(self):
+    for change in ({'lead_y': 1.0}, {'radar_error': 3.0}):
+      with self.subTest(**change):
+        d = self.seen_near(error=-1.9)
+        d.run(6.0)
+        self.assertEqual(self.why(), [])
+        for k, v in change.items():
+          setattr(d, k, v)
+        self.assertEqual(d.step().accel, control.FIRM)
+        self.assertEqual(self.why(), ['model nearer'])
+
+  def test_a_drop_is_told_from_a_glide_by_how_much_it_falls_in_half_a_second(self):
+    for fall, softly in ((0.8, True), (3.0, False)):  # m/s
+      with self.subTest(fall=fall):
+        d = self.seen_near()
+        d.run(9.0)
+        self.assertEqual(self.why(), [])
+        start = d.camera_error
+        for k in range(round(1.5 / DT)):
+          if not self.why():
+            d.camera_error = max(start - 0.9, start - fall*k*DT)
+            d.step()
+        self.assertEqual(self.why(), [] if d.gap + start - 0.9 >= control.KNOWN_FROM else ['model nearer'])
+        self.drifting(d, d.camera_error, rate=0.0)
+        self.assertEqual(self.why(), ['model nearer'])
+        self.assertEqual(d.plans[-1].accel != control.FIRM, softly)
+
   def test_a_drop_counts_for_one_way_only(self):
     d = self.seen_near()
     d.run(6.0)
