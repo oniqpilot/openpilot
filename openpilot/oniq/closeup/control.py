@@ -15,12 +15,16 @@ back as soon as the car moves. If the wheels stay silent it gives up; it never a
 Setting off, pausing and arriving change the brake at JERK, so that they feel like the driver's own stops. A hazard gets its brake at once.
 After it ends it does not start again until openpilot has driven the car to another stop. Only when it had arrived, or ended because the car
 ahead left, is it enough that the car ahead rolls on and stands again. A car that left must be the same one, in sight all the way.
+The model often reads a car 8 to 14 m ahead 1 to 1.6 m too near while we stand. Where it and radar measured this same car alike from near,
+radar is on the car's rear and not on an axle. From then on a start may do with a model that reads it short, as long as that shows
+KNOWN_FROM free in front of us.
 
 The camera can miss people and two-wheelers, and below the bonnet line it sees nothing. The low speed is what leaves the driver time:
 at 0.33 m/s, someone 1 m in front of the bumper leaves about 2.5 s to brake."""
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+from statistics import median
 import time
 
 from openpilot.common.params import Params
@@ -62,6 +66,10 @@ LEAD_STILL, CAMERA_STILL = 0.2, 0.5  # m/s
 LEAD_LEAVES = 0.4  # m/s; back to openpilot, which follows it
 CAMERA_PROB = 0.8
 CAMERA_SHORT = 1.0  # m the driving model may see the lead nearer than radar (radar can sit on a truck's axle); more: do not start
+KNOWN_NEAR, KNOWN_FAR = 3.0, 8.0  # m of radar distance in which the two must agree for KNOWN_TIME, so that the car is known
+KNOWN_TIME = 1.0  # s; the median of the differences in it counts, at any speed
+KNOWN_FROM = 5.0  # m; a car the model reads nearer than this must be as near in radar, known or not
+KNOWN_SHORT = 1.0  # m more than another car that the model may read a known one short, at the start and on the way
 VIEWS = 3  # empty pictures in a row, to start and to go on after a pause
 VIEW_AGE = 0.9  # s since the newest picture was taken
 PROOF_AGE = 2*VIEW_AGE  # s since the oldest of those VIEWS pictures
@@ -136,7 +144,6 @@ class Left:
   """The car whose leaving ended a closing step, in metres from where our crawl began."""
   place: float  # where it was then
   side: float
-  now: float
 
 
 class CloseUp:
@@ -148,6 +155,10 @@ class CloseUp:
     self.empty: list[float] = []  # when the last VIEWS empty pictures in a row were taken
     self.arrived_gap: float | None = None  # where the last closing step arrived, None after any other end
     self.left: Left | None = None  # None after any end but a leaving car, and once radar lost that car
+    self.track: float | None = None  # m, the car radar follows, from where our crawl began; None once it may be another one
+    self.side = 0.0  # m, that car
+    self.differences: list[float] = []  # m, the model's distance less radar's in the last KNOWN_TIME near that car
+    self.known = False  # they agreed: radar is on its rear
     self.count = -1
     self.travel = 0.0  # m since the last start, also while waiting
     self.new_stop()
@@ -180,15 +191,28 @@ class CloseUp:
     place = None if s.gap is None else s.gap + self.travel
     if place is None or self.place is None or abs(place - self.place) > NEARER:
       self.place, self.since = place, self.clock()
-    if self.left is not None:
-      if place is None or not (abs(place - self.left.now - s.lead_v*dt) <= NEARER and abs(s.lead_y - self.left.side) <= SAME_SIDE):
-        self.left = None
-      else:
-        self.left.now = place
+    self.follow(s, place, dt)
     if s.view is not None and s.view.count != self.count:
       row = self.empty if s.view.count == self.count + 1 else []  # a result that never arrived may have seen someone
       self.count = s.view.count
       self.empty = [*row, s.view.taken][-VIEWS:] if s.view.empty else []
+
+  def follow(self, s: Scene, place: float | None, dt: float):
+    """Whether radar still shows the car of the frame before, and what we know about that car."""
+    if not (place is not None and self.track is not None and abs(place - self.track - s.lead_v*dt) <= NEARER and abs(s.lead_y - self.side) <= SAME_SIDE):
+      self.known, self.differences, self.left = False, [], None
+    if self.left is not None and not abs(s.lead_y - self.left.side) <= SAME_SIDE:
+      self.left = None
+    self.track, self.side = place, s.lead_y
+    if s.fresh and s.gap is not None and KNOWN_NEAR <= s.gap <= KNOWN_FAR and s.camera_gap is not None:
+      self.differences = [*self.differences, s.camera_gap - s.gap][-round(KNOWN_TIME/dt):]
+      self.known |= len(self.differences) == round(KNOWN_TIME/dt) and median(self.differences) >= -CAMERA_SHORT
+    else:
+      self.differences = []
+
+  def reads_short(self, s: Scene, gap: float, short: float) -> bool:
+    """Too near a reading of the driving model that is still about the car at gap, which is known."""
+    return self.known and s.camera_gap is not None and s.camera_gap >= max(KNOWN_FROM, gap - short - KNOWN_SHORT)
 
   def proven(self, s: Scene) -> bool:
     """The last VIEWS pictures are all empty, all recent, and all of the present place of the car ahead."""
@@ -205,6 +229,7 @@ class CloseUp:
     cs = sm['carState']
     if reset or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel:
       self.finish("pedal" if cs.gasPressed or cs.brakePressed else "off")
+      self.track = None  # nobody looks meanwhile
       self.phase = Phase.wait
       return None
     motion = self.read_motion()
@@ -247,13 +272,14 @@ class CloseUp:
   def ready(self, s: Scene, dt: float) -> bool:
     standing = (s.fresh and s.v <= APPROACH and s.bend <= BEND
                 and s.gap is not None and MIN_START <= s.gap <= MAX_START and abs(s.lead_v) <= LEAD_STILL
-                and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL and s.camera_gap >= s.gap - CAMERA_SHORT)
+                and s.camera_gap is not None and abs(s.camera_v) <= CAMERA_STILL
+                and (s.camera_gap >= s.gap - CAMERA_SHORT or self.reads_short(s, s.gap, CAMERA_SHORT)))
     if not standing:
       self.new_stop()
       return False
     self.rested = self.rested + dt if s.v < 0.02 else 0.0
     allowed = (self.driven >= OWN_STOP or (self.arrived_gap is not None and s.gap >= self.arrived_gap + LEAD_ROLLED)
-               or (self.left is not None and self.left.now >= self.left.place + LEAD_ROLLED))
+               or (self.left is not None and self.track >= self.left.place + LEAD_ROLLED))
     return (allowed and self.clock() - self.since >= REST_TIME and self.proven(s)
             and (self.rested >= REST_TIME or self.takes_over(s)))
 
@@ -266,7 +292,9 @@ class CloseUp:
   def start(self, s: Scene):
     self.phase = Phase.crawl
     self.start_gap, self.time, self.travel, self.top = s.gap, 0.0, 0.0, 0.0
-    self.place, self.left = s.gap, None
+    self.short = s.camera_gap < s.gap - CAMERA_SHORT  # only then may the model go on reading it short
+    self.place = self.track = s.gap
+    self.left = None
     if s.v < 0.02:
       self.set_off()
     else:
@@ -294,7 +322,8 @@ class CloseUp:
       ("fcw", FIRM, fcw),
       ("camera sees something", FIRM, s.view is not None and not s.view.empty),
       ("radar nearer", FIRM, s.gap is not None and s.gap < expected - NEARER),
-      ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER),
+      ("model nearer", FIRM, s.camera_gap is not None and s.camera_gap < expected - CAMERA_NEARER
+                             and not (self.short and self.reads_short(s, expected, CAMERA_NEARER))),
       ("model brakes", FIRM, s.v > 0.2 and s.model_accel < MODEL_BRAKE),
       ("openpilot brakes", s.asked, s.asked <= OWN_BRAKE),  # sent from here until the car stands: with openpilot's stop request it would build up slowly
       ("too fast", FIRM, speed > OVERSPEED),
@@ -361,7 +390,7 @@ class CloseUp:
                      time=round(self.time, 1), top_speed=round(self.top, 2), pauses=self.pauses, longest_pause=round(self.longest, 2))
       self.phase = Phase.wait if self.brake == 0.0 else Phase.halt
       self.arrived_gap = gap if why == "arrived" else None
-      self.left = Left(s.gap + self.travel, s.lead_y, s.gap + self.travel) if why == "car ahead leaves" else None
+      self.left = Left(self.track, s.lead_y) if why == "car ahead leaves" else None
     else:
       self.arrived_gap = self.left = None
     self.driven = 0.0
