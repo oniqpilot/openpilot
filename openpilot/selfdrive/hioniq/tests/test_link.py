@@ -386,7 +386,7 @@ class TestLink(unittest.TestCase):
     bridge = self.bridge()
     self.params.put("LongitudinalPersonality", 1, block=True)
     self.params.put_bool("HioniqRoadVideo", True, block=True)
-    self.params.put_bool("SmoothStop", False, block=True)
+    self.params.put_bool("SpeedCameraSlowdown", False, block=True)
 
     def side():
       from openpilot.selfdrive.hioniq.bookmark import MESSAGE
@@ -396,7 +396,7 @@ class TestLink(unittest.TestCase):
       self.assertIn("secureLink.v1", told)
       for message in (MESSAGE, '{"type":"setPersonality","value":0}', '{"type":"getPersonality"}', '{"type":"setRoadVideo","value":0}',
                       '{"type":"setSpeedLimit","follow":false,"offsetKph":-30}', '{"type":"subscribeSettings"}',
-                      '{"type":"setSetting","id":"1","key":"SmoothStop","value":true,"base":false}',
+                      '{"type":"setSetting","id":"1","key":"SpeedCameraSlowdown","value":true,"base":false}',
                       '{"type":"setSetting","id":"2","key":"SshEnabled","value":true,"base":false}',
                       '{"type":"setSetting","id":"3","key":"AdbEnabled","value":true,"base":false}'):
         phone.send(message)
@@ -415,7 +415,7 @@ class TestLink(unittest.TestCase):
     self.run_with(bridge, side)
     self.assertEqual(self.params.get("LongitudinalPersonality"), 1)
     self.assertTrue(self.params.get_bool("HioniqRoadVideo"))
-    self.assertFalse(self.params.get_bool("SmoothStop"))
+    self.assertFalse(self.params.get_bool("SpeedCameraSlowdown"))
     self.assertFalse(self.params.get_bool("SshEnabled"))
     self.assertFalse(self.params.get_bool("AdbEnabled"))
     self.assertEqual(self.params.get("HioniqBookmarkRequest"), None)

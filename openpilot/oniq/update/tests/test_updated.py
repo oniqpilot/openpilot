@@ -77,7 +77,25 @@ def loop(params, monkeypatch, tmp_path):
   return run
 
 
-def test_manual_by_default_checks_and_never_downloads(loop, params):
+def test_it_downloads_when_nothing_blocks_it(loop, params):
+  params.put_bool("OniqUpdateAuto", False, block=True)  # the switch it once had
+  assert loop()["fetches"] == [ONIQ_CHANNEL]
+
+
+@pytest.mark.parametrize("block", ["car is not parked", "ignition on without unmetered Wi-Fi"])
+def test_auto_waits_for_the_car(loop, params, block):
+  loop.state["block"] = block
+  assert loop()["fetches"] == []
+
+
+def test_auto_skips_what_is_already_staged_or_running(loop, params):
+  loop.state["needed"] = False
+  assert loop()["fetches"] == []
+
+
+def test_never_by_itself_on_a_metered_network(loop, params):
+  params.put_bool("NetworkMetered", True, block=True)
+  params.put_bool("OniqNoAutoOnMetered", False, block=True)  # the switch it once had
   state = loop()
   assert state["fetches"] == []
   assert params.get("OniqUpdaterPass") == {"done": 0, "pick": ONIQ_CHANNEL, "ok": True, "remote": NEW}
@@ -85,32 +103,7 @@ def test_manual_by_default_checks_and_never_downloads(loop, params):
   assert state["sleeps"][-1] == oniq_updater.AUTO_CHECK_INTERVAL_S
 
 
-def test_auto_downloads_when_nothing_blocks_it(loop, params):
-  params.put_bool("OniqUpdateAuto", True, block=True)
-  assert loop()["fetches"] == [ONIQ_CHANNEL]
-
-
-@pytest.mark.parametrize("block", ["car is not parked", "ignition on without unmetered Wi-Fi"])
-def test_auto_waits_for_the_car(loop, params, block):
-  params.put_bool("OniqUpdateAuto", True, block=True)
-  loop.state["block"] = block
-  assert loop()["fetches"] == []
-
-
-def test_auto_skips_what_is_already_staged_or_running(loop, params):
-  params.put_bool("OniqUpdateAuto", True, block=True)
-  loop.state["needed"] = False
-  assert loop()["fetches"] == []
-
-
-def test_metered_toggle(loop, params):
-  params.put_bool("OniqUpdateAuto", True, block=True)
-  params.put_bool("NetworkMetered", True, block=True)
-  params.put_bool("OniqNoAutoOnMetered", True, block=True)
-  assert loop()["fetches"] == []
-
-
-def test_the_users_download_works_in_manual_mode(loop, params):
+def test_the_users_download_works_whatever_holds_the_automatic_one_back(loop, params):
   params.put("OniqUpdateRequest", {"id": 7, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
   loop.state["block"] = "car is not parked"  # the user's tap is not an automatic download
   state = loop()
@@ -126,7 +119,6 @@ def test_results_are_published_before_idle(loop, params):
 
 
 def test_a_check_never_downloads_but_follows_up_when_auto_would(loop, params):
-  params.put_bool("OniqUpdateAuto", True, block=True)
   params.put("OniqUpdateRequest", {"id": 1, "kind": "check", "pick": ONIQ_CHANNEL}, block=True)
   state = loop()
   assert state["fetches"] == []
@@ -153,6 +145,7 @@ def test_the_stock_slot_never_changes_the_target(loop, params, slot):
 
 def test_stock_sighup_downloads_the_channel(loop, params):
   loop.state["signal"] = updated.UserRequest.FETCH
+  loop.state["block"] = "car is not parked"  # nothing downloads by itself
   assert loop(passes=2)["fetches"] == [ONIQ_CHANNEL]
 
 
@@ -345,9 +338,7 @@ def test_a_remote_that_is_not_an_oniq_release_is_never_downloaded(loop, params, 
   passes = 1
   if who == "users-download":
     params.put("OniqUpdateRequest", {"id": 1, "kind": "fetch", "pick": ONIQ_CHANNEL, "commit": NEW}, block=True)
-  elif who == "auto":
-    params.put_bool("OniqUpdateAuto", True, block=True)
-  else:
+  elif who == "stock-sighup":
     loop.state["signal"] = updated.UserRequest.FETCH
     passes = 2
   state = loop(passes)

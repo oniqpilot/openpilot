@@ -112,6 +112,9 @@ def write_synthetic_segment(path: Path, frames: int, curve_from: int = 80, long:
     e, ctl = _event(schema, mono + 2, "controlsState")
     ctl.longControlState = "pid"
     out.append(e)
+    e, cc = _event(schema, mono + 2, "carControl")
+    cc.orientationNED = [0., 0., 0.]
+    out.append(e)
     e, rs = _event(schema, mono + 3, "radarState")
     rs.leadOne.status = (i // 20) % 2 == 1
     rs.leadOne.dRel, rs.leadOne.vLead, rs.leadOne.aLeadTau = 40., 18., 1.5

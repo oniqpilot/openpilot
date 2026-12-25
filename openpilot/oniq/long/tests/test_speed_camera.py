@@ -125,7 +125,7 @@ class TestPlanner(OpenpilotTestCase):
     sm["carState"].vCruise = 100.
     sm["carState"].gasPressed = False
     sm["carState"].brakePressed = False
-    sm["carControl"] = NS(longActive=True)
+    sm["carControl"] = NS(longActive=True, orientationNED=[])
     sm.logMonoTime["radarState"] = 0
     planner.update(sm)
     self.assertAlmostEqual(planner.output_a_target, -0.05)

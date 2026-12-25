@@ -578,7 +578,7 @@ def main() -> None:
         checked = True
         checking = False
 
-        # download update: oniq's update mode (manual by default), the metered toggle and the car decide an automatic one
+        # download update: a metered network and the car decide an automatic one
         offered = request["commit"] if request is not None and kind == FETCH else None
         if not updater.target_on_remote:
           cloudlog.info(f"skipping fetch, {pick} is not on the remote")
@@ -588,8 +588,7 @@ def main() -> None:
           updater.fetch_update(offered)
           write_time_to_param(params, "UpdaterLastFetchTime")
         else:
-          skip = auto_fetch_skip_reason(params.get_bool("OniqUpdateAuto"), params.get_bool("NetworkMetered"),
-                                        params.get_bool("OniqNoAutoOnMetered"))
+          skip = auto_fetch_skip_reason(params.get_bool("NetworkMetered"))
           if skip is None and not updater.download_needed:
             skip = "nothing new to download"
           if skip is None:

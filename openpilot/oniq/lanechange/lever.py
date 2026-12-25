@@ -35,7 +35,7 @@ Settings (PM decision 2026-12-17; user decision 2026-12-19 makes the lever start
   `LaneChangeLeverMinKph` (default and floor 20 km/h): this speed gates lever starts and blind-spot waits.
     Torque confirmation keeps the stock 20 mph floor.
   `OniqLaneChangeWait` (default off, experimental, user 2026-12-24): a blocked request used to end with the one-touch, 4.1 s after
-    the tap. With this on it lives as long as the lamp: card keeps that lit (OniqLaneChangeLamp) and hides it from carState, and says so
+    the tap. With this on it lives as long as the lamp: card keeps that lit (oniq/blinker/piggyback.py) and hides it from carState, and says so
     in oniqLever.heldLamp. oniq/long/blinker_yield.py slows a little for a neighbour that keeps pace. It goes by itself after the lane
     has stayed clear for GAP_CLEAR_NS, within GAP_SPEED, if side.py saw the neighbour leave. If only the blind-spot bit went out, it
     goes after VANISHED_CLEAR_NS without any sighting (user 2026-12-24: 「8초로해주세요」); else the driver taps again. The other side of

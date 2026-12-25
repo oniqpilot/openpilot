@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
+from openpilot.oniq.settings.registry import BY_KEY
 from openpilot.oniq.settings.ui import changeable_in_park
+from openpilot.selfdrive.ui.mici.layouts.settings.experimental import SettingToggle
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
@@ -91,6 +93,8 @@ class DeveloperLayoutMici(NavScroller):
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked), gui_app.set_show_fps(checked)),
                                               description=tr("Show touch locations and the UI frame rate."))
 
+    self._standstill_steer_toggle = SettingToggle(BY_KEY["StandstillSteerTest"])  # oniq
+
     self._scroller.add_widgets([
       self._adb_toggle,
       self._ssh_toggle,
@@ -101,6 +105,7 @@ class DeveloperLayoutMici(NavScroller):
       self._alpha_long_toggle,
       self._debug_mode_toggle,
       self._navigation_toggle,
+      self._standstill_steer_toggle,
     ])
 
     # Toggle lists
@@ -113,6 +118,7 @@ class DeveloperLayoutMici(NavScroller):
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
+      ("StandstillSteerTest", self._standstill_steer_toggle),
     )
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
     engaged_blocked_toggles = (self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle)

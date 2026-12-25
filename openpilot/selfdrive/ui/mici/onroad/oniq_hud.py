@@ -1,4 +1,4 @@
-"""oniq: Carrot-style driving-screen extras for the comma four (mici). Display only, default off (param OniqHudExtras).
+"""oniq: Carrot-style driving-screen extras for the comma four (mici). Display only.
 
 Shows what cereal already carries, in the empty right side panel and on the camera edges:
   - clock and date (Carrot hud_renderer `_draw_wheel_side_info`, show_date_time)
@@ -23,14 +23,13 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.navi.bump_display import navi_bump
 from openpilot.oniq.navi.hud_sign import HudSign, MAX_AGE_NS, report_read_failure
 from openpilot.oniq.navi.turn_display import preview_turn
-from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import NaviView, OniqNaviHud, navi_view
+from openpilot.selfdrive.ui.mici.onroad.oniq_navi_hud import OniqNaviHud, navi_view
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-PARAM = "OniqHudExtras"
 PARAM_REFRESH_S = 1.0
 
 BSD_ORANGE = (255, 115, 0)
@@ -96,11 +95,9 @@ class OniqHudExtras(Widget):
   def __init__(self):
     super().__init__()
     self._params = Params()
-    self._enabled_until = 0.0
-    self._on = False
+    self._read_at = 0.0
     self._show_navi = False
     self._show_next_turn = False
-    self._signal_shadow_on = False
     self._light_notice_on = False
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
@@ -110,31 +107,22 @@ class OniqHudExtras(Widget):
     self._lead_info: LeadInfo | None = None
     self._lead_started_time = 0.0
 
-  @property
-  def on(self) -> bool:
+  def _refresh(self) -> None:
     now = time.monotonic()
-    if now >= self._enabled_until:
-      self._enabled_until = now + PARAM_REFRESH_S
-      self._on = self._params.get_bool(PARAM)
+    if now >= self._read_at:
+      self._read_at = now + PARAM_REFRESH_S
       self._show_navi = self._params.get_bool("OniqNavi")
       self._show_next_turn = self._params.get_bool("OniqNextTurn")
-      self._signal_shadow_on = self._params.get_bool("OniqSignalShadow")
       self._light_notice_on = self._params.get_bool("OniqLightNotice")
-    return self._on
-
-  @property
-  def signal_shadow_on(self) -> bool:
-    _ = self.on  # Refresh the shared parameter cache independently of OniqHudExtras.
-    return self._signal_shadow_on
 
   @property
   def light_notice_on(self) -> bool:
-    _ = self.on  # as signal_shadow_on
+    self._refresh()
     return self._light_notice_on
 
   @property
   def next_turn_on(self) -> bool:
-    _ = self.on  # as signal_shadow_on
+    self._refresh()
     return self._show_next_turn
 
   def _text_center(self, font: rl.Font, text: str, size: int, cx: float, y: float, color: rl.Color) -> None:
@@ -143,9 +131,6 @@ class OniqHudExtras(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     """The right side panel: clock, date, lead car, device temperature, top to bottom."""
-    if not self.on:
-      self._lead_info = None
-      return
     cx = rect.x + rect.width / 2
     time_text, date_text = clock_texts(datetime.now())
     self._text_center(self._font_bold, time_text, 30, cx, rect.y + 14, TEXT)
@@ -192,11 +177,6 @@ class OniqHudExtras(Widget):
     published = self._navi()
     bump = navi_bump(published)
     turn = preview_turn(published) if self.next_turn_on else None
-    if not self.on:
-      self._sign = None
-      if bump is not None or turn is not None:
-        self._navi_hud.render(rect, NaviView(bump=bump, turn=turn))
-      return
     navi = published if self._show_navi else None
     view = replace(navi_view(navi), bump=bump)
     if self.next_turn_on:
@@ -216,7 +196,7 @@ class OniqHudExtras(Widget):
 
   def render_edges(self, rect: rl.Rectangle) -> None:
     """Blind-spot bars on the camera edges; call inside the camera scissor."""
-    if not self.on or not ui_state.started or not ui_state.received_since_started('carState'):
+    if not ui_state.started or not ui_state.received_since_started('carState'):
       return
     car_state = ui_state.sm['carState']
     left, right = blindspot_sides(car_state.leftBlindspot, car_state.rightBlindspot, car_state.leftBlinker, car_state.rightBlinker)

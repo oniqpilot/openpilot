@@ -354,47 +354,34 @@ class TestSharing(Files):
         pass
     return taken, logs
 
-  RED_ON, NOTICE_ON = observer.RED_PARAM, observer.NOTICE_PARAM
+  RED, NOTICE = frozenset(), frozenset({observer.NOTICE_PARAM})  # the red light text only without the notice, run by hand
 
   def test_red_alone_reads_everything_itself(self):
-    self.assertEqual(self.drive({self.RED_ON}, [5., 1., 0., 0., 0., 1.])[0], ['red']*6)
-
-  def test_both_share_one_model_call_per_turn(self):
-    self.assertEqual(self.drive({self.RED_ON, self.NOTICE_ON}, [5., 1., .1, 0., 0., 0., .1, 1.])[0],
-                     ['red']*3 + ['narrow', 'wide', 'narrow'] + ['red']*2)
+    self.assertEqual(self.drive(self.RED, [5., 1., 0., 0., 0., 1.])[0], ['red']*6)
 
   def test_never_two_model_calls_in_one_turn(self):
-    for on in ({self.RED_ON}, {self.NOTICE_ON}, {self.RED_ON, self.NOTICE_ON}):
+    for on in (self.RED, self.NOTICE):
       for speeds in ([2.]*4 + [0.]*8 + [2.]*4, [2.]*4 + [0., .12]*10):
         self.drive(on, speeds, real=True)
         self.assertGreater(len(self.calls), 5)
         self.assertGreaterEqual(min(np.diff(self.calls)), 8, (on, speeds))
 
   def test_the_red_text_stays_through_stop_and_start(self):
-    for on in ({self.RED_ON}, {self.RED_ON, self.NOTICE_ON}):
-      self.drive(on, [2.]*6 + [0.]*12 + [.5]*8, real=True)
-      begin = next(t for t, red in self.shown if red)
-      self.assertLess(begin, 102.)
-      self.assertEqual([t for t, red in self.shown if t > begin and not red], [], on)
+    self.drive(self.RED, [2.]*6 + [0.]*12 + [.5]*8, real=True)
+    begin = next(t for t, red in self.shown if red)
+    self.assertLess(begin, 102.)
+    self.assertEqual([t for t, red in self.shown if t > begin and not red], [])
 
   def test_the_notice_alone_works_only_at_rest(self):
-    self.assertEqual(self.drive({self.NOTICE_ON}, [5., 1., 1., 0., 0., 1.])[0], ['-', '-', '-', 'narrow', 'wide', '-'])
+    self.assertEqual(self.drive(self.NOTICE, [5., 1., 1., 0., 0., 1.])[0], ['-', '-', '-', 'narrow', 'wide', '-'])
 
   def test_closing_up_comes_first(self):
-    self.assertEqual(self.drive({self.RED_ON, self.NOTICE_ON}, [0.]*7, looking=lambda i: i in (4, 5))[0][3:6], ['narrow', '-', '-'])
+    self.assertEqual(self.drive(self.NOTICE, [0.]*7, looking=lambda i: i in (4, 5))[0][3:6], ['narrow', '-', '-'])
 
-  def test_a_broken_notice_leaves_the_red_light_alone(self):
+  def test_a_broken_notice_ends_the_observer(self):
     for k in ({'broken': True}, {'wide': False}):
-      taken, logs = self.drive({self.RED_ON, self.NOTICE_ON}, [0.]*4, **k)
-      self.assertEqual(set(taken[-3:]), {'red'}, k)
-      self.assertEqual(sum('light notice off' in str(x) for x in logs), 1)
-
-  def test_what_red_does_while_moving_is_the_same_with_the_notice_on(self):
-    drive = [8., 6., 4., 2., 1., .5, .3, .2]
-    (a, alone), (b, both) = self.drive({self.RED_ON}, drive), self.drive({self.RED_ON, self.NOTICE_ON}, drive)
-    self.assertEqual(a, b)
-    self.assertEqual([x[:16] for x in map(str, alone)], [x[:16] for x in map(str, both)])
-    self.assertEqual([x[2:15] for x in alone], [x[2:15] for x in both])
+      with self.assertRaises((ValueError, ConnectionError), msg=k):
+        self.drive(self.NOTICE, [0.]*4, **k)
 
 
 class TestVoice(Files):
@@ -476,9 +463,10 @@ class TestSetting(TestCase):
   def test_off_by_default(self):
     self.assertEqual(Params().get_default_value(notice.PARAM), False)
 
-  def test_either_setting_starts_the_observer(self):
-    for on, wanted in (((), False), ((notice.PARAM,), True), ((notice.RED_PARAM,), True), ((notice.PARAM, notice.RED_PARAM), True)):
+  def test_only_its_setting_starts_the_observer(self):
+    module, param = pc.OBSERVERS['signal6d']
+    self.assertEqual((module, param), (observer.__name__, notice.PARAM))
+    for on, wanted in (((), False), ((notice.PARAM,), True), (('OniqSignalShadow',), False)):  # the last: a setting that is gone
       pc._at_start.clear()
       params = SimpleNamespace(get_bool=lambda k, on=on: k in on)
-      self.assertEqual(pc.observer_wanted('signal6d', notice.RED_PARAM, True, params), wanted)
-      self.assertFalse(pc.observer_wanted('persond', 'OniqPersonShadow', True, params))
+      self.assertEqual(pc.observer_wanted('signal6d', param, True, params), wanted)

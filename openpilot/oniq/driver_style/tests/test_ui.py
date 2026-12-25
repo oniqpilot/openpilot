@@ -60,7 +60,7 @@ def test_driving_settings_contains_reference_entry(screen):
 
 def test_open_and_start_clears_reference(screen):
   ui, state = screen
-  before = {key: ui.params.get(key) for key in ("LongitudinalPersonality", "SmoothStop", "OniqLaneCenterBias", "IsLdwEnabled")}
+  before = {key: ui.params.get(key) for key in ("LongitudinalPersonality", "SmoothStop", "IsLdwEnabled")}
   button = reference_ui.ManualReferenceButton()
   button._open()
   page = ui.app.get_active_widget()

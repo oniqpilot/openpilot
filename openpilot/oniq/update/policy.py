@@ -3,7 +3,7 @@
 Ported from the 12.16 release line (selfdrive/hioniq/update_policy.py) with two changes the PM set (2026-12-18):
 - one channel. Every pick resolves to ONIQ_CHANNEL: never the checked-out branch, never the stock slot
   UpdaterTargetBranch.
-- manual is the default: only an explicit OniqUpdateAuto = 1 downloads by itself.
+- updates download by themselves, never on a metered network; installing waits for the user's tap (built in 2026-12-25).
 
 No imports beyond the standard library: system/updated, the manager and the launcher's install check (staged_record) all
 use it.
@@ -19,26 +19,9 @@ CHANNEL_NAMES = {ONIQ_CHANNEL: "Release"}
 CHANNEL_BRANCHES = tuple(CHANNEL_NAMES)
 
 
-def auto_download(raw) -> bool:
-  """OniqUpdateAuto as read by params.get_bool: True only for an explicit on. Unset, unreadable or anything else is
-  manual (check and show, download only on the user's 받기)."""
-  return raw is True
-
-
-def auto_fetch_skip_reason(auto: bool, metered: bool, no_auto_on_metered: bool) -> str | None:
+def auto_fetch_skip_reason(metered: bool) -> str | None:
   """Why updated must not download by itself on this pass, or None when it may. The user's 받기 overrides it."""
-  if not auto_download(auto):
-    return "update mode is manual"
-  if metered and no_auto_on_metered:
-    return "connection metered"
-  return None
-
-
-def parked_auto_fetch(auto: bool, network_unmetered: bool) -> bool:
-  """Whether updated may run with the ignition on while the car is in Park, so a new build downloads in the garage:
-  automatic mode on unmetered Wi-Fi or ethernet only. The manager stops updated as soon as the car leaves Park;
-  installing still waits for the user's tap."""
-  return auto_download(auto) and network_unmetered
+  return "connection metered" if metered else None
 
 
 def channel_branch(choice) -> str | None:

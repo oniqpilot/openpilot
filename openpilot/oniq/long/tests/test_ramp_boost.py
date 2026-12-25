@@ -43,12 +43,9 @@ class TestScale(OpenpilotTestCase):
 
 
 class TestGate(OpenpilotTestCase):
-  def test_default_off_and_built_only_with_param_and_openpilot_long(self):
-    self.assertIs(Params().get_default_value(rb.PARAM), False)
-    self.assertIsNone(RampBoostGate.create(CP_LONG))
-    self.assertIsNone(LongitudinalPlanner(CP_LONG).ramp_boost)
-    Params().put_bool(rb.PARAM, True, block=True)
-    self.assertIsInstance(RampBoostGate.create(CP_LONG), RampBoostGate)
+  def test_always_with_openpilot_long(self):
+    Params().put_bool("OniqRampBoostGate", False, block=True)  # the switch it once had
+    self.assertIsInstance(LongitudinalPlanner(CP_LONG).ramp_boost, RampBoostGate)
     self.assertIsNone(RampBoostGate.create(CP_STOCK))
 
   def test_on_a_ramp_only_the_boost_is_removed(self):

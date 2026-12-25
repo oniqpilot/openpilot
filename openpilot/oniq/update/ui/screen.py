@@ -25,11 +25,11 @@ from openpilot.oniq.update.channels import channel_name
 from openpilot.oniq.update.parked import APPLY_KEY, UpdateScreenLease, monotonic_ms, screen_params
 from openpilot.oniq.update.policy import CHANNEL_BRANCHES, channel_branch
 from openpilot.oniq.update.release_info import local_release
-from openpilot.oniq.update.ui.model import (MODE_LABELS, PendingRequest, StagedCheck, UpdateView, channel_value, check_blocker,
+from openpilot.oniq.update.ui.model import (PendingRequest, StagedCheck, UpdateView, channel_value, check_blocker,
                                             effective_pick, follow_request, home_badge, installed_build_text, read_snapshot,
                                             ready_build, signal_updater, update_view, write_request)
 from openpilot.oniq.update.vehicle import car_is_unrecognized
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app
@@ -253,40 +253,6 @@ class PrimaryUpdateButton(StagedUpdateButton):
     super()._handle_mouse_press(mouse_pos)
 
 
-class UpdateModeToggle(BigMultiToggle):
-  """업데이트 방식: 확인 후 받기 (OniqUpdateAuto off, the default) or 자동으로 받아 두기 (on)."""
-
-  def __init__(self):
-    super().__init__(tr("update method"), [tr(label) for label in MODE_LABELS])
-    self._label.set_line_height(HANGUL_LINE_HEIGHT)
-    self._sub_label.set_font_size(26)
-    self.refresh()
-
-  def _get_label_font_size(self):
-    return 32
-
-  def refresh(self):
-    self.set_value(self._options[1 if ui_state.params.get_bool("OniqUpdateAuto") else 0])
-
-  def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
-    ui_state.params.put_bool("OniqUpdateAuto", self._options.index(self.value) == 1, block=True)
-
-
-class NoAutoOnMeteredToggle(BigParamControl):
-  def __init__(self):
-    super().__init__(tr("don't download automatically on mobile data (hotspot)"), "OniqNoAutoOnMetered")
-    self._label.set_line_height(HANGUL_LINE_HEIGHT)
-    self.refresh()
-
-  def _get_label_font_size(self):
-    return 32
-
-  def refresh(self):
-    # unset until the manager writes the default: on
-    self.set_checked(bool(self.params.get(self.param, return_default=True)))
-
-
 class ChannelPicker(NavScroller):
   """The one channel; a tap asks updated to check it and goes back."""
 
@@ -314,8 +280,6 @@ class OniqUpdateLayout(NavScroller):
     self._card = UpdateCard()
     self._primary_btn = PrimaryUpdateButton(self._card, self._activate)
     self._primary_btn.set_enabled(self._primary_enabled)
-    self._mode_toggle = UpdateModeToggle()
-    self._metered_toggle = NoAutoOnMeteredToggle()
     self._channel_btn = HangulButton(tr("update channel"))
     self._channel_btn._sub_label.set_font_size(28)
     self._channel_btn.set_click_callback(self._open_channels)
@@ -328,7 +292,7 @@ class OniqUpdateLayout(NavScroller):
     self._visible = False
     self._refresh_settings()
     self._show(self._card.view)
-    self._scroller.add_widgets([self._card, self._primary_btn, self._mode_toggle, self._metered_toggle, self._channel_btn])
+    self._scroller.add_widgets([self._card, self._primary_btn, self._channel_btn])
 
   @staticmethod
   def _blocker() -> str | None:
@@ -408,8 +372,6 @@ class OniqUpdateLayout(NavScroller):
     gui_app.push_widget(ChannelPicker(pick_now(), self._set_channel))
 
   def _refresh_settings(self):
-    self._mode_toggle.refresh()
-    self._metered_toggle.refresh()
     self._channel_btn.set_value(channel_value(pick_now()))
 
   def _update_state(self):

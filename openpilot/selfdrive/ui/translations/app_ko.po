@@ -1,3 +1,4 @@
+# The font atlas is built from the characters of this file. These no longer occur in a string, but release notes use them: 굽꽉꾼날덜덧둡듣듯뜨뜻뺍손쉽였졌콘퀴튀퍼폭활
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -680,10 +681,6 @@ msgstr "IP 주소"
 msgid "If it does not have a clear view of the driver, unplug and remount."
 msgstr "운전자가 잘 보이지 않으면 기기를 뽑아 다시 장착하세요."
 
-#: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Initial Max Speed"
-msgstr ""
-
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Install Update"
 msgstr "업데이트 설치"
@@ -711,10 +708,6 @@ msgstr "조이스틱 디버그 모드"
 #: openpilot/oniq/ko/event_texts.py
 msgid "Joystick Mode"
 msgstr "조이스틱 모드"
-
-#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
-msgid "KPH"
-msgstr "km/h"
 
 #: openpilot/oniq/ko/event_texts.py
 msgid "LKAS Fault: Restart the Car"
@@ -760,15 +753,10 @@ msgstr "메모리 부족: 기기를 재부팅하세요"
 msgid "MAX"
 msgstr "최대"
 
-#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
-msgid "MPH"
-msgstr "mph"
-
 #: openpilot/selfdrive/ui/mici/onroad/navigation.py
 msgid "Map frames"
 msgstr "지도 화면"
 
-#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
 msgid ""
 "Max speed when engaging openpilot.\n"
@@ -1196,11 +1184,6 @@ msgstr "기기의 인터넷 연결을 Wi‑Fi 핫스팟으로 공유합니다."
 #: openpilot/selfdrive/ui/mici/layouts/onboarding.py
 msgid "Sharing your data with comma helps improve openpilot for everyone."
 msgstr "데이터를 comma와 공유하면 모두를 위한 openpilot 개선에 도움이 됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show the clock, the gap to the car ahead and blind-spot warnings on the driving screen.\nDisplay only. Does not change how the car drives."
-msgstr "주행 화면에 시계, 앞차와의 거리, 사각지대 경고를 표시합니다.\n표시만 하며 차의 주행에는 영향을 주지 않습니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/developer.py
@@ -1757,31 +1740,6 @@ msgstr "주행 성향"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "driving screen extras"
-msgstr "주행 화면 추가 표시"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "smooth stop"
-msgstr "부드러운 정지"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, brake lightly in the last moment of a stop and hold firmly only after the car has stopped.\nA change in that last moment applies from the next stop. Not an emergency braking function."
-msgstr "openpilot이 가감속할 때, 멈추기 직전에는 살짝만 밟고 차가 선 뒤에 꽉 잡습니다.\n멈추기 직전에 바꾸면 다음 정지부터 적용됩니다. 비상 제동 기능이 아닙니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "lane centring"
-msgstr "차선 가운데 보정"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Slowly nudge the car toward the middle of the lane, up to about 20 cm.\nPauses in curves, while signalling or changing lanes, near a line and when you steer."
-msgstr "차가 차선 가운데로 가도록 천천히 바로잡습니다(최대 약 20 cm).\n굽은 길, 깜박이 · 차선 변경 중, 선에 가까울 때, 핸들을 잡으면 쉽니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "lane change by turn signal"
 msgstr "깜박이만으로 차선 변경"
 
@@ -1795,90 +1753,8 @@ msgstr ""
 "최저 속도 기본값은 20 km/h입니다. 반대로 핸들을 돌리거나, 잡고 있던 레버를 놓거나, 반대쪽으로 레버를 치면 취소됩니다."
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "wait for a gap to change lanes"
 msgstr "옆 차로 빌 때까지 기다렸다 변경"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid ""
-"Experimental. If the next lane is not clear when you signal, keep the signal on, slow down slightly and change lanes once the lane stays clear. It goes by itself only between 30 and 70 km/h; otherwise signal again.\n"
-"It waits up to 10 seconds. If it has not changed lanes by then, the request ends: signal again.\n"
-"If only the blind-spot light was on, it changes by itself only when that light goes out early.\n"
-"Tap the other side, brake or steer the other way to cancel.\n"
-"The car cannot see what is behind you. Check behind you.\n"
-"Needs lane change by turn signal and keep turn signal on. Applies from the next drive."
-msgstr ""
-"실험 기능. 깜박이를 켰을 때 옆 차로가 비어 있지 않으면 깜박이를 유지한 채 속도를 조금 줄이고, 옆 차로가 계속 비어 있으면 차선을 바꿉니다. 시속 30~70km에서만 스스로 바꾸고, 그 밖에는 깜박이를 다시 켜야 합니다.\n"
-"최대 10초 기다립니다. 그 안에 못 바꾸면 취소되니 깜박이를 다시 켜세요.\n"
-"사각지대 신호만 있었다면 그 신호가 일찍 꺼졌을 때만 스스로 바꿉니다.\n"
-"취소하려면 반대쪽 깜박이를 켜거나, 브레이크를 밟거나, 핸들을 반대로 돌리세요.\n"
-"차는 뒤쪽을 볼 수 없습니다. 뒤를 직접 확인하세요.\n"
-"「깜박이만으로 차선 변경」과 「차선 변경 중 깜박이 유지」가 켜져 있어야 합니다. 다음 주행부터 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "keep turn signal on"
-msgstr "차선 변경 중 깜박이 유지"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid ""
-"Keeps the turn signal flashing until openpilot's lane change is done.\n"
-"Your own lever always wins. Applies from the next drive."
-msgstr ""
-"openpilot이 차선을 다 바꿀 때까지 깜박이를 켜 둡니다.\n"
-"직접 레버를 조작하면 늘 그쪽이 우선입니다. 다음 주행부터 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "early slowdown for the car ahead"
-msgstr "앞차 보이면 미리 감속"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, when the radar sees a slower or stopped car ahead, start slowing down gently earlier instead of braking harder later.\nNever brakes less than openpilot would."
-msgstr "openpilot이 가감속할 때, 레이더가 더 느리거나 선 앞차를 보면 나중에 세게 밟는 대신 미리 살살 줄입니다.\nopenpilot보다 덜 밟는 일은 없습니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "smooth stop with no car ahead"
-msgstr "앞차 없는 정지도 부드럽게"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, when openpilot plans a stop with no car ahead (e.g. first at a red light), adjust braking near the stop. The stopping position may change.\nTurned off while adjusting a stop, it finishes that stop first. This adjustment stops when a lead is detected."
-msgstr "openpilot이 가감속할 때, 앞차 없이 멈추려 하면(빨간불 맨 앞 등) 정지 직전 제동을 부드럽게 조절합니다. 정지 위치가 달라질 수 있습니다.\n정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다. 앞차가 감지되면 이 조절을 중단합니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "gentler on steep ramps"
-msgstr "가파른 오르막에서 덜 가속"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, drop the extra acceleration on steep uphill ramps at low speed. What openpilot itself asks for is unchanged.\nApplies from the next drive. It does not slow the car for the top of a ramp."
-msgstr "openpilot이 가감속할 때, 가파른 오르막을 저속으로 올라가면 덧붙이던 가속을 뺍니다. openpilot 본래 요청은 그대로입니다.\n다음 주행부터 적용됩니다. 오르막 끝에서 미리 감속하지는 않습니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "smoother steering"
-msgstr "조향 떨림 줄이기"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Take the small back-and-forth jumps out of the steering request, so the wheel shakes less in turns.\nSteering follows about 0.1 seconds later."
-msgstr "조향 요청이 앞뒤로 조금씩 튀는 것을 다듬어, 회전할 때 핸들이 덜 떨리게 합니다.\n조향이 약 0.1초 늦게 따라갑니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "keep steering when the wheel shakes"
-msgstr "핸들이 떨려도 조향 유지"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Tell the wheel's own shaking from your hand, so openpilot does not let go in the middle of a turn.\nIt still gives way when you push the wheel one way."
-msgstr "핸들이 스스로 떨리는 것과 손으로 돌리는 것을 구별해, 회전 중에 openpilot이 조향을 놓지 않게 합니다.\n핸들을 한쪽으로 밀면 지금처럼 양보합니다."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -1890,16 +1766,6 @@ msgstr "앞차 출발 알림"
 msgid "When the car ahead leaves and yours is still stopped, show a notice and play a short sound. Works while openpilot controls the speed.\nThe car does not start by itself. It can also sound when only the car ahead leaves on a red light. Check the traffic light yourself.\nTurned off, these moments are still recorded."
 msgstr "앞차가 떠났는데 내 차가 서 있으면 화면과 짧은 소리로 알립니다. openpilot 가감속 중에만 켜집니다.\n차가 스스로 출발하지는 않습니다. 빨간불에 앞차만 떠나도 울릴 수 있으니 신호는 직접 확인하세요.\n꺼도 이런 순간은 기록합니다."
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "stop closer behind a car (experimental)"
-msgstr "앞차에 더 가까이 멈추기 (실험)"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, behind a stopped car, roll on at about 1 km/h and stop about 3 m away. If it has already stopped, it creeps closer. Starts only when the camera sees no person or two-wheeler in between.\nExperimental. The camera can miss people and bikes between the cars, more often at night, and cannot see low objects near the bumper. It does not see stop lines or crosswalks and may cross them. Use it by day with nobody around, and keep your foot over the brake.\nWhen the device is too slow or too hot, it takes a break of half a minute to five minutes and tries again. Meanwhile the car just stays where it stopped, and the screen says so. After a fault it stays off for that drive.\nPressing the brake or accelerator ends it at once. Changes apply from the next drive."
-msgstr "openpilot이 가감속할 때, 멈춘 앞차 뒤에서 시속 약 1 km로 천천히 이어 가 약 3 m 뒤에 한 번에 섭니다. 이미 멈췄으면 그다음에 다가갑니다. 카메라에 앞차와의 사이에 사람 · 두 바퀴 차가 없을 때만 시작합니다.\n실험 기능입니다. 차 사이의 사람 · 자전거를 카메라가 놓칠 수 있고 밤에는 더 자주 놓칩니다. 범퍼 앞 낮은 물체는 보지 못합니다. 정지선 · 횡단보도는 알아보지 못해 넘어갈 수 있습니다. 사람이 없는 낮에만 쓰고, 발을 브레이크 위에 두세요.\n기기가 느려지거나 뜨거워지면 30초에서 5분까지 쉬었다가 다시 시도합니다. 쉬는 동안은 멈춘 자리에 그대로 서 있고, 화면에 쉬는 중이라고 나옵니다. 고장이 나면 그 주행 동안은 꺼집니다.\n브레이크나 가속 페달을 밟으면 바로 끝납니다. 바꾸면 다음 주행부터 적용됩니다."
-
 #: openpilot/selfdrive/ui/mici/onroad/oniq_close_up.py
 msgid "closer stop paused"
 msgstr "가까이 멈추기 쉬는 중"
@@ -1909,44 +1775,8 @@ msgid "closer stop off for this drive"
 msgstr "가까이 멈추기 이번 주행 꺼짐"
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "start with the RES button (experimental)"
-msgstr "RES로 출발 (실험)"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, press RES once while stopped with no car ahead. The car first crawls, then pulls away gently.\nIt does not read the light. A wrong press at a red light moves the car about 2 m, more downhill. Then it stops again.\nIt can miss people and bikes and may drive toward them. It does not see people beside the path and drives past them. Press only after you have checked the light and the way. Keep your foot over the brake.\nOnce it stops again, it stands until you press RES or the accelerator, also when the car ahead drives off or the light turns green. With anything within 40 m ahead RES does nothing; use the accelerator.\nThe brake or cancel ends this hold. Switching openpilot on again is then a normal start: the car may drive off by itself.\nWhile this is on, a short RES press at a standstill does not raise the set speed. Changes apply from the next drive."
-msgstr "openpilot이 가감속할 때, 앞차 없이 서 있다가 RES를 한 번 누르면 기어가듯 움직인 뒤 천천히 출발합니다.\n신호등은 읽지 않습니다. 빨간불에 잘못 누르면 차가 약 2 m 움직이고 다시 섭니다. 내리막에서는 더 움직입니다.\n사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 길 옆에 있는 사람은 보지 못하고 그 옆을 지나갑니다. 신호와 앞길을 직접 확인한 뒤에만 누르세요. 발은 브레이크 위에 두세요.\n다시 서면 RES나 가속 페달을 누를 때까지 서 있습니다. 앞차가 떠나거나 초록불로 바뀌어도 그대로입니다. 앞 40 m 안에 무언가 있으면 RES는 듣지 않습니다. 그때는 가속 페달을 밟으세요.\n브레이크를 밟거나 취소하면 이 정지도 풀립니다. openpilot을 다시 켜면 보통 출발과 같아서, 차가 스스로 출발할 수 있습니다.\n켜 두면 정차 중에 RES를 짧게 눌러도 설정 속도가 오르지 않습니다. 바꾸면 다음 주행부터 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "slower in alleys"
-msgstr "골목에서 천천히"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, drive at most 20 km/h in narrow alleys and on steep car park ramps, and speed up gently there.\nNever faster than openpilot would drive. It starts about 15 m into the alley, from how narrow the camera sees the way. It can miss an alley, or take a narrow one-lane road for one.\nIt does not see people or cars coming out of a side street. Watch the road yourself. Pressing the accelerator above 24 km/h turns it off until the end of the alley."
-msgstr "openpilot이 가감속할 때, 좁은 골목과 가파른 주차장 경사로에서는 시속 20 km를 넘지 않고 천천히 속도를 올립니다.\nopenpilot이 원래 가려던 것보다 빨리 가는 일은 없습니다. 카메라에 보이는 길 폭으로 판단하고, 골목에 들어가 약 15 m를 지나면 시작합니다. 골목을 놓치거나, 좁은 한 차로 도로를 골목으로 볼 수 있습니다.\n사람이나 옆길에서 나오는 차는 보지 못합니다. 앞을 직접 보세요. 시속 24 km 위에서 가속 페달을 밟으면 그 골목이 끝날 때까지 꺼집니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "slower in car parks"
-msgstr "주차장에서 천천히"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, drive at most 20 km/h in an underground car park, and slow to about 12 km/h by the foot of a down ramp.\nNever faster than openpilot would drive. It starts after you come down a ramp. A flat way in, or a start inside, is not recognised until the next down ramp.\nIt does not see people or pillars. Watch the road yourself. The accelerator overrides it."
-msgstr "openpilot이 가감속할 때, 지하 주차장에서는 시속 20 km를 넘지 않고, 내리막 경사로가 끝날 때까지 시속 약 12 km로 줄입니다.\nopenpilot이 원래 가려던 것보다 빨리 가는 일은 없습니다. 경사로를 내려오면 시작합니다. 평평한 입구로 들어갔거나 주차장 안에서 출발했으면, 다음 내리막 경사로를 내려갈 때까지 알아보지 못합니다.\n사람이나 기둥은 보지 못합니다. 앞을 직접 보세요. 가속 페달을 밟으면 페달이 우선입니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "make room when signalling"
 msgstr "깜박이 켜면 옆 차 먼저 보내기"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "With openpilot longitudinal, if a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds. Below 36 km/h it only stops accelerating.\nThe car cannot see what is behind you. Check behind you before signalling.\nApplies from the next drive. It can also act when you signal for a turn."
-msgstr "openpilot이 가감속할 때, 깜박이를 켰는데 옆에 차가 있으면 가속을 멈추고 몇 초 동안 살짝 줄입니다. 시속 36 km 아래에서는 가속만 멈춥니다.\n차는 뒤차를 보지 못합니다. 깜박이를 켜기 전에 뒤를 직접 확인하세요.\n다음 주행부터 적용됩니다. 좌회전 · 우회전 깜박이에도 작동할 수 있습니다."
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
 msgid "edit"
@@ -2061,11 +1891,6 @@ msgstr "ft"
 msgid "hold QR code to camera"
 msgstr "QR 코드를 카메라에 비추세요"
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
-msgid "initial max speed"
-msgstr "시작 최고 속도"
-
 #: openpilot/selfdrive/ui/mici/layouts/settings/software.py
 msgid "install now"
 msgstr "지금 설치"
@@ -2091,10 +1916,6 @@ msgstr "km"
 #: openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
 #: openpilot/selfdrive/ui/onroad/hud_renderer.py
 msgid "km/h"
-msgstr "km/h"
-
-#: openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
-msgid "kph"
 msgstr "km/h"
 
 #: openpilot/oniq/settings/registry.py
@@ -2485,7 +2306,6 @@ msgstr "밀어서 삭제"
 msgid "slide to forget"
 msgstr "밀어서 삭제"
 
-#: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/settings.py
 msgid "software"
 msgstr "소프트웨어"
@@ -2840,31 +2660,13 @@ msgstr "업데이트 준비됐어요"
 msgid "check now"
 msgstr "지금 확인"
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/oniq/update/ui/model.py
-msgid "check, then download"
-msgstr "확인 후 받기"
-
 #: openpilot/oniq/update/ui/screen.py
 msgid "current channel"
 msgstr "지금 채널"
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/oniq/update/ui/screen.py
-msgid "don't download automatically on mobile data (hotspot)"
-msgstr ""
-"모바일 데이터\n"
-"(핫스팟)에서는\n"
-"자동으로 받지 않기"
-
 #: openpilot/oniq/update/ui/screen.py
 msgid "download"
 msgstr "받기"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/oniq/update/ui/model.py
-msgid "download automatically"
-msgstr "자동으로 받아 두기"
 
 #: openpilot/oniq/update/ui/prompt.py
 msgid "later"
@@ -2873,11 +2675,6 @@ msgstr "나중에"
 #: openpilot/oniq/update/ui/screen.py
 msgid "update channel"
 msgstr "업데이트 채널"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/oniq/update/ui/screen.py
-msgid "update method"
-msgstr "업데이트 방식"
 
 #: openpilot/oniq/update/ui/prompt.py
 msgid "update now"
@@ -3082,16 +2879,6 @@ msgstr "차로 안의 위치 측정 없음"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "shorter stop gap behind a car"
-msgstr "앞차 정차 간격 줄이기"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Reduce the target gap by up to 1.5 m when approaching a stopped car detected by radar. Actual distance may vary. Turned off while adjusting a stop, it finishes that stop first."
-msgstr "레이더로 감지한 앞차가 멈출 때 목표 간격을 최대 1.5m 줄입니다. 실제 간격은 달라질 수 있습니다. 정지를 조절하는 중에 끄면 그 정지까지는 마저 조절합니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "speed camera slowdown"
 msgstr "과속카메라 감속"
 
@@ -3128,56 +2915,13 @@ msgstr "제한속도 허용 범위"
 msgid "Swipe sideways to adjust the posted road limit by up to 30 km/h. Cruise stays at or below your set speed.\nTurning this off can speed the car up to your set speed right away. Camera slowdown has its own setting."
 msgstr "좌우로 밀어 도로 제한속도를 최대 30 km/h 낮추거나 높입니다. 크루즈 설정 속도는 넘지 않습니다.\n주행 중에 끄면 차가 바로 설정 속도까지 빨라질 수 있습니다. 과속카메라 감속은 별도로 설정합니다."
 
-
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "cluster car icons"
-msgstr "계기판 차 모양"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show vehicles ahead and beside you as car icons on the instrument cluster. Applies from the next drive."
-msgstr "계기판에 앞차와 옆차를 차 모양으로 표시합니다. 다음 주행부터 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "steady lead display"
-msgstr "앞차 표시 안정화"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Keep the car ahead from blinking on the instrument cluster. Works with cluster car icons on. Applies after the car is turned off and on."
-msgstr "계기판에서 앞차가 깜박이지 않게 합니다. 계기판 차 모양을 켜야 작동하며, 시동을 껐다 켜면 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "cluster lane change icon"
-msgstr "계기판 차선 변경 아이콘"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show the lane change icons on the instrument cluster. Green while openpilot is steering, gray on the side with a car in the blind spot, off while stopped. Green does not mean that the next lane is clear. Always check the lane yourself. On by default. Changes apply after the car is turned off and on."
-msgstr "계기판에 차선 변경 아이콘을 표시합니다. openpilot이 조향하는 동안 초록이고, 사각지대에 차가 있으면 그쪽이 회색이며, 멈춰 있을 때는 꺼집니다. 초록이어도 옆 차로가 비었다는 뜻은 아닙니다. 옆 차로는 직접 확인하세요. 기본으로 켜져 있습니다. 바꾼 값은 시동을 껐다 켜면 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "standstill steering test"
 msgstr "정차 조향 시험"
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "Turns the steering wheel by itself, step by step up to 175 degrees each way, while the car stands still.\nOnly in an empty flat lot with nobody near. Hold the brake, press SET, then use one turn signal. Release the brake to stop.\nWhile this is on, openpilot does not drive. It turns off with the car."
 msgstr "차가 멈춘 채로 핸들이 한 단계씩 양쪽 175도까지 스스로 돌아갑니다.\n주변에 사람이 없는 평평한 빈 공터에서만 쓰세요. 브레이크를 밟은 채 SET을 누르고 한쪽 깜박이를 켜면 시작하고, 브레이크를 떼면 멈춥니다.\n켜 둔 동안에는 openpilot이 운전하지 않습니다. 시동을 끄면 함께 꺼집니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "corner radar activation"
-msgstr "코너 레이더 활성화"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Request stock corner radar display data. Applies after the car is turned off and on. Turn off if the stock HDA display, navigation or warning lights change unexpectedly."
-msgstr "순정 코너 레이더의 표시 데이터를 요청합니다. 시동을 껐다 켜면 적용됩니다. 순정 HDA 표시, 내비게이션 또는 경고등에 이상이 생기면 끄세요."
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/driving.py
@@ -3197,26 +2941,6 @@ msgstr "지도"
 msgid "camera detection"
 msgstr "카메라"
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "traffic light observation"
-msgstr "신호등 관측"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show observed red lights and record experimental stop decisions. Does not control braking. Applies after the car is turned off and on."
-msgstr "관측된 적색 신호를 표시하고 실험용 정지 판단을 기록합니다. 제동을 제어하지 않습니다. 시동을 껐다 켜면 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "traffic light notice (experimental)"
-msgstr "신호등 알림 (실험)"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Standing first in line, shows and says the light the camera sees: green for straight on, left arrow, and red again after that. It does not start the car and never touches the gas or the brake.\nIt can be wrong, does not know your lane and does not see people. Always check the light and the crossing yourself. The notice may come after you have already driven off. If the car moves and stops again, it starts over and may not tell the red. The voice is machine-made.\nApplies after the car is turned off and on."
-msgstr "맨 앞에 서 있을 때 카메라가 본 신호를 화면과 소리로 알려 줍니다. 직진 초록불과 좌회전 화살표를 알리고, 그 뒤 다시 빨간불이 되면 그것도 알립니다. 차를 출발시키지 않고, 가속이나 브레이크는 건드리지 않습니다.\n틀릴 수 있고, 어느 차로에 있는지 모르며, 사람은 보지 못합니다. 신호와 횡단보도는 늘 직접 확인하세요. 이미 출발한 뒤에 알림이 나올 수도 있습니다. 차가 조금 움직였다 다시 서면 처음부터 다시 보므로 빨간불을 알리지 않을 수 있습니다. 목소리는 AI가 만든 것입니다.\n시동을 껐다 켜면 적용됩니다."
-
 #: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
 msgid "straight on"
 msgstr "직진"
@@ -3233,14 +2957,6 @@ msgstr "좌회전"
 msgid "arrow"
 msgstr "화살표"
 
-#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
-msgid "observed"
-msgstr "관측"
-
-#: openpilot/selfdrive/ui/mici/onroad/oniq_signal.py
-msgid "red light"
-msgstr "적색"
-
 #: openpilot/oniq/settings/registry.py
 msgid ""
 "Follow the posted road limit plus the allowance below. Cruise stays at or below your set speed.\n"
@@ -3248,10 +2964,6 @@ msgid ""
 msgstr ""
 "도로 제한속도에 아래 허용 범위를 더한 속도를 따릅니다. 크루즈 설정 속도는 넘지 않습니다.\n"
 "주행 중에 끄면 차가 바로 설정 속도까지 빨라질 수 있습니다. 과속카메라 감속은 별도로 설정합니다."
-
-#: openpilot/oniq/settings/registry.py
-msgid "Applies from the next update check."
-msgstr "다음 업데이트 확인부터 적용됩니다."
 
 #: openpilot/oniq/settings/registry.py
 msgid "Can be changed with the car off."
@@ -3301,22 +3013,10 @@ msgstr "주행 중에 올리면 차가 바로 빨라질 수 있습니다. 설정
 msgid "Raising this can speed the car up at once."
 msgstr "올리면 바로 빨라질 수 있습니다."
 
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "pedestrian slowdown record"
-msgstr "보행자 감속 기록"
-
-#: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Record where the car would have slowed gently for people. Records only. Does not slow the car. Applies after the car is turned off and on."
-msgstr "사람 때문에 살짝 감속했을 순간을 기록합니다. 기록만 하며 차를 감속하지 않습니다. 시동을 껐다 켜면 적용됩니다."
-
-#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/logsend/ui.py
 msgid "send drive logs over hotspot"
 msgstr "핫스팟으로 주행 기록 보내기"
 
-#: openpilot/oniq/settings/registry.py
 #: openpilot/oniq/logsend/ui.py
 msgid "Sends light drive logs home over the phone hotspot while parked or right after the car is turned off. Uses mobile data up to the daily limit. Video and audio files are only sent at home."
 msgstr "P단에 두거나 시동을 끈 직후 휴대폰 핫스팟으로 가벼운 주행 기록을 집으로 보냅니다. 하루 한도까지만 모바일 데이터를 씁니다. 영상과 음성 파일은 집에서만 보냅니다."
@@ -3334,11 +3034,62 @@ msgid "usage unknown"
 msgstr "사용량을 알 수 없음"
 
 #: openpilot/oniq/settings/registry.py
-#: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
 msgid "next turn display"
 msgstr "다음 회전 표시"
 
 #: openpilot/oniq/settings/registry.py
 #: openpilot/selfdrive/ui/mici/layouts/settings/driving.py
-msgid "Show the next left or right turn and the distance to it on the driving screen while the stock navigation guides you.\nDisplay only. Does not change how the car drives. The distance can differ from the navigation by about 20 m. Slight turns, U-turns and highway exits are not shown.\nNeeds speed camera slowdown to be on."
-msgstr "순정 내비가 길을 안내할 때 다음 좌회전이나 우회전과 남은 거리를 주행 화면에 보여 줍니다.\n표시만 하며 차의 움직임은 바꾸지 않습니다. 거리는 내비와 20m쯤 다를 수 있습니다. 약간 꺾는 길, 유턴, 고속도로 출구는 나오지 않습니다.\n과속카메라 감속이 켜져 있어야 나옵니다."
+msgid "experimental features"
+msgstr "실험 기능"
+
+#: openpilot/oniq/settings/registry.py
+msgid "If the next lane is not clear when you signal, keep the signal on, slow down slightly and change lanes once it stays clear. It waits up to 10 seconds, only between 30 and 70 km/h.\nThe car cannot see what is behind you. Check behind you.\nBrake or tap the other side to cancel. Needs lane change by turn signal. Applies from the next drive."
+msgstr "깜박이를 켰을 때 옆 차로가 막혀 있으면, 깜박이를 켠 채 속도를 조금 줄이고 기다렸다가 옆 차로가 비면 바꿉니다. 최대 10초 기다리고, 시속 30~70 km에서만 됩니다.\n차는 뒤쪽을 볼 수 없습니다. 뒤를 직접 확인하세요.\n브레이크를 밟거나 반대쪽 깜박이를 켜면 취소됩니다. 「깜박이만으로 차선 변경」이 켜져 있어야 합니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "If a car is beside you when you signal, stop accelerating and slow down slightly for a few seconds.\nThe car cannot see what is behind you. Check behind you before signalling.\nIt can also act when you signal for a turn. Applies from the next drive."
+msgstr "깜박이를 켰을 때 옆에 차가 있으면, 몇 초 동안 가속을 멈추고 속도를 조금 줄입니다.\n차는 뒤쪽을 볼 수 없습니다. 깜박이를 켜기 전에 뒤를 직접 확인하세요.\n좌회전이나 우회전 깜박이에도 작동할 수 있습니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "stop closer behind a car"
+msgstr "앞차에 더 가까이 멈추기"
+
+#: openpilot/oniq/settings/registry.py
+msgid "Behind a stopped car, roll on at about 1 km/h and stop about 3 m away.\nThe camera can miss people, bikes and low objects in between, more often at night, and does not see stop lines or crosswalks. Use it by day with nobody around, and keep your foot over the brake.\nPressing the brake or accelerator ends it at once. Applies from the next drive."
+msgstr "멈춘 앞차 뒤에서 시속 약 1 km로 천천히 다가가 약 3 m 뒤에 섭니다.\n카메라가 사이에 있는 사람, 자전거, 낮은 물체를 놓칠 수 있고 밤에는 더 자주 놓칩니다. 정지선과 횡단보도는 알아보지 못합니다. 낮에 주변에 사람이 없을 때만 쓰고, 발을 브레이크 위에 두세요.\n브레이크나 가속 페달을 밟으면 바로 끝납니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "start with the RES button"
+msgstr "RES로 출발"
+
+#: openpilot/oniq/settings/registry.py
+msgid "While stopped with no car ahead, press RES once and the car pulls away gently.\nIt does not read the light. A wrong press at a red light moves the car about 2 m, more downhill. It can miss people and bikes and may drive toward them. Press only after you have checked the light and the way, and keep your foot over the brake.\nOnce it stops again, it stands until you press RES or the accelerator. If you brake or cancel and then switch openpilot on again, the car may drive off by itself. Applies from the next drive."
+msgstr "앞차 없이 서 있을 때 RES를 한 번 누르면 천천히 출발합니다.\n신호등은 읽지 않습니다. 빨간불에 잘못 누르면 차가 약 2 m 움직이고, 내리막에서는 더 움직입니다. 사람과 자전거를 놓치고 그쪽으로 갈 수 있습니다. 신호와 앞길을 직접 확인한 뒤에만 누르고, 발을 브레이크 위에 두세요.\n다시 서면 RES나 가속 페달을 누를 때까지 서 있습니다. 브레이크를 밟거나 취소한 뒤 openpilot을 다시 켜면 차가 스스로 출발할 수 있습니다. 다음 주행부터 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "traffic light notice"
+msgstr "신호등 알림"
+
+#: openpilot/oniq/settings/registry.py
+msgid "Standing first in line, shows and says when the light turns green or a left arrow comes on, and when it turns red again.\nIt can be wrong or say nothing, and does not know your lane. It never moves the car. Always check the light and the crossing yourself.\nThe voice is machine-made. Applies after the car is turned off and on."
+msgstr "맨 앞에 서 있을 때 초록불이나 좌회전 화살표가 켜지면 화면과 목소리로 알리고, 다시 빨간불이 되면 그것도 알립니다.\n틀리거나 알리지 못할 때가 있고, 어느 차로에 있는지 모릅니다. 차를 움직이지는 않습니다. 신호와 횡단보도는 늘 직접 확인하세요.\n목소리는 AI가 만든 것입니다. 시동을 껐다 켜면 적용됩니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "Show the next left or right turn and the distance to it while the stock navigation guides you.\nDisplay only. The distance can differ by about 20 m. Slight turns, U-turns and highway exits are not shown.\nNeeds speed camera slowdown to be on."
+msgstr "순정 내비가 길을 안내할 때 다음 좌회전이나 우회전과 남은 거리를 주행 화면에 보여 줍니다.\n표시만 합니다. 거리는 20 m쯤 다를 수 있습니다. 약간 꺾는 길, 유턴, 고속도로 출구는 나오지 않습니다.\n「과속카메라 감속」이 켜져 있어야 나옵니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "slower in car parks and alleys"
+msgstr "주차장 · 골목에서 천천히"
+
+#: openpilot/oniq/settings/registry.py
+msgid "Drive at most 20 km/h in underground car parks, narrow alleys and on steep car park ramps.\nIt can miss one, or take a narrow one-lane road for an alley. It does not see people, pillars or cars coming out of a side street. Watch the road yourself.\nThe accelerator overrides it."
+msgstr "지하주차장, 좁은 골목, 가파른 주차장 경사로에서 시속 20 km를 넘지 않습니다.\n알아보지 못할 때도 있고, 좁은 한 차로 도로를 골목으로 볼 수도 있습니다. 사람, 기둥, 옆길에서 나오는 차는 보지 못합니다. 앞을 직접 보세요.\n가속 페달을 밟으면 페달이 우선입니다."
+
+#: openpilot/oniq/settings/registry.py
+msgid "less wheel shake in turns"
+msgstr "회전 때 핸들 떨림 줄이기"
+
+#: openpilot/oniq/settings/registry.py
+msgid "Smooth the steering request, and do not let go in a turn when only the wheel itself shakes.\nSteering follows about 0.1 seconds later. It still gives way when you push the wheel one way."
+msgstr "조향을 부드럽게 다듬고, 회전 중에 핸들이 스스로 떨릴 때 openpilot이 조향을 놓지 않게 합니다.\n조향이 약 0.1초 늦게 따라갑니다. 핸들을 한쪽으로 밀면 양보합니다."

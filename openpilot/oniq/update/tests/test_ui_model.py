@@ -435,10 +435,6 @@ def test_the_overlay_must_be_fresh_for_the_reboot_button(finalized, monkeypatch)
   assert check.fresh(ONIQ_CHANNEL) is None, "fresh() looks at the overlay again"
 
 
-def test_the_texts_go_through_tr():
-  assert upd.MODE_LABELS == ("check, then download", "download automatically")
-
-
 # --- the missing channel comes from the channel's successful pass only
 
 

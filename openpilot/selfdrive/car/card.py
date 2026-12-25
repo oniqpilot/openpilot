@@ -21,7 +21,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from opendbc.car.hyundai.values import CAR as HyundaiCar, HyundaiSafetyFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
-from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, VCruiseHelper
 from openpilot.oniq.blinker.piggyback import BlinkerPiggyback
 from openpilot.oniq.lanechange.cancel import LeverVeto
 from openpilot.oniq.lanechange.corner import CornerReader
@@ -149,34 +149,27 @@ class Car:
         else:
           cloudlog.warning("Saved SecOC key is invalid")
 
-    # oniq: SPAS2 blinker piggyback, off unless OniqBlinkerPiggyback (sets or clears the panda flag before CarParams is written)
+    # oniq: SPAS2 blinker piggyback, on where the car has it (sets or clears the panda flag before CarParams is written)
     self.blinker_piggyback = BlinkerPiggyback(self.CP, self.params)
-    # oniq: smooth stop (opendbc hyundai smooth_stop.py), re-read by params_thread; off sends exactly what stock sends
-    # and a hand told from the wheel's shaking (opendbc hyundai steady_hand.py); off, steeringPressed decides as before
+    # oniq: a hand told from the wheel's shaking (opendbc hyundai steady_hand.py), re-read by params_thread; off, steeringPressed decides as before
     self.live = LiveSettings(self.params, {**{key: (lambda key=key: self.params.get_bool(key), parse_bool)
-                                              for key in ("SmoothStop", "OniqSteadyHand", "StandstillSteerTest")},
+                                              for key in ("OniqSteadyHand", "StandstillSteerTest")},
                                            REQUEST: (lambda: None, parse_request), STOP: (lambda: None, int)},
                              absent={"StandstillSteerTest": False, REQUEST: None, STOP: None})
     self.steady_hand = getattr(self.CI.CC, "steady_hand", None) if controller_available else None
-    self.smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
-    if self.smooth_stop is not None:
-      self.smooth_stop.enabled = self.live.values["SmoothStop"]
+    smooth_stop = getattr(self.CI.CC, "smooth_stop", None) if controller_available else None
+    if smooth_stop is not None:
+      smooth_stop.enabled = True  # oniq: built in (opendbc hyundai smooth_stop.py)
     if controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9:
       config = self.CP.safetyConfigs[-1]
       config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
-      if config.safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get("OniqClusterCars", return_default=True):
+      if config.safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING:
         config.safetyParam |= int(HyundaiSafetyFlags.CANFD_CLUSTER_CARS)
-    # The opt-in is sampled with CarParams once per drive, alongside the Panda safety mode.
-    # Ignore the optional lamp and cluster display bits when checking the installed IONIQ 9 camera-SCC config.
+    # oniq: the corner radar request to the panda is never made
     if self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9:
       for config in self.CP.safetyConfigs:
-        if config.safetyModel != structs.CarParams.SafetyModel.hyundaiCanfd:
-          continue
-        corner_radar_flag = int(HyundaiSafetyFlags.CANFD_CORNER_RADAR)
-        config.safetyParam &= ~corner_radar_flag
-        if (controller_available and not self.CP.passive and self.CP.openpilotLongitudinalControl
-            and config.safetyParam in (0x040d, 0x240d, 0x440d, 0x640d) and self.params.get_bool("OniqCornerRadarActivate")):
-          config.safetyParam |= corner_radar_flag
+        if config.safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd:
+          config.safetyParam &= ~int(HyundaiSafetyFlags.CANFD_CORNER_RADAR)
     # oniq: SET / RES engages with the camera's MAIN off, stopped or moving, on every Ioniq 9 with openpilot longitudinal. The panda decides;
     # both sides are set here, once per drive
     self.standstill_engage = None
@@ -190,14 +183,9 @@ class Car:
       self.standstill_engage.enabled = True
       self.main_off_engage = MainOffEngage(self.CI.CS)
       self.resume_start = ResumeStart()
-    # oniq: the cluster's lead does not blink when the camera drops it for a moment; the panda's opt-in and the 0x161 copy together
-    if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
-        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CLUSTER_CARS and self.params.get_bool("OniqLeadSmooth")):
-      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LEAD_SMOOTH
-      self.CI.CS.lead_smooth.enabled = True
     # oniq: the cluster's lane change icons while openpilot drives; the panda's opt-in and the 0x161 copy together
     if (controller_available and self.CP.carFingerprint == HyundaiCar.HYUNDAI_IONIQ_9
-        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING and self.params.get_bool("OniqLaneChangeIcon")):
+        and self.CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ANGLE_STEERING):
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_LCA_ICON
       self.CI.CC.lca_icon = True
     # oniq: the standstill steering test (opendbc hyundai standstill_steer_test.py), armed from the setting while disengaged
@@ -224,7 +212,6 @@ class Car:
     self.v_cruise_helper = VCruiseHelper(self.CP)
 
     self.is_metric = self.params.get_bool("IsMetric")
-    self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
@@ -269,7 +256,7 @@ class Car:
         CS.cruiseState.available = False  # disengages on this carState: the car must not set off when the brake is released
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
     if self.standstill_engage is not None and self.resume_start is not None and self.main_off_engage is not None:  # oniq: all or none
-      self.resume_start.update(self.v_cruise_helper, CS, self.sm['carControl'].enabled, self.initial_cruise_speed)
+      self.resume_start.update(self.v_cruise_helper, CS, self.sm['carControl'].enabled, V_CRUISE_INITIAL)
       self.standstill_engage.openpilot(self.sm['carControl'].enabled)
       if self.sm.updated['pandaStates']:
         self.standstill_engage.panda_state(any(ps.controlsAllowed for ps in self.sm['pandaStates']), self.sm.logMonoTime['pandaStates'])
@@ -278,7 +265,7 @@ class Car:
       self.start_press.update(self.v_cruise_helper, CS, self.sm['carControl'].enabled)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
-      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
+      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, V_CRUISE_INITIAL)
 
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
@@ -331,8 +318,6 @@ class Car:
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
       CC = self.blinker_piggyback.update(CS, CC, now_nanos)  # oniq: unchanged when off
-      if self.smooth_stop is not None and self.smooth_stop.phase == "idle":  # oniq: never switched during a stop
-        self.smooth_stop.enabled = self.live.values["SmoothStop"]
       if self.steady_hand is not None:  # oniq
         self.steady_hand.enabled = self.live.values["OniqSteadyHand"]
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
@@ -368,7 +353,6 @@ class Car:
     steer_status = StatusFile()  # oniq
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
-      self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
       self.live.poll()  # oniq
       if self.standstill_steer is not None:
         steer_status.write(self.standstill_steer.status)

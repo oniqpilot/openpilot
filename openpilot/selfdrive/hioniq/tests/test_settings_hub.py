@@ -15,7 +15,7 @@ from openpilot.selfdrive.hioniq.bridged import Bridge
 from openpilot.selfdrive.hioniq.tests.phone import connect, identity
 from openpilot.selfdrive.hioniq.tests.test_bridge_e2e import FreshBus, free_port
 
-SMOOTH = "SmoothStop"
+SMOOTH = "SpeedCameraSlowdown"
 
 
 class Phone:
@@ -144,9 +144,9 @@ class TestSettingsHub(unittest.TestCase):
                          ("HioniqBridgeToken", "x"), (SMOOTH, 1), ([], True)):
         base = phone.items[key]["value"] if isinstance(key, str) and key in phone.items else None
         self.assertFalse(phone.set(key, value, base=base)["ok"], key)
-      for text in ('{"type":"setSetting"', '{"type":"setSetting","id":"9","key":"SmoothStop","value":true}', '["setSetting"]',
-                   '{"type":"setSetting","id":"\\ud800","key":"SmoothStop","value":true,"base":false}',
-                   '{"type":"setSetting","id":[],"key":"SmoothStop","value":true,"base":false}'):
+      for text in ('{"type":"setSetting"', '{"type":"setSetting","id":"9","key":"SpeedCameraSlowdown","value":true}', '["setSetting"]',
+                   '{"type":"setSetting","id":"\\ud800","key":"SpeedCameraSlowdown","value":true,"base":false}',
+                   '{"type":"setSetting","id":[],"key":"SpeedCameraSlowdown","value":true,"base":false}'):
         phone.ws.send(text)
       self.assertTrue(phone.set(SMOOTH, True)["ok"])  # still served
       self.params.put_bool("HioniqFrame", False, block=True)
@@ -158,15 +158,15 @@ class TestSettingsHub(unittest.TestCase):
   def test_starting_the_car_locks_settings_and_a_reconnect_gets_everything_again(self):
     def side(step):
       phone = Phone(self.port)
-      self.assertNotIn("blocked", phone.items["OniqPersonShadow"])
+      self.assertNotIn("blocked", phone.items["OniqLightNotice"])
       self.params.put_bool("IsOffroad", False, block=True)
       step()  # the session is rebuilt with every drive, so the phone is cut off
       self.params.put_bool(SMOOTH, True, block=True)
       phone.close()
       phone = Phone(self.port)
       self.assertIs(phone.items[SMOOTH]["value"], True)
-      self.assertTrue(phone.items["OniqPersonShadow"]["blocked"])
-      self.assertFalse(phone.set("OniqPersonShadow", True)["ok"])
+      self.assertTrue(phone.items["OniqLightNotice"]["blocked"])
+      self.assertFalse(phone.set("OniqLightNotice", True)["ok"])
       self.assertTrue(phone.set("RecordFront", True)["ok"])  # driving by hand: as on the comma, the drive restarts
       self.assertTrue(self.params.get_bool("OnroadCycleRequested"))
       self.params.put_bool("IsEngaged", True, block=True)

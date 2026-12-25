@@ -13,12 +13,12 @@ from typing import Any
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.settings.live import Watch
-from openpilot.oniq.settings.registry import (BAD_VALUE, BRIDGE_OFF, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value,
+from openpilot.oniq.settings.registry import (ALSO, BAD_VALUE, BRIDGE_OFF, BY_KEY, FLAGS, NOT_AVAILABLE, SETTINGS, STALE, Context, Setting, Value,
                                               offset_label)
 from openpilot.oniq.long.road_speed_limit import OFFSET_PARAM
 
 MAX_TEXT = 100
-KEYS = tuple(BY_KEY)
+KEYS = tuple(BY_KEY) + ALSO
 
 
 def same(a: Any, b: Any) -> bool:
@@ -26,12 +26,15 @@ def same(a: Any, b: Any) -> bool:
 
 
 def read(params: Any, setting: Setting) -> Value | None:
-  """The stored value, the default when unset, None when it is not a value this setting can have."""
+  """The stored value, the default when unset, None when it is not a value this setting can have. A switch over several
+  params is on while any of them is, so nothing acts behind a switch that shows off."""
   value = params.get(setting.key, return_default=True)
   if setting.kind == "text":
     return value if isinstance(value, str) else "" if value is None else None
-  if setting.kind == "choice" and not setting.key.startswith("OniqUpdate"):
+  if setting.kind == "choice":
     return value if type(value) is int else None
+  if any(params.get(key, return_default=True) is True for key in setting.also):
+    return True
   return value if type(value) is bool else False if value is None else None
 
 
@@ -84,7 +87,7 @@ def commit(params: Any, setting: Setting, value: Value, base: Any) -> str | None
   The restart is asked for once the value is stored; when that fails the old value comes back, so the phone can try again.
   """
   directory = Path(params.get_param_path())
-  writes: list[tuple[str, Value]] = [(key, False) for key in setting.clears]
+  writes: list[tuple[str, Value]] = [(key, False) for key in setting.clears] + [(key, value) for key in setting.also]
   writes.append((setting.key, value))
   if setting.restart:  # as the comma page does; hardwared drops it when engaged
     writes.append(("OnroadCycleRequested", True))
@@ -176,6 +179,7 @@ class ParamsReader:
   def refresh(self) -> bool:
     """True when anything the settings or their rules depend on changed."""
     changed = self._watch.poll()
+    changed |= {s.key for s in SETTINGS if changed.intersection(s.also)}
     params, ctx = self.params, self.ctx
     for key in changed:
       if key in BY_KEY:

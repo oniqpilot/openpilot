@@ -90,7 +90,7 @@ def test_the_road_video_is_switched_on_only_with_the_car_off_or_in_p(page, monke
        patch.object(hioniq, "ui_state", manager(True)):
     page._update_state()
   sm = FakeSM(started=car is not None, ignition=car is not None, **(car or {}))
-  monkeypatch.setattr(settings_ui, "ui_state", SimpleNamespace(started=car is not None, engaged=False, sm=sm))
+  monkeypatch.setattr(settings_ui, "ui_state", SimpleNamespace(started=car is not None, engaged=False, sm=sm, CP=None, has_longitudinal_control=False))
   assert bool(page._video.set_enabled.call_args.args[0]()) is allowed
 
 

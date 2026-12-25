@@ -12,7 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.oniq.settings import store
 from openpilot.oniq.settings.parked import ParkedParam
-from openpilot.oniq.settings.registry import BY_KEY, FLAGS, ON_COMMA
+from openpilot.oniq.settings.registry import BY_KEY, DRIVING, EXPERIMENTAL, FLAGS, ON_COMMA
 from openpilot.oniq.settings.tests.test_store import another, car_params
 from openpilot.oniq.update.tests.fakes import FakeSM
 
@@ -61,19 +61,20 @@ def pages():
   from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import DeviceLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
+  from openpilot.selfdrive.ui.mici.layouts.settings.experimental import ExperimentalLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici
   from openpilot.selfdrive.ui.mici.layouts.settings.network.network_layout import NetworkLayoutMici
-  return [cls() for cls in (DrivingLayoutMici, NetworkLayoutMici, HioniqLayoutMici, DeviceLayoutMici, OniqUpdateLayout, DeveloperLayoutMici)]
+  return [cls() for cls in (DrivingLayoutMici, NetworkLayoutMici, HioniqLayoutMici, DeviceLayoutMici, OniqUpdateLayout, ExperimentalLayoutMici,
+                               DeveloperLayoutMici)]
 
 
 def setting_widgets(shown) -> dict:
   """Every widget on the pages that keeps a param, by its key."""
   from openpilot.selfdrive.ui.mici.widgets.button import BigCircleParamControl, BigMultiParamToggle, BigParamControl
-  driving, network, _, device, update, developer = shown
-  found = {"InitialCruiseSpeedKph": driving._initial_cruise_speed, "SpeedLimitOffsetKph": driving._road_offset, "GsmApn": network._apn_btn,
-           "IsMetric": device._metric_toggle, "OniqUpdateAuto": update._mode_toggle, "JoystickDebugMode": developer._joystick_toggle,
-           "LongitudinalManeuverMode": developer._long_maneuver_toggle, "LateralManeuverMode": developer._lat_maneuver_toggle,
-           "AlphaLongitudinalEnabled": developer._alpha_long_toggle}
+  driving, network, _, device, _, _, developer = shown
+  found = {"SpeedLimitOffsetKph": driving._road_offset, "GsmApn": network._apn_btn,
+           "IsMetric": device._metric_toggle, "JoystickDebugMode": developer._joystick_toggle, "LongitudinalManeuverMode": developer._long_maneuver_toggle,
+           "LateralManeuverMode": developer._lat_maneuver_toggle, "AlphaLongitudinalEnabled": developer._alpha_long_toggle}
   for page in shown:
     for widget in page._scroller._items:
       if isinstance(widget, BigParamControl):
@@ -113,6 +114,28 @@ def test_every_toggle_is_registered_with_its_text(ui, monkeypatch):
       widget._long_press_callback()
     assert asked.get("description", "") == setting.description, key
     assert asked.get("title", getattr(widget, "text", setting.title)) == setting.title, key
+
+
+def test_the_driving_and_experimental_pages_hold_their_section_in_the_order_of_the_table(ui):
+  shown = pages()
+  for page, section in ((shown[0], DRIVING), (shown[5], EXPERIMENTAL)):
+    keys = {id(widget): key for key, widget in setting_widgets(shown).items()}
+    assert [keys[id(w)] for w in page._scroller._items if id(w) in keys] == [s.key for s in BY_KEY.values() if s.section == section]
+
+
+@pytest.mark.parametrize("key,other", [("OniqGarageSpeed", "OniqAlleySpeed"), ("OniqSteadyHand", "OniqSteerSmooth")])
+def test_a_tap_on_a_merged_switch_sets_both(ui, key, other):
+  from openpilot.system.ui.lib.application import MousePos
+  ui_state, _ = ui
+  params = ui_state.params
+  params.put("CarParamsPersistent", car_params(), block=True)
+  params.put_bool(key, False, block=True)
+  params.put_bool(other, True, block=True)  # as an older version may have left it
+  toggle = setting_widgets(pages())[key]
+  assert toggle._checked
+  for value in (False, True):
+    toggle._handle_mouse_release(MousePos(0, 0))
+    assert toggle._checked is value and params.get(key) is value and params.get(other) is value
 
 
 DRIVES = ((False, False, "park"), (True, False, "drive"), (True, False, "park"), (True, False, "unknown"), (True, True, "drive"))  # started, engaged, gear
@@ -206,7 +229,7 @@ def test_the_phone_can_change_exactly_what_the_screen_can(ui, car, started, enga
     assert (reason is None) == allowed, (key, reason)
     assert store.same(store.read(params, setting), value if allowed else reader.values[key]), key
     assert params.get_bool("OnroadCycleRequested") == (allowed and setting.restart), key
-  assert min(answers.values()) >= (1 if not started else 3 if gear == "park" else 10), answers
+  assert min(answers.values()) >= (1 if not started else 3 if gear == "park" else 7), answers
 
 
 @pytest.mark.parametrize("state,allowed", [({}, True), ({"speed": 0.3}, False), ({"car_age_s": 1.0}, False), ({"car_state": False}, False),
@@ -235,29 +258,27 @@ def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
   before = {}
   for i, key in enumerate(toggles):
     before[key] = key == "HioniqFrame" or i % 2 == 0
-    params.put_bool(key, before[key], block=True)
+    for stored in (key, *BY_KEY[key].also):
+      params.put_bool(stored, before[key], block=True)
   params.put("LongitudinalPersonality", 1, block=True)
-  params.put("InitialCruiseSpeedKph", 40, block=True)
   shown = pages()
   driving = shown[0]
-  picker = driving._initial_cruise_speed._picker
-  picker.show_event()
   tick = SettingsTick(params)
   stack = gui_app._nav_stack[:]
-  gui_app._nav_stack[:] = [*shown, picker]
+  gui_app._nav_stack[:] = shown
   try:
     for key in toggles:
-      params.put_bool(key, not before[key], block=True)
+      for stored in (key, *BY_KEY[key].also):
+        params.put_bool(stored, not before[key], block=True)
     params.put_bool("ShowDebugInfo", True, block=True)
     params.put_bool("IsMetric", True, block=True)
     before |= {"ShowDebugInfo": False, "IsMetric": False}
     params.put("LongitudinalPersonality", 2, block=True)
-    params.put("InitialCruiseSpeedKph", 70, block=True)
     start = time.monotonic()
     found = setting_widgets(shown)
     while not (all(found[key]._checked is not before[key] for key in toggles)
                and driving._personality_toggle.value == driving._personality_toggle._options[2]
-               and picker._speed_scroller._options[picker._speed_scroller._locked_idx] == 70 and gui_app.show_touches):
+               and gui_app.show_touches):
       assert time.monotonic() - start < 1.0
       tick()
       time.sleep(0.02)
@@ -265,28 +286,6 @@ def test_a_change_from_elsewhere_shows_on_an_open_page_within_a_second(ui):
     gui_app._nav_stack[:] = stack
     gui_app.set_show_touches(False)
     gui_app.set_show_fps(False)
-
-
-def test_a_finger_on_the_picker_keeps_its_unit_until_it_lets_go(ui):
-  ui_state, _ = ui
-  from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
-  params = ui_state.params
-  params.put_bool("IsMetric", False, block=True)
-  params.put("InitialCruiseSpeedKph", 40, block=True)
-  ui_state.update_params()
-  picker = InitialCruiseSpeedPicker(lambda: None)
-  picker.show_event()
-  scroller = picker._speed_scroller
-  scroller._locked_idx = None  # dragging
-  params.put_bool("IsMetric", True, block=True)
-  ui_state.update_params()
-  picker.settings_changed()
-  assert (picker._unit_label.text, scroller._options[0]) == ("MPH", 25)
-  scroller._lock(scroller._options.index(50))
-  assert params.get("InitialCruiseSpeedKph") == 80  # 50 mph
-  import raylib_nb as rl
-  picker.render(rl.Rectangle(0, 0, 536, 240))  # nobody tells it again: it was told while the finger was down
-  assert (picker._unit_label.text, scroller._options[scroller._locked_idx]) == ("KPH", 80)
 
 
 def test_a_tap_on_the_driving_style_is_stored_before_a_refresh_can_read_it(ui):

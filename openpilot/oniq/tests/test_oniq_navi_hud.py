@@ -116,15 +116,13 @@ class TestHudFallback(OpenpilotTestCase):
       ui.started = True
       ui.is_metric = False
       for setting in (True, False):
-        for extras in (True, False):
-          for full_navi in (True, False):
-            hud = Mock(on=extras, next_turn_on=setting, _show_navi=full_navi, _navi=Mock(return_value=published))
-            oniq_hud.OniqHudExtras.render_navi(hud, Mock())
-            call = hud._navi_hud.render.call_args
-            shown[setting, extras, full_navi] = call.args[1].turn if call else None
+        for full_navi in (True, False):
+          hud = Mock(next_turn_on=setting, _show_navi=full_navi, _navi=Mock(return_value=published))
+          oniq_hud.OniqHudExtras.render_navi(hud, Mock())
+          shown[setting, full_navi] = hud._navi_hud.render.call_args.args[1].turn
     for key, turn in shown.items():
-      # on: the corrected one, once; off: only the extras with full navigation draw nextTurn, as before
-      expected = ("right", 230.0) if key[0] else ("right", 260.0) if key == (False, True, True) else None
+      # on: the corrected one, once; off: only full navigation draws nextTurn, as before
+      expected = ("right", 230.0) if key[0] else ("right", 260.0) if key == (False, True) else None
       self.assertEqual(turn, expected, key)
 
   def test_only_metric_ioniq9_and_missing_service(self):

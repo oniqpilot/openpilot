@@ -42,7 +42,8 @@ def sm_of(lead0, v_ego=14., a_ego=0.):
   return Sm({'carState': NS(vEgo=v_ego, aEgo=a_ego, vCruise=70., standstill=v_ego < 0.01, vEgoCluster=v_ego),
              'selfdriveState': NS(personality=STANDARD, enabled=True, experimentalMode=False),
              'controlsState': NS(forceDecel=False, longControlState=LongCtrlState.pid),
-             'modelV2': model, 'radarState': NS(leadOne=lead0, leadTwo=lead(status=False)), 'vehicleParameters': NS(roll=0.)})
+             'carControl': NS(longActive=True, orientationNED=[]), 'modelV2': model,
+             'radarState': NS(leadOne=lead0, leadTwo=lead(status=False)), 'vehicleParameters': NS(roll=0.)})
 
 
 def planner_stub(a=0.0):
@@ -96,16 +97,11 @@ def steady(e, lead0, frames=None, v_ego=14., plan=0.0):
 
 
 class TestCreate(OpenpilotTestCase):
-  def test_default_on(self):
-    self.assertEqual(Params().get_default_value(ed.PARAM), True)
-
-  def test_built_only_with_the_param_and_openpilot_long(self):
-    Params().put_bool(ed.PARAM, True)
+  def test_always_with_openpilot_long(self):
+    Params().put_bool("EarlyLeadDecel", False, block=True)  # the switch it once had
     self.assertIsInstance(EarlyLeadDecel.create(CP_LONG), EarlyLeadDecel)
     self.assertIsNone(EarlyLeadDecel.create(CP_STOCK))
-    Params().put_bool(ed.PARAM, False)
-    self.assertIsNone(EarlyLeadDecel.create(CP_LONG))
-    self.assertIsNone(LongitudinalPlanner(CP_LONG).early_decel)
+    self.assertIsInstance(LongitudinalPlanner(CP_LONG).early_decel, EarlyLeadDecel)
 
 
 class TestTarget(OpenpilotTestCase):

@@ -6,7 +6,7 @@
 
 The comma's side, one command a line on stdin: `Key value` stores a param (true, false, a number or text), `drive` and
 `park` start and stop the car. One thing happens by itself, so a test needs no stdin: IsMetric follows
-SmoothStop, as if someone tapped the comma. The identity is made for this run and gone after it; the QR's text goes to
+SpeedCameraSlowdown, as if someone tapped the comma. The identity is made for this run and gone after it; the QR's text goes to
 --pair-file, for the owner only, and never to the output. --paired-before: the plain link of 1.0.25 is still open for a phone with the token "test".
 """
 import argparse
@@ -49,8 +49,8 @@ async def serve(params: Params, host: str, port: int, plain_port: int, directory
       await bridge.step()
       next_step = loop.time() + 1.0
       print("status", bridge.status.status["state"], bridge.status.status["clients"], flush=True)
-    if (smooth := params.get_bool("SmoothStop")) != params.get_bool("IsMetric"):
-      params.put_bool("IsMetric", smooth, block=True)
+    if (slow := params.get_bool("SpeedCameraSlowdown")) != params.get_bool("IsMetric"):
+      params.put_bool("IsMetric", slow, block=True)
     await asyncio.sleep(0.05)
 
 

@@ -3,6 +3,7 @@ controller sends for it (checked against the panda safety library)."""
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import opendbc
 from opendbc.car import gen_empty_fingerprint
@@ -21,6 +22,16 @@ CANFD_H = (Path(opendbc.__file__).parent / "safety" / "modes" / "hyundai_canfd.h
 SPAS2 = 0x16A
 MS = 1_000_000
 FRAME = 10 * MS
+
+
+def stored_mode(params):
+  """The modes this file is about; the car itself always runs mode 2 (test_lane_change_lamp.py)."""
+  mode = params.get(PARAM_MODE, return_default=True)
+  return mode if mode in (1, 2) else 0
+
+
+def setUpModule():
+  unittest.enterModuleContext(patch.object(piggyback, "read_mode", stored_mode))
 
 
 class FakeParams:

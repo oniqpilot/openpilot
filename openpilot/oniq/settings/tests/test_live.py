@@ -46,18 +46,18 @@ def test_the_same_value_written_again_keeps_the_same_values(params, live):
 
 def test_a_file_that_goes_away(params):
   # a key given a value for that takes it, and logs nothing; any other keeps its last value
-  live = LiveSettings(params, {key: (lambda key=key: params.get_bool(key), parse_bool) for key in (FOLLOW_PARAM, "SmoothStop")},
+  live = LiveSettings(params, {key: (lambda key=key: params.get_bool(key), parse_bool) for key in (FOLLOW_PARAM, "SpeedCameraSlowdown")},
                       absent={FOLLOW_PARAM: False})
-  params.put_bool("SmoothStop", True, block=True)
+  params.put_bool("SpeedCameraSlowdown", True, block=True)
   live.poll()
-  assert live.values == {FOLLOW_PARAM: True, "SmoothStop": True}
+  assert live.values == {FOLLOW_PARAM: True, "SpeedCameraSlowdown": True}
   params.remove(FOLLOW_PARAM)
   with patch("openpilot.oniq.settings.live.cloudlog") as told:
     live.poll()
     told.warning.assert_not_called()
-  params.remove("SmoothStop")
+  params.remove("SpeedCameraSlowdown")
   live.poll()
-  assert live.values == {FOLLOW_PARAM: False, "SmoothStop": True}
+  assert live.values == {FOLLOW_PARAM: False, "SpeedCameraSlowdown": True}
   params.put_bool(FOLLOW_PARAM, True, block=True)
   live.poll()
   assert live.values[FOLLOW_PARAM] is True

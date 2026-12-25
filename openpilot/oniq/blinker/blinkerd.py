@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """blinkerd: runs the turn-lamp triggers (triggers.py) on every model frame and publishes oniqBlinker. It only asks: card's
-owner (drive.py) decides the lamp. Runs only onroad in drive mode (OniqLaneChangeLamp, or OniqBlinkerPiggyback 2; process_config.oniq_blinker), as an
+owner (drive.py) decides the lamp. Runs only onroad (process_config.oniq_blinker), as an
 OptionalProcess (never required, restarted after a death). Each trigger has its own Params toggle, all off by default;
 they are read again every PARAMS_PERIOD_S. A failed frame publishes the exception with no wants and valid False.
 """
@@ -12,7 +12,6 @@ from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.cereal import custom
-from openpilot.oniq.blinker.piggyback import PARAM_LANE_CHANGE_LAMP
 from openpilot.oniq.blinker.triggers import LEFT, NONE, RIGHT, SOURCES, Frame, Reason, Triggers, avoid_offset, navi_distance, turn_probs
 
 SERVICE = "oniqBlinker"
@@ -23,16 +22,14 @@ REASON_NAMES = {v: k for k, v in custom.OniqBlinker.Reason.schema.enumerants.ite
 
 
 def read_enabled(params) -> set[int]:
-  """each source's own toggle; the laneChange source is also on with OniqLaneChangeLamp (its default)"""
-  out = set()
+  """each source's own toggle; the laneChange source is always on"""
+  out = {Reason.laneChange}
   for s in SOURCES:
-    keys = (s.param, PARAM_LANE_CHANGE_LAMP) if s.reason == Reason.laneChange else (s.param,)
-    for key in keys:
-      try:
-        if params.get_bool(key):
-          out.add(s.reason)
-      except Exception:
-        pass  # unreadable: off
+    try:
+      if params.get_bool(s.param):
+        out.add(s.reason)
+    except Exception:
+      pass  # unreadable: off
   return out
 
 

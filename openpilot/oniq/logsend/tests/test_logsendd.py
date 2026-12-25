@@ -10,6 +10,7 @@ import pytest
 from openpilot.common.params import Params
 from openpilot.oniq.lanecenter.process import OptionalProcess
 from openpilot.oniq.logsend import logsendd
+from openpilot.oniq.logsend.process import LogsendProcess
 from openpilot.oniq.logsend.ui import usage_text
 from openpilot.system.manager import process as manager_process
 from openpilot.system.manager.process_config import managed_processes
@@ -110,9 +111,14 @@ def test_nothing_starts_before_the_install(tmp_path):
   assert up.proc is None
 
 
+def test_the_manager_no_longer_has_it():
+  """Its setting is gone (user decision 2026-12-25): a value still stored starts nothing."""
+  assert "logsendd" not in managed_processes
+
+
 def test_off_by_default_and_never_required(tmp_path):
   params = Params(str(tmp_path))
-  process = managed_processes["logsendd"]
+  process = LogsendProcess()
   assert isinstance(process, OptionalProcess)
   assert params.get_default_value("OniqHotspotLogs") is False
   assert not process.should_run(True, params, None)
@@ -125,7 +131,7 @@ class Drive:
 
   def __init__(self, tmp_path, monkeypatch):
     self.params, self.starts, self.now = Params(str(tmp_path)), 0, 1000.0
-    self.process = managed_processes["logsendd"]
+    self.process = LogsendProcess()
     monkeypatch.setattr(manager_process, "Process", self.fork)
     monkeypatch.setattr(time, "monotonic", lambda: self.now)
     monkeypatch.setattr(self.process, "signal", lambda sig: setattr(self.process.proc, "exitcode", -sig))

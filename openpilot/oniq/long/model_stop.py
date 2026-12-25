@@ -12,10 +12,6 @@ import math
 
 import numpy as np
 
-from openpilot.oniq.long.stop_params import stop_feature_enabled
-
-PARAM = "SmoothModelStop"
-
 V_STOP = 0.3  # m/s; the plan's stop: where its speed first falls below this
 S_MAX = 60.0  # m; a planned stop farther than this is not acted on
 PERSIST = 0.5  # s of a planned stop before acting
@@ -100,8 +96,7 @@ def profile_accel(v: float, distance: float) -> float | None:
 
 
 class SmoothModelStop:
-  def __init__(self, enabled: bool = True):
-    self.enabled = enabled  # may change while driving; off waits until the stop being shaped is over
+  def __init__(self):
     self.targets: deque[float] = deque()
     self.odo = 0.0
     self.reset()
@@ -117,13 +112,8 @@ class SmoothModelStop:
     self.reason = ""
 
   @classmethod
-  def create(cls, CP, params=None, settings=None) -> 'SmoothModelStop | None':
-    """settings: the values plannerd follows while driving; then built even when off, so it can be turned on."""
-    if not CP.openpilotLongitudinalControl:
-      return None
-    if settings is not None:
-      return cls(settings[PARAM])
-    return cls() if stop_feature_enabled(PARAM, params) else None
+  def create(cls, CP) -> 'SmoothModelStop | None':
+    return cls() if CP.openpilotLongitudinalControl else None
 
   def _stand_down(self, reason: str):
     """One-way back to stock until the model no longer plans this stop."""
@@ -135,9 +125,6 @@ class SmoothModelStop:
     candidates are built and before min()."""
     from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
     from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
-    if not self.enabled and self.phase == "idle" and not self.stock:  # a stop handed back to stock stays stock to its end
-      self.reset()
-      return candidates
     dt = planner.dt
     v = float(sm['carState'].vEgo)
     out = planner.output_a_target

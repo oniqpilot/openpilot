@@ -13,7 +13,6 @@ openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py   # 0.2 Kor
 openpilot/selfdrive/ui/mici/layouts/settings/device/prime.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change); two toggles: 깜박이만으로 차선 변경 (LaneChangeLeverOnly) and 차선 변경 중 깜박이 유지 (OniqLaneChangeLamp)
 openpilot/selfdrive/ui/mici/layouts/settings/firehose.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
-openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/network/__init__.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/network/esim_ui.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
 openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py   # 0.2 Korean: wrap the screen's hardcoded strings in tr() (text only, no behaviour change)
@@ -103,15 +102,12 @@ openpilot/selfdrive/pandad/SConscript   # P0 2026-12-18: build tests/test_sendca
 openpilot/test_native.py   # P0 2026-12-18: run pandad's test_sendcan_age and test_pandad_can_tx when built
 openpilot/common/params_keys.h   # smooth stop: SmoothStop (12.13 name, BOOL, default 1 = on, user decision 2026-12-13), read by card.py for opendbc hyundai smooth_stop.py
 openpilot/selfdrive/car/card.py   # smooth stop: one line at start sets the car controller's SmoothStop switch from the param (off sends exactly what stock sends)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # smooth stop: the 「부드러운 정지」 toggle (SmoothStop), shown with openpilot longitudinal
 openpilot/selfdrive/ui/translations/app_ko.po   # smooth stop: the toggle's Korean label and description
 openpilot/selfdrive/ui/mici/layouts/main.py   # hioniq bookmark button: one nav stack tick (selfdrive/hioniq/bookmark.py BookmarkTick) calls the swipe's own _on_bookmark_clicked for a bridge request; the UI stays the only userBookmark publisher (msgq has one per service)
 openpilot/selfdrive/ui/layouts/main.py   # hioniq bookmark button: the same tick for the comma 3X layout, calling its flag handler _on_bookmark_clicked
 openpilot/common/params_keys.h   # hioniq bookmark button: HioniqBookmarkRequest (JSON list of the bridge's accepted requests as monotonic ms; cleared on manager start and onroad)
-openpilot/selfdrive/controls/controlsd.py   # lane-centre bias: one hook (oniq/lanecenter/bias_hook.py) adds a bounded curvature (|1/m| <= 2.4e-4, before clip_curvature) to the model's; 0 unless OniqLaneCenterBias is set, the car is the Ioniq 9 and lateral control is active
-openpilot/common/params_keys.h   # lane-centre bias: OniqLaneCenterBias (BOOL, default 1; acts only on the Ioniq 9)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lane-centre bias: the OniqLaneCenterBias toggle (차선 가운데 보정) and its refresh entry
-openpilot/selfdrive/ui/translations/app_ko.po   # lane-centre bias: Korean for the 차선 가운데 보정 toggle and its description
+openpilot/selfdrive/controls/controlsd.py   # lane-centre bias: one hook (oniq/lanecenter/bias_hook.py) adds a bounded curvature (|1/m| <= 2.4e-4, before clip_curvature) to the model's; 0 unless the car is the Ioniq 9 and lateral control is active
+openpilot/common/params_keys.h   # lane-centre bias: OniqLaneCenterBias (BOOL, default 1; retired 2026-12-25, not read)
 openpilot/selfdrive/car/card.py   # blinker while driving (D3 2026-12-18): one more call into oniq/blinker per CAN batch (observe: drive mode 2 only; the owner reads the lever and masks our own lamp in CarState before it is published)
 openpilot/cereal/custom.capnp   # blinker while driving: CustomReserved8 renamed OniqBlinker (id kept), the trigger requests blinkerd publishes
 openpilot/cereal/log.capnp   # blinker while driving: Event customReserved8 @115 -> oniqBlinker
@@ -147,8 +143,6 @@ openpilot/selfdrive/ui/layouts/settings/common.py
 # Settings on the phone (oniq/settings, selfdrive/hioniq/settings_hub.py)
 openpilot/selfdrive/ui/mici/layouts/main.py   # a nav stack tick (oniq/settings/ui.py SettingsTick) reloads an open page when the phone changed a setting
 openpilot/selfdrive/ui/mici/widgets/button.py   # BigMultiParamToggle stores its tap at once, like BigParamControl, so a refresh from the phone cannot undo it
-openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py   # set_initial_cruise_speed takes the unit the picker shows
-openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # the open picker follows a speed changed on the phone
 openpilot/selfdrive/ui/translations/update_translations.py   # also walk oniq/settings, so regenerating the catalog keeps the registry's entries
 openpilot/selfdrive/controls/plannerd.py   # live settings (user decision 2026-12-23): builds and starts the reader (oniq/long/live.py) the planner takes its settings from
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # live settings: follow_settings() takes the current values once per frame, follow_closer_stop() waits until no stop is shaped or held; without a reader they are read once as before
@@ -156,7 +150,6 @@ openpilot/selfdrive/car/card.py   # live settings: SmoothStop is re-read by para
 
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # ramp boost gate: one call after AccelBoost, RampBoostGate (oniq/long/ramp_boost.py) scales only the boost on steep uphill; None unless OniqRampBoostGate (default 0) and openpilot longitudinal
 openpilot/common/params_keys.h   # ramp boost gate: OniqRampBoostGate (BOOL, default 0 = off), read by the longitudinal planner
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # ramp boost gate: the 「가파른 오르막에서 덜 가속」 toggle (OniqRampBoostGate), shown with openpilot longitudinal
 
 openpilot/selfdrive/controls/lib/longitudinal_planner.py   # blinker yield: final lower-only output cap, BlinkerYield (oniq/long/blinker_yield.py); None unless OniqBlinkerYield (default 0) and openpilot longitudinal
 openpilot/common/params_keys.h   # blinker yield: OniqBlinkerYield (BOOL, default 0 = off), read by the longitudinal planner
@@ -166,16 +159,13 @@ openpilot/selfdrive/car/card.py   # standstill engage (user decision 2026-12-23)
 openpilot/selfdrive/selfdrived/selfdrived.py   # standstill engage: cruiseDisabled (immediate disable) while oniqSteering.cruiseLost; never sent on another car
 openpilot/selfdrive/car/card.py   # lead display smoothing (user decision 2026-12-23): sets the panda's opt-in and opendbc's LeadSmooth together; unchanged when off (oniq/tests/test_lead_smooth.py)
 openpilot/common/params_keys.h   # lead display smoothing: OniqLeadSmooth (default 0 = off until the parked test passes)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # lead display smoothing: 앞차 표시 안정화 (OniqLeadSmooth), locked while driving
 openpilot/selfdrive/car/card.py   # cluster lane change icons (user decision 2026-12-23): sets the panda's opt-in and the 0x161 copy's icons together; unchanged when off (oniq/tests/test_lane_change_icon.py)
 openpilot/common/params_keys.h   # cluster lane change icons: OniqLaneChangeIcon (default 1 = on, user decision 2026-12-24; not seen on the cluster yet)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # cluster lane change icons: 계기판 차선 변경 아이콘 (OniqLaneChangeIcon), locked while driving
 
 # Pedestrian slowdown, record only (user decision 2026-12-23): oniq/person writes a log line and nothing else.
 openpilot/common/params_keys.h   # OniqPersonShadow (BOOL, default 0 = off)
 openpilot/system/manager/process_config.py   # persond (oniq/person), registered only onroad and only with OniqPersonShadow; shares the signal observer's one-attempt-per-drive process class; publishes nothing
 openpilot/system/manager/manager.py   # sync_observers replaces sync_signal_shadow, same place in the loop
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqPersonShadow toggle (보행자 감속 기록) and its refresh entry
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for that toggle and its description
 
 openpilot/common/params_keys.h   # hotspot log upload: OniqHotspotLogs (BOOL, default 0 = off)
@@ -242,7 +232,6 @@ openpilot/selfdrive/ui/translations/app_ko.po   # Korean for "Can be changed in 
 openpilot/selfdrive/controls/controlsd.py   # SteerSmooth (oniq/steer_smooth.py): a 0.10 s filter on the model curvature, before clip_curvature
 openpilot/selfdrive/car/card.py   # sets the car controller's steady_hand switch from OniqSteadyHand, followed while driving
 openpilot/common/params_keys.h   # OniqSteerSmooth and OniqSteadyHand (BOOL, default 1 = on)
-openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # their two toggles, shown on the Ioniq 9
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for those toggles and their descriptions
 
 # Keep a blocked lane change until its gap (OniqLaneChangeWait, default off; user 2026-12-24, oniq/lanechange/lever.py)
@@ -291,3 +280,16 @@ openpilot/selfdrive/ui/mici/onroad/oniq_hud.py   # reads OniqLightNotice with th
 openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # draws that panel item with either light setting
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the OniqLightNotice toggle
 openpilot/selfdrive/ui/translations/app_ko.po   # Korean for the light notice
+
+# Fewer settings (user decision 2026-12-25, oniq/settings/registry.py). It overrules the lines above wherever they name a switch that is gone.
+# Built in, no switch and the param not read: InitialCruiseSpeedKph (40), OniqHudExtras, OniqClusterCars, OniqLaneChangeIcon, SmoothStop, SmoothModelStop, EarlyLeadDecel, CloserLeadStop, OniqLaneChangeLamp, OniqRampBoostGate, OniqUpdateAuto, OniqNoAutoOnMetered.
+# Gone: OniqSignalShadow, OniqPersonShadow, OniqLeadSmooth, OniqCornerRadarActivate, OniqHotspotLogs (nothing starts oniq/person and oniq/logsend).
+openpilot/common/params_keys.h   # those 17 keys stay known: clearAll deletes a file it does not know, and an older version would come back without its values
+openpilot/selfdrive/ui/layouts/settings/initial_cruise_speed.py   # deleted: the start speed is built in
+openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py   # deleted: the start speed is built in
+openpilot/selfdrive/ui/layouts/settings/toggles.py   # its row is gone
+openpilot/selfdrive/ui/ui_state.py   # initial_cruise_speed is gone
+openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # the everyday rows only, and the way into 「실험 기능」
+openpilot/selfdrive/ui/mici/layouts/settings/experimental.py   # 「실험 기능」, drawn from the registry
+openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # 정차 조향 시험 moved here
+openpilot/selfdrive/test/longitudinal_maneuvers/maneuver.py   # settings cut 2026-12-25: the simulated frames also carry carControl and all_checks, which the built-in ramp gate and model stop read

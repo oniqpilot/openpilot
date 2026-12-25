@@ -28,14 +28,6 @@ def test_key_type_and_default(params, key):
   assert params.get_default_value(key) == default
 
 
-def test_manual_is_the_default_and_only_an_explicit_on_is_auto(params):
-  assert params.get_bool("OniqUpdateAuto") is False  # unset
-  params.put("OniqUpdateAuto", params.get_default_value("OniqUpdateAuto"), block=True)
-  assert params.get_bool("OniqUpdateAuto") is False
-  params.put_bool("OniqUpdateAuto", True, block=True)
-  assert params.get_bool("OniqUpdateAuto") is True
-
-
 def test_a_default_put_is_not_visible_at_once(params):
   """Stock v1.0's put() writes on a background thread: every cross-process handshake here uses block=True."""
   params.put("OniqUpdaterPass", {"done": 1}, block=True)

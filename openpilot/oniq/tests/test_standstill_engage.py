@@ -12,7 +12,7 @@ from openpilot.cereal import log
 from openpilot.oniq.main_off_engage import MainOffEngage
 from openpilot.oniq.resume_start import ENGAGE_FRAMES, ResumeStart
 from openpilot.selfdrive.car.car_events import CarEvents
-from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET, VCruiseHelper
+from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, V_CRUISE_UNSET, VCruiseHelper
 from openpilot.selfdrive.selfdrived.events import ET, EVENTS, Events
 from openpilot.selfdrive.selfdrived.state import StateMachine
 
@@ -24,10 +24,10 @@ State = log.SelfdriveState.OpenpilotState
 FLAG = ALTERNATIVE_EXPERIENCE.HYUNDAI_CANFD_STANDSTILL_ENGAGE
 
 
-def card_block(function: str, source: str, file: str = CARD):
-  """the production statement of card.py (or another file) whose test is source"""
+def card_block(function: str, source: str, file: str = CARD, does: str = ""):
+  """the production statement of card.py (or another file) whose test has source, and whose body has does"""
   func = next(n for n in ast.walk(ast.parse((OPENPILOT / file).read_text())) if isinstance(n, ast.FunctionDef) and n.name == function)
-  node = next(n for n in func.body if isinstance(n, ast.If) and source in ast.unparse(n.test))
+  node = next(n for n in func.body if isinstance(n, ast.If) and source in ast.unparse(n.test) and does in ast.unparse(n))
   return compile(ast.Module(body=[node], type_ignores=[]), file, "exec")
 
 
@@ -72,7 +72,7 @@ class Drive:
     self.CP = car.CarParams.new_message(brand="hyundai", carFingerprint=str(CAR.HYUNDAI_IONIQ_9), openpilotLongitudinalControl=True)
     self.events, self.state = CarEvents(self.CP), StateMachine()
     self.standstill = StandstillEngage(on)
-    self.card = NS(v_cruise_helper=VCruiseHelper(self.CP), standstill_engage=self.standstill if on else None, initial_cruise_speed=40,
+    self.card = NS(v_cruise_helper=VCruiseHelper(self.CP), standstill_engage=self.standstill if on else None,
                    main_off_engage=NS(update=lambda CS, enabled: None))
     self.card.resume_start = ResumeStart()
     self.block = card_block("state_update", "self.standstill_engage is not None")
@@ -97,7 +97,7 @@ class Drive:
     self.frames += 1
     self.card.sm.updated = {"pandaStates": self.frames % 5 == 0}
     self.card.sm.logMonoTime = {"pandaStates": self.ns + 1_000_000}
-    exec(self.block, {"self": self.card, "CS": CS})
+    exec(self.block, {"self": self.card, "CS": CS, "V_CRUISE_INITIAL": V_CRUISE_INITIAL})
     if self.enabled and not self.enabled_prev:
       helper.initialize_v_cruise(self.prev, 40)
     self.enabled_prev = self.enabled

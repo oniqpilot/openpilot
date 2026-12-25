@@ -69,7 +69,7 @@ def sm_of(model, rad, v_ego, a_ego=0.):
   return Sm({'carState': NS(vEgo=v_ego, aEgo=a_ego, vCruise=60., standstill=v_ego < 0.01, vEgoCluster=v_ego),
              'selfdriveState': NS(personality=log.LongitudinalPersonality.standard, enabled=True, experimentalMode=False),
              'controlsState': NS(forceDecel=False, longControlState=LongCtrlState.pid),
-             'modelV2': model, 'radarState': rad, 'vehicleParameters': NS(roll=0.)})
+             'carControl': NS(longActive=True, orientationNED=[]), 'modelV2': model, 'radarState': rad, 'vehicleParameters': NS(roll=0.)})
 
 
 def planner_stub(a=0.0, fcw=False):
@@ -94,16 +94,11 @@ def open_loop(m, d0, v0, a_req, frames, lead_at=None, fcw_at=None):
 
 
 class TestCreate(OpenpilotTestCase):
-  def test_default_off(self):
-    self.assertIs(Params().get_default_value(ms.PARAM), False)
-
-  def test_built_only_with_the_param_and_openpilot_long(self):
-    Params().put_bool(ms.PARAM, True)
+  def test_always_with_openpilot_long(self):
+    Params().put_bool("SmoothModelStop", False, block=True)  # the switch it once had
     self.assertIsInstance(SmoothModelStop.create(CP_LONG), SmoothModelStop)
     self.assertIsNone(SmoothModelStop.create(CP_STOCK))
-    Params().put_bool(ms.PARAM, False)
-    self.assertIsNone(SmoothModelStop.create(CP_LONG))
-    self.assertIsNone(LongitudinalPlanner(CP_LONG).model_stop)
+    self.assertIsInstance(LongitudinalPlanner(CP_LONG).model_stop, SmoothModelStop)
 
 
 class TestPlan(OpenpilotTestCase):

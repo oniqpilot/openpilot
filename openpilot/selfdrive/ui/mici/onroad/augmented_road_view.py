@@ -311,7 +311,7 @@ class AugmentedRoadView(CameraView):
     self._bookmark_icon.render(self.rect)
 
   def _render_signal_indicator(self, rect: rl.Rectangle) -> None:
-    if not ui_state.started or not (self._oniq_hud.signal_shadow_on or self._oniq_hud.light_notice_on):
+    if not ui_state.started or not self._oniq_hud.light_notice_on:
       return
     if self._oniq_signal is None:
       from openpilot.selfdrive.ui.mici.onroad.oniq_signal import OniqSignalIndicator

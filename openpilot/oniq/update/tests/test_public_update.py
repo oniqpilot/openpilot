@@ -86,6 +86,7 @@ class Device:
     self.world, self.monkeypatch, self.params = world, monkeypatch, Params()
     self.finalized, self.merged = world.staging / "finalized", world.staging / "merged"
     self.mounted = False
+    self.block: str | None = "car is not parked"  # None: parked, on Wi-Fi
     for name, value in {"BASEDIR": world.install, "STAGING_ROOT": world.staging, "OVERLAY_UPPER": world.staging / "upper",
                         "OVERLAY_METADATA": world.staging / "metadata", "OVERLAY_MERGED": self.merged, "FINALIZED": self.finalized,
                         "LOCK_FILE": world.tmp / "lock"}.items():
@@ -95,7 +96,7 @@ class Device:
     monkeypatch.setattr(updated, "system_time_valid", lambda: True)
     monkeypatch.setattr(updated.os, "setpgrp", lambda: None)
     monkeypatch.setattr(updated.os.path, "ismount", lambda path: self.mounted)
-    monkeypatch.setattr(oniq_updater, "auto_fetch_block", lambda: None)  # parked, on Wi-Fi
+    monkeypatch.setattr(oniq_updater, "auto_fetch_block", lambda: self.block)
     monkeypatch.setattr(release_info, "REPO_ROOT", world.install)
     monkeypatch.setattr(release_info, "_http_release", lambda commit: release_info.release_at(commit, world.origin))
     real_run = updated.run
@@ -164,13 +165,13 @@ def test_a_public_install_gets_the_next_release(world, monkeypatch, auto):
 
   new = world.publish("1.0.29")
   if auto:
-    device.params.put_bool("OniqUpdateAuto", True, block=True)
+    device.block = None
     device.updated_pass()
   else:
     device.updated_pass()
     view = device.screen()
     assert view.status == "New version available - 1.0.29" and view.versions == "1.0.28 -> 1.0.29" and view.has_update
-    assert not device.finalized.exists()  # by default nothing is downloaded before the tap
+    assert not device.finalized.exists()  # nothing is downloaded before the tap
     device.tap_download()
   view = device.screen()
   assert view.can_reboot and not view.can_fetch and view.reboot_version == "1.0.29"
@@ -186,7 +187,7 @@ def test_a_public_install_gets_the_next_release(world, monkeypatch, auto):
   assert device.screen().status == "Up to date"
   assert not (world.staging / "old_openpilot").exists()
   world.publish("1.0.30")
-  device.params.put_bool("OniqUpdateAuto", False, block=True)
+  device.block = "car is not parked"
   device.updated_pass()
   device.tap_download()
   assert device.tap_reboot() == ["1.0.30"]
@@ -254,7 +255,7 @@ def test_the_12_16_line_on_the_release_branch_is_never_looked_at(world, monkeypa
   world.clone()
   world.publish("2026.12.16", branch="release", release_path="openpilot/selfdrive/hioniq/RELEASE.json")
   device = Device(world, monkeypatch)
-  device.params.put_bool("OniqUpdateAuto", auto, block=True)
+  device.block = None if auto else "car is not parked"
   device.updated_pass()
   view = device.screen()
   assert (view.status, view.can_fetch, view.can_reboot, view.has_update) == ("Up to date", False, False, False)
@@ -268,7 +269,7 @@ def test_the_12_16_line_on_the_channel_branch_is_not_offered(world, monkeypatch,
   world.clone()
   world.publish("2026.12.16", release_path=path)
   device = Device(world, monkeypatch)
-  device.params.put_bool("OniqUpdateAuto", auto, block=True)
+  device.block = None if auto else "car is not parked"
   device.updated_pass()
   view = device.screen()
   assert (view.status, view.can_fetch, view.can_reboot, view.has_update) == ("No update to download", False, False, False)

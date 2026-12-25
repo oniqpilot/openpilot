@@ -15,7 +15,6 @@ from .detect import boxes
 from .lights import GREEN, GREEN_LEFT, RED, RED_LEFT, STRAIGHT, WINDOWS, Lights
 
 PARAM = 'OniqLightNotice'
-RED_PARAM = 'OniqSignalShadow'
 LOG_EVENT = 'oniq_light_notice'
 PATH = Path('/dev/shm/oniq-light-notice')
 VOICE = Path(__file__).with_name('voice')
