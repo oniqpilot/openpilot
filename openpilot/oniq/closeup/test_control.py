@@ -1049,11 +1049,13 @@ class TestCloseUp(unittest.TestCase):
 
   def test_it_need_not_have_stood_near_a_car_to_know_it(self):
     d = Drive(7.0, approach=0.0)
-    for error, seconds, lead_v in ((-0.5, 2.0, 3.0), (-1.4, 2.0, 4.5), (-1.4, 3.0, 3.0)):
-      d.camera_error, d.lead_v, d.v = error, lead_v, 3.0
+    for error, seconds, lead_v in ((-0.5, 2.0, 12.0), (-1.4, 2.0, 13.5), (-1.4, 3.0, 12.0)):
+      d.camera_error, d.lead_v, d.v = error, lead_v, 12.0
       for _ in range(round(seconds / DT)):
         self.assertIsNone(d.step(accel=0.0))
-    d.v = d.lead_v = 0.0
+    while d.lead_v > 0.0:
+      d.v = d.lead_v = max(0.0, d.lead_v - 2.0 * DT)
+      self.assertIsNone(d.step(accel=0.0))
     self.assertGreater(d.gap, 9.0)
     d.run(3.0)
     self.assertEqual([e['state'] for e in self.events], ['start'])
@@ -1066,7 +1068,7 @@ class TestCloseUp(unittest.TestCase):
         self.assertEqual(set(self.seen_near(error, near_error=error).run(12.0)), {None})
 
   def test_the_two_distances_must_agree_for_a_second_and_from_near(self):
-    for seconds, gap, starts in ((0.4, 7.0, False), (1.2, 7.0, True), (3.0, 8.5, False), (3.0, 2.7, False)):
+    for seconds, gap, starts in ((0.4, 7.0, False), (0.5, 7.8, False), (1.2, 7.0, True), (3.0, 8.5, False), (8.0, 2.7, False)):
       with self.subTest(seconds=seconds, gap=gap):
         self.events.clear()
         d = Drive(gap, approach=0.0)
@@ -1117,6 +1119,51 @@ class TestCloseUp(unittest.TestCase):
         d.v = d.lead_v = 0.0
         d.run(4.0)
         self.assertEqual(bool(self.events), starts)
+
+  def test_a_good_moment_does_not_make_a_truck_known(self):
+    """The model's error wanders for seconds. What counts is the whole time near this car, not its best second."""
+    for body, starts in ((-0.5, True), (-1.5, False)):
+      for period in (6.0, 11.0):
+        with self.subTest(body=body, period=period):
+          self.events.clear()
+          d = Drive(5.5, body - 0.8, approach=0.0)
+          d.v = d.lead_v = 1.0
+          for k in range(round(33.0 / DT)):
+            d.camera_error = body - 0.8*float(np.cos(2*np.pi*k*DT/period))
+            d.step(accel=0.0)
+          d.camera_error, d.lead_v = -1.5, 2.0
+          while d.gap < 9.4:
+            d.step(accel=0.0)
+          d.v = d.lead_v = 0.0
+          d.run(4.0)
+          self.assertEqual(bool(self.events), starts)
+
+  def test_short_readings_on_the_way_do_not_make_the_car_unknown(self):
+    d = Drive(7.0, approach=0.0)  # near it for 2 s only
+    d.v, d.lead_v = 1.0, 1.5
+    while d.gap < 9.4:
+      d.step(accel=0.0)
+    d.v = d.lead_v = 0.0
+    d.camera_error = -1.9
+    d.run(20.0)
+    self.assertEqual(self.why(), ['model nearer'])
+    self.assertLess(self.events[-1]['gap'], control.KNOWN_FROM + 1.95)
+
+  def test_input_that_stops_for_a_moment_forgets_a_car_known_from_near(self):
+    def stop(d):
+      d.stopped = {'radarState': -1.0}
+      d.step()
+      d.stopped = {}
+    self.assertEqual(set(self.seen_near(change=stop).run(12.0)), {None})
+
+  def test_a_car_that_left_may_go_from_one_side_to_the_other(self):
+    def swing(d):
+      d.lead_y = -0.5
+      d.step()
+      d.lead_y = 0.5
+    d = self.left(3.0, swing)
+    d.run(3.0)
+    self.assertEqual([e['state'] for e in self.events], ['start', 'end', 'start'])
 
   def test_old_input_from_near_makes_no_car_known(self):
     for name in ('modelV2', 'radarState'):
