@@ -141,7 +141,7 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 # 1.0.30: branch feature/uphill-graded on 160bf9ab, two reviewed commits (to be pushed to the fork before the export): the brake SmoothStop adds on an
 # uphill stop grows with the slope, from nothing at 3 % to the old value at 6 % (opendbc/car/hyundai/smooth_stop.py and its test only).
 # opendbc/safety is that of 160bf9ab: no new panda firmware.
-opendbc_repo	b90fc071c4dc9337a62925c3cbd2ddbf04f50ca8	https://github.com/oniqpilot/opendbc.git
+opendbc_repo	743163dc2265f39691588d9afd264bacd3bd45f1	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
