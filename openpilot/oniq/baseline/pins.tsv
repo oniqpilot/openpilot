@@ -134,7 +134,11 @@ msgq_repo	42554d0a6f1cb2e87238c994760078be36cfdb27	../../commaai/msgq.git
 #   press openpilot took), and while it steers or is stopped the camera's own LFA cancel (ALERTS_2 3 with its beep SOUNDS_2 6).
 # - The press behind 256 engages at any speed, no longer only at a full stop. openpilot engages on the panda's own report after the
 #   release. card arms it on every Ioniq 9 with openpilot longitudinal (user decision 2026-12-25).
-opendbc_repo	fe40294e52a7c77dc0fc06fc907fe896b1954f57	https://github.com/oniqpilot/opendbc.git
+# 1.0.29: branch oniq/cruise-icon-1029 on fe40294e, the reviewed commits 508bcab6 and 77f219ac (to be pushed to the fork before the export).
+# opendbc/safety CHANGES against 1.0.28: this version needs the new panda firmware (one flash accepted by the user, 2026-12-25).
+# - While openpilot is engaged with the car's MAIN off, its 0x161 copy shows the cruise icon with the car and the distance bars. The panda
+#   lets the values 1 and 2 through only in place of the camera's own 0. With MAIN on the copy is as before.
+opendbc_repo	77f219ac2fb7dab2ed3c6daf6bec004edfea8a62	https://github.com/oniqpilot/opendbc.git
 panda	7b8217338a4367e3ead41dd6aa8327db3b609d48	https://github.com/oniqpilot/panda.git
 rednose_repo	b0113ffe5e0cd161275c9216351c75ded5230cdc	../../commaai/rednose.git
 teleoprtc_repo	f19ceb4553d1d9ccd46cc86f47483564814423ec	../../commaai/teleoprtc
