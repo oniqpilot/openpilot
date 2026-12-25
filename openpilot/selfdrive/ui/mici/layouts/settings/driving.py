@@ -278,7 +278,9 @@ class DrivingLayoutMici(NavScroller):
                                                          "It does not start the car and never touches the gas or the brake.\n"  # noqa: ISC002
                                                          "It can be wrong, does not know your lane and does not see people. "  # noqa: ISC002
                                                          "Always check the light and the crossing yourself. "  # noqa: ISC002
-                                                         "The notice may come after you have already driven off. The voice is machine-made.\n"  # noqa: ISC002
+                                                         "The notice may come after you have already driven off. "  # noqa: ISC002
+                                                         "If the car moves and stops again, it starts over and may not tell the red. "  # noqa: ISC002
+                                                         "The voice is machine-made.\n"  # noqa: ISC002
                                                          "Applies after the car is turned off and on."))
     light_notice_toggle.set_enabled(changeable_in_park)
     person_shadow_toggle = BigParamControl(tr("pedestrian slowdown record"), "OniqPersonShadow",

@@ -187,7 +187,8 @@ SETTINGS: tuple[Setting, ...] = (
           tr_noop("Standing first in line, shows and says the light the camera sees: green for straight on, left arrow, and red again after that. "  # noqa: ISC002
                   "It does not start the car and never touches the gas or the brake.\n"  # noqa: ISC002
                   "It can be wrong, does not know your lane and does not see people. Always check the light and the crossing yourself. "  # noqa: ISC002
-                  "The notice may come after you have already driven off. The voice is machine-made.\n"  # noqa: ISC002
+                  "The notice may come after you have already driven off. If the car moves and stops again, it starts over and may not tell the red. "  # noqa: ISC002
+                  "The voice is machine-made.\n"  # noqa: ISC002
                   "Applies after the car is turned off and on."),
           blocked=in_park, applies=NEXT_IGNITION),
   Setting("OniqPersonShadow", DRIVING, tr_noop("pedestrian slowdown record"),
