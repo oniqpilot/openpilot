@@ -11,6 +11,7 @@
     "멈춘 앞차에 더 붙을 때, 이어받는 순간 브레이크를 필요한 것보다 조금 더 밟는 일이 없게 했습니다. 지난 주행에서는 그 차이가 아주 작아서 느끼지 못할 수 있습니다.",
     "메인을 끈 채 SET이나 RES로 openpilot을 켜도 계기판에 크루즈 아이콘(차량과 거리 표시)이 나옵니다. 이 수정 때문에 설치할 때 판다를 한 번 새로 굽습니다.",
     "기기가 느려져 '앞차에 더 가까이 멈추기'가 꺼지면, 지금까지는 그 주행 내내 꺼져 있었습니다. 이제 30초에서 5분까지 쉬었다가 다시 시도합니다. 천천히 가거나 서 있을 때 화면에 '가까이 멈추기 쉬는 중'이라고 나옵니다.",
+    "앞차에 붙는 도중에 앞차가 떠났다가 1 m 넘게 가서 다시 서면, 이제 다시 붙습니다. 앞차를 따라 정지선을 넘을 수 있으니 신호는 직접 확인하세요. 붙다가 예상한 거리 안에 서지 못하면 급하게 섭니다.",
     "새 기능은 기록과 모의 시험으로만 확인했고 실제 차에서는 확인 전입니다. 굽은 길에서 안쪽으로 붙는 것과 사거리에서 차로를 잘못 잡는 것은 고치지 않았습니다."
   ],
   "notes_en": [
@@ -22,6 +23,7 @@
     "Closing up behind a standing car no longer brakes a little more than needed when it takes over. On the last drives the difference was very small, so you may not feel it.",
     "With MAIN off and openpilot switched on by SET or RES, the cluster now shows the cruise icon with car and distance bars. For this the panda is flashed once during the install.",
     "When the device was too slow, closing up behind a car went off for the whole drive. Now it takes a break of 30 s to 5 min and tries again, and the screen says so at low speed.",
+    "If the car ahead leaves while closing up, rolls on over 1 m and stands again, it closes up again, even over a stop line: check the light. If it does not stop where expected, it brakes hard.",
     "Checked on recordings and in simulation only, not yet in the car. Not fixed: bends cut inside, wrong lanes at crossings."
   ]
 }
