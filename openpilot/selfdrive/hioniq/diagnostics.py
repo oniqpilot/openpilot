@@ -18,6 +18,7 @@ from typing import Any
 from openpilot.common.swaglog import cloudlog
 from openpilot.oniq.compat.view import AbsentField
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay, navi_bump
+from openpilot.oniq.navi.road_display import ROAD_MAX_AGE_NS, CameraDisplay, camera_ahead, factory_limit
 from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS, preview_turn
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq.hioniq_bridge.frame import SceneFrame
@@ -390,6 +391,22 @@ class Diagnostics:
     turn = preview_turn(event.stock.oniqNavi) if event is not None else None
     return nav if turn is None else replace(nav or Nav(), maneuver=turn[0], distance=round(turn[1], 1))
 
+  def with_factory_limit(self, nav: Nav | None, tick_ns: int) -> Nav | None:
+    """The frame's nav with the limit the factory navigation posts (road_display.factory_limit) when no other source has one.
+
+    Display only. nav.speedLimit has no source field on the wire: on this car the other sources (navInstruction,
+    carState) are empty, so the number the app shows is the factory navigation's."""
+    if nav is not None and nav.speedLimit is not None:
+      return nav
+    event = self._navi(tick_ns, ROAD_MAX_AGE_NS)
+    limit = factory_limit(event.stock.oniqNavi) if event is not None else None
+    return nav if limit is None else replace(nav or Nav(), speedLimit=limit)
+
+  def speed_camera(self, tick_ns: int) -> tuple[int, CameraDisplay] | None:
+    event = self._navi(tick_ns, ROAD_MAX_AGE_NS)
+    camera = camera_ahead(event.stock.oniqNavi) if event is not None else None
+    return (event.logMonoTime, camera) if camera is not None else None
+
   def calibration(self, tick_ns: int) -> CameraCalibration | None:
     event = self.samples.get("liveCalibration")
     if event is None or not event.valid or age_ms(tick_ns, event.logMonoTime) is None:
@@ -407,12 +424,27 @@ class DiagnosticFrame(SceneFrame):
   camera_calibration: CameraCalibration | None = None
   intent: Intent | None = None
   speed_bump: tuple[int, BumpDisplay] | None = None
+  speed_camera: tuple[int, CameraDisplay] | None = None
   voice_relay: str = ""
   voice_relay_pulse: bool = False
   protocol: int = 1
   # For the frame log only, never on the wire: the reader's tick (monotonic ns) and Diagnostics.inputs at that tick.
   tick_ns: int | None = field(default=None, compare=False)
   inputs: Any = field(default=None, compare=False, repr=False)
+
+  def navi_wire(self, now_ns: int) -> dict[str, dict[str, Any]]:
+    """What the factory navigation says lies ahead, each part only while its message is fresh at now_ns."""
+    body: dict[str, dict[str, Any]] = {}
+    if self.speed_bump is not None:
+      stamp, bump = self.speed_bump
+      if 0 <= now_ns - stamp <= BUMP_MAX_AGE_NS:
+        body["speedBump"] = {"distance": bump.distance, "state": "slowing" if bump.slowing else "recognized",
+                             "source": bump.source}
+    if self.speed_camera is not None:
+      stamp, camera = self.speed_camera
+      if 0 <= now_ns - stamp <= ROAD_MAX_AGE_NS:
+        body["speedCamera"] = {"distance": round(camera.distance, 1), "kph": camera.kph}
+    return body
 
   def to_json(self, now_ns: int | None = None) -> str:
     """The wire body; the diagnostics' ages are measured at now_ns (default: now, the send time)."""
@@ -426,11 +458,7 @@ class DiagnosticFrame(SceneFrame):
                             ("intent", self.intent)):
       if diagnostic is not None and (value := diagnostic.to_wire(now)) is not None:
         body[key] = value
-    if self.speed_bump is not None:
-      stamp, bump = self.speed_bump
-      if 0 <= now - stamp <= BUMP_MAX_AGE_NS:
-        body["speedBump"] = {"distance": bump.distance, "state": "slowing" if bump.slowing else "recognized",
-                             "source": bump.source}
+    body.update(self.navi_wire(now))
     if self.voice_relay:
       body["voiceRelay"] = self.voice_relay
       body["voiceRelayPulse"] = self.voice_relay_pulse
@@ -443,7 +471,7 @@ class DiagnosticSource(LiveSource):
     self.active: Callable[[], bool] = lambda: True
     self.road_hub: RoadHub | None = None
     self.voice_indicator = VoiceIndicator()
-    self.next_turn_failed = False
+    self.navi_failed: set[str] = set()
 
     def make_bus(addr):
       reader = bus(addr)
@@ -454,15 +482,16 @@ class DiagnosticSource(LiveSource):
 
     super().__init__(bus=make_bus, params_dir=params_dir)
 
-  def _nav(self, nav: Nav | None, tick_ns: int) -> Nav | None:
-    """An error in the next turn costs that value only: raised out of ticks() it would drop every phone."""
+  def _navi_part(self, name: str, tick_ns: int, *held: Any) -> Any:
+    """Diagnostics.<name>(*held, tick_ns). An error costs that value only (held, or None): raised out of ticks() it would
+    drop every phone. Logged once per part."""
     try:
-      return self.diagnostics.with_next_turn(nav, tick_ns)
+      return getattr(self.diagnostics, name)(*held, tick_ns)
     except Exception:
-      if not self.next_turn_failed:
-        cloudlog.exception("hioniq bridge: next turn failed")
-      self.next_turn_failed = True
-      return nav
+      if name not in self.navi_failed:
+        cloudlog.exception(f"hioniq bridge: {name} failed")
+      self.navi_failed.add(name)
+      return held[0] if held else None
 
   def ticks(self):
     frames = super().ticks()
@@ -479,13 +508,15 @@ class DiagnosticSource(LiveSource):
       except StopIteration:
         return
       voice_relay, pulse = self.voice_indicator.status()
-      frame = replace(frame, nav=self._nav(frame.nav, tick_ns))
+      nav = self._navi_part("with_next_turn", tick_ns, frame.nav)
+      frame = replace(frame, nav=self._navi_part("with_factory_limit", tick_ns, nav))
       yield DiagnosticFrame(
         **{f.name: getattr(frame, f.name) for f in fields(SceneFrame)},
         planner_signal=self.diagnostics.signal(tick_ns),
         camera_calibration=self.diagnostics.calibration(tick_ns),
         intent=self.diagnostics.intent(tick_ns),
-        speed_bump=self.diagnostics.speed_bump(tick_ns),
+        speed_bump=self._navi_part("speed_bump", tick_ns),
+        speed_camera=self._navi_part("speed_camera", tick_ns),
         voice_relay=voice_relay,
         voice_relay_pulse=pulse > 0,
         tick_ns=tick_ns,

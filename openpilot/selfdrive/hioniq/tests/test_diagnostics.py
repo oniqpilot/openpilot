@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from openpilot.cereal import messaging
 from openpilot.oniq.navi.bump_display import BUMP_MAX_AGE_NS, BumpDisplay
+from openpilot.oniq.navi.road_display import ROAD_MAX_AGE_NS
 from openpilot.oniq.navi.turn_display import TURN_MAX_AGE_NS
 from openpilot.oniq.voice_indicator import VoiceIndicator
 from openpilot.selfdrive.hioniq import diagnostics, stock
@@ -147,6 +148,87 @@ class TestNextTurn(unittest.TestCase):
     self.assertIsNone(Diagnostics(ListBus([])).with_next_turn(None, time.monotonic_ns()))
 
 
+def road_event(t_ns: int, cluster: int | None = None, status: int | None = None, camera: tuple[float, int] | None = None,
+               valid: bool = True, enabled: bool = True, error: str = "", hda: int = 0, unconfirmed: tuple[float, int] | None = None):
+  msg = messaging.new_message("oniqNavi", valid=valid, logMonoTime=t_ns)
+  navi = msg.oniqNavi
+  navi.enabled, navi.error = enabled, error
+  navi.hda.valid, navi.hda.limitKph = hda > 0, hda
+  for sign, kph in ((navi.clusterSign, cluster), (navi.statusSign, status)):
+    if kph is not None:
+      sign.valid, sign.kph = True, kph
+  for spot, value in ((navi.controlCamera, camera), (navi.camera, unconfirmed)):
+    if value is not None:
+      spot.valid, spot.distance, spot.kph = True, value[0], value[1]
+  return messaging.log_from_bytes(msg.to_bytes())
+
+
+class TestFactoryLimit(unittest.TestCase):
+  def limit(self, held: Nav | None = None, age_ns: int = 0, **event) -> Nav | None:
+    stamp = time.monotonic_ns()
+    diag = Diagnostics(ListBus([road_event(stamp, **event)]))
+    diag.receive()
+    return diag.with_factory_limit(held, stamp + age_ns)
+
+  def test_cluster_then_status(self):
+    self.assertEqual(self.limit(cluster=50, status=60), Nav(speedLimit=50))
+    self.assertEqual(self.limit(status=60), Nav(speedLimit=60))
+    self.assertEqual(self.limit(cluster=127, status=60), Nav(speedLimit=60))
+
+  def test_a_warning_ahead_is_never_the_limit(self):
+    self.assertIsNone(self.limit(hda=30, camera=(800.0, 30), unconfirmed=(800.0, 30)))
+    self.assertEqual(self.limit(cluster=50, hda=30, camera=(800.0, 30)), Nav(speedLimit=50))
+
+  def test_the_turn_stays_and_another_source_wins(self):
+    turn = Nav(maneuver="left", distance=120.0)
+    self.assertEqual(self.limit(turn, cluster=50), replace(turn, speedLimit=50))
+    held = Nav(speedLimit=80)
+    self.assertIs(self.limit(held, cluster=50), held)
+
+  def test_old_blank_or_broken_is_not_sent(self):
+    self.assertIsNotNone(self.limit(cluster=50, age_ns=ROAD_MAX_AGE_NS))
+    for event in ({"cluster": 50, "age_ns": ROAD_MAX_AGE_NS + 1}, {"cluster": 50, "age_ns": -1}, {}, {"cluster": 0}, {"cluster": 127},
+                  {"cluster": 50, "valid": False}, {"cluster": 50, "enabled": False}, {"cluster": 50, "error": "x"}):
+      with self.subTest(event):
+        self.assertIsNone(self.limit(None, **event))
+
+  def test_a_blank_after_a_limit_clears_it(self):
+    stamp = time.monotonic_ns()
+    diag = Diagnostics(ListBus([road_event(stamp, cluster=50), road_event(stamp + 1)]))
+    diag.receive()
+    self.assertIsNone(diag.with_factory_limit(None, stamp + 2))
+
+
+class TestSpeedCamera(unittest.TestCase):
+  def bodies(self, age_ns: int = 0, **event) -> list[dict]:
+    stamp = time.monotonic_ns()
+    diag = Diagnostics(ListBus([road_event(stamp, **event)]))
+    diag.receive()
+    frame = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                            speed_camera=diag.speed_camera(stamp), protocol=2)
+    self.assertNotIn("speedCamera", json.loads(replace(frame, protocol=1).to_json(stamp)))
+    return [json.loads(frame.to_json(stamp + age_ns)), json.loads(wire_json(frame, stamp + age_ns))]
+
+  def test_phone_and_log_carry_the_same_camera(self):
+    for body in self.bodies(camera=(312.34, 50)):
+      self.assertEqual(body["speedCamera"], {"distance": 312.3, "kph": 50})
+
+  def test_unknown_old_or_unconfirmed_is_not_sent(self):
+    for event in ({}, {"unconfirmed": (300.0, 50)}, {"camera": (1000.1, 50)}, {"camera": (-0.1, 50)}, {"camera": (float("nan"), 50)},
+                  {"camera": (300.0, 0)}, {"camera": (300.0, 50), "valid": False}, {"camera": (300.0, 50), "error": "x"},
+                  {"camera": (300.0, 50), "age_ns": ROAD_MAX_AGE_NS + 1}):
+      with self.subTest(event):
+        for body in self.bodies(**event):
+          self.assertNotIn("speedCamera", body)
+
+  def test_the_frame_log_carries_the_bump_too(self):
+    stamp = time.monotonic_ns()
+    frame = DiagnosticFrame(t=1.0, vEgo=10.0, laneLines=(), laneLineProbs=(), roadEdges=(), path=(), leads=(),
+                            speed_bump=(stamp, BumpDisplay(40.0)), protocol=2)
+    self.assertEqual(json.loads(wire_json(frame, stamp)), json.loads(frame.to_json(stamp)))
+    self.assertIn("speedBump", json.loads(wire_json(frame, stamp)))
+
+
 class LiveCalibrationBus:
   """Stock carState, modelV2 and extrinsicsCalibration stamped now on every receive, through the adapter (StockBus's shape)."""
 
@@ -203,6 +285,36 @@ class TestLiveSource(unittest.TestCase):
     for frame in frames:
       self.assertIsNone(frame.nav)
       self.assertIsNotNone(frame.camera_calibration)
+
+  def ticks_with(self, event, count: int = 1):
+    stock.install()
+    d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    bus = LiveCalibrationBus()
+    receive = bus.receive
+    bus.receive = lambda: receive() + bus.adapter.adapt([event(time.monotonic_ns())])
+    source = DiagnosticSource(bus=lambda addr: bus, params_dir=d, display_path=d / "display")
+    ticks = source.ticks()
+    try:
+      return [next(ticks) for _ in range(count)]
+    finally:
+      source.stop()
+      ticks.close()
+
+  def test_ticks_carry_the_limit_and_the_camera(self):
+    [(frame, tick_ns)] = self.ticks_with(lambda t: road_event(t, cluster=50, camera=(312.0, 50)))
+    self.assertEqual(json.loads(replace(frame, protocol=1).to_json())["nav"], {"speedLimit": 50})
+    for body in (replace(frame, protocol=2).to_json(tick_ns), wire_json(frame, tick_ns)):
+      self.assertEqual(json.loads(body)["nav"], {"speedLimit": 50})
+      self.assertEqual(json.loads(body)["speedCamera"], {"distance": 312.0, "kph": 50})
+
+  def test_an_error_in_one_part_costs_that_part_only(self):
+    event = lambda t: road_event(t, cluster=50, camera=(312.0, 50))  # noqa: E731
+    for broken, limit, camera in (("factory_limit", False, True), ("camera_ahead", True, False), ("preview_turn", True, True), ("navi_bump", True, True)):
+      with self.subTest(broken), patch.object(diagnostics, broken, side_effect=RuntimeError("boom")), patch.object(diagnostics, "cloudlog") as cloudlog:
+        for frame, _ in self.ticks_with(event, 3):
+          self.assertEqual(frame.nav is not None and frame.nav.speedLimit == 50, limit)
+          self.assertEqual(frame.speed_camera is not None, camera)
+        cloudlog.exception.assert_called_once()
 
   def test_ticks_carry_the_stock_calibration_to_the_v2_payload(self):
     stock.install()
