@@ -22,7 +22,7 @@ from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.system.ui.widgets.html_render import HtmlRenderer
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID, UPLOAD_PARAM, is_registered_device
 
 
 class ReviewTermsPage(TermsPage, NavScroller):
@@ -169,8 +169,8 @@ class DeviceLayoutMici(NavScroller):
     self._fcc_dialog: MiciFccModal | None = None
     self._pairing_button = PairBigButton()
     # oniqpilot: no "pair to connect" button on an unregistered device (ours, by policy): it can only say pairing needs registration.
-    # The manager registers before the UI starts, so the DongleId is read once.
-    self._pairing_button.set_visible(ui_state.params.get("DongleId") not in (None, UNREGISTERED_DONGLE_ID))
+    # The same while uploads are off; read again in show_event.
+    self._pairing_button.set_visible(is_registered_device())
     self._pending_pairing_grow_animation = False
 
     def power_off_callback():
@@ -200,6 +200,11 @@ class DeviceLayoutMici(NavScroller):
     self._power_off_btn.set_visible(lambda: not ui_state.ignition)
 
     self._metric_toggle = BigToggle(tr("use metric units"), initial_state=ui_state.params.get_bool("IsMetric"), toggle_callback=self._on_metric_toggle)
+    comma_upload = BigParamControl(tr("upload to comma.ai"), UPLOAD_PARAM,  # oniqpilot: off until the driver turns it on
+                                   description=tr(
+                                     "Drive summaries with your location and low-resolution road video go to comma.ai by themselves. "  # noqa: ISC002
+                                     "Needed for comma connect.\n"  # noqa: ISC002
+                                     "While on, your comma account can also fetch full recordings from this device and connect to it."))
     record_front = BigParamControl(tr("record & upload cabin camera"), "RecordFront",
                                    description_icon=gui_app.texture("icons_mici/settings/device/cameras.png", 64, 64),
                                    toggle_callback=restart_needed_callback, description=tr("Upload cabin camera data to help improve driver monitoring."))
@@ -209,7 +214,7 @@ class DeviceLayoutMici(NavScroller):
                                  description=tr("Record microphone audio while driving.\n"  # noqa: ISC002
                                                 "Audio is included in dashcam videos in comma connect."))
     record_mic.set_enabled(lambda: not ui_state.engaged)
-    self._param_toggles = (("RecordFront", record_front), ("RecordAudio", record_mic))
+    self._param_toggles = ((UPLOAD_PARAM, comma_upload), ("RecordFront", record_front), ("RecordAudio", record_mic))
 
     regulatory_btn = BigButton(tr("regulatory info"), "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     regulatory_btn.set_click_callback(self._on_regulatory)
@@ -232,6 +237,7 @@ class DeviceLayoutMici(NavScroller):
       OniqUpdateBigButton(),  # oniqpilot update stack: 오닉파일럿 / 버전 -> the version details and the update (oniq/update/ui)
       self._pairing_button,
       self._metric_toggle,
+      comma_upload,
       record_front,
       record_mic,
       review_training_guide_btn,
@@ -267,6 +273,7 @@ class DeviceLayoutMici(NavScroller):
   def show_event(self):
     super().show_event()
     self._update_toggles()
+    self._pairing_button.set_visible(is_registered_device())
     ui_state.prime_state.start_onroad_fetch_window()
     if not ui_state.prime_state.is_paired():
       self.set_shown_callback(self._pairing_button.trigger_grow_animation)

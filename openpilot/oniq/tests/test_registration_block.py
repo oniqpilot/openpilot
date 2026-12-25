@@ -78,6 +78,7 @@ def _manager_not_run(mocker, block: str | None) -> set[str]:
 class TestRegistrationBlock(OpenpilotTestCase):
   def setup_method(self):
     self.params = Params()
+    self.params.put_bool("OniqCommaUpload", True, block=True)  # the driver's own switch is on: the device policy alone has to hold
     self.persist = Path(Paths.persist_root()) / "comma"
     self.persist.mkdir(parents=True, exist_ok=True)
     _write_keys(self.persist)  # the device has a key pair, so stock would try to register without the block
@@ -146,6 +147,9 @@ class TestRegistrationBlock(OpenpilotTestCase):
     mocker.patch("openpilot.system.athena.registration.api_get", side_effect=refuse)
     mocker.patch("openpilot.system.athena.registration.HARDWARE.get_imei", return_value="0")
     mocker.patch("openpilot.system.athena.registration.time.sleep", side_effect=_Stop)
+    self.params.put_bool("OniqCommaUpload", False, block=True)
+    assert register() == UNREGISTERED_DONGLE_ID and calls == []  # the driver's switch is off (test_public_start.py)
+    self.params.put_bool("OniqCommaUpload", True, block=True)
     with self.assertRaises(_Stop):
       register()
     assert calls == ["v2/pilotauth/"]

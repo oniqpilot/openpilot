@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import De
 from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
 from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.layouts.settings.firehose import FirehoseLayout
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.system.athena.registration import is_registered_device
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 
@@ -48,9 +48,9 @@ class SettingsLayout(NavScroller):
     firehose_panel = FirehoseLayout()
     firehose_btn = SettingsBigButton(tr("firehose"), "", gui_app.texture("icons_mici/settings/firehose.png", 52, 62))
     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
-    # oniqpilot: Firehose uploads to comma, which an unregistered device (ours, by policy) never does, so no entry there.
-    # The manager registers before the UI starts, so the DongleId is read once.
-    firehose_btn.set_visible(self._params.get("DongleId") not in (None, UNREGISTERED_DONGLE_ID))
+    # oniqpilot: Firehose uploads to comma, which an unregistered device or one with uploads off never does: no entry there (show_event).
+    self._firehose_btn = firehose_btn
+    firehose_btn.set_visible(is_registered_device())
 
     self._scroller.add_widgets([
       driving_btn,
@@ -63,6 +63,10 @@ class SettingsLayout(NavScroller):
     ])
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
+
+  def show_event(self):
+    super().show_event()
+    self._firehose_btn.set_visible(is_registered_device())
 
   def show_hioniq(self):
     from openpilot.selfdrive.ui.mici.layouts.settings.hioniq import HioniqLayoutMici

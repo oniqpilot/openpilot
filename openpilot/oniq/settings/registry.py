@@ -255,6 +255,9 @@ SETTINGS: tuple[Setting, ...] = (
           blocked=lambda ctx: BRIDGE_OFF if not ctx.flag("HioniqFrame") else None if ctx.flag("HioniqRoadVideo") else in_park(ctx)),
 
   Setting("IsMetric", DEVICE, tr_noop("use metric units")),
+  Setting("OniqCommaUpload", DEVICE, tr_noop("upload to comma.ai"),
+          tr_noop("Drive summaries with your location and low-resolution road video go to comma.ai by themselves. Needed for comma connect.\n"  # noqa: ISC002
+                  "While on, your comma account can also fetch full recordings from this device and connect to it.")),
   Setting("RecordFront", DEVICE, tr_noop("record & upload cabin camera"), tr_noop("Upload cabin camera data to help improve driver monitoring."),
           blocked=unlocked("RecordFrontLock", disengaged), applies=NEXT_DRIVE, restart=True),
   Setting("RecordAudio", DEVICE, tr_noop("record & upload mic audio"),

@@ -15,6 +15,7 @@ class TestRegistration(OpenpilotTestCase):
   def setup_method(self):
     # clear params and setup key paths
     self.params = Params()
+    self.params.put_bool("OniqCommaUpload", True, block=True)  # oniq: off, nothing is asked (oniq/tests/test_public_start.py)
 
     persist_dir = Path(Paths.persist_root()) / "comma"
     persist_dir.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,7 @@
 from openpilot.cereal import log
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.oniq import owner
+from openpilot.system.athena.registration import UPLOAD_PARAM
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import ListItem, multiple_button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -30,6 +31,8 @@ DESCRIPTIONS = {
     "Turn on distraction and unresponsiveness alerts whether or not openpilot is engaged. "  # noqa: ISC002
     "Turning this off also disables driver-monitoring slowdown and disengagement."
   ) if owner.allows(owner.MONITORING_OFF) else tr_noop("Enable driver monitoring even when openpilot is not engaged."),
+  UPLOAD_PARAM: tr_noop("Drive summaries with your location and low-resolution road video go to comma.ai by themselves. Needed for comma connect.\n"  # noqa: ISC002
+                        "While on, your comma account can also fetch full recordings from this device and connect to it."),  # oniq
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
   "RecordAudio": tr_noop("Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."),
@@ -65,6 +68,12 @@ class TogglesLayout(Widget):
         lambda: tr("Driver Monitoring Alerts") if owner.allows(owner.MONITORING_OFF) else tr("Always-On Driver Monitoring"),
         DESCRIPTIONS["AlwaysOnDM"],
         "monitoring.png",
+        False,
+      ),
+      UPLOAD_PARAM: (  # oniq: off until the driver turns it on
+        lambda: tr("Upload to comma.ai"),
+        DESCRIPTIONS[UPLOAD_PARAM],
+        "network.png",
         False,
       ),
       "RecordFront": (

@@ -9,7 +9,7 @@ from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.lib.api_helpers import get_token
 from openpilot.selfdrive.ui.ui_state import ui_state, device
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID, comma_dongle_id
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr, tr_noop
@@ -74,7 +74,7 @@ class FirehoseLayoutBase(Widget):
 
   def _fetch_firehose_stats(self):
     try:
-      dongle_id = self._params.get("DongleId")
+      dongle_id = comma_dongle_id(self._params)
       if not dongle_id or dongle_id == UNREGISTERED_DONGLE_ID:
         return
       identity_token = get_token(dongle_id)

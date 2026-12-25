@@ -7,6 +7,7 @@ from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import PC, COMMA_HARDWARE
+from openpilot.system.athena.registration import UPLOAD_PARAM  # oniq
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 from openpilot.oniq.lanecenter.process import OptionalProcess  # oniq
 from openpilot.oniq.update.gate import manager_gate  # oniq: device update stack
@@ -106,6 +107,10 @@ def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
+def comma_upload(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # oniq: nothing goes to comma.ai until the driver turns it on (athena/registration.py)
+  return params.get_bool(UPLOAD_PARAM)
+
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
@@ -180,7 +185,7 @@ def and_(*fns):
   return lambda *args: operator.and_(*(fn(*args) for fn in fns))
 
 procs = [
-  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
+  DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", comma_upload),
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
@@ -232,7 +237,7 @@ procs = [
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", manager_gate.should_run, enabled=not PC),  # oniq: oniq/update/gate.py
-  PythonProcess("uploader", "openpilot.system.loggerd.uploader", always_run),
+  PythonProcess("uploader", "openpilot.system.loggerd.uploader", comma_upload),
 
   # debug procs
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", or_(livestream, notcar)),

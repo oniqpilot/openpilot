@@ -249,6 +249,30 @@ def test_the_trials_are_off(params, key):
   assert params.get(key) is False
 
 
+@pytest.mark.parametrize("dongle_id", [None, "0123456789abcdef"])
+def test_nothing_goes_to_comma(params, dongle_id):
+  from openpilot.system.athena import registration
+  from openpilot.system.manager.process_config import managed_processes
+  if dongle_id is not None:
+    params.put("DongleId", dongle_id, block=True)
+  calls = []
+
+  def refuse(endpoint, **kw):
+    calls.append(endpoint)
+    raise NotImplementedError  # the one error stock's registration loop lets through
+
+  with (patch.object(registration, "api_get", refuse), patch.object(registration, "get_key_pair", lambda: ("RS256", "private", "public")),
+        patch.object(registration.jwt, "encode", lambda *a, **kw: "token"), patch.object(registration.HARDWARE, "get_imei", lambda: "0")):
+    try:
+      registration.register()
+    except NotImplementedError:
+      pass
+  assert calls == []
+  assert params.get("DongleId") == dongle_id  # kept, for the day he turns uploads on
+  assert not any(managed_processes[name].should_run(started, params, None) for name in ("uploader", "manage_athenad") for started in (False, True))
+  assert not registration.is_registered_device()
+
+
 # The cars comma's release branches only record with (is_release in opendbc). The Ioniq 9 is none of them.
 DASHCAM_ON_RELEASE = {
   "ACURA_RDX_3G_MMR",

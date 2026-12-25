@@ -64,6 +64,10 @@
     "text": "Poor driver visibility. Ensure the device has a clear view of the driver, which can be checked in the device settings. Extreme lighting conditions or unconventional mounting positions may also trigger this alert.",
     "severity": 0
   },
+  "Offroad_OniqCommaUpload": {
+    "text": "Drives are not uploaded to comma.ai. For comma connect, turn on 'upload to comma.ai' in the settings.",
+    "severity": 0
+  },
   "Offroad_OniqOwner": {
     "text": "Owner settings not read. Driver monitoring is on. Run the installer on your computer again.",
     "severity": 1

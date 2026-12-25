@@ -46,9 +46,10 @@ class TestNoPrimeUi(OpenpilotTestCase):
     self.assertEqual(_firehose_entry_visible(POLICY_DONGLE_ID), False)
     self.assertEqual(_firehose_entry_visible(None), False)
     self.assertEqual(_firehose_entry_visible("0123456789abcdef"), True)
+    self.assertEqual(_firehose_entry_visible("0123456789abcdef", uploads=False), False)
 
 
-def _firehose_entry_visible(dongle_id: str | None) -> bool:
+def _firehose_entry_visible(dongle_id: str | None, uploads: bool = True) -> bool:
   """Build the real settings list in a fresh process with this DongleId and report its firehose entry."""
   code = "\n".join([
     "import os, sys",
@@ -59,6 +60,7 @@ def _firehose_entry_visible(dongle_id: str | None) -> bool:
     "  from openpilot.common.params import Params",
     "  if sys.argv[1]:",
     "    Params().put('DongleId', sys.argv[1], block=True)",
+    f"  Params().put_bool('OniqCommaUpload', {uploads}, block=True)",
     "  import raylib_nb as rl",
     "  from openpilot.system.ui.lib.application import gui_app",
     "  rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)",

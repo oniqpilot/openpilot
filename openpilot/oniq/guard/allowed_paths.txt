@@ -309,3 +309,19 @@ openpilot/selfdrive/ui/mici/layouts/settings/developer.py   # the same
 openpilot/selfdrive/ui/mici/layouts/settings/driving.py   # text of AlwaysOnDM from the registry; lane change by turn signal only on the Ioniq 9
 openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py   # the driver icon as in stock wherever monitoring cannot be switched off
 openpilot/selfdrive/test/process_replay/process_replay.py   # card also reads driverMonitoringState
+
+# Uploads, trials and dashcam cars for the public (user decision 2026-12-25)
+openpilot/system/athena/registration.py   # nothing goes to comma.ai until OniqCommaUpload is on: no request for an id, and the readers below see an unregistered device. The DongleId is kept
+openpilot/system/athena/manage_athenad.py   # ends the connection when it is turned off
+openpilot/system/athena/tests/test_registration.py   # runs with it on
+openpilot/system/manager/process_config.py   # manage_athenad and uploader only while it is on
+openpilot/system/manager/manager.py   # oniq/public_start.py: once on every other comma, trials off and the uploads told
+openpilot/common/params_keys.h   # OniqCommaUpload, OniqPublicStart, Offroad_OniqCommaUpload; the five trial params default to 0
+openpilot/selfdrive/selfdrived/alerts_offroad.json   # the notice about the uploads
+openpilot/selfdrive/ui/lib/prime_state.py   # account requests only while uploads are on
+openpilot/selfdrive/ui/lib/notifications.py   # the same
+openpilot/selfdrive/ui/mici/layouts/settings/firehose.py   # the same
+openpilot/selfdrive/ui/mici/layouts/settings/settings.py   # the firehose entry only while uploads are on
+openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py   # the switch for the uploads; the pair button only while they are on
+openpilot/selfdrive/ui/layouts/settings/toggles.py   # the switch for the uploads
+openpilot/selfdrive/car/card.py   # cars comma's release branches hold as dashcam only are so on ours

@@ -30,6 +30,7 @@ OFFROAD_ALERT_TEXTS = (
           "seated in the mount and the mount is firmly secured to the windshield."),
   tr_noop("Poor driver visibility. Ensure the device has a clear view of the driver, which can be checked in the device settings. "  # noqa: ISC002
           "Extreme lighting conditions or unconventional mounting positions may also trigger this alert."),
+  tr_noop("Drives are not uploaded to comma.ai. For comma connect, turn on 'upload to comma.ai' in the settings."),
   tr_noop("Owner settings not read. Driver monitoring is on. Run the installer on your computer again."),
   tr_noop("Excessive %1 actuation. This was detected on your last drive. Please contact comma.ai/support and share your "  # noqa: ISC002
           "device's Dongle ID for troubleshooting."),

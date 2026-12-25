@@ -45,6 +45,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OniqBrakeFeedback", {PERSISTENT, BOOL, "1"}},  // oniq: ask for the braking the car failed to deliver, openpilot long (oniq/long/brake_feedback.py; debug switch, default on)
     {"SmoothModelStop", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
     {"OniqRampBoostGate", {PERSISTENT, BOOL, "0"}},  // oniq: retired 2026-12-25 (built in, no setting any more), not read; kept so that an older version finds its value
+    {"OniqCommaUpload", {PERSISTENT, BOOL, "0"}},  // oniq: uploads and the connection to comma.ai (system/athena/registration.py); default off
     {"OniqCloseUp", {PERSISTENT, BOOL, "0"}},  // oniq: close up at a crawl behind a standing car, openpilot long (oniq/closeup; experimental; default off since 1.0.31, public_start.py turns off a stored one once)
     {"OniqStartButton", {PERSISTENT, BOOL, "0"}},  // oniq: RES at a standstill with nobody ahead pulls away, openpilot long (oniq/start_button.py; experimental, default off)
     {"OniqGarageSpeed", {PERSISTENT, BOOL, "0"}},  // oniq: at most 20 km/h in a car park, openpilot long (oniq/garage; user request 2026-12-20 and 2026-12-24)
@@ -131,6 +132,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeededPrompt", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ExcessiveActuation", {PERSISTENT, JSON}},
+    {"Offroad_OniqCommaUpload", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: told once: nothing goes to comma.ai unless turned on (oniq/public_start.py)
     {"Offroad_OniqOwner", {CLEAR_ON_MANAGER_START, JSON}},  // oniq: the owner's file could not be read (oniq/owner.py)
     {"Offroad_Pairing", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_Recalibration", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},

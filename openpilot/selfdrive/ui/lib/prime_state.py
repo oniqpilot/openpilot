@@ -8,7 +8,7 @@ from openpilot.common.api import Api, api_get
 from openpilot.common.params import Params
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID, is_registered_device
+from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID, comma_dongle_id, is_registered_device
 from openpilot.selfdrive.ui.lib.api_helpers import get_token
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 
@@ -62,7 +62,7 @@ class PrimeState:
     return PrimeType.UNKNOWN
 
   def _fetch_prime_status(self) -> None:
-    dongle_id = self._params.get("DongleId")
+    dongle_id = comma_dongle_id(self._params)
     if not dongle_id or dongle_id == UNREGISTERED_DONGLE_ID:
       return
 
@@ -88,7 +88,7 @@ class PrimeState:
       cloudlog.error(f"Failed to fetch prime status: {e}")
 
   def _fetch_pairing_provider(self) -> None:
-    dongle_id = self._params.get("DongleId")
+    dongle_id = comma_dongle_id(self._params)
     if not dongle_id or dongle_id == UNREGISTERED_DONGLE_ID:
       return
 

@@ -3113,3 +3113,19 @@ msgstr "운전자 감시가 켜집니다"
 #: openpilot/oniq/ko/offroad_alert_texts.py
 msgid "Owner settings not read. Driver monitoring is on. Run the installer on your computer again."
 msgstr "사용자 전용 설정을 읽지 못했습니다. 운전자 감시가 켜집니다. 컴퓨터에서 설치 도구를 다시 실행하세요."
+
+#: openpilot/oniq/settings/registry.py openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "upload to comma.ai"
+msgstr "comma.ai에 올리기"
+
+#: openpilot/oniq/settings/registry.py openpilot/selfdrive/ui/layouts/settings/toggles.py openpilot/selfdrive/ui/mici/layouts/settings/device/device_layout.py
+msgid "Drive summaries with your location and low-resolution road video go to comma.ai by themselves. Needed for comma connect.\nWhile on, your comma account can also fetch full recordings from this device and connect to it."
+msgstr "위치가 든 주행 요약과 저화질 도로 영상을 comma.ai에 자동으로 올립니다. comma connect를 쓰려면 켜야 합니다.\n켜 두면 내 comma 계정으로 이 기기의 전체 녹화를 가져가고 기기에 접속할 수도 있습니다."
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
+msgid "Upload to comma.ai"
+msgstr "comma.ai에 올리기"
+
+#: openpilot/oniq/ko/offroad_alert_texts.py
+msgid "Drives are not uploaded to comma.ai. For comma connect, turn on 'upload to comma.ai' in the settings."
+msgstr "주행 기록을 comma.ai에 올리지 않습니다. comma connect를 쓰려면 설정에서 'comma.ai에 올리기'를 켜세요."
