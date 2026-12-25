@@ -72,6 +72,7 @@ KNOWN_FROM = 5.0  # m; a car the model reads nearer than this must be as near in
 KNOWN_SHORT = 1.0  # m more than another car that the model may read a known one short, at the start and on the way
 DROP, DROP_TIME = 0.5, 1.0  # m below its own median of that many s: the model sees something new
 SOFT_CREEP, SOFT_ROLL = 0.35, 0.1  # m/s^2 the car may add of itself (0.27 seen, 0.05 more on a 5 % downhill), m it may roll beyond ROLL_TIME; else firm
+PAUSE_ROLL = 0.3  # m the same in a pause: with a sensor 0.1 m/s^2 off it rolls up to 0.2 m beyond, and still stops by itself
 SOFT_FROM = 2.0  # m by the model; nearer than this its limit always brakes firmly. A soft stop takes 0.5 m
 VIEWS = 3  # empty pictures in a row, to start and to go on after a pause
 VIEW_AGE = 0.9  # s since the newest picture was taken
@@ -259,8 +260,9 @@ class CloseUp:
         return None
       self.start(scene)
     self.time += dt
-    if self.phase == Phase.crawl:  # with no room left it should stand soon, also while it is still too fast for "arrived"
-      self.rest_by = math.inf if self.room(scene) > 0.0 else min(self.rest_by, self.rests(scene))
+    if self.phase == Phase.crawl:  # in a pause it should stand soon, and with no room left, also while it is still too fast for "arrived"
+      more = PAUSE_ROLL if self.pause > 0.0 else SOFT_ROLL
+      self.rest_by = math.inf if self.pause == 0.0 and self.room(scene) > 0.0 else min(self.rest_by, self.rests(scene, more))
     self.watch_for_drop(scene, self.start_gap - self.travel, dt)
     reasons = self.reasons(scene, fcw)
     self.measure_creep(scene, dt)
@@ -380,10 +382,10 @@ class CloseUp:
     """The distance left covers the longer way of a gentle stop."""
     return min(math.inf if s.gap is None else s.gap, self.start_gap - self.travel + NEARER) - self.roll(s) >= NEAREST
 
-  def rests(self, s: Scene) -> float:
+  def rests(self, s: Scene, more: float = SOFT_ROLL) -> float:
     """m of travel by which a gentle brake must have stopped us, and never nearer than NEAREST."""
     gap = self.start_gap - self.travel if s.gap is None else s.gap
-    return self.travel + min(self.roll(s) + SOFT_ROLL, max(0.0, gap - NEAREST))
+    return self.travel + min(self.roll(s) + more, max(0.0, gap - NEAREST))
 
   def roll(self, s: Scene) -> float:
     """m a gentle stop takes from here."""
